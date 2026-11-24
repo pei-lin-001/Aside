@@ -1,0 +1,234 @@
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
+import { realpath } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import type { ChatEvent, ChatRequest, Project, Provider, Session, Settings, ToolCall } from '../shared/types'
+import { runTurn } from './agent'
+import { cloudAccount, modelCatalog, modelMeta } from './models'
+import { streamChat } from './providers'
+import {
+  deleteSession,
+  getSettings,
+  keyStatus,
+  listProjects,
+  listSessions,
+  loadSession,
+  saveProjects,
+  saveSession,
+  saveSettings,
+  setKey
+} from './store'
+
+// Without this, dev runs write to Application Support/Electron while a packaged
+// build would write to .../study-chat, so sessions would seem to vanish.
+app.setName('study-chat')
+
+/** `fetch` failures hide the real reason one level down, in `cause`. */
+function describeError(error: unknown) {
+  if (!(error instanceof Error)) return String(error)
+  const cause = (error as { cause?: { code?: string; message?: string } }).cause
+  const detail = cause?.code ?? cause?.message
+  return detail && !error.message.includes(detail) ? `${error.message}（${detail}）` : error.message
+}
+
+/** Models answer with a sentence or a quoted phrase; keep the first clean line. */
+function cleanTitle(raw: string) {
+  return (
+    raw
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)[0]
+      ?.replace(/^[#>*\-\s]+/, '')
+      .replace(/^[「『“‘"'`*]+|[」』””"'`*]+$/g, '')
+      .replace(/[。！？.!?；;：:，,、\s]+$/, '')
+      .slice(0, 24)
+      .trim() ?? ''
+  )
+}
+
+const inflight = new Map<string, AbortController>()
+/** `${requestId}:${callId}` → the promise the agent is waiting on. */
+const approvals = new Map<string, (allow: boolean) => void>()
+
+async function trustedProjectRoot(raw?: string): Promise<string | undefined> {
+  if (!raw) return undefined
+  let canonical: string
+  try {
+    canonical = await realpath(raw)
+  } catch {
+    throw new Error('项目文件夹已经不存在或无法访问。')
+  }
+  const projects = await listProjects()
+  if (!projects.some((project) => project.root === canonical))
+    throw new Error('当前文件夹不在已加入的项目列表中。')
+  return canonical
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 900,
+    minHeight: 560,
+    backgroundColor: '#eef0e9',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 16, y: 18 },
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+
+  // External links open in the user's browser, never inside the app shell.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const protocol = new URL(url).protocol
+      if (protocol === 'http:' || protocol === 'https:') void shell.openExternal(url)
+    } catch {
+      // Ignore malformed URLs from model-written Markdown.
+    }
+    return { action: 'deny' }
+  })
+
+  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else win.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+app.whenReady().then(() => {
+  ipcMain.handle('settings:get', () => getSettings())
+  ipcMain.handle('settings:save', (_e, settings: Settings) => saveSettings(settings))
+  ipcMain.handle('key:status', (_e, providers: Provider[]) => keyStatus(providers))
+  ipcMain.handle('key:set', (_e, provider: Provider, key: string) => setKey(provider, key))
+  ipcMain.handle('secret:available', () => safeStorage.isEncryptionAvailable())
+
+  ipcMain.handle('model:meta', (_e, provider: Provider, model: string, refresh = false) =>
+    modelMeta(provider, model, refresh === true)
+  )
+  ipcMain.handle('model:catalog', (_e, provider: Provider) => modelCatalog(provider))
+  ipcMain.handle('cloud:account', (_e, provider: Provider) => cloudAccount(provider))
+
+  ipcMain.handle('session:list', () => listSessions())
+  ipcMain.handle('session:load', (_e, id: string) => loadSession(id))
+  ipcMain.handle('session:save', (_e, session: Session) => saveSession(session))
+  ipcMain.handle('session:delete', (_e, id: string) => deleteSession(id))
+
+  ipcMain.handle('chat:start', async (event, req: ChatRequest) => {
+    const controller = new AbortController()
+    inflight.set(req.requestId, controller)
+    const send = (payload: ChatEvent) => {
+      if (!event.sender.isDestroyed()) event.sender.send('chat:event', payload)
+    }
+    try {
+      const root = await trustedProjectRoot(req.root)
+      await runTurn(
+        { ...req, ...(root ? { root } : {}) },
+        {
+          onEvent: send,
+          approve: (call: ToolCall) =>
+            new Promise<boolean>((resolve) => {
+              approvals.set(`${req.requestId}:${call.id}`, resolve)
+            })
+        },
+        controller.signal
+      )
+      send({ requestId: req.requestId, type: 'done' })
+    } catch (error) {
+      send(
+        controller.signal.aborted
+          ? { requestId: req.requestId, type: 'aborted' }
+          : {
+              requestId: req.requestId,
+              type: 'error',
+              // undici reports a cut socket as bare "terminated"; the cause says why.
+              message: describeError(error)
+            }
+      )
+    } finally {
+      inflight.delete(req.requestId)
+      for (const key of approvals.keys())
+        if (key.startsWith(`${req.requestId}:`)) approvals.delete(key)
+    }
+  })
+
+  ipcMain.on('chat:abort', (_e, requestId: string) => {
+    inflight.get(requestId)?.abort()
+    // Anything waiting on a click is never going to get one.
+    for (const [key, resolve] of approvals) {
+      if (!key.startsWith(`${requestId}:`)) continue
+      resolve(false)
+      approvals.delete(key)
+    }
+  })
+
+  ipcMain.on('chat:approve', (_e, requestId: string, callId: string, allow: boolean) => {
+    const key = `${requestId}:${callId}`
+    approvals.get(key)?.(allow)
+    approvals.delete(key)
+  })
+
+  // --- projects -------------------------------------------------------------
+
+  ipcMain.handle('project:list', () => listProjects())
+
+  ipcMain.handle('project:add', async (): Promise<Project | null> => {
+    const picked = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
+    const chosen = picked.canceled ? '' : (picked.filePaths[0] ?? '')
+    if (!chosen) return null
+    // Symlinks resolved once here, so every later containment check compares
+    // against the same real path the tools will see.
+    const root = await realpath(chosen).catch(() => chosen)
+    const projects = await listProjects()
+    const existing = projects.find((project) => project.root === root)
+    if (existing) return existing
+    const project: Project = { id: `p${Date.now().toString(36)}`, name: basename(root), root, createdAt: Date.now() }
+    await saveProjects([...projects, project])
+    return project
+  })
+
+  ipcMain.handle('project:remove', async (_e, id: string) => {
+    await saveProjects((await listProjects()).filter((project) => project.id !== id))
+  })
+
+  // Naming runs on the cheap preset: one short non-streaming completion.
+  ipcMain.handle(
+    'session:title',
+    async (_event, request: { provider: Provider; model: string; text: string }) => {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 25000)
+      let raw = ''
+      try {
+        await streamChat(
+          {
+            requestId: 'title',
+            provider: request.provider,
+            model: request.model,
+            temperature: 0.2,
+            messages: [
+              {
+                role: 'user',
+                content: `给下面这段问答起一个标题：不超过 12 个字，只输出标题本身，不加引号、不加标点、不要解释。\n\n${request.text}`
+              }
+            ]
+          },
+          (channel, text) => {
+            if (channel === 'answer') raw += text
+          },
+          controller.signal
+        )
+      } finally {
+        clearTimeout(timer)
+      }
+      return cleanTitle(raw)
+    }
+  )
+
+  createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})

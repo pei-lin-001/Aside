@@ -1,0 +1,106 @@
+import type { Provider, ProviderKind, ThinkingFormat } from './types'
+
+const THINKING_FORMATS: ThinkingFormat[] = [
+  'reasoning_effort',
+  'think',
+  'deepseek',
+  'qwen',
+  'openrouter',
+  'none'
+]
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
+
+export class ProviderConfigError extends Error {}
+
+/** Canonical endpoint forms are also used to bind API keys to one protocol. */
+export function normalizeProviderBaseURL(raw: string): string {
+  const value = String(raw ?? '').trim()
+  if (!value) throw new ProviderConfigError('接口地址不能为空。')
+
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new ProviderConfigError('接口地址不是有效 URL。')
+  }
+
+  if (url.protocol !== 'https:' && url.protocol !== 'http:')
+    throw new ProviderConfigError('接口地址只能使用 http:// 或 https://。')
+  if (url.username || url.password) throw new ProviderConfigError('接口地址不能包含用户名或密码。')
+  if (url.search || url.hash) throw new ProviderConfigError('接口地址不能包含查询参数或片段。')
+
+  const pathname = url.pathname.replace(/\/+$/, '')
+  return `${url.origin}${pathname}`
+}
+
+export function isLoopbackBaseURL(raw: string): boolean {
+  try {
+    const url = new URL(normalizeProviderBaseURL(raw))
+    return LOOPBACK_HOSTS.has(url.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
+/** Ollama and Anthropic have one dialect each; OpenAI-compatible servers vary. */
+export function defaultThinkingFormat(kind: ProviderKind): ThinkingFormat {
+  if (kind === 'ollama') return 'think'
+  if (kind === 'anthropic') return 'none'
+  return 'reasoning_effort'
+}
+
+export function thinkingFormatOf(provider: Pick<Provider, 'kind' | 'thinking'>): ThinkingFormat {
+  return provider.thinking?.format ?? defaultThinkingFormat(provider.kind)
+}
+
+function normalizeThinking(raw: Provider['thinking']): Provider['thinking'] {
+  if (raw == null) return undefined
+  if (typeof raw !== 'object' || !THINKING_FORMATS.includes(raw.format))
+    throw new ProviderConfigError('思考格式无效。')
+  const levels = Array.isArray(raw.levels)
+    ? [...new Set(raw.levels.map((level) => String(level).trim()).filter(Boolean))].slice(0, 32)
+    : []
+  return levels.length ? { format: raw.format, levels } : { format: raw.format }
+}
+
+export function normalizeProvider(provider: Provider): Provider {
+  if (!provider || typeof provider !== 'object') throw new ProviderConfigError('供应商配置无效。')
+  if (typeof provider.id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(provider.id))
+    throw new ProviderConfigError('供应商 id 只能包含字母、数字、下划线或连字符。')
+  if (typeof provider.name !== 'string' || !provider.name.trim())
+    throw new ProviderConfigError('供应商名不能为空。')
+  if (!['openai', 'anthropic', 'ollama'].includes(provider.kind))
+    throw new ProviderConfigError('供应商协议无效。')
+
+  const thinking = normalizeThinking(provider.thinking)
+  return {
+    id: provider.id.trim(),
+    name: provider.name.trim(),
+    kind: provider.kind,
+    baseURL: normalizeProviderBaseURL(provider.baseURL),
+    ...(thinking ? { thinking } : {})
+  }
+}
+
+export function providerBinding(provider: Pick<Provider, 'kind' | 'baseURL'>): string {
+  return `${provider.kind}:${normalizeProviderBaseURL(provider.baseURL)}`
+}
+
+export function joinProviderURL(baseURL: string, path: string): string {
+  return `${normalizeProviderBaseURL(baseURL)}/${path.replace(/^\/+/, '')}`
+}
+
+export function providerAuthHeaders(
+  provider: Pick<Provider, 'kind'>,
+  key: string
+): Record<string, string> {
+  if (!key) return {}
+  if (provider.kind === 'anthropic') return { 'x-api-key': key }
+  return { authorization: `Bearer ${key}` }
+}
+
+export function validateProviderKind(kind: string): ProviderKind {
+  if (kind === 'openai' || kind === 'anthropic' || kind === 'ollama') return kind
+  throw new ProviderConfigError('供应商协议无效。')
+}

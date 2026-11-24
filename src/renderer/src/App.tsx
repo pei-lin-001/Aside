@@ -1,0 +1,107 @@
+import { useEffect, useState } from 'react'
+import { Composer } from './Composer'
+import { Margin } from './Margin'
+import { PanelIcon } from './Icons'
+import { Rail } from './Rail'
+import { Settings } from './Settings'
+import { contextSize, effectiveContextLimit } from './session'
+import { resolvePreset, useChat } from './store'
+import { Thread } from './Thread'
+
+export function App() {
+  const ready = useChat((s) => s.ready)
+  const boot = useChat((s) => s.boot)
+  const session = useChat((s) => s.session)
+  const notice = useChat((s) => s.notice)
+  const bootError = useChat((s) => s.bootError)
+  const settings = useChat((s) => s.settings)
+  const dismissNotice = useChat((s) => s.dismissNotice)
+
+  // The rail folds away; the choice survives a restart.
+  const [rail, setRail] = useState(() => localStorage.getItem('study-rail') !== 'closed')
+  const toggleRail = () =>
+    setRail((open) => {
+      localStorage.setItem('study-rail', open ? 'closed' : 'open')
+      return !open
+    })
+
+  useEffect(() => {
+    void boot()
+  }, [boot])
+
+  // Whatever the current model publishes about itself, fetched once per model.
+  const preset = session && settings ? resolvePreset(session, settings, session.mainThreadId) : null
+  const meta = useChat((s) => (preset ? s.modelMeta[`${preset.providerId}:${preset.model}`] : null))
+  const cacheVersion = useChat((s) => s.cacheVersion)
+  const ensureModelMeta = useChat((s) => s.ensureModelMeta)
+  useEffect(() => {
+    if (preset?.model) void ensureModelMeta(preset.providerId, preset.model)
+  }, [preset?.providerId, preset?.model, cacheVersion, ensureModelMeta])
+
+  if (!ready) return <div className="boot">正在打开笔记…</div>
+
+  if (bootError)
+    return (
+      <div className="boot boot-failed">
+        <p>打不开对话文件。</p>
+        <p className="boot-detail">{bootError}</p>
+        <button className="btn btn-secondary" onClick={() => void boot()}>
+          重试
+        </button>
+      </div>
+    )
+
+  if (!session) return <div className="boot">正在打开笔记…</div>
+
+  const main = session.threads[session.mainThreadId]
+  const branches = Object.keys(session.threads).length - 1
+  // A preset's own ceiling wins; otherwise the model's own window.
+  const limit = preset ? effectiveContextLimit(preset.contextLimit, meta?.contextLength) : 0
+  const used = contextSize(session, session.mainThreadId, limit)
+  const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
+
+  return (
+    <div className={`shell ${rail ? '' : 'rail-folded'}`}>
+      <Rail onFold={toggleRail} folded={!rail} />
+      <main className="page">
+        <header className="page-head">
+          {!rail && (
+            <button
+              type="button"
+              className="rail-unfold"
+              onClick={toggleRail}
+              title="展开对话列表"
+              aria-label="展开对话列表"
+              aria-expanded={rail}
+            >
+              <PanelIcon open={false} />
+            </button>
+          )}
+          <h1 className="page-title">{session.title || '未命名的钻研'}</h1>
+          <p className="page-meta">
+            {main.nodeIds.length} 条消息
+            {branches > 0 ? `，${branches} 条边注` : ''}
+            {limit > 0 ? `，${k(used)} / ${k(limit)}` : ''}
+          </p>
+        </header>
+
+        <div className="page-scroll">
+          <Thread threadId={session.mainThreadId} voice="page" />
+        </div>
+
+        <Composer
+          threadId={session.mainThreadId}
+          voice="page"
+          placeholder="这一句我看不懂，从哪里讲起？"
+        />
+      </main>
+      <Margin />
+      <Settings />
+      {notice && (
+        <button className="notice" onClick={dismissNotice}>
+          {notice}
+        </button>
+      )}
+    </div>
+  )
+}

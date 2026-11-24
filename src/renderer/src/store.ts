@@ -1,0 +1,785 @@
+import { create } from 'zustand'
+import type {
+  CloudAccount,
+  KeyStatus,
+  ModelInfo,
+  ModelMeta,
+  Part,
+  Preset,
+  Project,
+  Session,
+  SessionMeta,
+  Settings
+} from '../../shared/types'
+import { belongsToActiveStream } from '../../shared/streamEvent'
+import * as tree from './session'
+import { uid } from './session'
+
+interface ChatStream {
+  requestId: string
+  nodeId: string
+}
+
+interface Store {
+  ready: boolean
+  settings: Settings | null
+  keyStatus: Record<string, KeyStatus>
+  sessions: SessionMeta[]
+  projects: Project[]
+  session: Session | null
+  /** Thread shown in the margin, null when the margin is closed. */
+  focusThreadId: string | null
+  stream: ChatStream | null
+  settingsOpen: boolean
+  notice: string | null
+  /** `${providerId}:${model}` → what that model says it supports (null = nothing). */
+  modelMeta: Record<string, ModelMeta | null>
+  /** `${providerId}:${model}` → temporary probe failure; never cached as "no capability". */
+  modelMetaError: Record<string, string | null>
+  /** providerId → the provider's model list (null = could not fetch). */
+  catalogs: Record<string, ModelInfo[] | null>
+  /** providerId → why the list is missing, shown next to the field. */
+  catalogError: Record<string, string | null>
+  /** providerId → cloud balance/usage (null = not cloud or not fetched). */
+  accounts: Record<string, CloudAccount | null>
+  /** Bumped whenever an endpoint or credential invalidates remote answers. */
+  cacheVersion: number
+  /** Set when startup itself failed, so the splash cannot hang forever. */
+  bootError: string | null
+
+  boot(): Promise<void>
+  newSession(projectId?: string): Promise<void>
+  addProject(): Promise<void>
+  removeProject(id: string): Promise<void>
+  approveTool(callId: string, allow: boolean): void
+  openSession(id: string): Promise<void>
+  removeSession(id: string): Promise<void>
+  send(threadId: string, text: string): Promise<void>
+  nameSession(id: string): Promise<void>
+  retry(threadId: string): Promise<void>
+  stop(): void
+  fork(parentThreadId: string, nodeId: string, quote?: string): void
+  focus(threadId: string | null): void
+  setPreset(threadId: string, presetId: string): void
+  setThinking(threadId: string, thinking: string): void
+  ensureModelMeta(
+    providerId: string,
+    model: string,
+    refresh?: boolean
+  ): Promise<ModelMeta | null>
+  refreshModelMeta(providerId: string, model: string): Promise<void>
+  ensureCatalog(providerId: string): Promise<void>
+  refreshCatalog(providerId: string): void
+  ensureAccount(providerId: string): Promise<void>
+  invalidateProvider(providerId: string): void
+  updateSettings(patch: Partial<Settings>): void
+  setSettingsOpen(open: boolean): void
+  dismissNotice(): void
+}
+
+const emptySettings: Settings = {
+  providers: [],
+  presets: [],
+  mainPresetId: '',
+  branchPresetId: '',
+  activeSessionId: null
+}
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+let settingsTimer: number | undefined
+let settingsRevision = 0
+let settingsSaveQueue: Promise<void> = Promise.resolve()
+const sessionSaveTimers = new Map<string, number>()
+let sessionSaveQueue: Promise<void> = Promise.resolve()
+const providerRevisions = new Map<string, number>()
+
+const providerRevision = (providerId: string) => providerRevisions.get(providerId) ?? 0
+const bumpProviderRevision = (providerId: string) =>
+  providerRevisions.set(providerId, providerRevision(providerId) + 1)
+
+function reportError(prefix: string, error: unknown) {
+  useChat.setState({ notice: `${prefix}：${errorText(error)}` })
+}
+
+function enqueueSessionSave(session: Session): Promise<boolean> {
+  const operation = sessionSaveQueue
+    .catch(() => undefined)
+    .then(() => window.api.saveSession(session))
+  sessionSaveQueue = operation
+  return operation.then(
+    () => true,
+    (error) => {
+      reportError('对话保存失败', error)
+      return false
+    }
+  )
+}
+
+function persist(session: Session, immediate = false): Promise<boolean> {
+  const pending = sessionSaveTimers.get(session.id)
+  if (pending !== undefined) {
+    window.clearTimeout(pending)
+    sessionSaveTimers.delete(session.id)
+  }
+  if (immediate) return enqueueSessionSave(session)
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      sessionSaveTimers.delete(session.id)
+      void enqueueSessionSave(session).then(resolve)
+    }, 400)
+    sessionSaveTimers.set(session.id, timer)
+  })
+}
+
+function scheduleSettingsSave(settings: Settings) {
+  window.clearTimeout(settingsTimer)
+  const revision = ++settingsRevision
+  settingsTimer = window.setTimeout(() => {
+    const operation = settingsSaveQueue
+      .catch(() => undefined)
+      .then(() => window.api.saveSettings(settings))
+    settingsSaveQueue = operation
+    void operation.catch((error) => {
+      if (revision === settingsRevision) reportError('设置保存失败', error)
+    })
+  }, 350)
+}
+
+// Deltas arrive far faster than React should repaint; coalesce per frame.
+let deltaBuffer = { answer: '', thinking: '' }
+let deltaFrame = 0
+
+function flushDelta() {
+  if (deltaFrame) {
+    cancelAnimationFrame(deltaFrame)
+    deltaFrame = 0
+  }
+  const chunk = deltaBuffer
+  deltaBuffer = { answer: '', thinking: '' }
+  const { session, stream } = useChat.getState()
+  if (!session || !stream || (!chunk.answer && !chunk.thinking)) return
+  const node = session.nodes[stream.nodeId]
+  if (!node) return
+  // Within one frame: the thinking that produced this prose comes first.
+  let parts = node.parts
+  if (chunk.thinking) parts = appendPart(parts, 'reasoning', chunk.thinking)
+  if (chunk.answer) parts = appendPart(parts, 'text', chunk.answer)
+  useChat.setState({
+    session: tree.patchNode(session, stream.nodeId, {
+      content: node.content + chunk.answer,
+      reasoning: (node.reasoning ?? '') + chunk.thinking,
+      ...(parts ? { parts } : {})
+    })
+  })
+}
+
+/** Fires one request into an existing assistant node — shared by send and retry. */
+async function streamInto(threadId: string, nodeId: string) {
+  const { session, settings } = useChat.getState()
+  if (!session || !settings) return
+  const preset = resolvePreset(session, settings, threadId)
+  const provider = preset && settings.providers.find((item) => item.id === preset.providerId)
+  if (!preset || !provider) return
+  const requestId = uid()
+  const root = session.projectId
+    ? useChat.getState().projects.find((project) => project.id === session.projectId)?.root
+    : undefined
+  useChat.setState({ stream: { requestId, nodeId }, notice: null })
+  const meta = await useChat.getState().ensureModelMeta(preset.providerId, preset.model)
+  const limit = tree.effectiveContextLimit(preset.contextLimit, meta?.contextLength)
+  const selectedThinking = resolveThinking(session, settings, threadId)
+  const think = meta?.values?.includes(selectedThinking) ? selectedThinking : ''
+  try {
+    // Model capability probing can take several seconds. A stop or a session
+    // switch during that wait must prevent the real request from starting.
+    if (useChat.getState().stream?.requestId !== requestId) return
+    await window.api.chat({
+      requestId,
+      provider,
+      model: preset.model,
+      temperature: preset.temperature,
+      ...(think ? { think } : {}),
+      ...(root ? { root } : {}),
+      messages: tree.contextMessages(session, threadId, limit, nodeId)
+    })
+  } catch (error) {
+    const live = useChat.getState()
+    if (!live.session || live.stream?.requestId !== requestId) return
+    useChat.setState({
+      session: tree.patchNode(live.session, nodeId, { error: errorText(error) }),
+      stream: null
+    })
+    reportError('发送请求失败', error)
+  }
+}
+
+/** A stream keeps flowing into whichever part of its own kind is currently last. */
+function appendPart(
+  parts: Part[] | undefined,
+  kind: 'text' | 'reasoning',
+  text: string
+): Part[] {
+  const list = parts ?? []
+  if (!text) return list
+  const last = list[list.length - 1]
+  if (last?.kind === kind) return [...list.slice(0, -1), { kind, text: last.text + text }]
+  return [...list, { kind, text }]
+}
+
+function queueDelta(channel: 'answer' | 'thinking', text: string) {
+  deltaBuffer[channel] += text
+  if (!deltaFrame) deltaFrame = requestAnimationFrame(flushDelta)
+}
+
+export const useChat = create<Store>((set, get) => ({
+  ready: false,
+  settings: null,
+  keyStatus: {},
+  sessions: [],
+  projects: [],
+  session: null,
+  focusThreadId: null,
+  stream: null,
+  settingsOpen: false,
+  notice: null,
+  modelMeta: {},
+  modelMetaError: {},
+  catalogs: {},
+  catalogError: {},
+  accounts: {},
+  cacheVersion: 0,
+  bootError: null,
+
+  async boot() {
+    let settings: Settings
+    let keyStatus: Record<string, KeyStatus>
+    let sessions: SessionMeta[]
+    let projects: Project[]
+    try {
+      settings = await window.api.getSettings()
+      ;[keyStatus, sessions, projects] = await Promise.all([
+        window.api.keyStatus(settings.providers),
+        window.api.listSessions(),
+        window.api.listProjects()
+      ])
+    } catch (error) {
+      set({ ready: true, bootError: error instanceof Error ? error.message : String(error) })
+      return
+    }
+    set({ settings, keyStatus, sessions, projects, ready: true, bootError: null })
+
+    window.api.onChatEvent((event) => {
+      // Stop can clear the old stream and immediately start a new one. Late
+      // deltas/tools/finals from the old request must not leak into the new node.
+      if (!belongsToActiveStream(get().stream, event)) return
+      if (event.type === 'delta') return queueDelta(event.channel, event.text)
+      if (event.type === 'tool') {
+        // Queued prose belongs to the round that just called the tool; land it
+        // first, or the row jumps above its own narration.
+        flushDelta()
+        const { session: live, stream: active } = get()
+        if (!live || !active || !belongsToActiveStream(active, event)) return
+        const node = live.nodes[active.nodeId]
+        if (!node) return
+        // The call sits where it happened: between the prose before it and after.
+        const parts = node.parts ?? []
+        const index = parts.findIndex((part) => part.kind === 'tool' && part.call.id === event.call.id)
+        const next =
+          index >= 0
+            ? parts.map((part, at) => (at === index ? { kind: 'tool' as const, call: event.call } : part))
+            : [...parts, { kind: 'tool' as const, call: event.call }]
+        set({ session: tree.patchNode(live, active.nodeId, { parts: next }) })
+        return
+      }
+      // Land anything still queued before closing the stream, or the tail is lost.
+      flushDelta()
+      const { session, stream } = get()
+      if (!session || !stream || !belongsToActiveStream(stream, event)) return
+      if (event.type === 'error') {
+        set({
+          session: tree.patchNode(session, stream.nodeId, { error: event.message }),
+          stream: null
+        })
+        persist(get().session!, true)
+        return
+      }
+      if (event.type === 'aborted' || event.type === 'done') {
+        const node = session.nodes[stream.nodeId]
+        let next = session
+        if (!node?.content.trim())
+          next = tree.patchNode(session, stream.nodeId, {
+            error: event.type === 'aborted' ? '已停止生成' : '模型没有返回内容'
+          })
+        set({ session: next, stream: null })
+        persist(next, true)
+        const onMain = session.threads[session.mainThreadId]?.nodeIds.includes(stream.nodeId)
+        if (event.type === 'done' && onMain && node?.content.trim())
+          void get().nameSession(session.id)
+      }
+    })
+
+    const target = settings.activeSessionId ?? sessions[0]?.id
+    if (target) await get().openSession(target)
+    else await get().newSession()
+  },
+
+  /** One shot per session: name it with the fast preset, then leave it alone. */
+  async nameSession(id) {
+    const { session, settings } = get()
+    if (!session || session.id !== id || session.named) return
+    const preset =
+      settings?.presets.find((item) => item.id === settings.branchPresetId) ?? settings?.presets[0]
+    const provider = settings?.providers.find((item) => item.id === preset?.providerId)
+    if (!preset || !provider) return
+    const thread = session.threads[session.mainThreadId]
+    const opening = (thread?.nodeIds ?? [])
+      .slice(0, 2)
+      .map((nodeId) => session.nodes[nodeId])
+      .filter(Boolean)
+    const text = opening
+      .map((node) => `${node.role === 'user' ? '问' : '答'}：${node.content.slice(0, 800)}`)
+      .join('\n\n')
+    if (!text) return
+    // Mark before the request: a slow or failing namer must not re-run every turn.
+    const marked = { ...session, named: true }
+    set({ session: marked })
+    void persist(marked)
+    let title = ''
+    try {
+      title = await window.api.suggestTitle({ provider, model: preset.model, text })
+    } catch {
+      // The question's first line already stands in as the title.
+    }
+    const current = get().session
+    if (!title || !current || current.id !== id) return
+    const next = { ...current, title }
+    set({ session: next })
+    if (!(await persist(next, true))) return
+    try {
+      set({ sessions: await window.api.listSessions() })
+    } catch (error) {
+      reportError('读取对话列表失败', error)
+    }
+  },
+
+  async newSession(projectId) {
+    const session = tree.createSession(projectId)
+    set({ session, focusThreadId: null, settingsOpen: false })
+    if (!(await persist(session, true))) return
+    try {
+      set({ sessions: await window.api.listSessions() })
+    } catch (error) {
+      reportError('读取对话列表失败', error)
+    }
+    get().updateSettings({ activeSessionId: session.id })
+  },
+
+  async addProject() {
+    const project = await window.api.openProject()
+    if (!project) return
+    const projects = await window.api.listProjects()
+    set({ projects })
+    if (!projects.some((item) => item.id === project.id)) return
+    await get().newSession(project.id)
+  },
+
+  async removeProject(id) {
+    if (get().session?.projectId === id) await get().newSession()
+    await window.api.removeProject(id)
+    set({ projects: await window.api.listProjects() })
+  },
+
+  approveTool(callId, allow) {
+    const stream = get().stream
+    if (stream) window.api.approveTool(stream.requestId, callId, allow)
+  },
+
+  async openSession(id) {
+    if (get().stream) get().stop()
+    try {
+      const session = await window.api.loadSession(id)
+      if (!session) {
+        set({ notice: '这个对话文件不存在。' })
+        return
+      }
+      set({ session, focusThreadId: null })
+      get().updateSettings({ activeSessionId: id })
+    } catch (error) {
+      reportError('打开对话失败', error)
+    }
+  },
+
+  async removeSession(id) {
+    try {
+      await window.api.deleteSession(id)
+      const sessions = await window.api.listSessions()
+      set({ sessions })
+      if (get().session?.id !== id) return
+      if (sessions[0]) await get().openSession(sessions[0].id)
+      else await get().newSession()
+    } catch (error) {
+      reportError('删除对话失败', error)
+    }
+  },
+
+
+  async send(threadId, text) {
+    const { session, settings, stream } = get()
+    if (!session || !settings || stream || !text.trim()) return
+
+    const preset = resolvePreset(session, settings, threadId)
+    if (!preset) {
+      set({ notice: '没有可用的模型预设。' })
+      set({ settingsOpen: true })
+      return
+    }
+    const provider = settings.providers.find((p) => p.id === preset.providerId)
+    if (!provider) {
+      set({ notice: `预设「${preset.name}」的供应商已被删除。`, settingsOpen: true })
+      return
+    }
+
+    const userId = uid()
+    const nodeId = uid()
+    let next = tree.appendNode(session, threadId, {
+      id: userId,
+      role: 'user',
+      content: text.trim(),
+      createdAt: Date.now()
+    })
+    next = tree.appendNode(next, threadId, {
+      id: nodeId,
+      role: 'assistant',
+      content: '',
+      reasoning: '',
+      presetId: preset.id,
+      createdAt: Date.now()
+    })
+
+    set({ session: next, notice: null })
+    persist(next)
+    await streamInto(threadId, nodeId)
+  },
+
+  async retry(threadId) {
+    const { session, stream } = get()
+    if (!session || stream) return
+    const thread = session.threads[threadId]
+    const last = thread?.nodeIds.at(-1)
+    const node = last ? session.nodes[last] : undefined
+    // Only an answer can be regenerated; a dangling question is a deleted answer.
+    if (!node || node.role !== 'assistant') return
+    if (tree.threadsForkedAt(session, node.id).length) {
+      set({
+        notice: '这条回答已有分支。原地重试会改变分支继承的上下文，请从当前分支新开一条对话。'
+      })
+      return
+    }
+    const next = tree.patchNode(session, node.id, {
+      content: '',
+      reasoning: '',
+      // The old transcript belongs to the old attempt; keep it and the new
+      // tool rows would stack underneath it.
+      parts: [],
+      tools: [],
+      error: undefined,
+      createdAt: Date.now()
+    })
+    set({ session: next, notice: null })
+    await streamInto(threadId, node.id)
+  },
+
+  stop() {
+    const { stream } = get()
+    if (!stream) return
+    flushDelta()
+    window.api.abort(stream.requestId)
+    const session = get().session
+    const node = session?.nodes[stream.nodeId]
+    const next =
+      session && node && !node.content.trim()
+        ? tree.patchNode(session, stream.nodeId, { error: '已停止生成' })
+        : session
+    set({ session: next, stream: null })
+    if (next) persist(next, true)
+  },
+
+  fork(parentThreadId, nodeId, quote) {
+    const { session, settings } = get()
+    if (!session || !settings) return
+    const { session: next, threadId } = tree.forkThread(
+      session,
+      parentThreadId,
+      nodeId,
+      settings.branchPresetId,
+      quote
+    )
+    set({ session: next, focusThreadId: threadId })
+    persist(next)
+  },
+
+  focus(threadId) {
+    set({ focusThreadId: threadId })
+  },
+
+  setPreset(threadId, presetId) {
+    const session = get().session
+    if (!session) return
+    const switched = tree.setThreadPreset(session, threadId, presetId)
+    const thread = switched.threads[threadId]
+    // Remove the old model's explicit thinking override entirely. Keeping an
+    // empty string would suppress the newly selected preset's own default.
+    const next = thread
+      ? {
+          ...switched,
+          threads: {
+            ...switched.threads,
+            [threadId]: { ...thread, thinking: undefined }
+          }
+        }
+      : switched
+    set({ session: next })
+    persist(next)
+  },
+
+  async ensureModelMeta(providerId, model, refresh = false) {
+    const key = `${providerId}:${model}`
+    if (!model.trim()) return null
+    if (!refresh && key in get().modelMeta) return get().modelMeta[key]
+    const pendingKey = refresh ? `${key}:refresh` : key
+    const existing = pendingModelMeta.get(pendingKey)
+    if (existing) return existing
+    const provider = get().settings?.providers.find((item) => item.id === providerId)
+    if (!provider) return null
+    const signature = providerSignature(provider)
+    const revision = providerRevision(providerId)
+    let request!: Promise<ModelMeta | null>
+    request = (async (): Promise<ModelMeta | null> => {
+      try {
+        const meta = await window.api.modelMeta(provider, model, refresh)
+        if (revision === providerRevision(providerId) && providerSignature(
+          get().settings?.providers.find((item) => item.id === providerId) ?? provider
+        ) === signature)
+          set((state) => ({
+            modelMeta: { ...state.modelMeta, [key]: meta },
+            modelMetaError: { ...state.modelMetaError, [key]: null }
+          }))
+        return meta
+      } catch (error) {
+        if (revision === providerRevision(providerId))
+          set((state) => ({
+            modelMetaError: { ...state.modelMetaError, [key]: errorText(error) }
+          }))
+        return null
+      } finally {
+        if (pendingModelMeta.get(pendingKey) === request) pendingModelMeta.delete(pendingKey)
+      }
+    })()
+    pendingModelMeta.set(pendingKey, request)
+    return request
+  },
+
+  async ensureCatalog(providerId) {
+    if (providerId in get().catalogs) return
+    const existing = pendingCatalogs.get(providerId)
+    if (existing) return existing
+    const provider = get().settings?.providers.find((item) => item.id === providerId)
+    if (!provider) return
+    const signature = providerSignature(provider)
+    const revision = providerRevision(providerId)
+    let request!: Promise<void>
+    request = (async () => {
+      let list: ModelInfo[] | null = null
+      let error: string | null = null
+      try {
+        list = await window.api.modelCatalog(provider)
+      } catch (reason) {
+        error = errorText(reason)
+      }
+      if (revision === providerRevision(providerId) && providerSignature(
+        get().settings?.providers.find((item) => item.id === providerId) ?? provider
+      ) === signature)
+        set((state) => ({
+          catalogs: { ...state.catalogs, [providerId]: list },
+          catalogError: { ...state.catalogError, [providerId]: error }
+        }))
+      if (pendingCatalogs.get(providerId) === request) pendingCatalogs.delete(providerId)
+    })()
+    pendingCatalogs.set(providerId, request)
+    return request
+  },
+
+  refreshCatalog(providerId) {
+    bumpProviderRevision(providerId)
+    pendingCatalogs.delete(providerId)
+    set((state) => {
+      const catalogs = { ...state.catalogs }
+      const errors = { ...state.catalogError }
+      delete catalogs[providerId]
+      delete errors[providerId]
+      return { catalogs, catalogError: errors }
+    })
+    void get().ensureCatalog(providerId)
+  },
+
+  async ensureAccount(providerId) {
+    if (providerId in get().accounts) return
+    const existing = pendingAccounts.get(providerId)
+    if (existing) return existing
+    const provider = get().settings?.providers.find((item) => item.id === providerId)
+    if (!provider) return
+    const signature = providerSignature(provider)
+    const revision = providerRevision(providerId)
+    let request!: Promise<void>
+    request = (async () => {
+      let account: CloudAccount | null = null
+      try {
+        account = await window.api.cloudAccount(provider)
+      } catch {
+        // Balance is optional; a failed optional fetch must not block chat.
+      }
+      if (revision === providerRevision(providerId) && providerSignature(
+        get().settings?.providers.find((item) => item.id === providerId) ?? provider
+      ) === signature)
+        set((state) => ({ accounts: { ...state.accounts, [providerId]: account } }))
+      if (pendingAccounts.get(providerId) === request) pendingAccounts.delete(providerId)
+    })()
+    pendingAccounts.set(providerId, request)
+    return request
+  },
+
+  async refreshModelMeta(providerId, model) {
+    const key = `${providerId}:${model}`
+    bumpProviderRevision(providerId)
+    pendingModelMeta.delete(`${key}:refresh`)
+    set((state) => {
+      const errors = { ...state.modelMetaError }
+      errors[key] = null
+      return { modelMetaError: errors }
+    })
+    await get().ensureModelMeta(providerId, model, true)
+    const error = get().modelMetaError[key]
+    if (error) set({ notice: `刷新思考档位失败：${error}` })
+  },
+
+  invalidateProvider(providerId) {
+    bumpProviderRevision(providerId)
+    for (const key of pendingModelMeta.keys())
+      if (key.startsWith(`${providerId}:`)) pendingModelMeta.delete(key)
+    pendingCatalogs.delete(providerId)
+    pendingAccounts.delete(providerId)
+    set((state) => ({
+      cacheVersion: state.cacheVersion + 1,
+      modelMeta: Object.fromEntries(
+        Object.entries(state.modelMeta).filter(([key]) => !key.startsWith(`${providerId}:`))
+      ),
+      modelMetaError: Object.fromEntries(
+        Object.entries(state.modelMetaError).filter(([key]) => !key.startsWith(`${providerId}:`))
+      ),
+      catalogs: Object.fromEntries(
+        Object.entries(state.catalogs).filter(([key]) => key !== providerId)
+      ),
+      catalogError: Object.fromEntries(
+        Object.entries(state.catalogError).filter(([key]) => key !== providerId)
+      ),
+      accounts: Object.fromEntries(
+        Object.entries(state.accounts).filter(([key]) => key !== providerId)
+      )
+    }))
+  },
+
+  setThinking(threadId, thinking) {
+    const session = get().session
+    if (!session) return
+    const next = tree.setThreadThinking(session, threadId, thinking)
+    set({ session: next })
+    persist(next)
+  },
+
+  updateSettings(patch) {
+    const previous = get().settings ?? emptySettings
+    const settings = { ...previous, ...patch }
+    const previousProviders = new Map(previous.providers.map((provider) => [provider.id, provider]))
+    const staleProviders = settings.providers
+      .filter((provider) => {
+        const before = previousProviders.get(provider.id)
+        return !before || providerSignature(before) !== providerSignature(provider)
+      })
+      .map((provider) => provider.id)
+      .filter((id) => previousProviders.has(id))
+    set({ settings })
+    if (staleProviders.length) {
+      set((state) => {
+        const keyStatus = { ...state.keyStatus }
+        for (const id of staleProviders) {
+          const status = keyStatus[id]
+          if (status?.saved)
+            keyStatus[id] = {
+              ...status,
+              usable: false,
+              reason: '接口协议或地址已变更，请为此地址重新保存 Key。'
+            }
+        }
+        return { keyStatus }
+      })
+      for (const id of staleProviders) get().invalidateProvider(id)
+    }
+    scheduleSettingsSave(settings)
+  },
+
+  setSettingsOpen(open) {
+    // Re-read the cloud on every open, rather than trusting a stale cache.
+    if (!open) return set({ settingsOpen: false })
+    const providerIds = (get().settings?.providers ?? []).map((provider) => provider.id)
+    for (const id of providerIds) bumpProviderRevision(id)
+    pendingCatalogs.clear()
+    pendingAccounts.clear()
+    set((state) => ({
+      settingsOpen: true,
+      cacheVersion: state.cacheVersion + 1,
+      catalogs: {},
+      catalogError: {},
+      accounts: {}
+    }))
+  },
+
+  dismissNotice() {
+    set({ notice: null })
+  }
+}))
+
+// Components can ask for the same remote answer in the same tick; share it.
+const pendingModelMeta = new Map<string, Promise<ModelMeta | null>>()
+const pendingCatalogs = new Map<string, Promise<void>>()
+const pendingAccounts = new Map<string, Promise<void>>()
+
+const providerSignature = (provider: {
+  id: string
+  kind: string
+  baseURL: string
+  thinking?: { format: string; levels?: string[] }
+}) =>
+  `${provider.id}:${provider.kind}:${provider.baseURL}:${provider.thinking?.format ?? ''}:${(provider.thinking?.levels ?? []).join('/')}`
+
+export function resolveThinking(
+  session: Session,
+  settings: Settings,
+  threadId: string
+): string {
+  const thread = session.threads[threadId]
+  return thread?.thinking ?? resolvePreset(session, settings, threadId)?.thinking ?? ''
+}
+
+export function resolvePreset(
+  session: Session,
+  settings: Settings,
+  threadId: string
+): Preset | undefined {
+  const thread = session.threads[threadId]
+  const id =
+    thread?.presetId ??
+    (threadId === session.mainThreadId ? settings.mainPresetId : settings.branchPresetId)
+  return settings.presets.find((p) => p.id === id) ?? settings.presets[0]
+}
+

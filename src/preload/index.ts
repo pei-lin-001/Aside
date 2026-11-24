@@ -1,0 +1,42 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type {
+  Api,
+  ChatEvent,
+  ChatRequest,
+  Provider,
+  Session,
+  Settings
+} from '../shared/types'
+
+const api: Api = {
+  platform: process.platform,
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveSettings: (settings: Settings) => ipcRenderer.invoke('settings:save', settings),
+  keyStatus: (providers: Provider[]) => ipcRenderer.invoke('key:status', providers),
+  setKey: (provider: Provider, key: string) => ipcRenderer.invoke('key:set', provider, key),
+  secretAvailable: () => ipcRenderer.invoke('secret:available'),
+  listSessions: () => ipcRenderer.invoke('session:list'),
+  loadSession: (id: string) => ipcRenderer.invoke('session:load', id),
+  saveSession: (session: Session) => ipcRenderer.invoke('session:save', session),
+  deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
+  modelMeta: (provider: Provider, model: string, refresh = false) =>
+    ipcRenderer.invoke('model:meta', provider, model, refresh),
+  modelCatalog: (provider: Provider) => ipcRenderer.invoke('model:catalog', provider),
+  cloudAccount: (provider: Provider) => ipcRenderer.invoke('cloud:account', provider),
+  chat: (request: ChatRequest) => ipcRenderer.invoke('chat:start', request),
+  approveTool: (requestId: string, callId: string, allow: boolean) =>
+    ipcRenderer.send('chat:approve', requestId, callId, allow),
+  listProjects: () => ipcRenderer.invoke('project:list'),
+  openProject: () => ipcRenderer.invoke('project:add'),
+  removeProject: (id: string) => ipcRenderer.invoke('project:remove', id),
+  suggestTitle: (request: { provider: Provider; model: string; text: string }) =>
+    ipcRenderer.invoke('session:title', request),
+  abort: (requestId: string) => ipcRenderer.send('chat:abort', requestId),
+  onChatEvent: (listener: (event: ChatEvent) => void) => {
+    const handler = (_e: unknown, payload: ChatEvent) => listener(payload)
+    ipcRenderer.on('chat:event', handler)
+    return () => ipcRenderer.off('chat:event', handler)
+  }
+}
+
+contextBridge.exposeInMainWorld('api', api)

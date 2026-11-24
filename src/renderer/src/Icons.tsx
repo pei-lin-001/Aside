@@ -1,0 +1,132 @@
+/** Sidebar glyph: a frame with its left column called out — filled while open. */
+export function PanelIcon({ open }: { open: boolean }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <rect
+        x="2.9"
+        y="4.9"
+        width="18.2"
+        height="14.2"
+        rx="2.6"
+        stroke="currentColor"
+        strokeWidth="1.45"
+      />
+      <path d="M9.6 4.9v14.2" stroke="currentColor" strokeWidth="1.45" />
+      <rect
+        x="4.5"
+        y="6.5"
+        width="3.7"
+        height="11"
+        rx="1"
+        fill="currentColor"
+        opacity={open ? 0.55 : 0}
+      />
+    </svg>
+  )
+}
+
+
+/** Two sheets: what "copy" looks like everywhere else on this desktop. */
+export function CopyIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <rect x="9.2" y="9.2" width="11.3" height="11.3" rx="2.4" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M15.1 6.2a2.4 2.4 0 0 0-2.5-2.5H6a2.4 2.4 0 0 0-2.5 2.5v6.6a2.4 2.4 0 0 0 2.5 2.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+export function CheckIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M4.5 12.5 9.5 17.5 19.5 6.5"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+/** An arrow going back around: regenerate the answer. */
+export function RetryIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <path
+        d="M20.8 3.6v5.2h-5.2"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+
+/** Settings: a cog, the one glyph every desktop agrees on. */
+export function GearIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="3.2" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M12 2.9l1.5 2.2 2.6-.6 1 2.5 2.6.8-.4 2.6 1.9 1.9-1.9 1.9.4 2.6-2.6.8-1 2.5-2.6-.6L12 21.1l-1.5-2.2-2.6.6-1-2.5-2.6-.8.4-2.6L2.8 12l1.9-1.9-.4-2.6 2.6-.8 1-2.5 2.6.6L12 2.9z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+
+/** A folder, closed: the project's own mark in the rail. */
+export function FolderIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M3.2 7.4a2 2 0 0 1 2-2h3.6l1.8 2.2h8.2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5.2a2 2 0 0 1-2-2z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+
+/** Send: a plain upward arrow, the shape every composer uses now. */
+export function SendIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M12 19.5V5M5.8 11.2 12 5l6.2 6.2"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function StopIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" />
+    </svg>
+  )
+}

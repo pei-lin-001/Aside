@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  ProviderConfigError,
+  isLoopbackBaseURL,
+  joinProviderURL,
+  normalizeProvider,
+  normalizeProviderBaseURL,
+  providerAuthHeaders,
+  providerBinding,
+  validateProviderKind
+} from '../src/shared/providerConfig.ts'
+
+const provider = {
+  id: 'relay_1',
+  name: 'Relay',
+  kind: 'openai',
+  baseURL: 'https://API.Example.com/v1/'
+}
+
+test('供应商地址规范化为 origin 加去尾斜杠路径', () => {
+  assert.equal(
+    normalizeProviderBaseURL('  https://API.Example.com:443/v1///  '),
+    'https://api.example.com/v1'
+  )
+  assert.equal(normalizeProviderBaseURL('https://example.com/'), 'https://example.com')
+  assert.equal(
+    normalizeProviderBaseURL('http://localhost:11434/'),
+    'http://localhost:11434'
+  )
+  assert.equal(joinProviderURL('https://example.com/v1///', '/chat/completions'), 'https://example.com/v1/chat/completions')
+})
+
+test('HTTP 地址保持合法，loopback 判定仍只认三个规范主机', () => {
+  for (const url of [
+    'http://localhost:11434',
+    'http://127.0.0.1:8080/v1',
+    'http://[::1]:11434'
+  ]) {
+    assert.doesNotThrow(() => normalizeProviderBaseURL(url))
+    assert.equal(isLoopbackBaseURL(url), true)
+  }
+
+  for (const url of [
+    'http://example.com/v1',
+    'http://192.168.1.20:8080/v1',
+    'http://10.0.0.8:11434',
+    'http://[fd00::20]:8080',
+    'http://relay.internal:9000/v1',
+    'http://localhost.:11434'
+  ]) {
+    assert.doesNotThrow(() => normalizeProviderBaseURL(url))
+    assert.equal(isLoopbackBaseURL(url), false)
+  }
+
+  assert.equal(isLoopbackBaseURL('http://localhost.'), false)
+  assert.equal(isLoopbackBaseURL('not a URL'), false)
+})
+
+test('供应商地址拒绝协议、凭据、查询参数和片段', () => {
+  assert.throws(() => normalizeProviderBaseURL(''), /不能为空/)
+  assert.throws(() => normalizeProviderBaseURL('not a URL'), /不是有效 URL/)
+  assert.throws(() => normalizeProviderBaseURL('ftp://example.com/v1'), /只能使用 http/)
+  assert.throws(
+    () => normalizeProviderBaseURL('https://user:secret@example.com/v1'),
+    /不能包含用户名或密码/
+  )
+  assert.throws(
+    () => normalizeProviderBaseURL('https://example.com/v1?token=secret'),
+    /不能包含查询参数或片段/
+  )
+  assert.throws(
+    () => normalizeProviderBaseURL('https://example.com/v1#fragment'),
+    /不能包含查询参数或片段/
+  )
+})
+
+test('供应商配置校验 id、名称和协议，并返回规范化副本', () => {
+  const normalized = normalizeProvider(provider)
+
+  assert.deepEqual(normalized, {
+    id: 'relay_1',
+    name: 'Relay',
+    kind: 'openai',
+    baseURL: 'https://api.example.com/v1'
+  })
+  assert.notEqual(normalized, provider)
+
+  for (const id of ['', 'has space', 'x'.repeat(81), '../escape'])
+    assert.throws(() => normalizeProvider({ ...provider, id }), ProviderConfigError)
+
+  assert.throws(() => normalizeProvider({ ...provider, name: '   ' }), /供应商名不能为空/)
+  assert.throws(
+    () => normalizeProvider({ ...provider, kind: 'unknown' }),
+    /供应商协议无效/
+  )
+})
+
+test('API key 的 binding 同时绑定协议和规范化地址', () => {
+  assert.equal(
+    providerBinding({ kind: 'openai', baseURL: 'https://API.example.com/v1/' }),
+    'openai:https://api.example.com/v1'
+  )
+  assert.notEqual(
+    providerBinding({ kind: 'openai', baseURL: 'https://example.com/v1' }),
+    providerBinding({ kind: 'anthropic', baseURL: 'https://example.com/v1' })
+  )
+  assert.notEqual(
+    providerBinding({ kind: 'openai', baseURL: 'https://example.com/v1' }),
+    providerBinding({ kind: 'openai', baseURL: 'https://example.com/v2' })
+  )
+  assert.equal(
+    providerBinding({ kind: 'openai', baseURL: 'http://192.168.1.20:8080/v1/' }),
+    'openai:http://192.168.1.20:8080/v1'
+  )
+})
+
+test('Anthropic 使用 x-api-key，其他协议使用 Bearer，空 key 不带认证头', () => {
+  assert.deepEqual(providerAuthHeaders({ kind: 'anthropic' }, 'sk-ant'), {
+    'x-api-key': 'sk-ant'
+  })
+  assert.deepEqual(providerAuthHeaders({ kind: 'openai' }, 'sk-openai'), {
+    authorization: 'Bearer sk-openai'
+  })
+  assert.deepEqual(providerAuthHeaders({ kind: 'ollama' }, 'sk-ollama'), {
+    authorization: 'Bearer sk-ollama'
+  })
+  assert.deepEqual(providerAuthHeaders({ kind: 'anthropic' }, ''), {})
+})
+
+test('协议类型只接受三个明确值', () => {
+  assert.equal(validateProviderKind('openai'), 'openai')
+  assert.equal(validateProviderKind('anthropic'), 'anthropic')
+  assert.equal(validateProviderKind('ollama'), 'ollama')
+  assert.throws(() => validateProviderKind('OpenAI'), /供应商协议无效/)
+})

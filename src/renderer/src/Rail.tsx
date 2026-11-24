@@ -1,0 +1,128 @@
+import { useState } from 'react'
+import type { Project, SessionMeta } from '../../shared/types'
+import { FolderIcon, GearIcon, PanelIcon } from './Icons'
+import { useChat } from './store'
+
+const dateLabel = (ts: number) => {
+  const minutes = Math.round((Date.now() - ts) / 60000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours} 小时前`
+  return `${Math.round(hours / 24)} 天前`
+}
+
+export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }) {
+  const sessions = useChat((s) => s.sessions)
+  const projects = useChat((s) => s.projects)
+  const current = useChat((s) => s.session)
+  const openSession = useChat((s) => s.openSession)
+  const newSession = useChat((s) => s.newSession)
+  const removeSession = useChat((s) => s.removeSession)
+  const addProject = useChat((s) => s.addProject)
+  const setSettingsOpen = useChat((s) => s.setSettingsOpen)
+  const mac = window.api.platform === 'darwin'
+  const [foldedProjects, setFoldedProjects] = useState<string[]>([])
+
+  // A chat whose project is gone is still readable; it falls back to the top list.
+  const known = new Set(projects.map((project) => project.id))
+  const loose = sessions.filter((session) => !session.projectId || !known.has(session.projectId))
+
+  const row = (session: SessionMeta, nested: boolean) => (
+    <div
+      key={session.id}
+      className={`rail-item ${nested ? 'rail-item-nested' : ''} ${current?.id === session.id ? 'is-active' : ''}`}
+    >
+      <button className="rail-open" onClick={() => void openSession(session.id)}>
+        <span className="rail-title">{session.title || '未命名的钻研'}</span>
+        <span className="rail-date">{dateLabel(session.updatedAt)}</span>
+      </button>
+      <button
+        className="rail-del"
+        title="删除对话"
+        aria-label="删除这场对话"
+        onClick={() => {
+          if (confirm(`删除「${session.title || '未命名的钻研'}」？`)) void removeSession(session.id)
+        }}
+      >
+        ×
+      </button>
+    </div>
+  )
+
+  const toggleProject = (project: Project) =>
+    setFoldedProjects((previous) =>
+      previous.includes(project.id)
+        ? previous.filter((id) => id !== project.id)
+        : [...previous, project.id]
+    )
+
+  const chatsIn = (project: Project) => sessions.filter((session) => session.projectId === project.id)
+
+  return (
+    <aside className={`rail ${mac ? 'rail-mac' : ''}`} inert={folded}>
+      <div className="rail-head">
+        <span className="rail-mark">边注</span>
+        <div className="rail-acts">
+          <button
+            className="rail-fold"
+            onClick={onFold}
+            title="收起对话列表"
+            aria-label="收起对话列表"
+            aria-expanded
+          >
+            <PanelIcon open />
+          </button>
+          <button className="rail-new" onClick={() => void newSession()} title="新对话">
+            ＋
+          </button>
+        </div>
+      </div>
+      <div className="rail-list">
+        {loose.length > 0 && <h3 className="rail-label">对话</h3>}
+        {loose.map((session) => row(session, false))}
+
+        {projects.length > 0 && <h3 className="rail-label">项目</h3>}
+        {projects.map((project) => {
+          const open = !foldedProjects.includes(project.id)
+          return (
+            <div className="rail-project" key={project.id}>
+              <div className="rail-project-row">
+                <button
+                  className="rail-project-open"
+                  onClick={() => toggleProject(project)}
+                  aria-expanded={open}
+                  title={project.root}
+                >
+                  <FolderIcon />
+                  <span className="rail-project-name">{project.name}</span>
+                </button>
+                <button
+                  className="rail-del rail-project-new"
+                  title="在这个项目里新开对话"
+                  aria-label="在这个项目里新开对话"
+                  onClick={() => void newSession(project.id)}
+                >
+                  ＋
+                </button>
+              </div>
+              {open && chatsIn(project).map((session) => row(session, true))}
+            </div>
+          )
+        })}
+
+        <button className="rail-add" onClick={() => void addProject()}>
+          ＋ 打开文件夹
+        </button>
+
+        {sessions.length === 0 && projects.length === 0 && <p className="rail-empty">还没有对话</p>}
+      </div>
+      <div className="rail-foot">
+        <button className="ghost ghost-icon" onClick={() => setSettingsOpen(true)}>
+          <GearIcon />
+          设置
+        </button>
+      </div>
+    </aside>
+  )
+}

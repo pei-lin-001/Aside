@@ -1,0 +1,211 @@
+import type { MessageNode, Session, Thread } from '../../shared/types'
+
+export const uid = () =>
+  Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4)
+
+export function createSession(projectId?: string): Session {
+  const mainThreadId = uid()
+  const now = Date.now()
+  return {
+    id: uid(),
+    title: '',
+    createdAt: now,
+    updatedAt: now,
+    nodes: {},
+    threads: {
+      [mainThreadId]: {
+        id: mainThreadId,
+        parentThreadId: null,
+        forkFromNodeId: null,
+        nodeIds: [],
+        createdAt: now
+      }
+    },
+    mainThreadId,
+    ...(projectId ? { projectId } : {})
+  }
+}
+
+/** Root-first list of threads: [main, ..., threadId]. */
+export function threadChain(session: Session, threadId: string): Thread[] {
+  const chain: Thread[] = []
+  let current: Thread | undefined = session.threads[threadId]
+  while (current) {
+    chain.unshift(current)
+    current = current.parentThreadId ? session.threads[current.parentThreadId] : undefined
+  }
+  return chain
+}
+
+/**
+ * Walks every ancestor thread, taking the messages up to and including the
+ * node the next thread forked from, then the thread's own messages.
+ */
+function walk(
+  session: Session,
+  threadId: string,
+  includeOwn: boolean,
+  excludeNodeId?: string
+): MessageNode[] {
+  const chain = threadChain(session, threadId)
+  const out: MessageNode[] = []
+  chain.forEach((thread, index) => {
+    if (index === chain.length - 1 && !includeOwn) return
+    const forkPoint = chain[index + 1]?.forkFromNodeId
+    const stopAt = forkPoint ? thread.nodeIds.indexOf(forkPoint) : -1
+    let ids = stopAt >= 0 ? thread.nodeIds.slice(0, stopAt + 1) : thread.nodeIds
+    const excludedAt = excludeNodeId ? ids.indexOf(excludeNodeId) : -1
+    if (excludedAt >= 0) ids = ids.slice(0, excludedAt)
+    for (const id of ids) {
+      const node = session.nodes[id]
+      // An interrupted or failed answer is not worth replaying to the model.
+      if (node && node.content.trim()) out.push(node)
+    }
+  })
+  return out
+}
+
+/** CJK is roughly one token per character; latin roughly four characters. */
+export function estimateTokens(text: string): number {
+  let cjk = 0
+  for (const char of text) if (/[\u3000-\u9fff\uff00-\uffef]/.test(char)) cjk += 1
+  return Math.ceil(cjk + (text.length - cjk) / 4)
+}
+
+/**
+ * With a context budget set, the oldest messages are dropped until the rest
+ * fits. The newest message always survives, even if it alone overflows.
+ * shortcut: whole-message trimming, no summary of what was dropped.
+ */
+export function contextMessages(
+  session: Session,
+  threadId: string,
+  limitTokens = 0,
+  excludeNodeId?: string
+): { role: 'user' | 'assistant'; content: string }[] {
+  const all = walk(session, threadId, true, excludeNodeId).map(({ role, content }) => ({
+    role,
+    content
+  }))
+  if (limitTokens <= 0) return all
+
+  const kept: typeof all = []
+  let used = 0
+  for (let index = all.length - 1; index >= 0; index -= 1) {
+    const cost = estimateTokens(all[index].content) + 4
+    if (kept.length > 0 && used + cost > limitTokens) break
+    kept.unshift(all[index])
+    used += cost
+  }
+  return kept
+}
+
+/** Tokens the next request would actually send. */
+export function contextSize(
+  session: Session,
+  threadId: string,
+  limitTokens = 0,
+  excludeNodeId?: string
+): number {
+  return contextMessages(session, threadId, limitTokens, excludeNodeId).reduce(
+    (total, message) => total + estimateTokens(message.content) + 4,
+    0
+  )
+}
+
+/** The same ceiling is used by the header and by the next request. */
+export function effectiveContextLimit(presetLimit: number, modelLength?: number): number {
+  const configured = Number.isFinite(presetLimit) && presetLimit > 0 ? Math.floor(presetLimit) : 0
+  const published =
+    modelLength !== undefined && Number.isFinite(modelLength) && modelLength > 0
+      ? Math.floor(modelLength)
+      : 0
+  return configured || published
+}
+
+/** Context minus the thread's own messages — what the margin inherits. */
+export function inheritedNodes(session: Session, threadId: string): MessageNode[] {
+  return walk(session, threadId, false)
+}
+
+
+export function threadsForkedAt(session: Session, nodeId: string): Thread[] {
+  return Object.values(session.threads)
+    .filter((t) => t.forkFromNodeId === nodeId)
+    .sort((a, b) => a.createdAt - b.createdAt)
+}
+
+export function threadLabel(session: Session, thread: Thread): string {
+  for (const id of thread.nodeIds) {
+    const node = session.nodes[id]
+    if (node?.role === 'user' && node.content.trim()) return node.content.trim().slice(0, 28)
+  }
+  return '新分支'
+}
+
+export function depthOf(session: Session, threadId: string): number {
+  return Math.max(0, threadChain(session, threadId).length - 1)
+}
+
+const touch = (session: Session): Session => ({ ...session, updatedAt: Date.now() })
+
+export function appendNode(session: Session, threadId: string, node: MessageNode): Session {
+  const thread = session.threads[threadId]
+  if (!thread) return session
+  return touch({
+    ...session,
+    nodes: { ...session.nodes, [node.id]: node },
+    threads: { ...session.threads, [threadId]: { ...thread, nodeIds: [...thread.nodeIds, node.id] } },
+    title:
+      session.title ||
+      (node.role === 'user' ? node.content.trim().slice(0, 40) : session.title)
+  })
+}
+
+export function patchNode(session: Session, nodeId: string, patch: Partial<MessageNode>): Session {
+  const node = session.nodes[nodeId]
+  if (!node) return session
+  return touch({ ...session, nodes: { ...session.nodes, [nodeId]: { ...node, ...patch } } })
+}
+
+export function forkThread(
+  session: Session,
+  parentThreadId: string,
+  forkFromNodeId: string,
+  presetId: string | undefined,
+  quote?: string
+): { session: Session; threadId: string } {
+  const thread: Thread = {
+    id: uid(),
+    parentThreadId,
+    forkFromNodeId,
+    ...(quote ? { quote } : {}),
+    nodeIds: [],
+    presetId,
+    createdAt: Date.now()
+  }
+  return {
+    threadId: thread.id,
+    session: touch({ ...session, threads: { ...session.threads, [thread.id]: thread } })
+  }
+}
+
+export function setThreadPreset(session: Session, threadId: string, presetId: string): Session {
+  const thread = session.threads[threadId]
+  if (!thread) return session
+  // A thinking level belongs to one model. Carrying it into another model can
+  // send an option the new endpoint never declared.
+  return touch({
+    ...session,
+    threads: {
+      ...session.threads,
+      [threadId]: { ...thread, presetId, thinking: '' }
+    }
+  })
+}
+
+export function setThreadThinking(session: Session, threadId: string, thinking: string): Session {
+  const thread = session.threads[threadId]
+  if (!thread) return session
+  return touch({ ...session, threads: { ...session.threads, [threadId]: { ...thread, thinking } } })
+}

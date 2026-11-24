@@ -1,0 +1,401 @@
+import { app, safeStorage } from 'electron'
+import { readdir, realpath, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { KeyStatus, Preset, Project, Provider, Session, SessionMeta, Settings } from '../shared/types'
+import {
+  isLoopbackBaseURL,
+  normalizeProvider,
+  providerBinding
+} from '../shared/providerConfig'
+import { readJSONFile, writeJSONFile } from './atomicJson'
+import {
+  isBoundSecret,
+  openSecretRecord,
+  type SecretCrypto,
+  type SecretMap,
+  type OpenedSecret
+} from './secretRecord'
+
+// Resolved lazily: the app name (and therefore userData) is set in index.ts.
+const sessionsDir = () => join(app.getPath('userData'), 'sessions')
+const settingsPath = () => join(app.getPath('userData'), 'settings.json')
+const secretsPath = () => join(app.getPath('userData'), 'secrets.json')
+const projectsPath = () => join(app.getPath('userData'), 'projects.json')
+
+export const defaultSettings = (): Settings => ({
+  providers: [
+    {
+      id: 'openai',
+      name: 'OpenAI',
+      kind: 'openai',
+      baseURL: 'https://api.openai.com/v1',
+    },
+    {
+      id: 'anthropic',
+      name: 'Anthropic',
+      kind: 'anthropic',
+      baseURL: 'https://api.anthropic.com/v1',
+    },
+    {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      kind: 'openai',
+      baseURL: 'https://api.deepseek.com/v1',
+    },
+    {
+      id: 'ollama-cloud',
+      name: 'Ollama Cloud',
+      kind: 'ollama',
+      baseURL: 'https://ollama.com',
+    },
+    {
+      id: 'ollama',
+      name: 'Ollama (本机)',
+      kind: 'ollama',
+      baseURL: 'http://localhost:11434',
+    }
+  ],
+  presets: [
+    {
+      id: 'main',
+      name: '主思考',
+      providerId: 'openai',
+      model: 'gpt-5',
+      temperature: 0.7,
+      contextLimit: 0,
+      thinking: ''
+    },
+    {
+      id: 'quick',
+      name: '速答',
+      providerId: 'deepseek',
+      model: 'deepseek-chat',
+      temperature: 0.3,
+      contextLimit: 0,
+      thinking: ''
+    }
+  ],
+  mainPresetId: 'main',
+  branchPresetId: 'quick',
+  activeSessionId: null
+})
+
+const SCHEMA = 3
+
+export async function getSettings(): Promise<Settings> {
+  const stored = await readJSONFile<Partial<Settings> | null>(settingsPath(), null)
+  const base = defaultSettings()
+  if (!stored) return { ...base, schema: SCHEMA }
+
+  const providers = (Array.isArray(stored.providers) ? stored.providers : base.providers).map((provider) =>
+      provider.kind === 'openai' && /:11434\/v1\/?$/.test(provider.baseURL)
+        ? {
+            ...provider,
+            kind: 'ollama' as const,
+            baseURL: provider.baseURL.replace(/\/v1\/?$/, '')
+          }
+        : provider
+    )
+
+  // v2: profiles created before Ollama Cloud shipped never received that provider.
+  if ((stored.schema ?? 1) < 2)
+    for (const provider of base.providers)
+      if (!providers.some((item) => item.id === provider.id)) providers.push(provider)
+
+  const merged: Settings = {
+    ...base,
+    ...stored,
+    schema: SCHEMA,
+    providers,
+    // Presets written before context/thinking existed get the neutral defaults.
+    presets: (Array.isArray(stored.presets) ? stored.presets : base.presets).map(
+      (preset): Preset => ({
+        ...preset,
+        contextLimit: preset.contextLimit ?? 0,
+        // 'off' was the old enum's "nothing"; now '' means "let the model decide".
+        thinking: preset.thinking === 'off' ? '' : (preset.thinking ?? '')
+      })
+    )
+  }
+
+  if ((stored.schema ?? 1) < SCHEMA || providers.length !== (stored.providers?.length ?? 0))
+    await writeJSONFile(settingsPath(), merged)
+  return merged
+}
+
+let settingsSaveQueue: Promise<void> = Promise.resolve()
+
+/** Saves whole settings snapshots in call order, after validating every URL. */
+export function saveSettings(settings: Settings): Promise<void> {
+  const operation = settingsSaveQueue.catch(() => undefined).then(async () => {
+    if (!settings || !Array.isArray(settings.providers) || !Array.isArray(settings.presets))
+      throw new Error('设置格式无效。')
+    const ids = new Set<string>()
+    const providers = settings.providers.map((provider) => {
+      const clean = normalizeProvider(provider)
+      if (ids.has(clean.id)) throw new Error(`供应商 id 重复：${clean.id}`)
+      ids.add(clean.id)
+      return clean
+    })
+    const clean: Settings = { ...settings, schema: SCHEMA, providers }
+    const previous = await getSettings()
+    await writeJSONFile(settingsPath(), clean)
+    const removed = previous.providers
+      .map((provider) => provider.id)
+      .filter((id) => !providers.some((provider) => provider.id === id))
+    if (removed.length) await deleteKeys(removed)
+  })
+  settingsSaveQueue = operation
+  return operation
+}
+
+// --- projects: folders a chat may read and edit ---------------------------
+
+export async function listProjects(): Promise<Project[]> {
+  const stored = await readJSONFile<Project[]>(projectsPath(), [])
+  // The tool sandbox compares real paths, so a root that is itself a symlink
+  // (macOS /tmp → /private/tmp) has to be resolved here as well.
+  const resolved = await Promise.all(
+    stored.map(async (project) => ({
+      ...project,
+      root: await realpath(project.root).catch(() => project.root)
+    }))
+  )
+  return resolved.sort((a, b) => a.createdAt - b.createdAt)
+}
+
+export async function saveProjects(projects: Project[]): Promise<void> {
+  await writeJSONFile(projectsPath(), projects)
+}
+
+export async function listSessions(): Promise<SessionMeta[]> {
+  let files: string[] = []
+  try {
+    files = await readdir(sessionsDir())
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  const metas = await Promise.all(
+    files
+      .filter((f) => f.endsWith('.json'))
+      .map(async (f) => {
+        const s = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
+        if (!s) return null
+        if (s.id !== f.slice(0, -5))
+          throw new Error(`会话文件名与 id 不一致：${f}`)
+        return {
+          id: s.id,
+          title: s.title,
+          updatedAt: s.updatedAt,
+          messageCount: Object.keys(s.nodes).length,
+          ...(s.projectId ? { projectId: s.projectId } : {})
+        }
+      })
+  )
+  return metas.filter((m): m is SessionMeta => m !== null).sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+function sessionPath(id: string): string {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id))
+    throw new Error('会话 id 格式无效。')
+  return join(sessionsDir(), `${id}.json`)
+}
+
+export async function loadSession(id: string): Promise<Session | null> {
+  return readJSONFile<Session | null>(sessionPath(id), null)
+}
+
+export async function saveSession(session: Session): Promise<void> {
+  if (!session || !session.nodes || !session.threads) throw new Error('会话格式无效。')
+  await writeJSONFile(sessionPath(session.id), session)
+}
+
+export async function deleteSession(id: string): Promise<void> {
+  await rm(sessionPath(id), { force: true })
+}
+
+// --- API keys: encrypted at rest through the OS keychain -------------------
+
+export async function readSecrets(): Promise<SecretMap> {
+  return readJSONFile<SecretMap>(secretsPath(), {})
+}
+
+async function writeSecrets(secrets: SecretMap): Promise<void> {
+  await writeJSONFile(secretsPath(), secrets, 0o600)
+}
+
+let secretsQueue: Promise<void> = Promise.resolve()
+
+function mutateSecrets<T>(work: () => Promise<T>): Promise<T> {
+  const operation = secretsQueue.catch(() => undefined).then(work)
+  secretsQueue = operation.then(
+    () => undefined,
+    () => undefined
+  )
+  return operation
+}
+
+export function deleteKeys(providerIds: string[]): Promise<void> {
+  if (!providerIds.length) return Promise.resolve()
+  return mutateSecrets(async () => {
+    const secrets = await readSecrets()
+    let changed = false
+    for (const id of providerIds) changed = delete secrets[id] || changed
+    if (changed) await writeSecrets(secrets)
+  })
+}
+
+export function setKey(provider: Provider, key: string): Promise<void> {
+  return mutateSecrets(async () => {
+    const secrets = await readSecrets()
+    const providerId = String(provider?.id ?? '').trim()
+    if (!providerId) throw new Error('供应商 id 不能为空。')
+    if (!key) {
+      delete secrets[providerId]
+      await writeSecrets(secrets)
+      return
+    }
+
+    const clean = normalizeProvider(provider)
+    if (!safeStorage.isEncryptionAvailable())
+      throw new Error('系统安全存储不可用，未保存 API key。请启用钥匙串或系统凭据存储后重试。')
+    let encrypted: string
+    try {
+      encrypted = safeStorage.encryptString(key).toString('base64')
+    } catch (error) {
+      throw new Error(
+        `系统安全存储加密失败，未保存 API key：${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+    secrets[providerId] = {
+      version: 1,
+      binding: providerBinding(clean),
+      encrypted
+    }
+    await writeSecrets(secrets)
+  })
+}
+
+export async function keyStatus(providers: Provider[]): Promise<Record<string, KeyStatus>> {
+  if (!Array.isArray(providers)) throw new Error('供应商列表格式无效。')
+  return mutateSecrets(async () => {
+    const secrets = await readSecrets()
+    const result: Record<string, KeyStatus> = {}
+    for (const provider of providers) {
+      if (!Object.prototype.hasOwnProperty.call(secrets, provider.id)) {
+        result[provider.id] = { saved: false, usable: isLoopbackBaseURL(provider.baseURL) }
+        continue
+      }
+      const record = secrets[provider.id]
+      if (!isBoundSecret(record) && typeof record !== 'string') {
+        result[provider.id] = {
+          saved: true,
+          usable: false,
+          reason: '格式异常的 Key 记录已保留但不会发送，请重新保存。'
+        }
+        continue
+      }
+      let binding: string
+      try {
+        binding = providerBinding(provider)
+      } catch (error) {
+        result[provider.id] = {
+          saved: true,
+          usable: false,
+          reason: error instanceof Error ? error.message : String(error)
+        }
+        continue
+      }
+      if (isBoundSecret(record) && record.binding !== binding) {
+        result[provider.id] = {
+          saved: true,
+          usable: false,
+          reason: '接口协议或地址已变更，请为此地址重新保存 Key。'
+        }
+        continue
+      }
+      if (!safeStorage.isEncryptionAvailable()) {
+        result[provider.id] = {
+          saved: true,
+          usable: false,
+          reason: '系统安全存储当前不可用，无法读取已保存的 Key。'
+        }
+        continue
+      }
+      try {
+        const opened = openSecretRecord(record, binding, secretCrypto())
+        if (!opened.key) {
+          result[provider.id] = {
+            saved: true,
+            usable: false,
+            reason: '保存的 API key 为空，请重新保存。'
+          }
+          continue
+        }
+        result[provider.id] = opened.migrated
+          ? {
+              saved: true,
+              usable: true,
+              reason:
+                '检测到旧版 Key。它会在首次请求时绑定到当前接口地址；之后修改协议或地址需重新保存。'
+            }
+          : { saved: true, usable: true }
+      } catch (error) {
+        result[provider.id] = {
+          saved: true,
+          usable: false,
+          reason: `API key 读取失败，请重新保存：${error instanceof Error ? error.message : String(error)}`
+        }
+      }
+    }
+    return result
+  })
+}
+
+function secretCrypto(): SecretCrypto {
+  return {
+    decrypt: (encrypted) =>
+      safeStorage.decryptString(Buffer.from(encrypted, 'base64')),
+    encrypt: (plaintext) =>
+      safeStorage.encryptString(plaintext).toString('base64')
+  }
+}
+
+/**
+ * Returns a key after binding it to this exact endpoint. Legacy records have no
+ * historical address, so their first real use adopts the current endpoint and
+ * atomically replaces the old record with the bound format.
+ */
+export async function keyForProvider(provider: Provider): Promise<string> {
+  const clean = normalizeProvider(provider)
+  return mutateSecrets(async () => {
+    const secrets = await readSecrets()
+    if (!Object.prototype.hasOwnProperty.call(secrets, clean.id)) return ''
+    const record = secrets[clean.id]
+    if (!isBoundSecret(record) && typeof record !== 'string')
+      throw new Error(`${clean.name} 的 API key 记录格式异常，请重新保存。`)
+
+    const binding = providerBinding(clean)
+    if (isBoundSecret(record) && record.binding !== binding)
+      throw new Error(`${clean.name} 的接口协议或地址已变更，请重新保存 API key。`)
+    if (!safeStorage.isEncryptionAvailable())
+      throw new Error('系统安全存储当前不可用，无法读取 API key。')
+
+    let opened: OpenedSecret
+    try {
+      opened = openSecretRecord(record, binding, secretCrypto())
+    } catch (error) {
+      throw new Error(
+        `${clean.name} 的 API key 读取失败，请重新保存：${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+
+    if (!opened.key) throw new Error(`${clean.name} 的 API key 为空，请重新保存。`)
+    if (opened.migrated) {
+      secrets[clean.id] = opened.migrated
+      await writeSecrets(secrets)
+    }
+    return opened.key
+  })
+}
