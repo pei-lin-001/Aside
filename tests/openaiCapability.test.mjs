@@ -272,7 +272,8 @@ test('网络中断不会缓存成无能力，恢复后可再次探测', async (t
       })
     )
 
-  await assert.rejects(run())
+  // The socket was destroyed, so a network-shaped failure is the only pass.
+  await assert.rejects(run(), (error) => error instanceof Error && !/不支持/.test(error.message))
   assert.deepEqual(await run(), {
     values: ['minimal', 'low', 'medium'],
     default: 'medium'

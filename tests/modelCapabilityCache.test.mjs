@@ -276,10 +276,23 @@ test('缓存写入失败不阻断当前探测结果', async (t) => {
   const storage = new JSONModelCapabilityStorage(path, () => {
     errors += 1
   })
-  const cache = new ModelCapabilityCache(storage, () => {
-    errors += 1
-  })
+  let saveAttempts = 0
+  const cache = new ModelCapabilityCache(
+    {
+      load: () => storage.load(),
+      save: (key, meta) => {
+        saveAttempts += 1
+        return storage.save(key, meta)
+      }
+    },
+    () => {
+      errors += 1
+    }
+  )
 
+  // The probe result survives, the write really is attempted, and the failure
+  // is reported instead of being swallowed by the cache.
   assert.deepEqual(await cache.resolve(cacheKey, async () => initialMeta), initialMeta)
+  assert.equal(saveAttempts, 1)
   assert.ok(errors >= 1)
 })

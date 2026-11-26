@@ -4,7 +4,14 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const dir = join(homedir(), 'Library/Application Support/study-chat/sessions')
+// `node scripts/seed.mjs <sessions-dir>` for any platform or profile.
+const defaultDir =
+  process.platform === 'darwin'
+    ? join(homedir(), 'Library/Application Support/study-chat/sessions')
+    : process.platform === 'win32'
+      ? join(process.env.APPDATA ?? homedir(), 'study-chat/sessions')
+      : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'study-chat/sessions')
+const dir = process.argv[2] ?? defaultDir
 mkdirSync(dir, { recursive: true })
 
 const now = Date.now()

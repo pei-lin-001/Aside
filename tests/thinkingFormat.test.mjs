@@ -24,6 +24,16 @@ test('每种思考写法产出的字段', () => {
   assert.deepEqual(thinkingField('none', 'high'), {})
 })
 
+test('显式关闭不会变成开启', () => {
+  for (const format of ['deepseek', 'qwen', 'openrouter']) {
+    const body = thinkingField(format, 'false')
+    assert.equal(body.enable_thinking, undefined, format)
+    assert.notEqual(body.thinking?.type, 'enabled', format)
+    assert.equal(body.reasoning, undefined, format)
+  }
+  assert.deepEqual(thinkingField('deepseek', 'false'), { thinking: { type: 'disabled' } })
+})
+
 test('空档位与布尔串不写进请求', () => {
   assert.deepEqual(thinkingField('reasoning_effort', ''), {})
   assert.deepEqual(thinkingField('reasoning_effort', 'true'), {})
@@ -52,6 +62,12 @@ test('缺省格式按 kind 推断', () => {
   assert.equal(
     thinkingFormatOf({ kind: 'openai', thinking: { format: 'qwen', levels: ['low'] } }),
     'qwen'
+  )
+  // Anthropic cannot express a level, so a leftover declaration never reaches
+  // the wire or the level control.
+  assert.equal(
+    thinkingFormatOf({ kind: 'anthropic', thinking: { format: 'qwen', levels: ['low'] } }),
+    'none'
   )
 })
 

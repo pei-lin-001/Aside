@@ -1,5 +1,5 @@
 import type { ModelMeta } from '../shared/types'
-import { readJSONFile, writeJSONFile } from './atomicJson.ts'
+import { JSONReadError, readJSONFile, writeJSONFile } from './atomicJson.ts'
 
 const CACHE_VERSION = 1
 const CACHE_KEY = /^[a-f0-9]{64}$/
@@ -87,6 +87,8 @@ function parseStoredFile(raw: unknown): Record<string, ModelMeta> {
 export class JSONModelCapabilityStorage implements ModelCapabilityStorage {
   private entries: Promise<Record<string, ModelMeta>> | null = null
   private writeQueue: Promise<void> = Promise.resolve()
+  /** A file we could not read is not an empty file; never overwrite it blind. */
+  private readFailed = false
   private readonly path: string
   private readonly onError: (error: unknown) => void
 
@@ -105,6 +107,7 @@ export class JSONModelCapabilityStorage implements ModelCapabilityStorage {
   save(cacheKey: string, meta: ModelMeta | null): Promise<void> {
     const operation = this.writeQueue.catch(() => undefined).then(async () => {
       const current = await this.loadOnce()
+      if (this.readFailed) return
       const next = { ...current }
       const clean = normalizeMeta(meta)
       if (clean) next[cacheKey] = clean
@@ -135,6 +138,9 @@ export class JSONModelCapabilityStorage implements ModelCapabilityStorage {
       this.entries = readJSONFile<unknown>(this.path, null)
         .then(parseStoredFile)
         .catch((error) => {
+          // Junk bytes get repaired by the next successful probe; a file we were
+          // not allowed to read may still hold every other provider's entries.
+          this.readFailed = !(error instanceof JSONReadError && error.kind === 'corrupt')
           this.onError(error)
           return {}
         })

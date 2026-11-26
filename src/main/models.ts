@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { CloudAccount, ModelInfo, ModelMeta, Provider } from '../shared/types'
 import {
   joinProviderURL,
+  thinkingFormatOf,
   normalizeProvider,
   providerAuthHeaders
 } from '../shared/providerConfig'
@@ -54,15 +55,20 @@ export async function modelMeta(
   // A declared list is the answer: no request, no guessing, no dependence on
   // a server that may be down or may phrase its error differently.
   const declared = provider.thinking?.levels
+  const format = thinkingFormatOf(provider)
 
-  if (provider.kind === 'anthropic')
-    return declared?.length ? { values: declared } : null
+  // This dialect never puts a level on the wire, so offering one would be a lie.
+  if (format === 'none') return null
 
   // OpenAI's API publishes no capability document at all. Ask the server to
   // reject a bogus level and read back the list it prints. An accepted probe
   // is inconclusive, so model-family guesses are deliberately avoided.
   if (provider.kind === 'openai') {
     if (declared?.length) return { values: declared }
+    // The probe speaks `reasoning_effort`. In another dialect the server would
+    // reject a field every real turn sends differently, and that rejection is
+    // cached as "unsupported" — so those dialects are simply not probed.
+    if (format !== 'reasoning_effort' && format !== 'deepseek') return null
     const key = (await keyForProvider(provider)).trim()
     const cacheKey = modelCapabilityCacheKey(provider, model, key)
     const endpoint = joinProviderURL(provider.baseURL, 'chat/completions')
@@ -117,6 +123,8 @@ export async function modelMeta(
 
       const raw = json.thinking?.values
       if (!Array.isArray(raw)) {
+        // Declared levels stand on their own; the window is a bonus.
+        if (declared?.length) return { ...meta, values: declared }
         if (meta.contextLength) return meta
         throw new CapabilityProbeInconclusiveError(
           `无法确认 ${provider.name} 的模型「${model}」是否支持思考：响应未声明 thinking.values。`
@@ -165,7 +173,7 @@ export async function modelCatalog(provider: Provider): Promise<ModelInfo[]> {
   if (provider.kind === 'ollama') {
     return (json.models ?? []).map((model: any) => ({
       id: String(model.name ?? model.model),
-      capabilities: Array.isArray(model.capabilities) ? model.capabilities : undefined
+
     }))
   }
   return (json.data ?? []).map((model: any) => ({ id: String(model.id) }))

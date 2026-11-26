@@ -8,19 +8,26 @@ import { streamChat } from './providers'
 import {
   deleteSession,
   getSettings,
+  keyForProvider,
   keyStatus,
   listProjects,
   listSessions,
   loadSession,
-  saveProjects,
   saveSession,
   saveSettings,
-  setKey
+  setKey,
+  updateProjects
 } from './store'
 
 // Without this, dev runs write to Application Support/Electron while a packaged
 // build would write to .../study-chat, so sessions would seem to vanish.
+// The folder name is permanent: renaming the product must not orphan sessions.
 app.setName('study-chat')
+
+// A packaged build takes its icon from the bundle; a dev window would otherwise
+// show Electron's own icon in the Dock.
+if (!app.isPackaged && process.platform === 'darwin')
+  app.dock?.setIcon(join(app.getAppPath(), 'build/icon.png'))
 
 /** `fetch` failures hide the real reason one level down, in `cause`. */
 function describeError(error: unknown) {
@@ -90,7 +97,11 @@ function createWindow() {
     return { action: 'deny' }
   })
 
-  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  // Only a local dev server may own the renderer: the preload exposes approve
+  // and abort rights, so a remote origin must never be able to claim the window.
+  const devURL = process.env.ELECTRON_RENDERER_URL ?? ''
+  const local = devURL.startsWith('http://localhost:') || devURL.startsWith('http://127.0.0.1:')
+  if (devURL && local) win.loadURL(devURL)
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
@@ -115,6 +126,9 @@ app.whenReady().then(() => {
   ipcMain.handle('chat:start', async (event, req: ChatRequest) => {
     const controller = new AbortController()
     inflight.set(req.requestId, controller)
+    // Closing the window is a stop: `chat:abort` is the only other abort route.
+    const stopOnDestroy = () => controller.abort()
+    event.sender.once('destroyed', stopOnDestroy)
     const send = (payload: ChatEvent) => {
       if (!event.sender.isDestroyed()) event.sender.send('chat:event', payload)
     }
@@ -126,7 +140,19 @@ app.whenReady().then(() => {
           onEvent: send,
           approve: (call: ToolCall) =>
             new Promise<boolean>((resolve) => {
-              approvals.set(`${req.requestId}:${call.id}`, resolve)
+              const key = `${req.requestId}:${call.id}`
+              if (controller.signal.aborted) return resolve(false)
+              // A stop after this row is shown would otherwise leave it parked:
+              // `chat:abort` only drains approvals that already exist.
+              controller.signal.addEventListener(
+                'abort',
+                () => {
+                  approvals.delete(key)
+                  resolve(false)
+                },
+                { once: true }
+              )
+              approvals.set(key, resolve)
             })
         },
         controller.signal
@@ -144,6 +170,7 @@ app.whenReady().then(() => {
             }
       )
     } finally {
+      if (!event.sender.isDestroyed()) event.sender.removeListener('destroyed', stopOnDestroy)
       inflight.delete(req.requestId)
       for (const key of approvals.keys())
         if (key.startsWith(`${req.requestId}:`)) approvals.delete(key)
@@ -177,16 +204,25 @@ app.whenReady().then(() => {
     // Symlinks resolved once here, so every later containment check compares
     // against the same real path the tools will see.
     const root = await realpath(chosen).catch(() => chosen)
-    const projects = await listProjects()
-    const existing = projects.find((project) => project.root === root)
-    if (existing) return existing
-    const project: Project = { id: `p${Date.now().toString(36)}`, name: basename(root), root, createdAt: Date.now() }
-    await saveProjects([...projects, project])
-    return project
+    // One queued read-modify-write, so two overlapping picks cannot lose one.
+    const projects = await updateProjects((current) =>
+      current.some((project) => project.root === root)
+        ? current
+        : [
+            ...current,
+            {
+              id: `p${Date.now().toString(36)}`,
+              name: basename(root),
+              root,
+              createdAt: Date.now()
+            }
+          ]
+    )
+    return projects.find((project) => project.root === root) ?? null
   })
 
   ipcMain.handle('project:remove', async (_e, id: string) => {
-    await saveProjects((await listProjects()).filter((project) => project.id !== id))
+    await updateProjects((projects) => projects.filter((project) => project.id !== id))
   })
 
   // Naming runs on the cheap preset: one short non-streaming completion.
@@ -210,7 +246,8 @@ app.whenReady().then(() => {
               }
             ]
           },
-          (channel, text) => {
+          await keyForProvider(request.provider),
+          (channel: 'answer' | 'thinking', text: string) => {
             if (channel === 'answer') raw += text
           },
           controller.signal

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import Markdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
@@ -67,7 +67,17 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live?: bo
     </figure>
   )
 }
-export function MarkdownView({ content, live }: { content: string; live?: boolean }) {
+/**
+ * Settled messages keep the same two props, so memo is what stops every frame of
+ * a stream from re-parsing the entire history.
+ */
+export const MarkdownView = memo(function MarkdownView({
+  content,
+  live
+}: {
+  content: string
+  live?: boolean
+}) {
   return (
     <div className="prose">
       <Markdown
@@ -107,4 +117,4 @@ export function MarkdownView({ content, live }: { content: string; live?: boolea
       </Markdown>
     </div>
   )
-}
+})

@@ -26,6 +26,37 @@ export function PanelIcon({ open }: { open: boolean }) {
 }
 
 
+/**
+ * A fork in a tree: the thread carries on downward, and one branch leaves to the
+ * right with an arrow (the branch panel lives on the right). Read as one shape
+ * at 13px, unlike the `⑂` character it replaces, and not confusable with ⏎.
+ */
+export function ForkIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M7 3.8v16.4"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+      <path
+        d="M7 11.7h6.2"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+      <path
+        d="M10.3 8.2 14.1 11.7 10.3 15.2"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 /** Two sheets: what "copy" looks like everywhere else on this desktop. */
 export function CopyIcon() {
   return (

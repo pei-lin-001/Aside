@@ -52,6 +52,17 @@ export function Settings() {
     void window.api.secretAvailable().then(setSecretAvailable).catch(() => setSecretAvailable(false))
   }, [])
 
+  // Declared before the early return: a hook after it changes the hook count
+  // when the sheet opens, and React unmounts the whole app.
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, setOpen])
+
   if (!open || !settings) return null
 
   const setProvider = (id: string, patch: Partial<Provider>) =>
@@ -59,6 +70,14 @@ export function Settings() {
       providers: settings.providers.map((p) => (p.id === id ? { ...p, ...patch } : p))
     })
 
+  // Keep the text as typed ("0.9", "0.") and only commit a usable number —
+  // rebuilding the value from Number() eats the dot and silently sends 9.
+  const updateTemperature = (id: string, text: string) => {
+    setDrafts((current) => ({ ...current, [`temp:${id}`]: text }))
+    const value = Number(text)
+    if (text.trim() && Number.isFinite(value) && value >= 0 && value <= 2)
+      setPreset(id, { temperature: value })
+  }
   const setPreset = (id: string, patch: Partial<Preset>) => {
     const current = settings.presets.find((preset) => preset.id === id)
     if (!current) return
@@ -96,6 +115,8 @@ export function Settings() {
   }
 
   const clearKey = async (provider: Provider) => {
+    // The stored secret is unrecoverable; every other destructive action confirms.
+    if (!confirm(`移除「${provider.name}」的 API key？移除后要重新粘贴。`)) return
     try {
       await window.api.setKey(provider, '')
       useChat.setState({ keyStatus: await window.api.keyStatus(settings.providers) })
@@ -196,15 +217,16 @@ export function Settings() {
                 />
                 <input
                   className="in in-num"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="2"
-                  value={preset.temperature}
+                  type="text"
+                  inputMode="decimal"
+                  value={drafts[`temp:${preset.id}`] ?? String(preset.temperature)}
                   aria-label="温度"
-                  onChange={(event) =>
-                    setPreset(preset.id, { temperature: Number(event.target.value) })
-                  }
+                  onChange={(event) => updateTemperature(preset.id, event.target.value)}
+                  onBlur={() => {
+                    // Typing "0." is a valid intermediate state; the committed
+                    // number is what the request uses, so resync the text here.
+                    setDrafts(({ [`temp:${preset.id}`]: _drop, ...rest }) => rest)
+                  }}
                 />
                 <input
                   className="in in-num"
@@ -282,7 +304,7 @@ export function Settings() {
                 />
               </label>
               <label className="field">
-                <span>边注与命名所用</span>
+                <span>分支与命名所用</span>
                 <Select
                   ariaLabel="新分支所用预设"
                   value={settings.branchPresetId}

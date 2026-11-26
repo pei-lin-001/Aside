@@ -51,6 +51,9 @@ export function defaultThinkingFormat(kind: ProviderKind): ThinkingFormat {
 }
 
 export function thinkingFormatOf(provider: Pick<Provider, 'kind' | 'thinking'>): ThinkingFormat {
+  // Anthropic's thinking is `{type, budget_tokens}`; this app does not offer it,
+  // so a leftover declaration from another kind must not reach the wire or the UI.
+  if (provider.kind === 'anthropic') return 'none'
   return provider.thinking?.format ?? defaultThinkingFormat(provider.kind)
 }
 

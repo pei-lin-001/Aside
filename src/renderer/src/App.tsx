@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Composer } from './Composer'
+import { Conversation } from './Conversation'
 import { Margin } from './Margin'
 import { PanelIcon } from './Icons'
 import { Rail } from './Rail'
 import { Settings } from './Settings'
 import { contextSize, effectiveContextLimit } from './session'
 import { resolvePreset, useChat } from './store'
-import { Thread } from './Thread'
 
 export function App() {
   const ready = useChat((s) => s.ready)
@@ -55,6 +54,8 @@ export function App() {
 
   const main = session.threads[session.mainThreadId]
   const branches = Object.keys(session.threads).length - 1
+  // A brand-new conversation has no title and no counts worth showing.
+  const blank = main.nodeIds.length === 0
   // A preset's own ceiling wins; otherwise the model's own window.
   const limit = preset ? effectiveContextLimit(preset.contextLimit, meta?.contextLength) : 0
   const used = contextSize(session, session.mainThreadId, limit)
@@ -64,35 +65,36 @@ export function App() {
     <div className={`shell ${rail ? '' : 'rail-folded'}`}>
       <Rail onFold={toggleRail} folded={!rail} />
       <main className="page">
-        <header className="page-head">
-          {!rail && (
-            <button
-              type="button"
-              className="rail-unfold"
-              onClick={toggleRail}
-              title="展开对话列表"
-              aria-label="展开对话列表"
-              aria-expanded={rail}
-            >
-              <PanelIcon open={false} />
-            </button>
-          )}
-          <h1 className="page-title">{session.title || '未命名的钻研'}</h1>
-          <p className="page-meta">
-            {main.nodeIds.length} 条消息
-            {branches > 0 ? `，${branches} 条边注` : ''}
-            {limit > 0 ? `，${k(used)} / ${k(limit)}` : ''}
-          </p>
-        </header>
-
-        <div className="page-scroll">
-          <Thread threadId={session.mainThreadId} voice="page" />
-        </div>
-
-        <Composer
+        <Conversation
           threadId={session.mainThreadId}
           voice="page"
           placeholder="这一句我看不懂，从哪里讲起？"
+          head={
+            <header className="page-head">
+              {!rail && (
+                <button
+                  type="button"
+                  className="rail-unfold"
+                  onClick={toggleRail}
+                  title="展开对话列表"
+                  aria-label="展开对话列表"
+                  aria-expanded={rail}
+                >
+                  <PanelIcon open={false} />
+                </button>
+              )}
+              <h1 className={`page-title ${blank ? 'is-placeholder' : ''}`}>
+                {session.title || '未命名的钻研'}
+              </h1>
+              {!blank && (
+                <p className="page-meta">
+                  {main.nodeIds.length} 条消息
+                  {branches > 0 ? `，${branches} 条分支` : ''}
+                  {limit > 0 ? `，${k(used)} / ${k(limit)}` : ''}
+                </p>
+              )}
+            </header>
+          }
         />
       </main>
       <Margin />

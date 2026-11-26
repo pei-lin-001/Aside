@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile
+} from 'node:fs/promises'
 import { dirname, isAbsolute, join as joinPath, relative, resolve, sep } from 'node:path'
 
 /**
@@ -242,8 +252,13 @@ async function read(root: string, args: { path: string; offset?: number; limit?:
   if (info.size > 2_000_000) throw new ToolError('文件太大，换个小一点的。')
   const text = await readFile(file, 'utf8')
   const lines = text.split('\n')
-  const start = Math.max(1, Math.floor(args.offset ?? 1))
-  const count = Math.max(1, Math.min(args.limit ?? MAX_LINES, MAX_LINES))
+  const offset = Number(args.offset ?? 1)
+  const limit = Number(args.limit ?? MAX_LINES)
+  if (!Number.isFinite(offset) || offset < 1) throw new ToolError('offset 必须是大于 0 的数字。')
+  if (!Number.isFinite(limit) || limit < 1) throw new ToolError('limit 必须是大于 0 的数字。')
+  const start = Math.floor(offset)
+  if (start > lines.length) throw new ToolError(`文件只有 ${lines.length} 行，offset 超出范围。`)
+  const count = Math.min(Math.floor(limit), MAX_LINES)
   const slice = lines.slice(start - 1, start - 1 + count)
   const width = String(start + slice.length - 1).length
   const body = slice.map((line, index) => `${String(start + index).padStart(width, ' ')}│${line}`).join('\n')
@@ -301,13 +316,44 @@ async function grep(root: string, args: { pattern: string; path?: string; glob?:
   return clip(`${head}\n${hits.join('\n')}`)
 }
 
+/** Write beside the target, then rename: a crash leaves the old file, not half a new one. */
+async function writeAtomic(file: string, content: string) {
+  const temp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`
+  try {
+    await writeFile(temp, content, 'utf8')
+    await rename(temp, file)
+  } finally {
+    await rm(temp, { force: true }).catch(() => undefined)
+  }
+}
+
+/**
+ * `readFile(…, 'utf8')` is lossy: a UTF-16 or GBK file comes back with
+ * replacement characters, and writing that string back rewrites every byte.
+ */
+function decodeText(raw: Buffer, target: string): string {
+  const text = raw.toString('utf8')
+  if (!Buffer.from(text, 'utf8').equals(raw))
+    throw new ToolError(`${target} 不是 UTF-8 文本，不会写回；先转码成 UTF-8 再改。`)
+  return text
+}
+
+function applyEdit(before: string, old: string, replacement: string): string {
+  if (!old) throw new ToolError('old 不能为空。')
+  const first = before.indexOf(old)
+  if (first < 0) throw new ToolError('文件里找不到这段原文，先 read 一下确认。')
+  if (before.indexOf(old, first + 1) >= 0)
+    throw new ToolError('这段原文出现了不止一次，改成更长的一段再试。')
+  return before.slice(0, first) + replacement + before.slice(first + old.length)
+}
+
 async function write(root: string, args: { path: string; content: string }) {
   const target = requiredString(args as Record<string, unknown>, 'path')
   const content = requiredString(args as Record<string, unknown>, 'content')
   const resolved = await writableInside(root, target)
   const file = resolved.full
   await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, content, 'utf8')
+  await writeAtomic(file, content)
   const lines = content.split('\n').length
   return `写入 ${show(resolved.root, file)}（${lines} 行）`
 }
@@ -321,13 +367,8 @@ async function edit(root: string, args: { path: string; old: string; new: string
   const info = await stat(file)
   if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
   if (info.size > MAX_MUTATION_BYTES) throw new ToolError('文件太大，无法安全修改。')
-  const text = await readFile(file, 'utf8')
-  if (!old) throw new ToolError('old 不能为空。')
-  const first = text.indexOf(old)
-  if (first < 0) throw new ToolError('文件里找不到这段原文，先 read 一下确认。')
-  if (text.indexOf(old, first + 1) >= 0)
-    throw new ToolError('这段原文出现了不止一次，改成更长的一段再试。')
-  await writeFile(file, text.slice(0, first) + replacement + text.slice(first + old.length), 'utf8')
+  const text = decodeText(await readFile(file), target)
+  await writeAtomic(file, applyEdit(text, old, replacement))
   return `改好 ${show(resolved.root, file)}`
 }
 
@@ -396,11 +437,20 @@ export function buildDiffPreview(
  * Validates and summarises a mutation without changing the folder. The agent
  * attaches this to the pending row so the reader can inspect the exact change.
  */
-export async function previewMutation(
+interface MutationState {
+  shown: string
+  canonical: string
+  exists: boolean
+  before: string
+  after: string
+}
+
+/** The one place that validates a write/edit and produces its before/after. */
+async function mutationState(
   root: string,
   name: string,
   args: Record<string, unknown>
-): Promise<MutationPreview> {
+): Promise<MutationState> {
   if (name === 'write') {
     const target = requiredString(args, 'path')
     const content = requiredString(args, 'content')
@@ -414,36 +464,63 @@ export async function previewMutation(
     if (info && !info.isFile()) throw new ToolError(`这不是文件：${target}`)
     if (info && info.size > MAX_MUTATION_BYTES)
       throw new ToolError('文件太大，无法安全生成修改预览。')
-    const before = info ? await readFile(resolved.full, 'utf8') : ''
+    const before = info ? decodeText(await readFile(resolved.full), target) : ''
     return {
-      text: buildDiffPreview(show(resolved.root, resolved.full), before, content, !!info),
-      fingerprint: mutationFingerprint(resolved.full, !!info, before, content)
+      shown: show(resolved.root, resolved.full),
+      canonical: resolved.full,
+      exists: !!info,
+      before,
+      after: content
     }
   }
+
   if (name === 'edit') {
     const target = requiredString(args, 'path')
     const old = requiredString(args, 'old')
     const replacement = requiredString(args, 'new')
-    if (!old) throw new ToolError('old 不能为空。')
     const resolved = await existingInside(root, target)
     const info = await stat(resolved.full)
     if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
     if (info.size > MAX_MUTATION_BYTES)
       throw new ToolError('文件太大，无法安全生成修改预览。')
-    const before = await readFile(resolved.full, 'utf8')
+    const before = decodeText(await readFile(resolved.full), target)
     if (Buffer.byteLength(replacement, 'utf8') > MAX_MUTATION_BYTES)
       throw new ToolError('替换内容太大，无法安全生成修改预览。')
-    const first = before.indexOf(old)
-    if (first < 0) throw new ToolError('文件里找不到这段原文，先 read 一下确认。')
-    if (before.indexOf(old, first + 1) >= 0)
-      throw new ToolError('这段原文出现了不止一次，改成更长的一段再试。')
-    const after = before.slice(0, first) + replacement + before.slice(first + old.length)
     return {
-      text: buildDiffPreview(show(resolved.root, resolved.full), before, after),
-      fingerprint: mutationFingerprint(resolved.full, true, before, after)
+      shown: show(resolved.root, resolved.full),
+      canonical: resolved.full,
+      exists: true,
+      before,
+      after: applyEdit(before, old, replacement)
     }
   }
+
   throw new ToolError(`没有可审批的变更：${name}`)
+}
+
+export async function previewMutation(
+  root: string,
+  name: string,
+  args: Record<string, unknown>
+): Promise<MutationPreview> {
+  const state = await mutationState(root, name, args)
+  return {
+    text: buildDiffPreview(state.shown, state.before, state.after, state.exists),
+    fingerprint: mutationFingerprint(state.canonical, state.exists, state.before, state.after)
+  }
+}
+
+/**
+ * Re-check before writing. Only the fingerprint matters here: building the diff
+ * again would re-split and hash megabytes for text that is thrown away.
+ */
+async function currentFingerprint(
+  root: string,
+  name: string,
+  args: Record<string, unknown>
+): Promise<string> {
+  const state = await mutationState(root, name, args)
+  return mutationFingerprint(state.canonical, state.exists, state.before, state.after)
 }
 
 export interface ToolResult {
@@ -459,13 +536,13 @@ export async function runTool(
 ): Promise<ToolResult> {
   try {
     if (expectedFingerprint && mutates(name)) {
-      let current: MutationPreview
+      let current: string
       try {
-        current = await previewMutation(root, name, args)
+        current = await currentFingerprint(root, name, args)
       } catch {
         throw new ToolError('文件在审批后发生变化，已取消写入。请重新读取并请求修改。')
       }
-      if (current.fingerprint !== expectedFingerprint)
+      if (current !== expectedFingerprint)
         throw new ToolError('文件在审批后发生变化，已取消写入。请重新读取并请求修改。')
     }
     switch (name) {

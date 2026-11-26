@@ -34,9 +34,12 @@ export function Composer({ threadId, voice, placeholder }: Props) {
 
   const submit = () => {
     if (streaming || !text.trim()) return
-    void send(threadId, text)
-    setText('')
-    if (area.current) area.current.style.height = 'auto'
+    // Keep the draft when the send was refused (no preset, deleted provider).
+    void send(threadId, text).then((sent) => {
+      if (!sent) return
+      setText('')
+      if (area.current) area.current.style.height = 'auto'
+    })
   }
 
   return (
@@ -86,6 +89,9 @@ export function Composer({ threadId, voice, placeholder }: Props) {
             <button type="button" className="ghost" onClick={() => openSettings(true)}>
               配置模型
             </button>
+          )}
+          {!text.trim() && !streaming && (
+            <span className="composer-hint">Enter 发送 · Shift+Enter 换行</span>
           )}
           {streaming ? (
             <button

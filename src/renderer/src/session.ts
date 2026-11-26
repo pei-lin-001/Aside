@@ -77,27 +77,51 @@ export function estimateTokens(text: string): number {
  * fits. The newest message always survives, even if it alone overflows.
  * shortcut: whole-message trimming, no summary of what was dropped.
  */
+/**
+ * Nodes are immutable and replaced on every patch, so the cost of a settled
+ * message is computed once no matter how often a stream re-renders the header.
+ */
+const nodeCosts = new WeakMap<MessageNode, number>()
+
+function nodeCost(node: MessageNode): number {
+  const hit = nodeCosts.get(node)
+  if (hit !== undefined) return hit
+  const cost = estimateTokens(node.content) + 4
+  nodeCosts.set(node, cost)
+  return cost
+}
+
+function keptNodes(
+  session: Session,
+  threadId: string,
+  limitTokens: number,
+  excludeNodeId?: string
+): MessageNode[] {
+  const all = walk(session, threadId, true, excludeNodeId)
+  if (limitTokens <= 0) return all
+
+  let used = 0
+  let index = all.length
+  while (index > 0) {
+    const cost = nodeCost(all[index - 1])
+    // The newest message always survives, even if it alone overflows.
+    if (index < all.length && used + cost > limitTokens) break
+    used += cost
+    index -= 1
+  }
+  return all.slice(index)
+}
+
 export function contextMessages(
   session: Session,
   threadId: string,
   limitTokens = 0,
   excludeNodeId?: string
 ): { role: 'user' | 'assistant'; content: string }[] {
-  const all = walk(session, threadId, true, excludeNodeId).map(({ role, content }) => ({
+  return keptNodes(session, threadId, limitTokens, excludeNodeId).map(({ role, content }) => ({
     role,
     content
   }))
-  if (limitTokens <= 0) return all
-
-  const kept: typeof all = []
-  let used = 0
-  for (let index = all.length - 1; index >= 0; index -= 1) {
-    const cost = estimateTokens(all[index].content) + 4
-    if (kept.length > 0 && used + cost > limitTokens) break
-    kept.unshift(all[index])
-    used += cost
-  }
-  return kept
 }
 
 /** Tokens the next request would actually send. */
@@ -107,8 +131,8 @@ export function contextSize(
   limitTokens = 0,
   excludeNodeId?: string
 ): number {
-  return contextMessages(session, threadId, limitTokens, excludeNodeId).reduce(
-    (total, message) => total + estimateTokens(message.content) + 4,
+  return keptNodes(session, threadId, limitTokens, excludeNodeId).reduce(
+    (total, node) => total + nodeCost(node),
     0
   )
 }
@@ -141,6 +165,51 @@ export function threadLabel(session: Session, thread: Thread): string {
     if (node?.role === 'user' && node.content.trim()) return node.content.trim().slice(0, 28)
   }
   return '新分支'
+}
+
+export interface ThreadRow {
+  id: string
+  depth: number
+  label: string
+  nodeCount: number
+  /** Forked but nothing asked yet — worth finding in a long list. */
+  empty: boolean
+}
+
+/**
+ * Depth-first outline of every thread, oldest fork first, for the branch tree.
+ * Threads whose parent is missing still get a row instead of disappearing.
+ */
+export function threadOutline(session: Session): ThreadRow[] {
+  const children = new Map<string, Thread[]>()
+  for (const thread of Object.values(session.threads)) {
+    const parent = thread.parentThreadId
+    if (!parent) continue
+    const list = children.get(parent)
+    if (list) list.push(thread)
+    else children.set(parent, [thread])
+  }
+  for (const list of children.values()) list.sort((a, b) => a.createdAt - b.createdAt)
+
+  const rows: ThreadRow[] = []
+  const seen = new Set<string>()
+  const descend = (id: string, depth: number) => {
+    const thread = session.threads[id]
+    if (!thread || seen.has(id)) return
+    seen.add(id)
+    rows.push({
+      id,
+      depth,
+      label: depth === 0 ? '主对话' : threadLabel(session, thread),
+      nodeCount: thread.nodeIds.length,
+      empty: thread.nodeIds.length === 0
+    })
+    for (const child of children.get(id) ?? []) descend(child.id, depth + 1)
+  }
+
+  descend(session.mainThreadId, 0)
+  for (const id of Object.keys(session.threads)) if (!seen.has(id)) descend(id, 0)
+  return rows
 }
 
 export function depthOf(session: Session, threadId: string): number {
@@ -193,13 +262,14 @@ export function forkThread(
 export function setThreadPreset(session: Session, threadId: string, presetId: string): Session {
   const thread = session.threads[threadId]
   if (!thread) return session
-  // A thinking level belongs to one model. Carrying it into another model can
-  // send an option the new endpoint never declared.
+  // A thinking level belongs to one model, so the override is dropped — not set
+  // to '', which would read as an explicit "no thinking" and mask the preset's
+  // own default. `undefined` means "follow the preset".
   return touch({
     ...session,
     threads: {
       ...session.threads,
-      [threadId]: { ...thread, presetId, thinking: '' }
+      [threadId]: { ...thread, presetId, thinking: undefined }
     }
   })
 }

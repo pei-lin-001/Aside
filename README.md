@@ -1,6 +1,18 @@
-# 边注 · Study Chat
+# 对位 · Study Chat
 
-一场对话里，主线程保持干净，看不懂的地方开到右侧的**边注**里追问。边注自动继承开分支之前的全部上下文，用单独指定的模型回答，主线程的上下文不会被撑长，也不会被支线问题带偏。
+一场对话里，主线程保持干净，看不懂的地方开到右侧的**分支面板**里追问。分支自动继承开分支之前的全部上下文，用单独指定的模型回答，主线程的上下文不会被撑长，也不会被支线问题带偏。
+
+名字取复调里的对位：同一条主题，第二条声部继承全部和声，走自己的旋律。产品图标就是这件事——两栏字，右栏更短。
+
+## 名字与图标
+
+`对位`（duìwèi / counterpoint）：复调里两个声部共用一个主题，第二个声部继承全部和声、走自己的旋律——就是主对话与分支的关系。
+
+图标 `build/icon.png`（1024，源文件 `build/icon.svg`）：墨绿底 `#144a3d` 上两栏纸白竖条，右栏更短。就是界面本身：正文一栏、右边一栏，右栏说得更少。不用圆角方框——那正是「边注」的语病，把产品说成一个框。
+
+- 打包时的应用名是 `electron-builder.yml` 的 `productName: 对位`
+- 数据目录仍然叫 `study-chat`（`app.setName('study-chat')`），改名不会让已有会话消失
+- dev 运行时 `app.dock.setIcon()` 会临时换上这张图标，否则 Dock 里显示的是 Electron 自己
 
 ## 跑起来
 
@@ -33,33 +45,46 @@ pnpm dist         # 打包 dmg / nsis / AppImage
 
 只放控件标签、数据状态（`4 条消息` / `继承 2 条` / `已保存`）和错误信息。不写解释功能、解释用法、解释原理的句子；需要解释的地方，改控件本身而不是加一段话。
 
+唯一的例外是空对话：还没有任何内容时，屏幕上除了一个输入框什么都没有，所以那里放一句产品主张（`主对话保持一列；随便哪条回答都可以拉到右边单独追问。`）和三个可直接点击的示例问题。第一句话说出口之后它就不再出现。
+
+分支一多，面包屑只能往上退、到不了隔壁兄弟。所以分支面板右上角有个 `⑂ n`：点开是整棵分支树（深度缩进、按分叉时间排序、当前条目高亮、空分支带一个绿点、右侧是消息数），点一行就跳过去；上下方向键移动、Esc 关闭，打开时焦点落在当前分支上。
+
+其余几条界面规则：侧栏与正文之间用底色 + 1px 线分开（和右侧分支面板同一套语言）；标题、正文、输入框共用 `--col` 一个宽度，三条左边缘必须重合；一次工具来回折叠成一行（`64 次调用 列目录 ×38 · 读取 ×19 · 搜索 ×7 2 失败`），点开才是逐个调用，等待审批的那一条永远单独一行；用户气泡上的复制按钮只在 hover 或聚焦时出现。
+
 ## 结构
 
 ```
 src/main/       Electron 主进程
   index.ts      窗口 + IPC + 请求取消 + 项目根目录二次校验
   store.ts      设置、项目、会话和 key 的持久化
-  atomicJson.ts 原子 JSON 写入与损坏文件报错
+  atomicJson.ts 原子 JSON 写入、排队删除与损坏文件报错
   modelCapabilityCache.ts 思考档位的内存去重、刷新与磁盘缓存
-  tools.ts      项目内的文件工具和安全边界
-  streamParsers.ts NDJSON / SSE 增量解析
+  openaiCapability.ts OpenAI 兼容端点的档位探测与错误文案解析
+  models.ts     能力解析（声明的档位 → /api/show → 探测）与模型列表、云端额度
+  protocol.ts   请求体拼装：三种协议 + 五种思考写法
   providers.ts  OpenAI 兼容 / Anthropic / Ollama 三种请求与流
+  secretRecord.ts  key 的加密记录与绑定校验
+  agent.ts      ReAct 工具循环、写前审批、轮次上限
+  tools.ts      项目内的文件工具、写前预览和安全边界
+  streamParsers.ts NDJSON / SSE 增量解析
 src/preload/    contextBridge，只暴露 src/shared/types.ts 里的 Api
-src/renderer/   React 界面
-  session.ts    纯函数：会话树、上下文继承、开分支
+src/renderer/src/  React 界面
+  Conversation.tsx 一个面板的全部骨架：头 + 滚动区 + 输入框（主对话和分支共用）
+  session.ts    纯函数：会话树、上下文继承、开分支、token 估算
   store.ts      zustand：状态 + 流式增量按帧合并
-  Margin.tsx    右侧边注面板（含继承条、面包屑、拖拽宽度）
-src/shared/     共用类型和供应商地址/认证规则
-tests/          Node 内置的纯单元测试
+  Margin.tsx    右侧分支面板（含继承条、面包屑、分支树、拖拽宽度）
+src/shared/     共用类型和供应商地址、认证、思考写法规则
+tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 ```
 
 ### 思考等级与上下文上限
 
-思考档位**不内置**，只在能向模型确认能力时显示：
+思考档位**不内置**，按这个顺序拿：**供应商声明的 `thinking.levels` → Ollama `/api/show` → 探测 → 无控件**。声明了就直接显示，一个请求都不发：
 
+- 声明：设置里每个 OpenAI 兼容供应商有一行「思考写法 + 思考档位」，写进 `provider.thinking`
 - Ollama：`POST {baseURL}/api/show` 带 `{model}`，取 `thinking.values` 与 `thinking.default`
-- OpenAI 兼容：`/models` 不公布思考能力；用一次 `reasoning_effort: "__probe__"` 的短请求读取服务端拒绝信息里给出的合法值
-- Anthropic：没有可查询的档位，不显示思考控件
+- OpenAI 兼容：`/models` 不公布思考能力；用一次 `reasoning_effort: "__probe__"` 的短请求读取服务端拒绝信息里给出的合法值。只有写法是 `reasoning_effort` 或 `deepseek` 才探测——别的写法下服务端拒绝的是另一个字段名，探出来的"不支持"是错的
+- Anthropic：协议里没有可查询的档位，`thinkingFormatOf()` 永远返回 `none`，不显示控件也不发字段
 
 拿到能力声明后：
 
@@ -71,7 +96,7 @@ tests/          Node 内置的纯单元测试
 - `values: [false]` 表示该模型不能思考 → 界面显示 `—`，输入框里不出现思考开关
 - 没有这段 metadata → 一律不显示档位，也不发 `think`
 
-发出的 `think` 原样使用模型声明的值（`"true"`/`"false"` 转成布尔，其余转字符串）；留空表示交给模型默认。
+发的档位原样使用声明或探测到的值（`"true"`/`"false"` 转成布尔，其余转字符串）；留空表示交给模型默认。`false` 一律表示关闭：`deepseek` 发 `thinking:{type:"disabled"}`，`qwen`/`openrouter` 什么都不发——不会被翻译成"开启"。
 
 `上下文` 是该预设的 token 预算，0 表示不限。超出时从最旧的消息开始整条丢弃，最新一条永远保留——不做摘要。页眉的用量和真正发送给模型的消息都由同一组 `contextMessages()` / `contextSize()` 计算；只有存在有效上限时才显示 `used / limit`，不限时不显示 `used / 0`。
 
@@ -79,9 +104,9 @@ tests/          Node 内置的纯单元测试
 
 | kind | 端点 | 流格式 | 思考 |
 |---|---|---|---|
-| `openai` | `{base}/chat/completions` | SSE | 服务端确认后发 `reasoning_effort` |
-| `anthropic` | `{base}/messages` | SSE | 无 metadata，不发 |
-| `ollama` | `{base}/api/chat` | NDJSON | `message.thinking` / `message.content` |
+| `openai` | `{base}/chat/completions` | SSE | 按 `provider.thinking.format` 发，见上表 |
+| `anthropic` | `{base}/messages` | SSE | 不发（要 `{type, budget_tokens}`，暂不支持） |
+| `ollama` | `{base}/api/chat` | NDJSON | `think` 字段；`message.thinking` / `message.content` 分流 |
 
 ### 地址、凭据与流错误
 
@@ -107,9 +132,9 @@ SSE 支持 CRLF、一个事件内多行 `data:`、跨 chunk 的 UTF-8 和最后�
 
 `terminated` 这类报错不是我们抛的，是 undici 的 `UND_ERR_SOCKET`——对端把连接关了。现在错误框会带上原因（`terminated（UND_ERR_SOCKET）`），并且在**一个字节都还没收到**时对 `UND_ERR_SOCKET` 自动换新连接重试一次（连接池里的旧 keep-alive 套接字常这样死掉）；已经吐字之后再断就不重试了，免得重复输出。
 
-对话命名不单独配模型：主对话第一次答完，用**设置里「边注与命名所用」那个预设**（`branchPresetId`，默认「速答」）发一次非流式短请求拿标题，`streamChat` 复用、25 秒超时，取首行、去引号标点、截 24 字。命名一次就记 `session.named = true` 落盘，失败不重试；在它返回之前，首条提问的前 40 字充当标题（`session.ts` 的 `appendNode`）。
+对话命名不单独配模型：主对话第一次答完，用**设置里「分支与命名所用」那个预设**（`branchPresetId`，默认「速答」）发一次非流式短请求拿标题，`streamChat` 复用、25 秒超时，取首行、去引号标点、截 24 字。命名一次就记 `session.named = true` 落盘，失败不重试；在它返回之前，首条提问的前 40 字充当标题（`session.ts` 的 `appendNode`）。
 
-左栏不再是一条常驻的细边：收起按钮在栏头（`边注` 右边），收起后同一个方框图标落到页面左上角，再点展开。
+左栏不再是一条常驻的细边：收起按钮在栏头（`对位` 右边），收起后同一个方框图标落到页面左上角，再点展开。
 
 收起是有动画的：`.rail` 用 `margin-left: -220px` 滑出去（不是 `display:none`，那样没法过渡），正文区跟着从 1001px 平滑长到 1221px；`visibility` 延迟到动画结束才隐藏，配合 `inert` 把按钮移出 Tab 序。展开时那个 `›` 按钮自己有个 `unfold` 淡入位移。模型爱写 `\[...\]` / `\(...\)`，而 `remark-math` 只认 `$` / `$$`，所以 `Markdown.tsx` 的 `normalizeMath()` 先把这两种定界符换算过去——只改围栏代码段和行内代码**之外**的部分。表格用 `.table-wrap` 横滚，GFM 任务列表用 `accent-color` 对齐，KaTeX 显示公式自带横滚。
 
@@ -149,6 +174,17 @@ Ollama 的 `/api/show` 一次拿两样东西：`thinking.values`（思考档位�
 ```
 
 见 `src/renderer/src/session.ts` 的 `walk()`。空内容的节点（被停止、报错的回答）不会回放给模型。重试时额外传入 `excludeNodeId`，当前线程只取目标节点之前的消息；预算裁剪在这段实际前缀上重新执行。
+
+## 主对话与分支是同一个面板
+
+主对话列和右侧分支面板**不是两套界面**，都通过 `Conversation` 渲染：传进去的只有头（页眉 / 面包屑）、`prefix`（引用 + 继承条，仅分支）和输入框占位文字。滚动区、输入框、空状态、工具行折叠、复制/重试按钮全在共用代码里。
+
+代价是多一个组件；换来的是「改一处，两个面板同时生效」。之前吃过亏：空状态只做了主对话，分支面板同样空着却没人发现。
+
+两条机械约束，用 `tests/panes.test.mjs` 钉住（源码级断言，跑一次就知道有没有绕过去）：
+
+- `App.tsx` 和 `Margin.tsx` 只能通过 `<Conversation>` 渲染，不许自己组合 `<Thread>` / `<Composer>`
+- 滚动容器只有一个类名 `.pane-scroll`（`Thread.tsx` 里的 `SCROLLER`）。以前是 `.page-scroll, .margin-scroll` 两个字符串，加第三个面板时滚动跟随会静默失效
 
 ## 思考怎么发出去：由供应商声明，不由 kind 猜
 
@@ -197,12 +233,16 @@ Ollama 的 `/api/show` 一次拿两样东西：`thinking.values`（思考档位�
 `pnpm test` 使用 Node 内置的 `node:test`，不新增测试框架。当前测试覆盖：
 
 - 会话树分叉、空回答过滤、预算裁剪、`contextSize` 与发送上下文一致，以及既有回答重试时的目标排除。
-- 文件工具的读写/搜索、参数类型、写前预览、审批 fingerprint、预览后目标变化取消、绝对路径与 `..` 拒绝、符号链接逃逸拒绝。
+- 文件工具的读写/搜索、参数类型、写前预览、审批 fingerprint、预览后目标变化取消、绝对路径与 `..` 拒绝、符号链接逃逸拒绝、非 UTF-8 文件拒绝写回、`offset`/`limit` 校验、写入不留临时文件。
 - 供应商 URL 规范化、HTTP/loopback 边界、凭据/query/hash 拒绝、协议与 key binding。
 - 旧版 Key 的裸密文与 `plain:` 回退迁移、已绑定记录读取、异常记录拒绝，以及旧 Key 到本地兼容服务的探测链路。
 - OpenAI 兼容错误文案解析、确定结果缓存、无法解析/认证失败/网络中断不缓存，以及换 Key 后重新探测。
 - 思考档位跨实例持久化、HTTP 200 与明确不支持的区分、Ollama `contextLength` 部分刷新、空结果/失败不落盘、手动刷新、损坏缓存修复、写失败降级，以及地址/协议/模型/凭据隔离。
 - NDJSON/SSE 的跨 chunk 解析、损坏数据与回调错误传播。
+- 流式请求本身：SSE 增量按 `thinking`/`answer` 分流、并行工具调用按槽位累积（缺 `index` 也不会并成一个）、Ollama NDJSON 的工具参数、400 点名 `reasoning_effort` 时重试一次、中断后不再发第二次请求。
+- 五种思考写法各自产出的字段、`false` 不等于开启、Anthropic 永远不发档位、`normalizeProvider` 保留并校验声明。
+- 面板架构：两个面板都走 `Conversation`、滚动类名唯一、空状态两个面板都有（防止「只改主对话」再次发生）。
+- `threadOutline()` 的分支树：深度优先顺序、兄弟按分叉时间排、空分支标记，以及父线程缺失时的孤儿线程仍然出现。
 - JSON 缺失 fallback、损坏文件报错、`0600` 写入，以及同路径并发写的顺序和临时文件清理。
 
 这些测试只使用合成流、系统临时目录和 `127.0.0.1` 回环模拟服务，不连接真实供应商 API；Electron `app.getPath()` / `safeStorage` 相关路径不做进程内伪造。
@@ -212,5 +252,7 @@ Ollama 的 `/api/show` 一次拿两样东西：`thinking.values`（思考档位�
 - 一个面板装所有层级，用面包屑往上退；没有做并排的深层小面板
 - 只有「开分支」，没有消息编辑 / 兄弟回答切换 / 导出 / 搜索
 - 删预设、删供应商都会弹确认；删预设会把默认预设改指第一个剩下的，删供应商会清对应 key，并把用它预设的 `providerId` 改成第一个剩下的（`model` 和 `thinking` 清空）
-- 流式期间每帧都重排 Markdown 与公式（shiki 高亮延到结束），长回答 + 多公式时会吃 CPU
+- 流式期间只有正在生成的那条消息重排 Markdown 与公式（`MarkdownView` 有 memo，已完成的回答不重解析；shiki 高亮仍延到结束），长回答 + 多公式时吃 CPU
+- 每条消息各挂一份 `mouseup`/`keyup`/`scroll` 监听来识别划选；消息很多时是线性开销，还没合并成每线程一份
+- 模型目录与上下文窗口不内置，只认服务端或用户声明的值；所以 `contextLength` 往往为空，要靠预设里的「上下文」手动给预算
 - 工具只有 `ls/read/grep/write/edit`，没有 `bash`、`find` 或按 hunk 选择；写入审批展示整个变更预览

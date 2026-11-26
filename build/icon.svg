@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- 对位 / counterpoint: two columns of writing, the right one answering with
+       less to say. The page's main column and its margin, nothing more.
+       Tile follows the macOS 1024 grid: 100px margin, 824 squircle, 22.5% radius. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="#144a3d" />
+  <rect x="316" y="236" width="170" height="552" rx="85" fill="#f6f7f1" />
+  <rect x="538" y="404" width="170" height="384" rx="85" fill="#f6f7f1" />
+</svg>

@@ -5,7 +5,11 @@ import type {
   ToolSchema,
   WireToolCall
 } from '../shared/types'
-import { joinProviderURL, validateProviderKind } from '../shared/providerConfig.ts'
+import {
+  defaultThinkingFormat,
+  joinProviderURL,
+  validateProviderKind
+} from '../shared/providerConfig.ts'
 
 export const ANSWER_TOKENS = 8192
 
@@ -110,11 +114,14 @@ export function thinkingField(format: ThinkingFormat, level?: string): Record<st
   const value = (level ?? '').trim()
   if (!value) return {}
   const named = value !== 'true' && value !== 'false'
+  // A level of "false" means off. Silently turning it into "on" is the worst
+  // possible answer, so every dialect has to say which way it means.
+  const on = named || value === 'true'
+  if (format === 'none') return {}
+  if (format === 'think') return { think: named ? value : on }
+  if (!named && !on)
+    return format === 'deepseek' ? { thinking: { type: 'disabled' } } : {}
   switch (format) {
-    case 'none':
-      return {}
-    case 'think':
-      return { think: named ? value : value === 'true' }
     case 'deepseek':
       return { thinking: { type: 'enabled' }, ...(named ? { reasoning_effort: value } : {}) }
     case 'qwen':
@@ -138,8 +145,7 @@ export function buildProtocolBody(input: {
   const kind = validateProviderKind(input.kind)
   const temperature = clampTemperature(kind, input.temperature)
   const tools = toolField(kind, input.tools)
-  const format = input.thinkingFormat ?? (kind === 'ollama' ? 'think' : kind === 'anthropic' ? 'none' : 'reasoning_effort')
-  const thinkField = thinkingField(format, input.think)
+  const format = input.thinkingFormat ?? defaultThinkingFormat(kind)
 
   if (kind === 'anthropic') {
     const system = input.messages
@@ -159,6 +165,7 @@ export function buildProtocolBody(input: {
     }
   }
 
+  const thinkField = thinkingField(format, input.think)
   if (kind === 'ollama')
     return {
       model: input.model,

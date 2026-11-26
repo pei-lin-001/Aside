@@ -15,7 +15,9 @@ const dateLabel = (ts: number) => {
 export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }) {
   const sessions = useChat((s) => s.sessions)
   const projects = useChat((s) => s.projects)
-  const current = useChat((s) => s.session)
+  // Only the id matters here: subscribing to the whole session would re-render
+  // this list on every streamed frame.
+  const currentId = useChat((s) => s.session?.id)
   const openSession = useChat((s) => s.openSession)
   const newSession = useChat((s) => s.newSession)
   const removeSession = useChat((s) => s.removeSession)
@@ -31,7 +33,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const row = (session: SessionMeta, nested: boolean) => (
     <div
       key={session.id}
-      className={`rail-item ${nested ? 'rail-item-nested' : ''} ${current?.id === session.id ? 'is-active' : ''}`}
+      className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
     >
       <button className="rail-open" onClick={() => void openSession(session.id)}>
         <span className="rail-title">{session.title || '未命名的钻研'}</span>
@@ -62,7 +64,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   return (
     <aside className={`rail ${mac ? 'rail-mac' : ''}`} inert={folded}>
       <div className="rail-head">
-        <span className="rail-mark">边注</span>
+        <span className="rail-mark">对位</span>
         <div className="rail-acts">
           <button
             className="rail-fold"

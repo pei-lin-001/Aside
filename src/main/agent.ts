@@ -1,5 +1,6 @@
 import type { ChatEvent, ChatMessage, ChatRequest, ToolCall, ToolSchema } from '../shared/types'
 import { streamChat } from './providers'
+import { keyForProvider } from './store'
 import { TOOL_SPECS, mutates, previewMutation, runTool } from './tools'
 
 /** How many tool round-trips one answer may take before we stop it. */
@@ -63,12 +64,14 @@ export async function runTurn(
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let text = ''
     const calls = await streamChat(
-      { ...req, messages: history, tools },
+      { ...req, messages: history },
+      await keyForProvider(req.provider),
       (channel, chunk) => {
         if (channel === 'answer') text += chunk
         hooks.onEvent({ requestId, type: 'delta', channel, text: chunk })
       },
-      signal
+      signal,
+      tools
     )
 
     if (!calls.length) {
@@ -80,6 +83,8 @@ export async function runTurn(
     history.push({ role: 'assistant', content: text, toolCalls: calls })
 
     for (const call of calls) {
+      // Stop means stop: never park on an approval nobody will answer.
+      if (signal.aborted) return
       const args = parseArgs(call.args)
       const row: ToolCall = {
         id: `r${round}_${call.id}`,

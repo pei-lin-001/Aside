@@ -20,7 +20,6 @@ export interface ModelMeta {
 
 export interface ModelInfo {
   id: string
-  capabilities?: string[]
 }
 
 /** Ollama Cloud's /api/balance + /api/usage, flattened for display. */
@@ -44,8 +43,6 @@ export interface Provider {
    * levels this endpoint accepts. Empty means "ask the server, or nothing".
    */
   thinking?: { format: ThinkingFormat; levels?: string[] }
-  /** Only used by the renderer, filled from the secret store. */
-  hasKey?: boolean
 }
 
 export interface KeyStatus {
@@ -96,7 +93,8 @@ export interface MessageNode {
 
 export interface ToolCall {
   id: string
-  name: 'ls' | 'read' | 'write' | 'edit' | 'grep' | string
+  /** A tool the server named; `TOOL_SPECS` is the authority on which exist. */
+  name: string
   /** The model's raw arguments, pretty-printed for the row. */
   args: string
   status: 'pending' | 'running' | 'ok' | 'error' | 'denied'
@@ -156,7 +154,6 @@ export interface SessionMeta {
   id: string
   title: string
   updatedAt: number
-  messageCount: number
   projectId?: string
 }
 
@@ -189,7 +186,6 @@ export interface ChatRequest {
   think?: string
   /** Absolute project root; when set, the model gets the filesystem tools. */
   root?: string
-  tools?: ToolSchema[]
   messages: ChatMessage[]
 }
 

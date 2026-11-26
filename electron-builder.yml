@@ -1,5 +1,5 @@
 appId: ai.local.study-chat
-productName: Study Chat
+productName: 对位
 directories:
   output: dist
 files:

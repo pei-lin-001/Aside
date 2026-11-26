@@ -54,7 +54,8 @@ interface Store {
   approveTool(callId: string, allow: boolean): void
   openSession(id: string): Promise<void>
   removeSession(id: string): Promise<void>
-  send(threadId: string, text: string): Promise<void>
+  /** Resolves false when nothing was sent, so the composer keeps the draft. */
+  send(threadId: string, text: string): Promise<boolean>
   nameSession(id: string): Promise<void>
   retry(threadId: string): Promise<void>
   stop(): void
@@ -117,6 +118,7 @@ function enqueueSessionSave(session: Session): Promise<boolean> {
 }
 
 function persist(session: Session, immediate = false): Promise<boolean> {
+  if (deletedSessions.has(session.id)) return Promise.resolve(false)
   const pending = sessionSaveTimers.get(session.id)
   if (pending !== undefined) {
     window.clearTimeout(pending)
@@ -131,6 +133,9 @@ function persist(session: Session, immediate = false): Promise<boolean> {
     sessionSaveTimers.set(session.id, timer)
   })
 }
+
+/** Ids whose delete is in flight or done; a late save must not resurrect them. */
+const deletedSessions = new Set<string>()
 
 function scheduleSettingsSave(settings: Settings) {
   window.clearTimeout(settingsTimer)
@@ -188,11 +193,13 @@ async function streamInto(threadId: string, nodeId: string) {
   useChat.setState({ stream: { requestId, nodeId }, notice: null })
   const meta = await useChat.getState().ensureModelMeta(preset.providerId, preset.model)
   const limit = tree.effectiveContextLimit(preset.contextLimit, meta?.contextLength)
-  const selectedThinking = resolveThinking(session, settings, threadId)
+  // The probe can take seconds. Everything the request is built from is read
+  // after it, so a level picked during the wait is the one that gets sent.
+  const live = useChat.getState()
+  if (!live.session || live.stream?.requestId !== requestId) return
+  const selectedThinking = resolveThinking(live.session, live.settings ?? settings, threadId)
   const think = meta?.values?.includes(selectedThinking) ? selectedThinking : ''
   try {
-    // Model capability probing can take several seconds. A stop or a session
-    // switch during that wait must prevent the real request from starting.
     if (useChat.getState().stream?.requestId !== requestId) return
     await window.api.chat({
       requestId,
@@ -201,7 +208,7 @@ async function streamInto(threadId: string, nodeId: string) {
       temperature: preset.temperature,
       ...(think ? { think } : {}),
       ...(root ? { root } : {}),
-      messages: tree.contextMessages(session, threadId, limit, nodeId)
+      messages: tree.contextMessages(live.session, threadId, limit, nodeId)
     })
   } catch (error) {
     const live = useChat.getState()
@@ -364,6 +371,8 @@ export const useChat = create<Store>((set, get) => ({
   },
 
   async newSession(projectId) {
+    // Same rule as openSession: never leave a stream pointing into another session.
+    if (get().stream) get().stop()
     const session = tree.createSession(projectId)
     set({ session, focusThreadId: null, settingsOpen: false })
     if (!(await persist(session, true))) return
@@ -412,6 +421,11 @@ export const useChat = create<Store>((set, get) => ({
 
   async removeSession(id) {
     try {
+      // A pending 400 ms save would write the file back after the delete.
+      const pending = sessionSaveTimers.get(id)
+      if (pending !== undefined) window.clearTimeout(pending)
+      sessionSaveTimers.delete(id)
+      deletedSessions.add(id)
       await window.api.deleteSession(id)
       const sessions = await window.api.listSessions()
       set({ sessions })
@@ -426,18 +440,26 @@ export const useChat = create<Store>((set, get) => ({
 
   async send(threadId, text) {
     const { session, settings, stream } = get()
-    if (!session || !settings || stream || !text.trim()) return
+    if (!session || !settings || stream || !text.trim()) return false
+
+    // A deleted preset must not silently fall back to presets[0]: that would
+    // send this branch's transcript to a different, possibly paid, provider.
+    const chosen = session.threads[threadId]?.presetId
+    if (chosen && !settings.presets.some((preset) => preset.id === chosen)) {
+      set({ notice: '这条对话使用的预设已被删除，重新选一个再发。', settingsOpen: true })
+      return false
+    }
 
     const preset = resolvePreset(session, settings, threadId)
     if (!preset) {
       set({ notice: '没有可用的模型预设。' })
       set({ settingsOpen: true })
-      return
+      return false
     }
     const provider = settings.providers.find((p) => p.id === preset.providerId)
     if (!provider) {
       set({ notice: `预设「${preset.name}」的供应商已被删除。`, settingsOpen: true })
-      return
+      return false
     }
 
     const userId = uid()
@@ -460,6 +482,7 @@ export const useChat = create<Store>((set, get) => ({
     set({ session: next, notice: null })
     persist(next)
     await streamInto(threadId, nodeId)
+    return true
   },
 
   async retry(threadId) {
@@ -735,6 +758,9 @@ export const useChat = create<Store>((set, get) => ({
     for (const id of providerIds) bumpProviderRevision(id)
     pendingCatalogs.clear()
     pendingAccounts.clear()
+    // Bumping a revision discards every in-flight capability result, so the
+    // dedupe map holding those promises must not hand the doomed one back.
+    pendingModelMeta.clear()
     set((state) => ({
       settingsOpen: true,
       cacheVersion: state.cacheVersion + 1,

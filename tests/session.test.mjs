@@ -16,6 +16,7 @@ import {
   setThreadThinking,
   threadChain,
   threadLabel,
+  threadOutline,
   threadsForkedAt
 } from '../src/renderer/src/session.ts'
 
@@ -249,7 +250,62 @@ test('补丁只更新目标节点，切换预设会清空模型专属思考档�
   assert.equal(withThinking.threads[firstBranchId].thinking, 'high')
   const changedPreset = setThreadPreset(withThinking, firstBranchId, 'another-model')
   assert.equal(changedPreset.threads[firstBranchId].presetId, 'another-model')
-  assert.equal(changedPreset.threads[firstBranchId].thinking, '')
+  // `undefined` (follow the preset), not '' (explicitly no thinking).
+  assert.equal(changedPreset.threads[firstBranchId].thinking, undefined)
   assert.equal(setThreadPreset(session, 'missing', 'x'), session)
   assert.equal(setThreadThinking(session, 'missing', 'x'), session)
+})
+
+test('分支树按深度列出全部线程，含兄弟与空分支', () => {
+  let { session, mainThreadId, firstBranchId, nestedBranchId } = buildBranchTree()
+
+  // A sibling of the first branch, forked from the same node, and an empty one.
+  const sibling = forkThread(session, mainThreadId, 'a1', 'quick', '另一个方向')
+  session = append(sibling.session, sibling.threadId, message('s1', 'user', '兄弟分支追问'))
+  const blank = forkThread(session, nestedBranchId, 'c1', 'main')
+  session = blank.session
+
+  const rows = threadOutline(session)
+  assert.equal(rows[0].id, mainThreadId)
+  assert.equal(rows[0].depth, 0)
+  assert.equal(rows[0].label, '主对话')
+  assert.equal(rows[0].nodeCount, 4)
+
+  // Depth-first: the first branch and its child come before the younger sibling.
+  assert.deepEqual(
+    rows.map((row) => [row.id, row.depth]),
+    [
+      [mainThreadId, 0],
+      [firstBranchId, 1],
+      [nestedBranchId, 2],
+      [blank.threadId, 3],
+      [sibling.threadId, 1]
+    ]
+  )
+  assert.equal(rows.at(-1).label, '兄弟分支追问')
+  assert.equal(rows.at(-1).empty, false)
+  assert.equal(rows.find((row) => row.id === blank.threadId)?.empty, true)
+  assert.equal(rows.length, 5)
+})
+
+test('分支树不会因为父线程缺失而漏掉线程', () => {
+  const { session } = buildBranchTree()
+  const orphan = {
+    ...session,
+    threads: {
+      ...session.threads,
+      lost: {
+        id: 'lost',
+        parentThreadId: 'gone',
+        forkFromNodeId: null,
+        nodeIds: [],
+        presetId: '',
+        createdAt: 1
+      }
+    }
+  }
+  const rows = threadOutline(orphan)
+  assert.equal(rows.at(-1).id, 'lost')
+  assert.equal(rows.at(-1).depth, 0)
+  assert.equal(rows.at(-1).empty, true)
 })

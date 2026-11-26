@@ -1,24 +1,29 @@
-import type { ChatRequest, WireToolCall } from '../shared/types'
+import type { ChatRequest, ToolSchema, WireToolCall } from '../shared/types'
 import {
   normalizeProvider,
   providerAuthHeaders,
   thinkingFormatOf
-} from '../shared/providerConfig'
-import { buildProtocolBody, chatEndpoint } from './protocol'
-import { keyForProvider } from './store'
-import { readNDJSON, readSSE } from './streamParsers'
+} from '../shared/providerConfig.ts'
+import { buildProtocolBody, chatEndpoint } from './protocol.ts'
+import { readNDJSON, readSSE } from './streamParsers.ts'
 
 export type Channel = 'answer' | 'thinking'
 
+/**
+ * The key comes in as an argument: the secret store needs Electron, and keeping
+ * it off this import path is what lets the stream mapping be tested in plain Node.
+ */
 export async function streamChat(
   req: ChatRequest,
+  apiKey: string,
   onDelta: (channel: Channel, text: string) => void,
-  signal: AbortSignal
+  signal: AbortSignal,
+  tools?: ToolSchema[]
 ): Promise<WireToolCall[]> {
   const provider = normalizeProvider(req.provider)
-  const { model, temperature, messages, think, tools } = req
+  const { model, temperature, messages, think } = req
   if (typeof model !== 'string' || !model.trim()) throw new Error('还没有填写模型 id。')
-  const key = (await keyForProvider(provider)).trim()
+  const key = String(apiKey ?? '').trim()
 
   const anthropic = provider.kind === 'anthropic'
   const ollama = provider.kind === 'ollama'
@@ -83,11 +88,12 @@ export async function streamChat(
           emit('thinking', message.thinking)
         if (typeof message?.content === 'string' && message.content)
           emit('answer', message.content)
-        // Ollama hands over whole calls with parsed arguments.
+        // Ollama hands over whole calls with parsed arguments. Its `index` is
+        // local to one chunk, so the running count is what keeps two calls apart.
         for (const [index, call] of (message?.tool_calls ?? []).entries()) {
           const name = String(call?.function?.name ?? '')
           if (!name) continue
-          calls.set(`ollama-${index}-${name}`, {
+          calls.set(`ollama-${calls.size}-${name}`, {
             id: String(call?.id ?? `call_${index}_${name}`),
             name,
             args: JSON.stringify(call?.function?.arguments ?? {})
@@ -140,12 +146,15 @@ export async function streamChat(
       if (typeof delta.content === 'string' && delta.content) emit('answer', delta.content)
 
       for (const item of delta.tool_calls ?? []) {
-        const slot = partial.get(item.index ?? 0) ?? { id: '', name: '', args: '' }
+        // A call without `index` (some relays) is a new one, not a continuation
+        // of slot 0 — otherwise two parallel calls merge into invalid JSON args.
+        const slotIndex = typeof item.index === 'number' ? item.index : partial.size
+        const slot = partial.get(slotIndex) ?? { id: '', name: '', args: '' }
         if (typeof item.id === 'string' && item.id) slot.id = item.id
         if (typeof item.function?.name === 'string' && item.function.name)
           slot.name = item.function.name
         if (typeof item.function?.arguments === 'string') slot.args += item.function.arguments
-        partial.set(item.index ?? 0, slot)
+        partial.set(slotIndex, slot)
       }
     })
 

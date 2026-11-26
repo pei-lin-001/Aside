@@ -1,5 +1,5 @@
 import { app, safeStorage } from 'electron'
-import { readdir, realpath, rm } from 'node:fs/promises'
+import { readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { KeyStatus, Preset, Project, Provider, Session, SessionMeta, Settings } from '../shared/types'
 import {
@@ -7,7 +7,7 @@ import {
   normalizeProvider,
   providerBinding
 } from '../shared/providerConfig'
-import { readJSONFile, writeJSONFile } from './atomicJson'
+import { deleteJSONFile, readJSONFile, writeJSONFile } from './atomicJson'
 import {
   isBoundSecret,
   openSecretRecord,
@@ -164,8 +164,25 @@ export async function listProjects(): Promise<Project[]> {
   return resolved.sort((a, b) => a.createdAt - b.createdAt)
 }
 
-export async function saveProjects(projects: Project[]): Promise<void> {
-  await writeJSONFile(projectsPath(), projects)
+let projectsQueue: Promise<void> = Promise.resolve()
+
+/**
+ * Read-modify-write must not interleave: two overlapping adds would each write
+ * the list they read and one project would silently vanish.
+ */
+export function updateProjects(
+  change: (projects: Project[]) => Project[]
+): Promise<Project[]> {
+  const operation = projectsQueue.catch(() => undefined).then(async () => {
+    const next = change(await listProjects())
+    await writeJSONFile(projectsPath(), next)
+    return next
+  })
+  projectsQueue = operation.then(
+    () => undefined,
+    () => undefined
+  )
+  return operation
 }
 
 export async function listSessions(): Promise<SessionMeta[]> {
@@ -182,13 +199,13 @@ export async function listSessions(): Promise<SessionMeta[]> {
       .map(async (f) => {
         const s = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
         if (!s) return null
-        if (s.id !== f.slice(0, -5))
-          throw new Error(`会话文件名与 id 不一致：${f}`)
+        // A renamed or restored copy is not a session for this id. Skipping it
+        // keeps the other fifty readable instead of failing the whole list.
+        if (s.id !== f.slice(0, -5)) return null
         return {
           id: s.id,
           title: s.title,
           updatedAt: s.updatedAt,
-          messageCount: Object.keys(s.nodes).length,
           ...(s.projectId ? { projectId: s.projectId } : {})
         }
       })
@@ -212,7 +229,7 @@ export async function saveSession(session: Session): Promise<void> {
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  await rm(sessionPath(id), { force: true })
+  await deleteJSONFile(sessionPath(id))
 }
 
 // --- API keys: encrypted at rest through the OS keychain -------------------

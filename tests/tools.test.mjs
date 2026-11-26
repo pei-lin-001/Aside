@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -314,4 +314,48 @@ test('未知工具返回明确错误而不抛出', async (t) => {
   const result = await runTool(root, 'shell', { command: 'pwd' })
 
   assert.deepEqual(result, { ok: false, text: '没有这个工具：shell' })
+})
+
+test('edit 拒绝非 UTF-8 文件，一个字节都不改', async (t) => {
+  const { root } = await workspace(t)
+  // UTF-16LE with a BOM: `readFile(…,'utf8')` would turn this into mojibake.
+  const original = Buffer.from('\ufeff标题\n正文', 'utf16le')
+  await writeFile(join(root, 'gbk.md'), original)
+
+  const result = await runTool(root, 'edit', { path: 'gbk.md', old: '正文', new: '改好' })
+  assert.equal(result.ok, false)
+  assert.match(result.text, /不是 UTF-8 文本/)
+  assert.deepEqual(await readFile(join(root, 'gbk.md')), original)
+})
+
+test('read 的 offset/limit 必须是数字，越界会说明总行数', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(join(root, 'short.md'), 'a\nb\nc')
+
+  const badLimit = await runTool(root, 'read', { path: 'short.md', limit: 'all' })
+  assert.equal(badLimit.ok, false)
+  assert.match(badLimit.text, /limit 必须是大于 0 的数字/)
+
+  const badOffset = await runTool(root, 'read', { path: 'short.md', offset: -2 })
+  assert.match(badOffset.text, /offset 必须是大于 0 的数字/)
+
+  const past = await runTool(root, 'read', { path: 'short.md', offset: 99 })
+  assert.match(past.text, /文件只有 3 行/)
+
+  const ok = await runTool(root, 'read', { path: 'short.md', offset: 2, limit: 1 })
+  assert.match(ok.text, /2│b/)
+})
+
+test('写入不留下临时文件，原文件被替换而不是被截断', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(join(root, 'notes.md'), 'old\n')
+
+  const first = await previewMutation(root, 'write', { path: 'notes.md', content: 'new\n' })
+  const result = await runTool(root, 'write', { path: 'notes.md', content: 'new\n' }, first.fingerprint)
+  assert.equal(result.ok, true)
+  assert.equal(await readFile(join(root, 'notes.md'), 'utf8'), 'new\n')
+  assert.deepEqual(
+    (await readdir(root)).filter((name) => name.endsWith('.tmp')),
+    []
+  )
 })

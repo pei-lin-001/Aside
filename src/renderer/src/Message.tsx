@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { MessageNode, Part, Session, ToolCall } from '../../shared/types'
-import { CheckIcon, CopyIcon, RetryIcon } from './Icons'
+import { CheckIcon, CopyIcon, ForkIcon, RetryIcon } from './Icons'
 import { MarkdownView } from './Markdown'
 import { threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
@@ -134,6 +134,85 @@ function ToolRow({
   )
 }
 
+/** A run of calls made back to back; a pending one always stands alone. */
+type Chunk = { kind: 'text'; text: string } | { kind: 'reasoning'; text: string } | { kind: 'tool-run'; calls: ToolCall[] }
+
+function intoChunks(parts: Part[]): Chunk[] {
+  const out: Chunk[] = []
+  for (const part of parts) {
+    if (part.kind !== 'tool') {
+      out.push(part)
+      continue
+    }
+    // A call waiting for approval must keep its own row and its two buttons.
+    const last = out[out.length - 1]
+    if (part.call.status === 'pending') out.push({ kind: 'tool-run', calls: [part.call] })
+    else if (last?.kind === 'tool-run' && last.calls[0].status !== 'pending') last.calls.push(part.call)
+    else out.push({ kind: 'tool-run', calls: [part.call] })
+  }
+  return out
+}
+
+function runSummary(calls: ToolCall[]) {
+  const counts = new Map<string, number>()
+  for (const call of calls) {
+    const name = TOOL_NAME[call.name] ?? call.name
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return [...counts].map(([name, count]) => `${name} ×${count}`).join(' · ')
+}
+
+/** Twelve chips in a column hide the answer; one line keeps it readable. */
+function ToolRun({
+  calls,
+  open,
+  toggle,
+  approve
+}: {
+  calls: ToolCall[]
+  open: (id: string) => boolean
+  toggle: (id: string) => void
+  approve: (callId: string, allow: boolean) => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  if (calls.length === 1)
+    return (
+      <ToolRow call={calls[0]} open={open(calls[0].id)} toggle={() => toggle(calls[0].id)} approve={approve} />
+    )
+  // One failure in sixty is not a failed round; say how many, keep the line calm.
+  const failed = calls.filter((call) => call.status === 'error' || call.status === 'denied').length
+  const running = calls.some((call) => call.status === 'running')
+  return (
+    <div className="tool-run">
+      <button
+        type="button"
+        className="tool-run-head"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <span className="tool-run-count">
+          {calls.length} 次调用{running ? ' · 执行中' : ''}
+        </span>
+        <span className="tool-run-summary">{runSummary(calls)}</span>
+        {failed > 0 && <span className="tool-run-bad">{failed} 失败</span>}
+      </button>
+      {expanded && (
+        <div className="tool-run-list">
+          {calls.map((call) => (
+            <ToolRow
+              key={call.id}
+              call={call}
+              open={open(call.id)}
+              toggle={() => toggle(call.id)}
+              approve={approve}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface Picked {
   text: string
   x: number
@@ -153,6 +232,7 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
         ...(node.tools?.length ? node.tools.map((call) => ({ kind: 'tool' as const, call })) : []),
         ...(node.content ? [{ kind: 'text' as const, text: node.content }] : [])
       ]
+  const chunks = intoChunks(segments)
   const isUser = node.role === 'user'
   const body = useRef<HTMLDivElement>(null)
   const [picked, setPicked] = useState<Picked | null>(null)
@@ -204,25 +284,25 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
           <p className="ask-text">{node.content}</p>
         ) : (
           <>
-            {segments.map((part, index) =>
+            {chunks.map((part, index) =>
               part.kind === 'text' ? (
                 <MarkdownView key={index} content={part.text} live={streaming} />
               ) : part.kind === 'reasoning' ? (
                 <Thoughts
                   key={index}
                   reasoning={part.text}
-                  live={streaming && index === segments.length - 1}
+                  live={streaming && index === chunks.length - 1}
                 />
               ) : (
-                <ToolRow
-                  key={part.call.id}
-                  call={part.call}
-                  open={openTools.includes(part.call.id)}
-                  toggle={() =>
+                <ToolRun
+                  key={part.calls[0].id}
+                  calls={part.calls}
+                  open={(id) => openTools.includes(id)}
+                  toggle={(id) =>
                     setOpenTools((previous) =>
-                      previous.includes(part.call.id)
-                        ? previous.filter((id) => id !== part.call.id)
-                        : [...previous, part.call.id]
+                      previous.includes(id)
+                        ? previous.filter((item) => item !== id)
+                        : [...previous, id]
                     )
                   }
                   approve={approveTool}
@@ -268,7 +348,7 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
                 onClick={() => focus(thread.id)}
                 title="打开分支"
               >
-                <span aria-hidden="true">⑂</span>
+                <ForkIcon size={13} />
                 <span className="fork-chip-label">{threadLabel(session, thread)}</span>
                 {thread.nodeIds.length === 0 && <span className="fork-chip-dot" />}
               </button>
@@ -289,7 +369,7 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
               window.getSelection()?.removeAllRanges()
             }}
           >
-            <span aria-hidden="true">⑂</span> 分支
+            <ForkIcon size={12} /> 分支
           </button>,
           document.body
         )}
@@ -302,7 +382,7 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
             title="开分支"
             aria-label="从这条回答开一条分支"
           >
-            ⑂
+            <ForkIcon size={16} />
           </button>
         </div>
       )}
