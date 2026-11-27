@@ -396,9 +396,20 @@ export const useChat = create<Store>((set, get) => ({
   },
 
   async removeProject(id) {
-    if (get().session?.projectId === id) await get().newSession()
+    // The project and its conversations go together; the folder on disk stays.
+    const doomed = get().sessions.filter((session) => session.projectId === id)
     await window.api.removeProject(id)
-    set({ projects: await window.api.listProjects() })
+    const [projects, sessions] = await Promise.all([
+      window.api.listProjects(),
+      window.api.listSessions()
+    ])
+    set({ projects, sessions })
+    // The open conversation may have just been deleted with it.
+    if (doomed.some((session) => session.id === get().session?.id)) {
+      const next = sessions[0]
+      if (next) await get().openSession(next.id)
+      else await get().newSession()
+    }
   },
 
   approveTool(callId, allow) {

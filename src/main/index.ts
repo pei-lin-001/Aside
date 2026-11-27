@@ -222,6 +222,12 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('project:remove', async (_e, id: string) => {
+    // Removing a project removes its conversations: they only exist inside it,
+    // and leaving them behind would keep chats whose folder is gone. The folder
+    // on disk is never touched.
+    for (const meta of await listSessions()) {
+      if (meta.projectId === id) await deleteSession(meta.id)
+    }
     await updateProjects((projects) => projects.filter((project) => project.id !== id))
   })
 

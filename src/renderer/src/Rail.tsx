@@ -22,6 +22,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const newSession = useChat((s) => s.newSession)
   const removeSession = useChat((s) => s.removeSession)
   const addProject = useChat((s) => s.addProject)
+  const removeProject = useChat((s) => s.removeProject)
   const setSettingsOpen = useChat((s) => s.setSettingsOpen)
   const mac = window.api.platform === 'darwin'
   const [foldedProjects, setFoldedProjects] = useState<string[]>([])
@@ -60,6 +61,17 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
     )
 
   const chatsIn = (project: Project) => sessions.filter((session) => session.projectId === project.id)
+
+  /**
+   * A project owns its conversations: they are deleted with it. The folder on
+   * disk is never touched, so nothing the model or the reader wrote there is lost.
+   */
+  const remove = (project: Project) => {
+    const count = chatsIn(project).length
+    const detail = count ? `其中 ${count} 个对话会一起删除。` : ''
+    if (!confirm(`移除项目「${project.name}」？${detail}文件夹不会被删除。`)) return
+    void removeProject(project.id)
+  }
 
   return (
     <aside className={`rail ${mac ? 'rail-mac' : ''}`} inert={folded}>
@@ -106,6 +118,14 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                   onClick={() => void newSession(project.id)}
                 >
                   ＋
+                </button>
+                <button
+                  className="rail-del rail-project-del"
+                  title="移除项目"
+                  aria-label={`移除项目「${project.name}」`}
+                  onClick={() => remove(project)}
+                >
+                  ×
                 </button>
               </div>
               {open && chatsIn(project).map((session) => row(session, true))}

@@ -2913,3 +2913,12 @@ button.crumb:hover {
     display: none;
   }
 }
+
+/* Two actions on a project row: open a chat here, or forget the project. */
+.rail-project-del {
+  margin-right: 0;
+}
+.rail-project-row:hover .rail-project-del,
+.rail-project-del:focus-visible {
+  opacity: 1;
+}
