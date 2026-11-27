@@ -1,8 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
-import { realpath, writeFile } from 'node:fs/promises'
+import { realpath, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { ChatEvent, ChatRequest, Project, Provider, Session, Settings, ToolCall } from '../shared/types'
 import { runTurn } from './agent'
+import { readJSONFile } from './atomicJson'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
 import {
@@ -231,12 +232,36 @@ app.whenReady().then(() => {
     await updateProjects((projects) => projects.filter((project) => project.id !== id))
   })
 
-  ipcMain.handle('app:info', async () => ({
-    version: app.getVersion(),
-    electron: process.versions.electron,
-    dataDir: app.getPath('userData'),
-    sessionCount: (await listSessions()).length
-  }))
+  // What the settings page needs to describe the store without guessing: how
+  // many files, how big, and how much the capability cache remembers.
+  ipcMain.handle('app:info', async () => {
+    const dir = app.getPath('userData')
+    const sessions = await listSessions()
+    let sessionsBytes = 0
+    for (const meta of sessions)
+      sessionsBytes += await stat(join(dir, 'sessions', `${meta.id}.json`))
+        .then((info) => info.size)
+        .catch(() => 0)
+    const capabilityPath = join(dir, 'model-capabilities.json')
+    const [capabilityBytes, capabilityEntries] = await readJSONFile<{ entries?: object } | null>(
+      capabilityPath,
+      null
+    )
+      .then((file) => [
+        file ? Buffer.byteLength(JSON.stringify(file)) : 0,
+        file?.entries ? Object.keys(file.entries).length : 0
+      ] as const)
+      .catch(() => [0, 0] as const)
+    return {
+      version: app.getVersion(),
+      electron: process.versions.electron,
+      dataDir: dir,
+      sessionCount: sessions.length,
+      sessionsBytes,
+      capabilityEntries,
+      capabilityBytes
+    }
+  })
 
   ipcMain.handle('data:reveal', async () => {
     const dir = app.getPath('userData')

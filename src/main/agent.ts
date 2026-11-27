@@ -60,7 +60,7 @@ export async function runTurn(
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let text = ''
-    const calls = await streamChat(
+    const round = await streamChat(
       { ...req, messages: history },
       await keyForProvider(req.provider),
       (channel, chunk) => {
@@ -71,6 +71,11 @@ export async function runTurn(
       tools
     )
 
+    // Cost is reported before the round is judged: a turn that calls tools
+    // was still paid for.
+    if (round.usage) hooks.onEvent({ requestId, type: 'usage', usage: round.usage })
+
+    const calls = round.calls
     if (!calls.length) {
       settled = true
       return

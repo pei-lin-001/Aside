@@ -53,7 +53,7 @@ test('SSE 增量按 channel 分流，并解析出工具调用', async (t) => {
   ])
 
   const events = []
-  const calls = await streamChat(
+  const { calls } = await streamChat(
     request(port),
     'secret-key',
     (channel, text) => events.push([channel, text]),
@@ -79,7 +79,7 @@ test('没有 index 的并行工具调用不会被合并到同一个槽位', asyn
     'data: [DONE]\n\n'
   ])
 
-  const calls = await streamChat(request(port), 'k', () => undefined, new AbortController().signal)
+  const { calls } = await streamChat(request(port), 'k', () => undefined, new AbortController().signal)
   assert.deepEqual(
     calls.map((call) => [call.name, call.args]),
     [
@@ -97,7 +97,7 @@ test('Ollama NDJSON 的思考与正文分区，工具参数已结构化', async 
   ])
 
   const events = []
-  const calls = await streamChat(
+  const { calls } = await streamChat(
     request(port, 'ollama'),
     '',
     (channel, text) => events.push([channel, text]),
@@ -154,4 +154,34 @@ test('中断后不再发起第二次请求', async (t) => {
     (error) => error.name === 'AbortError'
   )
   assert.equal(requests.length, 0)
+})
+
+test('Anthropic 的系统提示词带缓存断点，别的协议不带', async () => {
+  const { buildProtocolBody } = await import('../src/main/protocol.ts')
+  const messages = [
+    { role: 'system', content: '规则' },
+    { role: 'user', content: '问' }
+  ]
+
+  const claude = buildProtocolBody({
+    kind: 'anthropic',
+    model: 'm',
+    temperature: 0.5,
+    messages
+  })
+  assert.deepEqual(claude.system, [
+    { type: 'text', text: '规则', cache_control: { type: 'ephemeral' } }
+  ])
+  assert.equal(
+    claude.messages.some((message) => message.role === 'system'),
+    false
+  )
+
+  const openai = buildProtocolBody({ kind: 'openai', model: 'm', temperature: 0.5, messages })
+  assert.equal(openai.stream_options.include_usage, true)
+  assert.deepEqual(openai.messages[0], { role: 'system', content: '规则' })
+
+  const ollama = buildProtocolBody({ kind: 'ollama', model: 'm', temperature: 0.5, messages })
+  assert.equal(ollama.keep_alive, '10m')
+  assert.equal('stream_options' in ollama, false)
 })

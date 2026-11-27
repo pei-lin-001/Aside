@@ -107,6 +107,8 @@ export interface MessageNode {
   /** Older sessions kept every tool call in one list; still read for display. */
   tools?: ToolCall[]
   error?: string
+  /** Summed over the tool rounds that produced this answer. */
+  usage?: Usage
   createdAt: number
 }
 
@@ -155,6 +157,17 @@ export interface Thread {
   createdAt: number
 }
 
+/**
+ * What the provider says the request cost. Fields are whatever that protocol
+ * reports: a server that reports nothing leaves them out rather than guessing.
+ */
+export interface Usage {
+  input?: number
+  output?: number
+  /** Prefix tokens served from the vendor's own prompt cache, when reported. */
+  cached?: number
+}
+
 export interface Session {
   id: string
   title: string
@@ -167,6 +180,8 @@ export interface Session {
   projectId?: string
   /** Set once the title model has had its one shot at naming this session. */
   named?: boolean
+  /** Running total over every node, recomputed when a node's usage changes. */
+  usage?: Usage
 }
 
 export interface SessionMeta {
@@ -174,6 +189,7 @@ export interface SessionMeta {
   title: string
   updatedAt: number
   projectId?: string
+  usage?: Usage
 }
 
 /** A tool call as the provider delivered it, arguments still raw JSON. */
@@ -216,6 +232,8 @@ export type ChatEvent =
   | { requestId: string; type: 'delta'; channel: 'answer' | 'thinking'; text: string }
   /** A tool row appears or changes state; `call.id` identifies it. */
   | { requestId: string; type: 'tool'; call: ToolCall }
+  /** What one round cost, as the provider reported it. */
+  | { requestId: string; type: 'usage'; usage: Usage }
   | { requestId: string; type: 'done' }
   | { requestId: string; type: 'aborted' }
   | { requestId: string; type: 'error'; message: string }
@@ -258,6 +276,11 @@ export interface AppInfo {
   electron: string
   dataDir: string
   sessionCount: number
+  /** Bytes on disk for every session file. */
+  sessionsBytes: number
+  /** Entries in the capability cache, and the file's own size. */
+  capabilityEntries: number
+  capabilityBytes: number
 }
 
 export interface ExportResult {

@@ -5,7 +5,7 @@ import { Margin } from './Margin'
 import { PanelIcon } from './Icons'
 import { Rail } from './Rail'
 import { Settings } from './Settings'
-import { contextSize, effectiveContextLimit } from './session'
+import { contextSize, effectiveContextLimit, promptReserve } from './session'
 import { resolvePreset, useChat } from './store'
 
 export function App() {
@@ -15,6 +15,7 @@ export function App() {
   const notice = useChat((s) => s.notice)
   const bootError = useChat((s) => s.bootError)
   const settings = useChat((s) => s.settings)
+  const projects = useChat((s) => s.projects)
   const dismissNotice = useChat((s) => s.dismissNotice)
 
   // The rail folds away; the choice survives a restart.
@@ -69,7 +70,15 @@ export function App() {
   const blank = main.nodeIds.length === 0
   // A preset's own ceiling wins; otherwise the model's own window.
   const limit = preset ? effectiveContextLimit(preset.contextLimit, meta?.contextLength) : 0
-  const used = contextSize(session, session.mainThreadId, limit)
+  const root = session.projectId
+    ? projects.find((project) => project.id === session.projectId)?.root
+    : undefined
+  const reserve = promptReserve({
+    voice: 'main',
+    ...(root ? { root } : {}),
+    ...(settings?.preferences?.prompt ? { prompts: settings.preferences.prompt } : {})
+  })
+  const used = contextSize(session, session.mainThreadId, limit, undefined, reserve)
   const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
 
   return (

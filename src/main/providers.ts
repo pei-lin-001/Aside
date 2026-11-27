@@ -1,4 +1,4 @@
-import type { ChatRequest, ToolSchema, WireToolCall } from '../shared/types'
+import type { ChatRequest, ToolSchema, Usage, WireToolCall } from '../shared/types'
 import {
   normalizeProvider,
   providerAuthHeaders,
@@ -8,6 +8,27 @@ import { buildProtocolBody, chatEndpoint } from './protocol.ts'
 import { readNDJSON, readSSE } from './streamParsers.ts'
 
 export type Channel = 'answer' | 'thinking'
+
+/** Tools plus whatever the provider said the round cost. */
+export interface StreamResult {
+  calls: WireToolCall[]
+  usage?: Usage
+}
+
+/** Sums of whatever fields both sides reported; a field nobody sent stays out. */
+function mergeUsage(a: Usage | undefined, b: Usage | undefined): Usage | undefined {
+  if (!a) return b
+  if (!b) return a
+  const out: Usage = {}
+  const add = (key: keyof Usage) => {
+    const sum = (a[key] ?? 0) + (b[key] ?? 0)
+    if (sum) out[key] = sum
+  }
+  add('input')
+  add('output')
+  add('cached')
+  return Object.keys(out).length ? out : undefined
+}
 
 /**
  * The key comes in as an argument: the secret store needs Electron, and keeping
@@ -19,7 +40,7 @@ export async function streamChat(
   onDelta: (channel: Channel, text: string) => void,
   signal: AbortSignal,
   tools?: ToolSchema[]
-): Promise<WireToolCall[]> {
+): Promise<StreamResult> {
   const provider = normalizeProvider(req.provider)
   const { model, temperature, messages, think } = req
   if (typeof model !== 'string' || !model.trim()) throw new Error('还没有填写模型 id。')
@@ -52,7 +73,9 @@ export async function streamChat(
     onDelta(channel, text)
   }
 
-  const run = async (): Promise<WireToolCall[]> => {
+  const run = async (): Promise<StreamResult> => {
+    // A retry starts from zero: the first attempt delivered nothing.
+    let usage: Usage | undefined
     const res = await fetch(url, {
       method: 'POST',
       headers,
@@ -66,11 +89,27 @@ export async function streamChat(
       // once rather than failing the whole turn over one optional field.
       // Whatever way thinking was expressed, a server that rejects the field by
       // name gets one retry without it rather than a failed turn.
-      const rejected = ['reasoning_effort', 'reasoning', 'enable_thinking', 'thinking'].filter(
+      const rejected = [
+        'reasoning_effort',
+        'reasoning',
+        'enable_thinking',
+        'thinking',
+        'stream_options'
+      ].filter(
         (field) => field in (body as Record<string, unknown>) && detail.includes(field)
       )
-      if (res.status === 400 && rejected.length) {
+      // A compatible relay may not know Anthropic's cache breakpoints; fall back
+      // to a plain system string rather than failing the turn.
+      const cacheRejected =
+        detail.includes('cache_control') && Array.isArray((body as { system?: unknown }).system)
+      if (res.status === 400 && (rejected.length || cacheRejected)) {
         for (const field of rejected) delete (body as Record<string, unknown>)[field]
+        if (cacheRejected)
+          (body as Record<string, unknown>).system = (
+            (body as { system: { text: string }[] }).system
+          )
+            .map((block) => block.text)
+            .join('\n\n')
         return run()
       }
       throw new Error(`${provider.name} ${res.status}: ${detail || res.statusText}`)
@@ -82,6 +121,12 @@ export async function streamChat(
       await readNDJSON(res.body, (json) => {
         delivered = true
         if (json.error) throw new Error(String(json.error))
+        // Ollama reports the counts on its final object, after the last token.
+        if (json.done)
+          usage = mergeUsage(usage, {
+            ...(Number.isFinite(json.prompt_eval_count) ? { input: json.prompt_eval_count } : {}),
+            ...(Number.isFinite(json.eval_count) ? { output: json.eval_count } : {})
+          })
         const message = json.message
         // Reasoning and answer arrive in separate fields, interleaved.
         if (typeof message?.thinking === 'string' && message.thinking)
@@ -100,7 +145,7 @@ export async function streamChat(
           })
         }
       })
-      return [...calls.values()]
+      return { calls: [...calls.values()], ...(usage ? { usage } : {}) }
     }
 
     const partial = new Map<number, { id: string; name: string; args: string }>()
@@ -117,7 +162,20 @@ export async function streamChat(
       if (json.error) throw new Error(json.error.message ?? JSON.stringify(json.error))
 
       if (anthropic) {
-        if (json.type === 'content_block_start' && json.content_block?.type === 'tool_use') {
+        if (json.type === 'message_start') {
+          const reported = json.message?.usage ?? {}
+          usage = mergeUsage(usage, {
+            ...(Number.isFinite(reported.input_tokens) ? { input: reported.input_tokens } : {}),
+            ...(Number.isFinite(reported.output_tokens) ? { output: reported.output_tokens } : {}),
+            ...(Number.isFinite(reported.cache_read_input_tokens)
+              ? { cached: reported.cache_read_input_tokens }
+              : {})
+          })
+        } else if (json.type === 'message_delta' && json.usage) {
+          // Output tokens are cumulative here, not deltas: replace, don't add.
+          if (Number.isFinite(json.usage.output_tokens))
+            usage = { ...usage, output: json.usage.output_tokens }
+        } else if (json.type === 'content_block_start' && json.content_block?.type === 'tool_use') {
           partial.set(json.index, {
             id: String(json.content_block.id ?? `tool_${json.index}`),
             name: String(json.content_block.name ?? ''),
@@ -135,6 +193,21 @@ export async function streamChat(
         } else if (json.type === 'error') {
           throw new Error(json.error?.message ?? 'stream error')
         }
+        return
+      }
+
+      // The usage chunk arrives last and carries no choices at all.
+      if (json.usage && typeof json.usage === 'object') {
+        const reported = json.usage
+        usage = mergeUsage(usage, {
+          ...(Number.isFinite(reported.prompt_tokens) ? { input: reported.prompt_tokens } : {}),
+          ...(Number.isFinite(reported.completion_tokens)
+            ? { output: reported.completion_tokens }
+            : {}),
+          ...(Number.isFinite(reported.prompt_tokens_details?.cached_tokens)
+            ? { cached: reported.prompt_tokens_details.cached_tokens }
+            : {})
+        })
         return
       }
 
@@ -158,13 +231,16 @@ export async function streamChat(
       }
     })
 
-    return [...partial.values()]
-      .filter((call) => call.name)
-      .map((call) => ({
-        id: call.id || `call_${call.name}_${Math.random().toString(36).slice(2, 8)}`,
-        name: call.name,
-        args: call.args || '{}'
-      }))
+    return {
+      calls: [...partial.values()]
+        .filter((call) => call.name)
+        .map((call) => ({
+          id: call.id || `call_${call.name}_${Math.random().toString(36).slice(2, 8)}`,
+          name: call.name,
+          args: call.args || '{}'
+        })),
+      ...(usage ? { usage } : {})
+    }
   }
 
   try {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  addUsage,
   appendNode,
   contextMessages,
   contextSize,
@@ -12,12 +13,14 @@ import {
   forkThread,
   inheritedNodes,
   patchNode,
+  promptReserve,
   setThreadPreset,
   setThreadThinking,
   threadChain,
   threadLabel,
   threadOutline,
-  threadsForkedAt
+  threadsForkedAt,
+  totalUsage
 } from '../src/renderer/src/session.ts'
 
 function message(id, role, content, extra = {}) {
@@ -308,4 +311,33 @@ test('分支树不会因为父线程缺失而漏掉线程', () => {
   assert.equal(rows.at(-1).id, 'lost')
   assert.equal(rows.at(-1).depth, 0)
   assert.equal(rows.at(-1).empty, true)
+})
+
+test('预算里算上系统提示词，否则一请求就超窗', () => {
+  const { session } = buildBranchTree()
+  const reserve = promptReserve({ voice: 'main' })
+  // The prompt alone is over a thousand tokens; a reserve of zero was the bug.
+  assert.ok(reserve > 1000, `reserve=${reserve}`)
+  assert.ok(promptReserve({ voice: 'main', root: '/tmp/p' }) > reserve)
+
+  // A budget barely above the prompt leaves room for one short message at most.
+  const limit = reserve + 12
+  const kept = contextMessages(session, session.mainThreadId, limit, undefined, reserve)
+  assert.ok(kept.length < contextMessages(session, session.mainThreadId, limit).length)
+  assert.ok(contextSize(session, session.mainThreadId, limit, undefined, reserve) <= limit)
+})
+
+test('用量求和保留「供应商没说」的字段，总量由节点推导', () => {
+  assert.deepEqual(addUsage({ input: 10 }, { output: 3 }), { input: 10, output: 3 })
+  assert.deepEqual(addUsage({ input: 10, cached: 4 }, { input: 5 }), { input: 15, cached: 4 })
+  assert.equal(addUsage(undefined, undefined), undefined)
+
+  let session = createSession()
+  session = append(session, session.mainThreadId, message('u1', 'user', '问', { usage: { input: 100, output: 20 } }))
+  session = append(session, session.mainThreadId, message('a1', 'assistant', '答', { usage: { input: 130, output: 45 } }))
+  assert.deepEqual(totalUsage(session), { input: 230, output: 65 })
+
+  // A retry replaces a node's usage; the total must not double count it.
+  session = patchNode(session, 'a1', { usage: { input: 140, output: 50 } })
+  assert.deepEqual(totalUsage(session), { input: 240, output: 70 })
 })

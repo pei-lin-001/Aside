@@ -9,8 +9,6 @@ import { useChat } from '../store'
  */
 export function DataPage() {
   const sessions = useChat((s) => s.sessions)
-  const providers = useChat((s) => s.settings?.providers ?? [])
-  const invalidateProvider = useChat((s) => s.invalidateProvider)
   const newSession = useChat((s) => s.newSession)
   const [info, setInfo] = useState<AppInfo | null>(null)
   const notify = (notice: string) => useChat.setState({ notice })
@@ -23,13 +21,6 @@ export function DataPage() {
     const result = await window.api.exportSessions()
     if (result.canceled) return
     notify(`已导出 ${result.count ?? 0} 场对话`)
-  }
-
-  const clearCache = async () => {
-    await window.api.clearCapabilityCache()
-    // The renderer keeps its own answers; drop them so the next question probes.
-    for (const provider of providers) invalidateProvider(provider.id)
-    notify('能力缓存已清除，下次用到模型时会重新探测')
   }
 
   const clearAll = async () => {
@@ -71,17 +62,6 @@ export function DataPage() {
             <div className="set-control">
               <button className="btn btn-secondary" onClick={() => void exportAll()}>
                 导出全部
-              </button>
-            </div>
-          </div>
-          <div className="set-row">
-            <div className="set-label">
-              模型能力缓存
-              <span className="set-desc">探到的上下文长度与思考档位，删掉后重新探测</span>
-            </div>
-            <div className="set-control">
-              <button className="btn btn-secondary" onClick={() => void clearCache()}>
-                清除
               </button>
             </div>
           </div>

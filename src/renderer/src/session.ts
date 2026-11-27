@@ -1,4 +1,5 @@
-import type { MessageNode, Session, Thread } from '../../shared/types'
+import { systemPromptFor, type PromptOverrides } from '../../shared/prompts.ts'
+import type { MessageNode, Session, Thread, Usage } from '../../shared/types'
 
 export const uid = () =>
   Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4)
@@ -65,6 +66,31 @@ function walk(
   return out
 }
 
+/** Sums the fields both sides reported; a field nobody reported stays out. */
+export function addUsage(a: Usage | undefined, b: Usage | undefined): Usage | undefined {
+  if (!a) return b
+  if (!b) return a
+  const out: Usage = {}
+  for (const key of ['input', 'output', 'cached'] as const) {
+    const sum = (a[key] ?? 0) + (b[key] ?? 0)
+    if (sum) out[key] = sum
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/**
+ * The session total is derived, never incremented: a retry replaces a node's
+ * usage, and an increment would leave the old round counted forever.
+ */
+export function totalUsage(session: Session): Usage | undefined {
+  let total: Usage | undefined
+  for (const node of Object.values(session.nodes)) total = addUsage(total, node.usage)
+  return total
+}
+
+/** Measured JSON size of the project tool block, in tokens. */
+export const TOOL_SCHEMA_TOKENS = 520
+
 /** CJK is roughly one token per character; latin roughly four characters. */
 export function estimateTokens(text: string): number {
   let cjk = 0
@@ -95,45 +121,72 @@ function keptNodes(
   session: Session,
   threadId: string,
   limitTokens: number,
-  excludeNodeId?: string
+  excludeNodeId?: string,
+  reserveTokens = 0
 ): MessageNode[] {
   const all = walk(session, threadId, true, excludeNodeId)
-  if (limitTokens <= 0) return all
+  // The prompt is charged to the same budget as the messages: trimming that
+  // ignores it overshoots the window by whatever the prompt costs.
+  const budget = limitTokens > 0 ? Math.max(1, limitTokens - reserveTokens) : 0
+  if (budget <= 0) return all
 
   let used = 0
   let index = all.length
   while (index > 0) {
     const cost = nodeCost(all[index - 1])
     // The newest message always survives, even if it alone overflows.
-    if (index < all.length && used + cost > limitTokens) break
+    if (index < all.length && used + cost > budget) break
     used += cost
     index -= 1
   }
   return all.slice(index)
 }
 
+/**
+ * Tokens every request spends before its first message. Without this the budget
+ * is a promise the request cannot keep: the system prompt alone is over a
+ * thousand tokens.
+ */
+export function promptReserve(input: {
+  voice: 'main' | 'branch'
+  root?: string
+  prompts?: PromptOverrides
+}): number {
+  const system = systemPromptFor({
+    voice: input.voice,
+    root: input.root,
+    prompts: input.prompts
+  })
+  // `TOOL_SCHEMA_TOKENS` is the measured JSON size of the project tool block.
+  return estimateTokens(system) + (input.root ? TOOL_SCHEMA_TOKENS : 0)
+}
+
 export function contextMessages(
   session: Session,
   threadId: string,
   limitTokens = 0,
-  excludeNodeId?: string
+  excludeNodeId?: string,
+  reserveTokens = 0
 ): { role: 'user' | 'assistant'; content: string }[] {
-  return keptNodes(session, threadId, limitTokens, excludeNodeId).map(({ role, content }) => ({
-    role,
-    content
-  }))
+  return keptNodes(session, threadId, limitTokens, excludeNodeId, reserveTokens).map(
+    ({ role, content }) => ({ role, content })
+  )
 }
 
-/** Tokens the next request would actually send. */
+/** Tokens the next request would actually send, system prompt included. */
 export function contextSize(
   session: Session,
   threadId: string,
   limitTokens = 0,
-  excludeNodeId?: string
+  excludeNodeId?: string,
+  reserveTokens = 0
 ): number {
-  return keptNodes(session, threadId, limitTokens, excludeNodeId).reduce(
-    (total, node) => total + nodeCost(node),
-    0
+  return (
+    reserveTokens +
+    keptNodes(session, threadId, limitTokens, excludeNodeId, reserveTokens).reduce(
+      (total, node) => total + nodeCost(node),
+      0
+    )
   )
 }
 

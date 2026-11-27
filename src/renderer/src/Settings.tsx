@@ -4,6 +4,7 @@ import { DataPage } from './settings/Data'
 import { InstructionPage } from './settings/Instruction'
 import { ModelsPage } from './settings/Models'
 import { ReadingPage } from './settings/Reading'
+import { UsagePage } from './settings/Usage'
 
 /**
  * Settings is a set of pages, not one long scroll: the model choices, the words
@@ -14,6 +15,7 @@ const PAGES = [
   { id: 'models', label: '模型', Page: ModelsPage },
   { id: 'instruction', label: '指令', Page: InstructionPage },
   { id: 'reading', label: '阅读', Page: ReadingPage },
+  { id: 'usage', label: '用量', Page: UsagePage },
   { id: 'data', label: '数据', Page: DataPage }
 ] as const
 

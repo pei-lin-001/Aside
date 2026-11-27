@@ -228,7 +228,8 @@ export async function listSessions(): Promise<SessionMeta[]> {
           id: s.id,
           title: s.title,
           updatedAt: s.updatedAt,
-          ...(s.projectId ? { projectId: s.projectId } : {})
+          ...(s.projectId ? { projectId: s.projectId } : {}),
+          ...(s.usage ? { usage: s.usage } : {})
         }
       })
   )

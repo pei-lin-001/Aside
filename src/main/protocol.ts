@@ -156,7 +156,18 @@ export function buildProtocolBody(input: {
       model: input.model,
       max_tokens: ANSWER_TOKENS,
       temperature,
-      ...(system ? { system } : {}),
+      // Anthropic caches nothing unless a breakpoint says so. The block is the
+      // whole prompt plus the tool schemas that precede it, and it is identical
+      // on every round of a conversation — exactly the prefix worth keeping.
+      // shortcut: one breakpoint on the system block; history caching would need
+      // more, and four are allowed.
+      ...(system
+        ? {
+            system: [
+              { type: 'text', text: system, cache_control: { type: 'ephemeral' } }
+            ]
+          }
+        : {}),
       messages: anthropicMessages(input.messages),
       stream: true,
       // Anthropic expresses thinking as `thinking: {type, budget_tokens}`, which
@@ -173,6 +184,9 @@ export function buildProtocolBody(input: {
       stream: true,
       ...thinkField,
       options: { temperature },
+      // A local model is unloaded after five idle minutes by default; reloading
+      // a 20GB file mid-conversation costs more than holding it.
+      keep_alive: '10m',
       ...tools
     }
 
@@ -181,6 +195,9 @@ export function buildProtocolBody(input: {
     temperature,
     messages: openAIMessages(input.messages),
     stream: true,
+    // Without this the stream never reports tokens. A server that does not know
+    // the field is retried once without it (see providers.ts).
+    stream_options: { include_usage: true },
     ...thinkField,
     ...tools
   }

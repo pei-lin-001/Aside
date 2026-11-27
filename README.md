@@ -228,9 +228,9 @@ Ollama 的 `/api/show` 一次拿两样东西：`thinking.values`（思考档位�
 - 流式期间图就地长出来；`widget` 等回答结束才挂。
 - 图就在回答的 DOM 里，所以划选图里的文字再开分支，与选正文没有区别（`body.contains(range.commonAncestorContainer)`）。
 
-## 设置：四页
+## 设置：五页
 
-设置不是一张长列表，是四页（`Settings.tsx` 只负责外壳：900×700 的 sheet、172px 左栏、右侧独立滚动）。**高度是固定的**：一页一高度会让每次点击都像闪一下，而外框是唯一不该动的东西。
+设置不是一张长列表，是五页（`Settings.tsx` 只负责外壳：900×700 的 sheet、172px 左栏、右侧独立滚动）：模型 / 指令 / 阅读 / 用量 / 数据。**高度是固定的**：一页一高度会让每次点击都像闪一下，而外框是唯一不该动的东西。
 
 页面里没有卡片。一个 section 是「小标题 + 一组行」，行之间一条 hairline，外面没有边框；每个设置项的写法是**左边一行字，右边一个控件**，代价或说明作为第二行灰字跟在名字下面。输入框是无边框的填充块（`--margin`，不是 `--paper-raise`——后者和纸面差得太小，字段会读成标签）。这套词汇叫 `.set-rows / .set-row / .set-label / .set-desc / .set-control`，四页共用；`模型` 页在纸面外仍然用 `.group`，但 `@layer` 之下被 `.sheet .group` 压平成无框、行间一条线。
 
@@ -241,7 +241,8 @@ Ollama 的 `/api/show` 一次拿两样东西：`thinking.values`（思考档位�
 | 模型 | 预设（模型、温度、上下文预算、思考档位）、默认主/分支预设、供应商（地址、key、思考声明、连接测试、拉模型） |
 | 指令 | 三段系统提示词的编辑框：主对话、分支、图示 |
 | 阅读 | 字号、行距、栏宽，下方是同一套排版管道的实时预览 |
-| 数据 | 数据目录与「在 Finder 中显示」、导出全部对话、清除能力缓存、清空全部对话；底部是版本 |
+| 用量 | 本对话与全部会话的 token 数、能力缓存条目与体积、会话文件数量与体积 |
+| 数据 | 数据目录与「在 Finder 中显示」、导出全部对话、清空全部对话；底部是版本 |
 
 设置项分两类落点：
 
@@ -252,13 +253,44 @@ Ollama 的 `/api/show` 一次拿两样东西：`thinking.values`（思考档位�
 
 **深色主题没有做**：读起来不是加一组变量，KaTeX、shiki、图示里允许的 `style`、`#`/`data:` 图片都要逐个过对比度，工作量接近其余所有设置之和。阅读页因此没有留一个死控件。
 
+## 用量与缓存
+
+**token 数来自供应商，不估算。** `Usage = {input?, output?, cached?}`，三个字段各自独立：供应商没说的字段就是没有，界面显示 `—`，不拿一个像样的数字顶上。
+
+| 协议 | 输入/输出从哪来 | 缓存命中 |
+|---|---|---|
+| OpenAI 兼容 | 请求带 `stream_options.include_usage`，最后一个 chunk 的 `usage` | `prompt_tokens_details.cached_tokens` |
+| Anthropic | `message_start.usage.input_tokens`、`message_delta.usage.output_tokens` | `cache_read_input_tokens` |
+| Ollama | 终止对象的 `prompt_eval_count` / `eval_count` | 没有 |
+
+`streamChat` 返回 `{calls, usage}`；每一轮结束就发一条 `usage` 事件（调用了工具的轮次也算钱），渲染层把它加到当前节点上。**会话总额是推导出来的**（遍历节点求和），不是累加的——重试会替换节点的 usage，累加会把上一轮永久算进去。
+
+**缓存分成三类，只有第三类是真的省钱：**
+
+1. 进程内：`modelMeta` / 模型列表 / 账号信息的 Map，加上 in-flight 去重（同一个模型不会并发探测两次）；`nodeCosts` 是 WeakMap，节点不可变所以成本只算一次；`MarkdownView` 是 `memo`，流式时不会重新解析整段历史。
+2. 磁盘：`model-capabilities.json`，键是「地址+模型」的哈希，不含明文。设置里能看到条数与体积，可清空。
+3. 供应商侧的 prompt 缓存：**我们不做请求缓存**，每轮把完整上下文整段重发。前缀不变时由供应商自己命中——OpenAI、DeepSeek 是自动的；Anthropic 必须显式打断点，所以 `system` 写成 `[{type:'text', text, cache_control:{type:'ephemeral'}}]`，并且 400 提到 `cache_control` 时退回纯字符串重试一次。断点落在 system 块上，工具 schema 在它前面，一起被缓存。
+
+Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就把模型卸载，一个 20GB 的模型在对话中途重载比一直驻留贵得多。
+
 ## 提示词：两种声音
 
 `src/shared/prompts.ts`（渲染层也要读默认文本，所以放在 shared）。主对话解释没读过的材料（先直觉后精确、不套模板、不写开场白）；分支接住一段被抽出来的话（不复述、不重新介绍、短比长好）。两者都拼同一份 `PLAIN_RULES`（说人话：默认读者聪明但不是行家、术语第一次出现就解释、先具体例子后一般结论、一句一事、公式前说要算什么且不把一串公式塞进一段、不写「显然」）和同一份 `FIGURE_RULES`——分开写一定会漂。分支另加一条：追问多半是没看懂，要换更朴素的说法，不能用同样的术语再说一遍。项目对话再追加沙箱与工具那一段。
 
 `FIGURE_RULES` 先讲**什么时候画**（文字说不清的关系才画：几何、结构、状态变化、多维对比、随参数变化；能行内上色解决就不画），再讲怎么画。方向是：**图是句子，不是插图**。默认 ` ```html `（SVG 写在里面），` ```widget ` 只用于必须写脚本；不加标题、编号、图注、外框、底色、阴影；紧挨着需要它的那句话放，宁可两张小图不要一张仪表盘；正文用颜色和 `data-link` 指向图里的元素，不写"如下图所示"；能行内就行内（给术语、公式项上色）；窄栏要能读（分支声音另外要求图更小、viewBox 宽不超过 360）；**色调是标记不是涂装**——只给要区分的词和形状上色，同一概念全程同一色调，一条回答两三个色调；`data-var` 只在同一个围栏里有效；widget 没有网络，只能用原生 JS。它列出了模型可以用的全部东西——色调 class、零件 class、`data-link`、`data-var` + `[data-show]`、`data-plot`、`.steps`、公式里的 `\htmlData` / `\htmlClass`、CSS 变量清单——并给三个短而完整的例子（联动、参数驱动、零件版式）。
 
-`ChatRequest.voice` 由渲染层判断（`threadId === mainThreadId ? 'main' : 'branch'`），主进程据此拼 system prompt。`ChatRequest.prompts` 带读者改写的三段：**改写只替换那一段**，`PLAIN_RULES`、项目沙箱、以及另外两段照旧——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩。
+### 怎么注入
+
+`ChatRequest.voice` 由渲染层判断（`threadId === mainThreadId ? 'main' : 'branch'`），主进程据此拼 system prompt。注入点在 `runTurn`：`history = [system, ...req.messages]`，之后每一轮工具调用都往同一个 `history` 里 push，所以 system 始终是第一条，位置稳定。
+
+协议各自的写法不同：OpenAI 兼容和 Ollama 是 `messages[0]`；Anthropic 必须放在顶层 `system`（它不接受 role=system 的消息），由 `anthropicMessages()` 过滤掉。
+
+**上下文预算必须算上它。** `promptReserve()` 用同一套估算量出 system prompt 加工具 schema（`TOOL_SCHEMA_TOKENS = 520`，实测的 JSON 大小），裁剪和页头的「已用 / 上限」都用扣掉 reserve 之后的额度。此前 reserve 被当成 0：预算 8k 的模型实际发出 8k + 2.5k，页头显示的数字也偏小。
+
+三个已知缺口：
+- 系统提示词约 2.3k token（中文按字算），小窗口模型（4k）几乎吃满预算，裁剪会很激进。
+- 工具调用的 `tool_calls` 与结果只在同一轮里有效：下一轮用户提问时 `contextMessages` 只回放 `{role, content}`，模型会忘记上一轮读过什么。
+- 会话文件列表（`listSessions`）每次全量解析所有会话，只为了 id / 标题 / 更新时间。会话多到几百条时这是启动最慢的一步。`ChatRequest.prompts` 带读者改写的三段：**改写只替换那一段**，`PLAIN_RULES`、项目沙箱、以及另外两段照旧——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩。
 
 设置页的编辑框显示的是**此刻真正发给模型的文本**（不是 placeholder），所以不需要解释「空着」和「默认」的差别；点「恢复默认」是把那个键删掉，内置文本立刻回到框里。
 
@@ -346,7 +378,7 @@ Ollama 的 `/api/show` 一次拿两样东西：`thinking.values`（思考档位�
 
 - 一个面板装所有层级，用面包屑往上退；没有做并排的深层小面板
 - 只有「开分支」，没有消息编辑 / 兄弟回答切换 / 导出 / 搜索
-- 设置页只有四个真控件页；没有语言切换、自动更新、主题市场，也没有每模型的 top_p 一类装饰性参数。判据：**每个设置项都要能回答「改了之后立刻发生什么」**，答不上来的就不该是设置。
+- 设置页只有五个真控件页；没有语言切换、自动更新、主题市场，也没有每模型的 top_p 一类装饰性参数。判据：**每个设置项都要能回答「改了之后立刻发生什么」**，答不上来的就不该是设置。
 - 删除确认是应用自己的对话框（`Confirm.tsx`，`role="alertdialog"`），不是系统 `confirm()`：标题写删什么、副标题写代价，Esc 或点遮罩取消，焦点落在对话框本身（Enter 不会误删），z-index 在设置面板之上。
 - 项目可以整体移除：**项目和它的对话一起删**，磁盘上的文件夹一个字节都不动；确认文案写清会删几个对话。当前打开的对话如果正被删掉，会切到列表里的下一条。
 - 删预设、删供应商都会弹确认；删预设会把默认预设改指第一个剩下的，删供应商会清对应 key，并把用它预设的 `providerId` 改成第一个剩下的（`model` 和 `thinking` 清空）

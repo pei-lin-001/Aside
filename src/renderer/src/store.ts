@@ -199,6 +199,12 @@ async function streamInto(threadId: string, nodeId: string) {
   if (!live.session || live.stream?.requestId !== requestId) return
   const selectedThinking = resolveThinking(live.session, live.settings ?? settings, threadId)
   const think = meta?.values?.includes(selectedThinking) ? selectedThinking : ''
+  const voice = threadId === live.session.mainThreadId ? 'main' : 'branch'
+  const reserve = tree.promptReserve({
+    voice,
+    ...(root ? { root } : {}),
+    ...(live.settings?.preferences?.prompt ? { prompts: live.settings.preferences.prompt } : {})
+  })
   try {
     if (useChat.getState().stream?.requestId !== requestId) return
     await window.api.chat({
@@ -209,9 +215,9 @@ async function streamInto(threadId: string, nodeId: string) {
       ...(think ? { think } : {}),
       ...(root ? { root } : {}),
       // A branch answers a pulled-out passage; the main column explains.
-      voice: threadId === live.session.mainThreadId ? 'main' : 'branch',
+      voice,
       ...(live.settings?.preferences?.prompt ? { prompts: live.settings.preferences.prompt } : {}),
-      messages: tree.contextMessages(live.session, threadId, limit, nodeId)
+      messages: tree.contextMessages(live.session, threadId, limit, nodeId, reserve)
     })
   } catch (error) {
     const live = useChat.getState()
@@ -284,6 +290,18 @@ export const useChat = create<Store>((set, get) => ({
       // deltas/tools/finals from the old request must not leak into the new node.
       if (!belongsToActiveStream(get().stream, event)) return
       if (event.type === 'delta') return queueDelta(event.channel, event.text)
+      if (event.type === 'usage') {
+        const { session: live, stream: active } = get()
+        if (!live || !active) return
+        const node = live.nodes[active.nodeId]
+        if (!node) return
+        const next = tree.patchNode(live, active.nodeId, {
+          usage: tree.addUsage(node.usage, event.usage)
+        })
+        set({ session: { ...next, usage: tree.totalUsage(next) } })
+        persist(get().session ?? next)
+        return
+      }
       if (event.type === 'tool') {
         // Queued prose belongs to the round that just called the tool; land it
         // first, or the row jumps above its own narration.
