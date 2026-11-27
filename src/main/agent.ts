@@ -1,7 +1,7 @@
 import type { ChatEvent, ChatMessage, ChatRequest, ToolCall, ToolSchema } from '../shared/types'
 import { streamChat } from './providers'
 import { keyForProvider } from './store'
-import { systemPromptFor } from './prompts'
+import { systemPromptFor } from '../shared/prompts'
 import { TOOL_SPECS, mutates, previewMutation, runTool } from './tools'
 
 /** How many tool round-trips one answer may take before we stop it. */
@@ -49,7 +49,11 @@ export async function runTurn(
   // from context the reader already has.
   const system: ChatMessage = {
     role: 'system',
-    content: systemPromptFor({ voice: req.voice === 'branch' ? 'branch' : 'main', root })
+    content: systemPromptFor({
+      voice: req.voice === 'branch' ? 'branch' : 'main',
+      root,
+      prompts: req.prompts
+    })
   }
   const history: ChatMessage[] = [system, ...req.messages]
   let settled = false

@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CloudAccount, ModelInfo, ModelMeta, Provider } from '../shared/types'
 import {
@@ -43,6 +44,12 @@ function modelCapabilities(): ModelCapabilityCache {
     capabilityProbes = new ModelCapabilityCache(storage, reportCacheError)
   }
   return capabilityProbes
+}
+
+/** Forgets every probe result: the file on disk and the instance holding it. */
+export async function clearCapabilityCache(): Promise<void> {
+  capabilityProbes = null
+  await rm(join(app.getPath('userData'), 'model-capabilities.json'), { force: true })
 }
 
 export async function modelMeta(

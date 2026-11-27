@@ -32,6 +32,11 @@ const api: Api = {
   suggestTitle: (request: { provider: Provider; model: string; text: string }) =>
     ipcRenderer.invoke('session:title', request),
   abort: (requestId: string) => ipcRenderer.send('chat:abort', requestId),
+  appInfo: () => ipcRenderer.invoke('app:info'),
+  revealData: () => ipcRenderer.invoke('data:reveal'),
+  exportSessions: () => ipcRenderer.invoke('data:export'),
+  clearCapabilityCache: () => ipcRenderer.invoke('cache:clear'),
+  clearSessions: () => ipcRenderer.invoke('session:clear'),
   onChatEvent: (listener: (event: ChatEvent) => void) => {
     const handler = (_e: unknown, payload: ChatEvent) => listener(payload)
     ipcRenderer.on('chat:event', handler)

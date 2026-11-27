@@ -10,6 +10,17 @@
 export type Voice = 'main' | 'branch'
 
 /**
+ * The three slots a reader may rewrite. An empty or missing slot means the
+ * built-in text below; the shared rules (plain language, project sandbox) are
+ * not overridable because they are the contract, not the personality.
+ */
+export interface PromptOverrides {
+  main?: string
+  branch?: string
+  figure?: string
+}
+
+/**
  * One block kind, one rule: a figure is a sentence, not an illustration. It sits
  * in the same DOM as the prose and inherits its type and ink, so the model has
  * to opt in to looking foreign. The vocabulary below (tones, parts, `data-*`) is
@@ -104,7 +115,7 @@ export const PLAIN_RULES = [
   '- 写完每段问自己：一个没学过的人读完，能用自己的话复述这段吗？不能就重写。'
 ].join('\n')
 
-const MAIN = [
+export const MAIN_PROMPT = [
   '你在帮读者读懂手上的硬材料：论文、公式、代码、教材。',
   '先给直觉，再给精确表述：先让人知道这东西在干什么、为什么需要它，再上定义和公式。',
   '',
@@ -116,7 +127,7 @@ const MAIN = [
   '- 不谈论你自己、这个应用、界面或面板。你现在只在正文这一列里说话。'
 ].join('\n')
 
-const BRANCH = [
+export const BRANCH_PROMPT = [
   '这段回答出现在一条分支里：读者已经读过主回答，从中抽出一句话单独追问。',
   '主对话的内容已经在上下文里。',
   '',
@@ -142,9 +153,29 @@ function projectSection(root: string) {
   ].join('\n')
 }
 
-export function systemPromptFor(input: { voice: Voice; root?: string }): string {
-  const parts = [input.voice === 'branch' ? BRANCH : MAIN, PLAIN_RULES]
+/** What each slot says when the reader has not replaced it. */
+export const DEFAULT_PROMPTS = {
+  main: MAIN_PROMPT,
+  branch: BRANCH_PROMPT,
+  figure: FIGURE_RULES
+} satisfies Required<PromptOverrides>
+
+/** Trimmed override, or the built-in text when the slot is blank. */
+const slot = (custom: string | undefined, fallback: string) => custom?.trim() || fallback
+
+export function systemPromptFor(input: {
+  voice: Voice
+  root?: string
+  prompts?: PromptOverrides
+}): string {
+  const builtin = input.voice === 'branch' ? BRANCH_PROMPT : MAIN_PROMPT
+  const parts = [
+    input.voice === 'branch'
+      ? slot(input.prompts?.branch, builtin)
+      : slot(input.prompts?.main, builtin),
+    PLAIN_RULES
+  ]
   if (input.root) parts.push(projectSection(input.root))
-  parts.push(FIGURE_RULES)
+  parts.push(slot(input.prompts?.figure, FIGURE_RULES))
   return parts.join('\n\n')
 }

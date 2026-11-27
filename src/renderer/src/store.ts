@@ -210,6 +210,7 @@ async function streamInto(threadId: string, nodeId: string) {
       ...(root ? { root } : {}),
       // A branch answers a pulled-out passage; the main column explains.
       voice: threadId === live.session.mainThreadId ? 'main' : 'branch',
+      ...(live.settings?.preferences?.prompt ? { prompts: live.settings.preferences.prompt } : {}),
       messages: tree.contextMessages(live.session, threadId, limit, nodeId)
     })
   } catch (error) {

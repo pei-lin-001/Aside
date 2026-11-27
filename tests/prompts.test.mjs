@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { FIGURE_RULES, systemPromptFor } from '../src/main/prompts.ts'
+import { FIGURE_RULES, systemPromptFor } from '../src/shared/prompts.ts'
 
 test('主对话与分支是两套说法，不是同一段的改写', () => {
   const main = systemPromptFor({ voice: 'main' })
@@ -85,7 +85,7 @@ test('提示词不带旧产品名，也不对模型谈这个应用', () => {
 })
 
 test('两个声音都带同一份「说人话」规则，分支另有换说法的要求', async () => {
-  const { PLAIN_RULES } = await import('../src/main/prompts.ts')
+  const { PLAIN_RULES } = await import('../src/shared/prompts.ts')
   for (const voice of ['main', 'branch']) {
     const prompt = systemPromptFor({ voice })
     assert.ok(prompt.includes(PLAIN_RULES), `${voice} 缺说人话规则`)
@@ -100,4 +100,30 @@ test('两个声音都带同一份「说人话」规则，分支另有换说法�
 
 test('独立公式要求 $$ 各自单独成行', () => {
   assert.match(FIGURE_RULES, /\$\$ 各自单独占一行/)
+})
+
+const MAIN_PROMPT_PLACEHOLDER = '先给直觉，再给精确表述'
+
+test('读者改写的一段替换内置的一段，其余照旧', async () => {
+  const { DEFAULT_PROMPTS, PLAIN_RULES } = await import('../src/shared/prompts.ts')
+  const custom = systemPromptFor({
+    voice: 'branch',
+    prompts: { branch: '只说一句话。', figure: '不画图。' }
+  })
+
+  assert.match(custom, /只说一句话。/)
+  assert.doesNotMatch(custom, /读者已经读过主回答/)
+  // The shared contract is not the personality: it stays.
+  assert.ok(custom.includes(PLAIN_RULES))
+  // A slot left blank falls back to the built-in text, not to nothing.
+  assert.ok(custom.includes(MAIN_PROMPT_PLACEHOLDER) === false)
+  assert.doesNotMatch(custom, /图示是讲解的一部分/)
+  assert.match(DEFAULT_PROMPTS.figure, /图示是讲解的一部分/)
+})
+
+test('空白覆盖等于内置：删光文本框不会删掉规矩', async () => {
+  const { DEFAULT_PROMPTS } = await import('../src/shared/prompts.ts')
+  const blank = systemPromptFor({ voice: 'main', prompts: { main: '   ', figure: '' } })
+  assert.ok(blank.includes(DEFAULT_PROMPTS.main.trim()))
+  assert.ok(blank.includes(DEFAULT_PROMPTS.figure))
 })

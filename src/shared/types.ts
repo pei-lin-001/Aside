@@ -1,3 +1,5 @@
+import type { PromptOverrides } from './prompts'
+
 export type ProviderKind = 'openai' | 'anthropic' | 'ollama'
 
 /** How a model's thinking level is written into the request. */
@@ -67,6 +69,22 @@ export interface Preset {
 }
 
 /** Bumped when defaults change and old profiles need repairing. */
+/**
+ * Everything the reader can tune that is not a model choice. Every field is
+ * optional and absent means "the built-in default", so an old profile needs no
+ * migration: it simply reads as defaults until something is changed.
+ */
+export interface Preferences {
+  prompt?: PromptOverrides
+  reading?: {
+    /** Multiplier on the prose size; 1 is the designed value. */
+    fontScale?: number
+    leading?: number
+    /** Width of the reading column, in px. */
+    col?: number
+  }
+}
+
 export interface Settings {
   schema?: number
   providers: Provider[]
@@ -74,6 +92,7 @@ export interface Settings {
   mainPresetId: string
   branchPresetId: string
   activeSessionId: string | null
+  preferences?: Preferences
 }
 
 export interface MessageNode {
@@ -188,6 +207,8 @@ export interface ChatRequest {
   root?: string
   /** Which voice answers: the main column explains, a branch continues. */
   voice?: 'main' | 'branch'
+  /** The reader's replacements for the built-in prompts; blank means built-in. */
+  prompts?: PromptOverrides
   messages: ChatMessage[]
 }
 
@@ -223,4 +244,24 @@ export interface Api {
   cloudAccount(provider: Provider): Promise<CloudAccount | null>
   abort(requestId: string): void
   onChatEvent(listener: (event: ChatEvent) => void): () => void
+  appInfo(): Promise<AppInfo>
+  /** Opens the data folder in Finder; returns the path it opened. */
+  revealData(): Promise<string>
+  exportSessions(): Promise<ExportResult>
+  clearCapabilityCache(): Promise<void>
+  /** Deletes every conversation on disk. The reader confirms first. */
+  clearSessions(): Promise<void>
+}
+
+export interface AppInfo {
+  version: string
+  electron: string
+  dataDir: string
+  sessionCount: number
+}
+
+export interface ExportResult {
+  canceled?: boolean
+  path?: string
+  count?: number
 }

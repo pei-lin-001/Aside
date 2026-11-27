@@ -75,6 +75,9 @@
   --mono: 'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace;
 
   --col: 700px;
+  /* Reading preferences: a multiplier on the designed sizes, and the leading. */
+  --reader-scale: 1;
+  --reader-leading: 1.78;
 }
 
 @layer reset {
@@ -1010,8 +1013,8 @@
 
   .prose {
     font-family: var(--sans);
-    font-size: 15.4px;
-    line-height: 1.78;
+    font-size: calc(15.4px * var(--reader-scale));
+    line-height: var(--reader-leading);
     color: var(--ink);
     overflow-wrap: anywhere;
     /* Figure parts answer to the width of their own column: the branch panel is
@@ -1021,8 +1024,8 @@
 
   .voice-margin .prose {
     font-family: var(--serif);
-    font-size: 14.7px;
-    line-height: 1.85;
+    font-size: calc(14.7px * var(--reader-scale));
+    line-height: calc(var(--reader-leading) + 0.07);
   }
 
   .prose > :first-child {
@@ -1914,8 +1917,11 @@ button.crumb:hover {
 .sheet {
   display: flex;
   flex-direction: column;
-  width: min(820px, 100%);
-  max-height: min(90vh, 820px);
+  width: min(900px, 100%);
+  /* Tall enough for the smallest page to look deliberate, short enough that a
+     page which fits does not leave half a sheet of paper empty. */
+  min-height: min(64vh, 520px);
+  max-height: min(88vh, 760px);
   overflow: hidden;
   border: 1px solid var(--rule-2);
   border-radius: var(--r-lg);
@@ -1942,11 +1948,57 @@ button.crumb:hover {
   letter-spacing: -0.01em;
 }
 
+/* Nav and page side by side; only the page scrolls. */
+.sheet-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.sheet-nav {
+  flex: 0 0 172px;
+  padding: 10px;
+  border-right: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.sheet-nav-item {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: left;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.sheet-nav-item:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.sheet-nav-item.is-current {
+  background: var(--fill-active);
+  color: var(--ink);
+  font-weight: 500;
+}
+
 .sheet-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 20px 20px;
+  padding: 4px 22px 24px;
+}
+
+/* One line of context above a page's first section; not a paragraph of help. */
+.sheet-note {
+  margin: 16px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
 }
 
 .sheet-section {
@@ -2974,7 +3026,129 @@ button.crumb:hover {
   background: #742f22;
 }
 
+/* Destructive, but not the final word: the dialog is where it turns red. */
+.btn-danger-quiet {
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 34%, var(--rule));
+  background: none;
+}
+.btn-danger-quiet:hover {
+  background: var(--danger-wash);
+  border-color: color-mix(in srgb, var(--danger) 52%, var(--rule));
+}
+
 /* The dialog takes focus for the keyboard; it is not a control, so no ring. */
 .confirm:focus {
   outline: none;
+}
+
+/* --- settings pages ------------------------------------------------------- */
+
+/* 指令: the text the model is told, editable in place. */
+.prompt-hint {
+  margin: 0;
+  padding: 0 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.prompt-box {
+  display: block;
+  width: 100%;
+  min-height: 168px;
+  max-height: 320px;
+  padding: 10px;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  background: none;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+.prompt-box:focus {
+  outline: none;
+  background: var(--paper);
+}
+
+.sheet-section h3 .prompt-reset {
+  float: right;
+  height: 18px;
+  margin-top: -3px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+/* 阅读: three numbers in one row, the same fields as the defaults section. */
+.reading-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px;
+}
+
+/* 数据: a sentence per action, with the button leading. */
+.data-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+}
+
+.data-row + .data-row {
+  border-top: 1px solid var(--rule);
+}
+
+.data-row .data-note {
+  flex: 1;
+  min-width: 0;
+}
+
+.data-danger .btn-danger-quiet {
+  flex: 0 0 auto;
+}
+
+.data-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.data-note {
+  margin: 0;
+  padding: 0 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-3);
+}
+
+.data-row .data-note {
+  padding: 0;
+}
+
+.data-notice {
+  padding: 8px 10px;
+  color: var(--ink-2);
+}
+
+/* The specimen in 阅读 answers to the same variables as the thread. */
+.reading-specimen {
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+}
+
+.reading-specimen .prose {
+  max-width: var(--col);
+  margin-inline: auto;
 }

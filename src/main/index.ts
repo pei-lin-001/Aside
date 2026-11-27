@@ -1,9 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
-import { realpath } from 'node:fs/promises'
+import { realpath, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { ChatEvent, ChatRequest, Project, Provider, Session, Settings, ToolCall } from '../shared/types'
 import { runTurn } from './agent'
-import { cloudAccount, modelCatalog, modelMeta } from './models'
+import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
 import {
   deleteSession,
@@ -229,6 +229,49 @@ app.whenReady().then(() => {
       if (meta.projectId === id) await deleteSession(meta.id)
     }
     await updateProjects((projects) => projects.filter((project) => project.id !== id))
+  })
+
+  ipcMain.handle('app:info', async () => ({
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    dataDir: app.getPath('userData'),
+    sessionCount: (await listSessions()).length
+  }))
+
+  ipcMain.handle('data:reveal', async () => {
+    const dir = app.getPath('userData')
+    await shell.openPath(dir)
+    return dir
+  })
+
+  // Export is a plain JSON of whole sessions, so a file can be read, grepped or
+  // handed to someone else without this application.
+  ipcMain.handle('data:export', async () => {
+    const stamp = new Date().toISOString().slice(0, 10)
+    const target = await dialog.showSaveDialog({
+      title: '导出对话',
+      defaultPath: join(app.getPath('downloads'), `对位对话-${stamp}.json`),
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    })
+    if (target.canceled || !target.filePath) return { canceled: true }
+    const sessions: Session[] = []
+    for (const meta of await listSessions()) {
+      const session = await loadSession(meta.id)
+      if (session) sessions.push(session)
+    }
+    const payload = { app: '对位', exportedAt: new Date().toISOString(), sessions }
+    await writeFile(target.filePath, JSON.stringify(payload, null, 2), 'utf8')
+    return { path: target.filePath, count: sessions.length }
+  })
+
+  ipcMain.handle('cache:clear', async () => {
+    await clearCapabilityCache()
+  })
+
+  ipcMain.handle('session:clear', async () => {
+    for (const meta of await listSessions()) await deleteSession(meta.id)
+    const settings = await getSettings()
+    await saveSettings({ ...settings, activeSessionId: null })
   })
 
   // Naming runs on the cheap preset: one short non-streaming completion.

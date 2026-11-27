@@ -29,6 +29,16 @@ export function App() {
     void boot()
   }, [boot])
 
+  // Reading preferences are three CSS variables, so a change shows up in both
+  // panes at once and needs no re-render of the prose.
+  const reading = settings?.preferences?.reading
+  useEffect(() => {
+    const style = document.documentElement.style
+    style.setProperty('--reader-scale', String(reading?.fontScale ?? 1))
+    style.setProperty('--reader-leading', String(reading?.leading ?? 1.78))
+    style.setProperty('--col', `${reading?.col ?? 700}px`)
+  }, [reading?.fontScale, reading?.leading, reading?.col])
+
   // Whatever the current model publishes about itself, fetched once per model.
   const preset = session && settings ? resolvePreset(session, settings, session.mainThreadId) : null
   const meta = useChat((s) => (preset ? s.modelMeta[`${preset.providerId}:${preset.model}`] : null))
