@@ -1,22 +1,11 @@
 import type { ChatEvent, ChatMessage, ChatRequest, ToolCall, ToolSchema } from '../shared/types'
 import { streamChat } from './providers'
 import { keyForProvider } from './store'
+import { systemPromptFor } from './prompts'
 import { TOOL_SPECS, mutates, previewMutation, runTool } from './tools'
 
 /** How many tool round-trips one answer may take before we stop it. */
 const MAX_ROUNDS = 24
-
-/** What the model needs to know before it touches the folder. */
-function systemPrompt(root: string) {
-  return [
-    `你在这个项目文件夹里工作，根目录是 ${root}。`,
-    '工具只在这个文件夹内可用，所有路径写相对路径。',
-    '先看结构再动手：ls 找路，grep 找内容，read 只读真正需要的那几段（用 offset/limit）。不要为了"了解全局"把每个文件读一遍。',
-    '改文件前先 read 确认原文；小改用 edit（原文必须唯一），整文件重写才用 write。',
-    '写入要用户点允许。被拒绝就停下来说明，不要绕路硬写。',
-    '完成之后用中文简短说清做了什么、动了哪些文件。'
-  ].join('\n')
-}
 
 export interface AgentHooks {
   onEvent: (event: ChatEvent) => void
@@ -56,9 +45,13 @@ export async function runTurn(
   const tools: ToolSchema[] | undefined = root
     ? TOOL_SPECS.map(({ name, description, parameters }) => ({ name, description, parameters }))
     : undefined
-  const history: ChatMessage[] = root
-    ? [{ role: 'system', content: systemPrompt(root) }, ...req.messages]
-    : [...req.messages]
+  // Every turn carries its voice: the main column explains, a branch continues
+  // from context the reader already has.
+  const system: ChatMessage = {
+    role: 'system',
+    content: systemPromptFor({ voice: req.voice === 'branch' ? 'branch' : 'main', root })
+  }
+  const history: ChatMessage[] = [system, ...req.messages]
   let settled = false
 
   for (let round = 0; round < MAX_ROUNDS; round++) {

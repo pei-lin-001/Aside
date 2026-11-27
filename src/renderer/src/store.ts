@@ -208,6 +208,8 @@ async function streamInto(threadId: string, nodeId: string) {
       temperature: preset.temperature,
       ...(think ? { think } : {}),
       ...(root ? { root } : {}),
+      // A branch answers a pulled-out passage; the main column explains.
+      voice: threadId === live.session.mainThreadId ? 'main' : 'branch',
       messages: tree.contextMessages(live.session, threadId, limit, nodeId)
     })
   } catch (error) {

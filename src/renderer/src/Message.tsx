@@ -22,6 +22,16 @@ function Thoughts({ reasoning, live }: { reasoning: string; live: boolean }) {
   const [manual, setManual] = useState<boolean | null>(null)
   const open = manual ?? live
   const chars = reasoning.trim().length
+  // The thinking body has its own scrollbar (40vh cap), so it follows on its
+  // own: the thread's scroller cannot reach inside it.
+  const body = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+
+  useEffect(() => {
+    const element = body.current
+    if (!element || !open || !stick.current) return
+    element.scrollTop = element.scrollHeight
+  }, [reasoning, open])
 
   return (
     <div className={`think ${open ? 'think-open' : ''}`}>
@@ -44,7 +54,19 @@ function Thoughts({ reasoning, live }: { reasoning: string; live: boolean }) {
         <span>思考</span>
         <span className="think-count">{chars > 999 ? `${(chars / 1000).toFixed(1)}k` : chars} 字</span>
       </button>
-      {open && <div className="think-body">{reasoning}</div>}
+      {open && (
+        <div
+          className="think-body"
+          ref={body}
+          onScroll={(event) => {
+            const element = event.currentTarget
+            stick.current =
+              element.scrollHeight - element.scrollTop - element.clientHeight < 24
+          }}
+        >
+          {reasoning}
+        </div>
+      )}
     </div>
   )
 }
@@ -253,6 +275,7 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
         return setPicked(null)
       const range = selection.getRangeAt(0)
       const text = selectionText(range)
+      // Figures are plain DOM in the reply now, so containment is enough.
       if (!text || !body.current?.contains(range.commonAncestorContainer)) return setPicked(null)
       const rects = range.getClientRects()
       const rect = rects[rects.length - 1] ?? range.getBoundingClientRect()
@@ -274,7 +297,11 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
   }, [isUser, streaming])
 
   return (
-    <article className={`msg ${isUser ? 'msg-ask' : 'msg-reply'} voice-${voice}`}>
+    <article
+      className={`msg ${isUser ? 'msg-ask' : 'msg-reply'} voice-${voice}`}
+      // The extent of `data-link` highlighting: twins are only twins within one message.
+      data-msg=""
+    >
       <div className="msg-body" ref={body}>
         {/* Reasoning now travels inside `parts`; older nodes kept it in one blob. */}
         {!isUser && !node.parts?.length && node.reasoning && (
@@ -286,7 +313,14 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
           <>
             {chunks.map((part, index) =>
               part.kind === 'text' ? (
-                <MarkdownView key={index} content={part.text} live={streaming} />
+                <MarkdownView
+                  key={index}
+                  content={part.text}
+                  live={streaming}
+                  // A reply can hold several text blocks; the index keeps their
+                  // figures from sharing an id.
+                  scope={`${node.id}-${index}`}
+                />
               ) : part.kind === 'reasoning' ? (
                 <Thoughts
                   key={index}

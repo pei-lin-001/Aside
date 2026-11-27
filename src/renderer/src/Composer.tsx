@@ -34,11 +34,16 @@ export function Composer({ threadId, voice, placeholder }: Props) {
 
   const submit = () => {
     if (streaming || !text.trim()) return
-    // Keep the draft when the send was refused (no preset, deleted provider).
-    void send(threadId, text).then((sent) => {
-      if (!sent) return
-      setText('')
-      if (area.current) area.current.style.height = 'auto'
+    // The draft is cleared now, not when the answer finishes: `send` resolves
+    // only at the end of the stream, and clearing then would wipe whatever the
+    // reader typed while watching it arrive.
+    const draft = text
+    setText('')
+    if (area.current) area.current.style.height = 'auto'
+    void send(threadId, draft).then((sent) => {
+      // Refused (no preset, deleted provider): put it back, unless newer words
+      // have already taken its place.
+      if (!sent) setText((current) => current || draft)
     })
   }
 

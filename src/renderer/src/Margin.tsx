@@ -188,7 +188,7 @@ export function Margin() {
           <>
             {thread?.quote && (
               <div className="branch-quote">
-                <MarkdownView content={thread.quote} />
+                <MarkdownView content={thread.quote} scope={`quote-${thread.id}`} />
               </div>
             )}
             {inherited.length > 0 && (

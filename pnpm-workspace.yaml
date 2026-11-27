@@ -1,0 +1,3 @@
+# Only builds the Windows installer, which this repo never produces.
+allowBuilds:
+  electron-winstaller: false

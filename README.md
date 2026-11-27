@@ -120,7 +120,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 SSE 支持 CRLF、一个事件内多行 `data:`、跨 chunk 的 UTF-8 和最后一个没有尾随空行的事件。NDJSON 按行增量解析，损坏行会带上行号报错，非对象 JSON 也会拒绝。解析器不会吞掉回调里抛出的协议错误。连接在尚未收到任何字节时遇到 `UND_ERR_SOCKET` 会换新连接重试一次；已经输出内容后断流则直接报错，避免重复回答。
 
-渲染侧：`remark-gfm` + `remark-math` + `rehype-katex` + shiki。**流式输出边到边排**：不再先裸文本、结束才排版，delta 每帧合并后就地重排 markdown，公式、表格、列表都是长出来的；代价是每帧重新解析，所以 shiki 高亮在流式期间退化成纯 `<pre>`（`live` 开关），写完才上色。滚动跟随只在「你本来就在尾巴上」时发生：`Thread` 挂载时按当前位置记一次是否贴底（阈值 96px），之后完全由滚动事件决定——往上翻就停，翻回底部恢复。开始输出时不再重新测量，所以从历史里往上读的时候发问，视角不会被拽下去。
+渲染侧：`remark-gfm` + `remark-math` + `rehype-katex` + shiki。**流式输出边到边排**：不再先裸文本、结束才排版，delta 每帧合并后就地重排 markdown，公式、表格、列表都是长出来的；代价是每帧重新解析，所以 shiki 高亮在流式期间退化成纯 `<pre>`（`live` 开关），写完才上色。滚动跟随由**尺寸变化**驱动，不是每次渲染后滚一下：markdown、KaTeX、高亮代码、图示都是在 React 画完之后才把高度撑开的，所以在 effect 里滚一次总是差一截。`Thread` 给内容和滚动容器各挂一个 `ResizeObserver`，只要内容长高就补一次；是否补由滚动事件决定（阈值 96px，往上翻就停，翻回底部恢复）。两个例外：**刚发出问题时强制贴底**（发送是一个动作，不是漂移的滚动，从历史中段发问也会落到新消息上）；**新消息流开始时不重新测量**，以免拽走正在读历史的视角。思考区有自己的 40vh 滚动条，跟着自己的 `stick` 走，主滚动区够不到它。
 
 提问框右侧是一个圆形按钮：箭头 = 发送，方块 = 停止（都是图标，没有文字）。
 
@@ -136,7 +136,7 @@ SSE 支持 CRLF、一个事件内多行 `data:`、跨 chunk 的 UTF-8 和最后�
 
 左栏不再是一条常驻的细边：收起按钮在栏头（`对位` 右边），收起后同一个方框图标落到页面左上角，再点展开。
 
-收起是有动画的：`.rail` 用 `margin-left: -220px` 滑出去（不是 `display:none`，那样没法过渡），正文区跟着从 1001px 平滑长到 1221px；`visibility` 延迟到动画结束才隐藏，配合 `inert` 把按钮移出 Tab 序。展开时那个 `›` 按钮自己有个 `unfold` 淡入位移。模型爱写 `\[...\]` / `\(...\)`，而 `remark-math` 只认 `$` / `$$`，所以 `Markdown.tsx` 的 `normalizeMath()` 先把这两种定界符换算过去——只改围栏代码段和行内代码**之外**的部分。表格用 `.table-wrap` 横滚，GFM 任务列表用 `accent-color` 对齐，KaTeX 显示公式自带横滚。
+收起是有动画的：`.rail` 用 `margin-left: -220px` 滑出去（不是 `display:none`，那样没法过渡），正文区跟着从 1001px 平滑长到 1221px；`visibility` 延迟到动画结束才隐藏，配合 `inert` 把按钮移出 Tab 序。展开时那个 `›` 按钮自己有个 `unfold` 淡入位移。模型爱写 `\[...\]` / `\(...\)`，而 `remark-math` 只认 `$` / `$$`，所以 `Markdown.tsx` 的 `normalizeMath()` 先把这两种定界符换算过去——只改围栏代码段和行内代码**之外**的部分。模型还常把独立公式写成一行的 `$$E=mc^2$$`，或让一个 `$…$` 单独成段——remark-math 都当成行内公式，于是靠左。`displayMath.ts` 在 KaTeX 之前把它们扶正：**一段里只有一个公式就是独立公式**；句中用 `$$` 写的公式按源码位置识别，原地按独立公式排。提示词同时要求 `$$` 各自单独占一行。图示也照这个规矩：块级的 SVG、图片、canvas 居中，句子里的小图标保持行内；驱动它的滑块由 `figureFence` 归成一行 `.figure-controls`，跟着居中，周围文字照常左对齐。表格用 `.table-wrap` 横滚，GFM 任务列表用 `accent-color` 对齐，KaTeX 显示公式自带横滚。
 
 Ollama Cloud 就是 `kind: 'ollama'` + `baseURL: https://ollama.com` + Bearer key，与本机 `http://localhost:11434` 同一套代码。
 
@@ -174,6 +174,67 @@ Ollama 的 `/api/show` 一次拿两样东西：`thinking.values`（思考档位�
 ```
 
 见 `src/renderer/src/session.ts` 的 `walk()`。空内容的节点（被停止、报错的回答）不会回放给模型。重试时额外传入 `excludeNodeId`，当前线程只取目标节点之前的消息；预算裁剪在这段实际前缀上重新执行。
+
+## 图示：同一棵 DOM
+
+图示是正文里的一句话，不是插进来的插图：没有外框、标题栏、底色、阴影。做到这一点靠的是**它根本不在另一个文档里**。
+
+| 写法 | 什么时候用 | 落在哪 |
+|---|---|---|
+| ` ```html ` 围栏 | 默认。布局、表格、SVG、颜色、联动、滑块、分步，都写在里面 | 正文 DOM 里的 `div.figure[data-fig]` |
+| ` ```widget ` 围栏 | 只有必须写脚本时（canvas、动画循环、拖拽计算） | 沙箱 iframe，透明、自动高度 |
+
+`svg` / `xml` 围栏同样按图示处理，但提示词只教模型用 `html`，SVG 写在里面；围栏之外裸写的 `<svg>` 仍由 `richText.ts` 兜住，不再是推荐写法。`latex` / `tex` / `math` / `katex` 围栏走 KaTeX，其余才是代码块。
+
+### 为什么不割裂：同一棵 DOM + `@layer` / `@scope`
+
+`figureFence.ts` 把围栏里的 HTML 解析成 hast，直接替换掉原来的 `pre`，根节点是 `div.figure[data-fig="<scope>-<序号>"]`。它和正文在同一棵 DOM 里，所以字体、字号、行高、墨色、链接、`.katex` 全部是**继承**来的——模型什么都不写，读起来就和正文一样；它要主动覆盖才会显得是外来的。
+
+模型的 `<style>` 由 `figureCss.ts` 交给浏览器自己的 `CSSStyleSheet` 解析，再包进 `@layer figure { @scope ([data-fig="…"]) { … } }`：
+
+- `figure` 是 `@layer reset, prose, figure` 里最后一层，模型的规则能盖过 prose 的默认样式，却盖不过应用自己未分层的规则；
+- `@scope` 让选择器只在这一张图内生效，写 `body{…}` / `:root{…}` 会被改成图自己的根；`@keyframes` 名字按图编号，两张图都写 `spin` 也不会互相覆盖；`id` 和 `url(#…)`、`for`、`aria-*` 引用一起加前缀；
+- 不用 CSS 选择器正则去读 CSS：字符串、注释、转义、嵌套都交给解析器。
+
+**流式期间就地长出来**：围栏每一帧都重新解析，半截标签由 parse5 补全；图的 `id` 只由位置决定（`scope` + 围栏序号），所以元素身份跨帧稳定，React 只补差量，滑块、动画和已展开的状态不会重置。正文里的 `$…$` 也会在图里排成公式。`widget` 例外：它拥有一个 iframe，重挂会重播，所以等整条回答结束才挂。
+
+### 色调、零件、运行时
+
+**色调**：`:root` 里 `--tone-1 … --tone-5`（陶红、赭、苔绿、石板蓝、梅紫）各配一个 12% 的浅底 `--tone-N-wash`，与纸色、墨色、墨绿 accent 同一家族，低饱和、色相彼此可分，作为文字放在 `--paper` 上都 ≥ 4.5:1。`.t1`…`.t5` 给文字和 SVG（`currentColor` 的描边与填充）上色，`.w1`…`.w5` 是浅底；正文里的 `span/mark/strong/em`、KaTeX 公式项、图里的元素用同一套 class，同一个概念在三处同色。
+
+**零件**（`.figure` 内，`@layer prose`）：`.cols` 自动换行的等宽列、`.compare` 左右对照（中间一道细线）、`.steps` 分步、`.flow` 横向流程（节点间带箭头）、`.kv` 键值、`.timeline` 竖向时间线、`.note` 旁注、`.chip` 小标签（正文里也能用）。它们和页面同一套语言：细线分隔、浅底强调，没有阴影、外框、圆角卡片。`.prose` 是 `container-type: inline-size`，零件按**所在栏**的宽度折叠（分支面板比主栏窄，视口查询不知道这件事）：`.compare` 变纵向、`.flow` 变纵向并把箭头改成向下。图里的 range / checkbox / radio / button / select / output 都按页面风格重画，用 accent 色，不保留浏览器默认外观。
+
+**运行时**（`figureKit.ts`，启动时 `install` 一次，全部事件委托；模型的标记不能带脚本，交互靠属性声明）：
+
+- `data-link="x"`：悬停或聚焦任一个，同一条消息（`[data-msg]`）里所有 `data-link="x"` 的元素（正文、公式、SVG）得到 `data-linked`，CSS 负责高亮（文字给浅底，SVG 描边加粗）。公式里写 `\htmlData{link=x}{…}` / `\htmlClass{t1}{…}`，KaTeX 的 `trust` 只放行这两个命令。
+- `data-var="k"`：`input` / `select` 的值写到最近 `[data-fig]` 的 `--k`，并填充同图里的 `[data-show="k"]`。
+- `data-plot="sin(k*x)"` + `data-x` / `data-y`：按 `viewBox` 映射采样约 200 点算出 `d`，NaN、Infinity 和越界很远的点处断开；变量是 `x` 和同图 `data-var` 的当前值，变化即重算；`data-axes` 画坐标轴。表达式由 `expr.ts` 递归下降编译成闭包再反复求值，不用 `eval` / `new Function`。
+- `.steps`：直接子元素是各步，运行时维护 `data-at` 和 `data-current`，CSS 只显示当前步并淡入；所有步叠在同一个格子里，图和按钮的位置不随步数变化。上一步 / 下一步 / `2 / 5` 由 `figureFence` 以 hast 追加，React 持有，运行时只处理点击和填计数。
+
+运行时状态只放在 `data-*` 属性（和 `--k` 变量）上，不往 React 管理的元素加 class——React 更新 `className` 会把它冲掉。因为图是流式长出来的，一个按帧节流的 `MutationObserver` 负责给后来出现的控件、步骤和曲线做初始化；所有同步都是幂等的。`<input value>` / `checked` 在 `figureFence` 里改成 `defaultValue` / `defaultChecked`，否则 React 会把控件当成受控的，滑块拖不动。
+
+图里的 `<a href="#x">`：`Markdown.tsx` 的 `Link` 对 `#` 开头的地址在页内平滑滚动到该元素，不改 `location.hash`；其他地址仍交给系统浏览器。
+
+### widget 的定位
+
+`widget` 是逃生口，不是默认：它是 `sandbox="allow-scripts"` 的 iframe（没有 `allow-same-origin`，拿不到本文档和 `window.api`），`referrerPolicy="no-referrer"`、CSP `default-src 'none'`，高度通过 `postMessage` 上报并核对 `event.source`。为了不像一扇窗：挂载时对 iframe 自身 `getComputedStyle`，把 `--ink*` / `--accent*` / `--tone-*` / `--rule*` / `--paper*` / `--r-*` / `--sans` / `--mono` 以及实际的字号、行高、字体写进 srcdoc，所以 widget 里的 `var(--accent)` 和正文是同一个值，分支面板里也跟着衬线；没有硬编码的色板。第一次高度上报之前 `opacity: 0`，之后淡入，不会先闪一块 150px 的空白再跳。
+
+### 安全
+
+本轮明确**不为安全加限制**：围栏内容只去掉 `<script>`、`iframe`、`object`、`embed` 和 `on*` / `javascript:`，其余保留。`figureHtml.ts`（六条禁令：脚本与 `on*`、嵌入类标签、外链 `href/src`、CSS 里的 `@import` 与外部 `url()`、`position: fixed | sticky`、`target`）目前没有接进渲染链路，只保留它和测试，留给以后重建隔离边界时使用。围栏之外的裸 HTML 仍然走 `richText.ts` 的白名单。
+
+### 流式与选区
+
+- 流式期间图就地长出来；`widget` 等回答结束才挂。
+- 图就在回答的 DOM 里，所以划选图里的文字再开分支，与选正文没有区别（`body.contains(range.commonAncestorContainer)`）。
+
+## 提示词：两种声音
+
+`src/main/prompts.ts`。主对话解释没读过的材料（先直觉后精确、不套模板、不写开场白）；分支接住一段被抽出来的话（不复述、不重新介绍、短比长好）。两者都拼同一份 `PLAIN_RULES`（说人话：默认读者聪明但不是行家、术语第一次出现就解释、先具体例子后一般结论、一句一事、公式前说要算什么且不把一串公式塞进一段、不写「显然」）和同一份 `FIGURE_RULES`——分开写一定会漂。分支另加一条：追问多半是没看懂，要换更朴素的说法，不能用同样的术语再说一遍。项目对话再追加沙箱与工具那一段。
+
+`FIGURE_RULES` 先讲**什么时候画**（文字说不清的关系才画：几何、结构、状态变化、多维对比、随参数变化；能行内上色解决就不画），再讲怎么画。方向是：**图是句子，不是插图**。默认 ` ```html `（SVG 写在里面），` ```widget ` 只用于必须写脚本；不加标题、编号、图注、外框、底色、阴影；紧挨着需要它的那句话放，宁可两张小图不要一张仪表盘；正文用颜色和 `data-link` 指向图里的元素，不写"如下图所示"；能行内就行内（给术语、公式项上色）；窄栏要能读（分支声音另外要求图更小、viewBox 宽不超过 360）；**色调是标记不是涂装**——只给要区分的词和形状上色，同一概念全程同一色调，一条回答两三个色调；`data-var` 只在同一个围栏里有效；widget 没有网络，只能用原生 JS。它列出了模型可以用的全部东西——色调 class、零件 class、`data-link`、`data-var` + `[data-show]`、`data-plot`、`.steps`、公式里的 `\htmlData` / `\htmlClass`、CSS 变量清单——并给三个短而完整的例子（联动、参数驱动、零件版式）。
+
+`ChatRequest.voice` 由渲染层判断（`threadId === mainThreadId ? 'main' : 'branch'`），主进程据此拼 system prompt。
 
 ## 主对话与分支是同一个面板
 
@@ -242,6 +303,14 @@ Ollama 的 `/api/show` 一次拿两样东西：`thinking.values`（思考档位�
 - 流式请求本身：SSE 增量按 `thinking`/`answer` 分流、并行工具调用按槽位累积（缺 `index` 也不会并成一个）、Ollama NDJSON 的工具参数、400 点名 `reasoning_effort` 时重试一次、中断后不再发第二次请求。
 - 五种思考写法各自产出的字段、`false` 不等于开启、Anthropic 永远不发档位、`normalizeProvider` 保留并校验声明。
 - 面板架构：两个面板都走 `Conversation`、滚动类名唯一、空状态两个面板都有（防止「只改主对话」再次发生）。
+- 围栏分类与图示 hast：`html/svg/xml` 围栏变成 `div.figure[data-fig]`（id 由位置决定、跨帧稳定）、`$…$` 变成 KaTeX 节点、`id`/`for`/`aria-*`/`url(#…)` 加前缀、`<input value>` 与 `<option selected>` 改成初始值、`data-link`/`data-plot`/class 原样保留、每个 `.steps` 追加上一步/下一步和计数、半截 HTML 不抛错。
+- 表达式求值器 `expr.ts`：优先级、右结合的 `^`、一元负号、函数与常量、变量、错误输入抛出带原因的错误、不会取到原型上的名字、不是 `eval`。
+- `figureHtml.ts` 的六条禁令（保留的规则集，当前未接入渲染）：CSS 里的 `@import`/外链/`expression`/`position:fixed` 判为不安全、`url()` 按值逐个裁决。
+- 正文标记：`span/mark/strong/em` 可带 `data-link`（只留 `[\w-]`）和 `t1–t5`、`w1–w5`、`chip`，其他标签与其他 class、`data-*` 照旧剥掉。
+- 内联 SVG 清洗器：合法图保留几何与 `data-figure`、`script`/`style`/`iframe` 连内容丢弃、`foreignObject` 不漏 HTML、`on*` 与外来 `href` 去掉、`class` 不活、`id` 改名后 `marker-end` 跟着改、`style` 只留绘图属性、无 `viewBox`/超大/嵌套整块丢、流式期间不出图、陌生标签拆壳留内容、损坏输入不抛错。
+- 图示居中：连续的 `data-var` 控件归成一行控件条（只装着控件的外层容器自己变成控件条），图形留在外面，流式中控件条位置不变。
+- 独立公式扶正：单独成段的公式变独立公式、句中 `$$` 按源码位置识别、`$` 保持行内、多个公式或带文字的段落不动。
+- 提示词：两个声音不同、都带同一份说人话规则和图形契约、契约列出全部可用的色调/零件/属性/公式写法和求值器支持的函数、不再提内联 svg、三个例子且总长受控、项目段只在有根目录时出现、不对模型提产品名。
 - `threadOutline()` 的分支树：深度优先顺序、兄弟按分叉时间排、空分支标记，以及父线程缺失时的孤儿线程仍然出现。
 - JSON 缺失 fallback、损坏文件报错、`0600` 写入，以及同路径并发写的顺序和临时文件清理。
 

@@ -186,6 +186,8 @@ export interface ChatRequest {
   think?: string
   /** Absolute project root; when set, the model gets the filesystem tools. */
   root?: string
+  /** Which voice answers: the main column explains, a branch continues. */
+  voice?: 'main' | 'branch'
   messages: ChatMessage[]
 }
 

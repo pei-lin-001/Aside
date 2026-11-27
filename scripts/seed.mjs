@@ -134,3 +134,58 @@ const session = {
 
 writeFileSync(join(dir, `${id}.json`), JSON.stringify(session, null, 2))
 console.log('seeded', join(dir, `${id}.json`))
+
+// A second, separate session for the in-DOM figure renderer (`figureFence`): bare
+// elements that inherit prose, a <style> using body/.box/var(--accent), an
+// @keyframes animation, and KaTeX inside the figure. Safe to delete this block.
+const figId = 'demo-figure'
+const figMain = 't-fig-main'
+const figSession = {
+  id: figId,
+  title: '图示渲染：继承、作用域、动画、公式',
+  createdAt: now,
+  updatedAt: now,
+  nodes: {
+    fu1: { id: 'fu1', role: 'user', content: '用一张图示演示 html 围栏的渲染。', createdAt: now },
+    fa1: {
+      id: 'fa1',
+      role: 'assistant',
+      presetId: 'main',
+      createdAt: now,
+      content: `先是第一块 \`html\` 围栏：没有任何样式的裸 \`<p>\` 和 \`<table>\`，字体、行高、表格线应当和这段正文一模一样，\`$E=mc^2$\` 也会排成公式。
+
+\`\`\`html
+<p>这一段没有写任何样式，所以就是正文。行内公式：$E=mc^2$。</p>
+<table>
+  <tr><th>量</th><th>式</th></tr>
+  <tr><td>质能</td><td>$E=mc^2$</td></tr>
+  <tr><td>高斯积分</td><td>$\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx=\\sqrt{\\pi}$</td></tr>
+</table>
+<p>独立公式：$$g \\leftarrow g\\cdot\\min\\left(1,\\frac{c}{\\lVert g\\rVert}\\right)$$</p>
+\`\`\`
+
+第二块自己写了 \`<style>\`：\`body\` 改成 Arial，\`.box\` 用 \`var(--accent)\`，圆点带一个 \`@keyframes\` 动画（流式时不应重播）。
+
+\`\`\`html
+<style>
+  body { font-family: Arial; }
+  .box { color: var(--accent); border: 1px solid currentColor; border-radius: 6px; padding: 8px 12px; margin: 8px 0; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(1.8); opacity: 0.3; } }
+</style>
+<p>这一段被 body 规则改成了 Arial。</p>
+<div class="box"><span class="dot"></span> 这个框用 var(--accent) 着色。</div>
+\`\`\`
+
+围栏外的 \`.box\` 不会被上面的样式命中，正文的 \`p\` 也不会变成 Arial。
+
+<p class="box" style="color:red">这是围栏之外的裸 HTML：class 被 sanitize 剥掉，不受图内样式影响。</p>`
+    }
+  },
+  threads: {
+    [figMain]: thread(figMain, null, null, ['fu1', 'fa1'], 'main')
+  },
+  mainThreadId: figMain
+}
+writeFileSync(join(dir, `${figId}.json`), JSON.stringify(figSession, null, 2))
+console.log('seeded', join(dir, `${figId}.json`))

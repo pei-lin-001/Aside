@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Message } from './Message'
 import { useChat } from './store'
 
@@ -21,29 +21,56 @@ const BRANCH_EXAMPLES = ['这里为什么成立', '换个更简单的说法', '�
 export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 'margin' }) {
   const session = useChat((s) => s.session)
   const stream = useChat((s) => s.stream)
-  const root = useRef<HTMLDivElement>(null)
+  // A callback ref in state, not a plain ref: the first render of an empty
+  // thread returns a different element, so an effect keyed on `threadId` would
+  // run once against `null` and never attach the follow.
+  const [content, setContent] = useState<HTMLDivElement | null>(null)
+  const root = useRef<HTMLDivElement | null>(null)
+  const attach = useCallback((element: HTMLDivElement | null) => {
+    root.current = element
+    setContent(element)
+  }, [])
   // Follow the tail only from where the reader already is when output arrives.
   const stick = useRef(true)
 
   // Stickiness is whatever the reader last did: opening a thread up in its
   // history leaves them there, reaching the tail resumes following.
+  //
+  // Following is driven by observed growth, not by a scroll after each render:
+  // markdown, KaTeX, highlighted code and figures all settle after React paints,
+  // so a scroll issued in an effect lands short and the tail drifts away.
   useEffect(() => {
-    const el = root.current?.closest<HTMLElement>(SCROLLER)
-    if (!el) return
-    const nearTail = () => el.scrollHeight - el.scrollTop - el.clientHeight < 96
+    const scroller = content?.closest<HTMLElement>(SCROLLER)
+    if (!scroller || !content) return
+
+    const nearTail = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 96
     stick.current = nearTail()
+    const pin = () => {
+      if (stick.current) scroller.scrollTop = scroller.scrollHeight
+    }
     const onScroll = () => {
       stick.current = nearTail()
     }
-    el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [threadId])
 
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    const observer = new ResizeObserver(pin)
+    observer.observe(content)
+    // The composer grows with the draft and the pane shrinks with the window.
+    observer.observe(scroller)
+    return () => {
+      scroller.removeEventListener('scroll', onScroll)
+      observer.disconnect()
+    }
+  }, [content, threadId])
+
+  // A new answer always lands in view, even when the reader was up in the
+  // history: sending is an act, not a stray scroll.
   useEffect(() => {
     if (!stream) return
-    const el = root.current?.closest<HTMLElement>(SCROLLER)
-    if (el && stick.current) el.scrollTop = el.scrollHeight
-  })
+    stick.current = true
+    const scroller = content?.closest<HTMLElement>(SCROLLER)
+    if (scroller) scroller.scrollTop = scroller.scrollHeight
+  }, [stream?.requestId, content])
 
   const thread = session?.threads[threadId]
   if (!session || !thread) return null
@@ -80,7 +107,7 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
     )
 
   return (
-    <div className={`thread thread-${voice}`} ref={root}>
+    <div className={`thread thread-${voice}`} ref={attach}>
       {thread.nodeIds.map((id, index) => {
         const node = session.nodes[id]
         if (!node) return null
