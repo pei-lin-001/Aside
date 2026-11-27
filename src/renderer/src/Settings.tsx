@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Preset, Provider, ThinkingFormat } from '../../shared/types'
 import { isLoopbackBaseURL, thinkingFormatOf } from '../../shared/providerConfig'
+import { askConfirm } from './Confirm'
 import { ModelField } from './ModelField'
 import { ProviderAccount } from './ProviderAccount'
 import { Select } from './Select'
@@ -116,7 +117,11 @@ export function Settings() {
 
   const clearKey = async (provider: Provider) => {
     // The stored secret is unrecoverable; every other destructive action confirms.
-    if (!confirm(`移除「${provider.name}」的 API key？移除后要重新粘贴。`)) return
+    const yes = await askConfirm({
+      title: `移除「${provider.name}」的 API key？`,
+      detail: '移除后要重新粘贴，才能再连上这个供应商。'
+    })
+    if (!yes) return
     try {
       await window.api.setKey(provider, '')
       useChat.setState({ keyStatus: await window.api.keyStatus(settings.providers) })
@@ -130,7 +135,13 @@ export function Settings() {
 
   const removeProvider = async (provider: Provider) => {
     const used = settings.presets.filter((p) => p.providerId === provider.id)
-    if (!confirm(`删除供应商「${provider.name}」？`)) return
+    const yes = await askConfirm({
+      title: `删除供应商「${provider.name}」？`,
+      detail: used.length
+        ? `${used.length} 个预设会改指第一个剩下的供应商，模型与思考档位清空。`
+        : '对应的 API key 会一起删除。'
+    })
+    if (!yes) return
     try {
       await window.api.setKey(provider, '')
       const rest = settings.providers.filter((p) => p.id !== provider.id)
@@ -249,13 +260,18 @@ export function Settings() {
                 <button
                   className="btn btn-quiet"
                   onClick={() => {
-                    if (!confirm(`删除预设「${preset.name}」？`)) return
-                    const rest = settings.presets.filter((p) => p.id !== preset.id)
-                    const fallback = rest[0]?.id ?? ''
-                    update({
-                      presets: rest,
-                      ...(settings.mainPresetId === preset.id ? { mainPresetId: fallback } : {}),
-                      ...(settings.branchPresetId === preset.id ? { branchPresetId: fallback } : {})
+                    void askConfirm({
+                      title: `删除预设「${preset.name}」？`,
+                      detail: '用它提问的对话会改指第一个剩下的预设。'
+                    }).then((yes) => {
+                      if (!yes) return
+                      const rest = settings.presets.filter((p) => p.id !== preset.id)
+                      const fallback = rest[0]?.id ?? ''
+                      update({
+                        presets: rest,
+                        ...(settings.mainPresetId === preset.id ? { mainPresetId: fallback } : {}),
+                        ...(settings.branchPresetId === preset.id ? { branchPresetId: fallback } : {})
+                      })
                     })
                   }}
                 >

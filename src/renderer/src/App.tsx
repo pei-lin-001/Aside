@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ConfirmHost } from './Confirm'
 import { Conversation } from './Conversation'
 import { Margin } from './Margin'
 import { PanelIcon } from './Icons'
@@ -99,6 +100,7 @@ export function App() {
       </main>
       <Margin />
       <Settings />
+      <ConfirmHost />
       {notice && (
         <button className="notice" onClick={dismissNotice}>
           {notice}

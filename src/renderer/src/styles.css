@@ -2922,3 +2922,59 @@ button.crumb:hover {
 .rail-project-del:focus-visible {
   opacity: 1;
 }
+
+/* --- confirm ---------------------------------------------------------------
+   One question, two answers. Sized to the sentence, not to the sheet.
+--------------------------------------------------------------------------- */
+
+.scrim-confirm {
+  /* Above the settings sheet: a question can be asked from inside it. */
+  z-index: 60;
+}
+
+.confirm {
+  width: min(380px, 100%);
+  padding: 18px 18px 14px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow: var(--shadow-sheet);
+  animation: pop-in 0.12s var(--ease);
+}
+
+.confirm-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.confirm-detail {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+
+.confirm-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: #f7f1ee;
+  font-weight: 500;
+}
+.btn-danger:hover {
+  background: #742f22;
+}
+
+/* The dialog takes focus for the keyboard; it is not a control, so no ring. */
+.confirm:focus {
+  outline: none;
+}

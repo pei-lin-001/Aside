@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Project, SessionMeta } from '../../shared/types'
 import { FolderIcon, GearIcon, PanelIcon } from './Icons'
+import { askConfirm } from './Confirm'
 import { useChat } from './store'
 
 const dateLabel = (ts: number) => {
@@ -45,7 +46,10 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         title="删除对话"
         aria-label="删除这场对话"
         onClick={() => {
-          if (confirm(`删除「${session.title || '未命名的钻研'}」？`)) void removeSession(session.id)
+          void askConfirm({
+            title: `删除「${session.title || '未命名的钻研'}」？`,
+            detail: '这场对话的全文会从磁盘上删除。'
+          }).then((yes) => yes && void removeSession(session.id))
         }}
       >
         ×
@@ -66,11 +70,13 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
    * A project owns its conversations: they are deleted with it. The folder on
    * disk is never touched, so nothing the model or the reader wrote there is lost.
    */
-  const remove = (project: Project) => {
+  const remove = async (project: Project) => {
     const count = chatsIn(project).length
-    const detail = count ? `其中 ${count} 个对话会一起删除。` : ''
-    if (!confirm(`移除项目「${project.name}」？${detail}文件夹不会被删除。`)) return
-    void removeProject(project.id)
+    const yes = await askConfirm({
+      title: `移除项目「${project.name}」？`,
+      detail: `${count ? `其中 ${count} 个对话会一起删除。` : ''}磁盘上的文件夹不会被删除。`
+    })
+    if (yes) await removeProject(project.id)
   }
 
   return (
@@ -123,7 +129,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                   className="rail-del rail-project-del"
                   title="移除项目"
                   aria-label={`移除项目「${project.name}」`}
-                  onClick={() => remove(project)}
+                  onClick={() => void remove(project)}
                 >
                   ×
                 </button>
