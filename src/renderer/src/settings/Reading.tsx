@@ -54,35 +54,39 @@ export function ReadingPage() {
     <>
       <section className="sheet-section">
         <h3>正文</h3>
-        <div className="group">
-          <div className="reading-grid">
-            <label className="field">
-              <span>字号</span>
+        <div className="set-rows">
+          <div className="set-row">
+            <div className="set-label">字号</div>
+            <div className="set-control">
               <Select
                 ariaLabel="正文字号"
                 value={String(size)}
                 options={SIZES.map((step) => ({ value: String(step.value), label: step.label }))}
                 onChange={(value) => write({ fontScale: Number(value) })}
               />
-            </label>
-            <label className="field">
-              <span>行距</span>
+            </div>
+          </div>
+          <div className="set-row">
+            <div className="set-label">行距</div>
+            <div className="set-control">
               <Select
                 ariaLabel="正文行距"
                 value={String(leading)}
                 options={LEADINGS.map((step) => ({ value: String(step.value), label: step.label }))}
                 onChange={(value) => write({ leading: Number(value) })}
               />
-            </label>
-            <label className="field">
-              <span>栏宽</span>
+            </div>
+          </div>
+          <div className="set-row">
+            <div className="set-label">栏宽</div>
+            <div className="set-control">
               <Select
                 ariaLabel="正文栏宽"
                 value={String(col)}
                 options={COLUMNS.map((step) => ({ value: String(step.value), label: step.label }))}
                 onChange={(value) => write({ col: Number(value) })}
               />
-            </label>
+            </div>
           </div>
         </div>
       </section>

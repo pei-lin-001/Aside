@@ -1918,10 +1918,9 @@ button.crumb:hover {
   display: flex;
   flex-direction: column;
   width: min(900px, 100%);
-  /* Tall enough for the smallest page to look deliberate, short enough that a
-     page which fits does not leave half a sheet of paper empty. */
-  min-height: min(64vh, 520px);
-  max-height: min(88vh, 760px);
+  /* One height for every page. A sheet that grows and shrinks per page reads as
+     a flash on every click, and the frame is the one thing that should not move. */
+  height: min(86vh, 700px);
   overflow: hidden;
   border: 1px solid var(--rule-2);
   border-radius: var(--r-lg);
@@ -2002,14 +2001,111 @@ button.crumb:hover {
 }
 
 .sheet-section {
-  margin-top: 20px;
+  margin-top: 26px;
 }
 
 .sheet-section h3 {
-  margin: 0 0 8px;
-  font-size: 12.5px;
+  margin: 0 0 4px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--ink);
+}
+
+/* Inside the sheet, a group is not a card: no frame, no fill — a hairline
+   between rows is the only division. */
+.sheet .group {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  overflow: visible;
+}
+
+.sheet .group > * + * {
+  border-top: 1px solid var(--rule);
+}
+
+.sheet .group-head {
+  padding: 0 0 6px;
+  border-top: 0;
+  background: none;
+}
+
+.sheet .group-cell {
+  padding: 8px 0;
+}
+
+.sheet .group-block > .group-cell + .group-cell {
+  padding-top: 0;
+}
+
+.sheet .group > .btn-add {
+  height: 36px;
+  padding: 0;
+}
+
+/* Filled, borderless fields. The fill has to be a real step down from the sheet
+   or the field reads as a label: --margin is that step, --paper-raise is not. */
+.sheet .in,
+.sheet .select-button {
+  border-color: transparent;
+  background: var(--margin);
+}
+
+.sheet .in:hover:not(:focus),
+.sheet .select-button:hover:not([aria-expanded='true']) {
+  background: var(--margin-raise);
+}
+
+/* A labelled row: name (and one line of what it costs) on the left, control on
+   the right. */
+.set-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 46px;
+  padding: 8px 0;
+}
+
+.set-row + .set-row {
+  border-top: 1px solid var(--rule);
+}
+
+.set-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.set-desc {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.set-control {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.set-control .select {
+  width: 226px;
+}
+
+.set-row.is-danger .set-label {
+  color: var(--danger);
 }
 
 .group {
@@ -2109,13 +2205,41 @@ button.crumb:hover {
   margin: 0;
 }
 
-.preset-grid {
+/* A preset is two lines: who it is, then the numbers. Seven columns in one row
+   never fit the column and every field had to shout for its own border. */
+.preset-main {
   display: grid;
-  /* Fixed trailing columns: the header row is a separate grid, so `auto` would
-     resolve differently there and shift the numeric columns. */
-  grid-template-columns: minmax(0, 1fr) 124px minmax(0, 1.3fr) 56px 80px 116px 44px;
+  grid-template-columns: minmax(0, 1fr) 148px minmax(0, 1.35fr) auto;
   align-items: center;
   gap: 8px;
+}
+
+.preset-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  margin-top: 6px;
+}
+
+/* Label and control on one line, for numbers that are read at a glance. */
+.mini {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mini > span {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.mini .in-num {
+  width: 64px;
+}
+
+.mini .select {
+  width: 116px;
 }
 
 .provider-grid {
@@ -2145,14 +2269,6 @@ button.crumb:hover {
   display: flex;
   align-items: center;
   gap: 4px;
-}
-
-.defaults {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: end;
-  gap: 12px;
-  padding: 8px 10px;
 }
 
 .field {
@@ -3053,15 +3169,23 @@ button.crumb:hover {
   color: var(--ink-3);
 }
 
+.prompt-hint {
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
 .prompt-box {
   display: block;
   width: 100%;
-  min-height: 168px;
-  max-height: 320px;
-  padding: 10px;
+  min-height: 118px;
+  max-height: 300px;
+  padding: 10px 12px;
   border: 0;
-  border-top: 1px solid var(--rule);
-  background: none;
+  border-radius: var(--r-sm);
+  background: var(--paper-raise);
   color: var(--ink);
   font-family: var(--sans);
   font-size: 12.5px;
@@ -3071,7 +3195,7 @@ button.crumb:hover {
 
 .prompt-box:focus {
   outline: none;
-  background: var(--paper);
+  box-shadow: 0 0 0 3px var(--ring);
 }
 
 .sheet-section h3 .prompt-reset {
@@ -3083,67 +3207,20 @@ button.crumb:hover {
   color: var(--ink-3);
 }
 
-/* 阅读: three numbers in one row, the same fields as the defaults section. */
-.reading-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  padding: 10px;
-}
-
-/* 数据: a sentence per action, with the button leading. */
-.data-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px;
-}
-
-.data-row + .data-row {
-  border-top: 1px solid var(--rule);
-}
-
-.data-row .data-note {
-  flex: 1;
-  min-width: 0;
-}
-
-.data-danger .btn-danger-quiet {
-  flex: 0 0 auto;
-}
-
 .data-path {
-  flex: 1;
-  min-width: 0;
+  display: block;
   overflow: hidden;
-  color: var(--ink-2);
+  margin-top: 2px;
+  color: var(--ink-3);
   font-family: var(--mono);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.data-note {
-  margin: 0;
-  padding: 0 10px;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--ink-3);
-}
-
-.data-row .data-note {
-  padding: 0;
-}
-
-.data-notice {
-  padding: 8px 10px;
-  color: var(--ink-2);
-}
-
 /* The specimen in 阅读 answers to the same variables as the thread. */
 .reading-specimen {
-  padding: 14px 16px;
-  border: 1px solid var(--rule);
+  padding: 16px 18px;
   border-radius: var(--r-md);
   background: var(--paper-raise);
 }

@@ -166,89 +166,93 @@ export function ModelsPage() {
         <section className="sheet-section">
           <h3>预设</h3>
           <div className="group">
-            <div className="group-head preset-grid">
-              <span>名称</span>
-              <span>供应商</span>
-              <span>模型</span>
-              <span className="in-num">温度</span>
-              <span className="in-num">上下文</span>
-              <span>思考</span>
-              <span />
-            </div>
             {settings.presets.map((preset) => (
-              <div className="group-cell preset-grid" key={preset.id}>
-                <input
-                  className="in"
-                  value={preset.name}
-                  aria-label="预设名"
-                  onChange={(event) => setPreset(preset.id, { name: event.target.value })}
-                />
-                <Select
-                  ariaLabel={`${preset.name} 使用的供应商`}
-                  value={preset.providerId}
-                  options={settings.providers.map((provider) => ({
-                    value: provider.id,
-                    label: provider.name
-                  }))}
-                  onChange={(providerId) => setPreset(preset.id, { providerId })}
-                />
-                <ModelField
-                  providerId={preset.providerId}
-                  value={preset.model}
-                  ariaLabel="模型 id"
-                  onChange={(model) => setPreset(preset.id, { model })}
-                />
-                <input
-                  className="in in-num"
-                  type="text"
-                  inputMode="decimal"
-                  value={drafts[`temp:${preset.id}`] ?? String(preset.temperature)}
-                  aria-label="温度"
-                  onChange={(event) => updateTemperature(preset.id, event.target.value)}
-                  onBlur={() => {
-                    // Typing "0." is a valid intermediate state; the committed
-                    // number is what the request uses, so resync the text here.
-                    setDrafts(({ [`temp:${preset.id}`]: _drop, ...rest }) => rest)
-                  }}
-                />
-                <input
-                  className="in in-num"
-                  type="number"
-                  step="1000"
-                  min="0"
-                  value={preset.contextLimit || ''}
-                  placeholder="不限"
-                  aria-label="上下文上限（token）"
-                  onChange={(event) =>
-                    setPreset(preset.id, { contextLimit: Number(event.target.value) || 0 })
-                  }
-                />
-                <ThinkSelect
-                  providerId={preset.providerId}
-                  model={preset.model}
-                  value={preset.thinking}
-                  onChange={(level) => setPreset(preset.id, { thinking: level })}
-                />
-                <button
-                  className="btn btn-quiet"
-                  onClick={() => {
-                    void askConfirm({
-                      title: `删除预设「${preset.name}」？`,
-                      detail: '用它提问的对话会改指第一个剩下的预设。'
-                    }).then((yes) => {
-                      if (!yes) return
-                      const rest = settings.presets.filter((p) => p.id !== preset.id)
-                      const fallback = rest[0]?.id ?? ''
-                      update({
-                        presets: rest,
-                        ...(settings.mainPresetId === preset.id ? { mainPresetId: fallback } : {}),
-                        ...(settings.branchPresetId === preset.id ? { branchPresetId: fallback } : {})
+              <div className="group-cell preset-block" key={preset.id}>
+                <div className="preset-main">
+                  <input
+                    className="in in-name"
+                    value={preset.name}
+                    aria-label="预设名"
+                    onChange={(event) => setPreset(preset.id, { name: event.target.value })}
+                  />
+                  <Select
+                    ariaLabel={`${preset.name} 使用的供应商`}
+                    value={preset.providerId}
+                    options={settings.providers.map((provider) => ({
+                      value: provider.id,
+                      label: provider.name
+                    }))}
+                    onChange={(providerId) => setPreset(preset.id, { providerId })}
+                  />
+                  <ModelField
+                    providerId={preset.providerId}
+                    value={preset.model}
+                    ariaLabel="模型 id"
+                    onChange={(model) => setPreset(preset.id, { model })}
+                  />
+                  <button
+                    className="btn btn-quiet"
+                    onClick={() => {
+                      void askConfirm({
+                        title: `删除预设「${preset.name}」？`,
+                        detail: '用它提问的对话会改指第一个剩下的预设。'
+                      }).then((yes) => {
+                        if (!yes) return
+                        const rest = settings.presets.filter((p) => p.id !== preset.id)
+                        const fallback = rest[0]?.id ?? ''
+                        update({
+                          presets: rest,
+                          ...(settings.mainPresetId === preset.id ? { mainPresetId: fallback } : {}),
+                          ...(settings.branchPresetId === preset.id ? { branchPresetId: fallback } : {})
+                        })
                       })
-                    })
-                  }}
-                >
-                  删除预设
-                </button>
+                    }}
+                  >
+                    删除预设
+                  </button>
+                </div>
+                <div className="preset-more">
+                  <label className="mini">
+                    <span>温度</span>
+                    <input
+                      className="in in-num"
+                      type="text"
+                      inputMode="decimal"
+                      value={drafts[`temp:${preset.id}`] ?? String(preset.temperature)}
+                      aria-label="温度"
+                      onChange={(event) => updateTemperature(preset.id, event.target.value)}
+                      onBlur={() => {
+                        // Typing "0." is a valid intermediate state; the committed
+                        // number is what the request uses, so resync the text here.
+                        setDrafts(({ [`temp:${preset.id}`]: _drop, ...rest }) => rest)
+                      }}
+                    />
+                  </label>
+                  <label className="mini">
+                    <span>上下文</span>
+                    <input
+                      className="in in-num"
+                      type="number"
+                      step="1000"
+                      min="0"
+                      value={preset.contextLimit || ''}
+                      placeholder="不限"
+                      aria-label="上下文上限（token）"
+                      onChange={(event) =>
+                        setPreset(preset.id, { contextLimit: Number(event.target.value) || 0 })
+                      }
+                    />
+                  </label>
+                  <div className="mini">
+                    <span>思考</span>
+                    <ThinkSelect
+                      providerId={preset.providerId}
+                      model={preset.model}
+                      value={preset.thinking}
+                      onChange={(level) => setPreset(preset.id, { thinking: level })}
+                    />
+                  </div>
+                </div>
               </div>
             ))}
             <button
@@ -277,10 +281,13 @@ export function ModelsPage() {
 
         <section className="sheet-section">
           <h3>默认</h3>
-          <div className="group">
-            <div className="defaults">
-              <label className="field">
-                <span>主对话所用</span>
+          <div className="set-rows">
+            <div className="set-row">
+              <div className="set-label">
+                主对话
+                <span className="set-desc">正文这一列用哪个预设</span>
+              </div>
+              <div className="set-control">
                 <Select
                   ariaLabel="主对话所用预设"
                   value={settings.mainPresetId}
@@ -290,9 +297,14 @@ export function ModelsPage() {
                   }))}
                   onChange={(mainPresetId) => update({ mainPresetId })}
                 />
-              </label>
-              <label className="field">
-                <span>分支与命名所用</span>
+              </div>
+            </div>
+            <div className="set-row">
+              <div className="set-label">
+                分支与命名
+                <span className="set-desc">边注回答、以及给对话取标题</span>
+              </div>
+              <div className="set-control">
                 <Select
                   ariaLabel="新分支所用预设"
                   value={settings.branchPresetId}
@@ -302,7 +314,7 @@ export function ModelsPage() {
                   }))}
                   onChange={(branchPresetId) => update({ branchPresetId })}
                 />
-              </label>
+              </div>
             </div>
           </div>
         </section>

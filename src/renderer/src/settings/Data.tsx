@@ -4,8 +4,8 @@ import { askConfirm } from '../Confirm'
 import { useChat } from '../store'
 
 /**
- * What lives on disk, and the three ways to get rid of it. Every destructive
- * action goes through the app's own dialog; nothing here deletes without one.
+ * What lives on disk, and the ways to get rid of it. One row per fact: the name
+ * on the left, the one action that touches it on the right.
  */
 export function DataPage() {
   const sessions = useChat((s) => s.sessions)
@@ -48,57 +48,68 @@ export function DataPage() {
   return (
     <>
       <section className="sheet-section">
-        <h3>位置</h3>
-        <div className="group">
-          <div className="data-row">
-            <code className="data-path">{info?.dataDir ?? '…'}</code>
-            <button className="btn btn-secondary" onClick={() => void window.api.revealData()}>
-              在 Finder 中显示
-            </button>
+        <h3>存储</h3>
+        <div className="set-rows">
+          <div className="set-row">
+            <div className="set-label">
+              数据文件夹
+              <code className="data-path">{info?.dataDir ?? '…'}</code>
+            </div>
+            <div className="set-control">
+              <button className="btn btn-secondary" onClick={() => void window.api.revealData()}>
+                在 Finder 中显示
+              </button>
+            </div>
           </div>
-          <p className="data-note">
-            {sessions.length} 场对话 · 每场一个 JSON 文件 · API key 在系统钥匙串里
-          </p>
+          <div className="set-row">
+            <div className="set-label">
+              对话
+              <span className="set-desc">
+                {sessions.length} 场，每场一个 JSON 文件；key 在系统钥匙串里
+              </span>
+            </div>
+            <div className="set-control">
+              <button className="btn btn-secondary" onClick={() => void exportAll()}>
+                导出全部
+              </button>
+            </div>
+          </div>
+          <div className="set-row">
+            <div className="set-label">
+              模型能力缓存
+              <span className="set-desc">探到的上下文长度与思考档位，删掉后重新探测</span>
+            </div>
+            <div className="set-control">
+              <button className="btn btn-secondary" onClick={() => void clearCache()}>
+                清除
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
       <section className="sheet-section">
-        <h3>导出</h3>
-        <div className="group">
-          <div className="data-row">
-            <button className="btn btn-secondary" onClick={() => void exportAll()}>
-              导出全部对话
-            </button>
-            <span className="data-note">一个 JSON 文件，不依赖这个应用也能读。</span>
-          </div>
-        </div>
-      </section>
-
-      <section className="sheet-section">
-        <h3>清理</h3>
-        <div className="group">
-          <div className="data-row">
-            <button className="btn btn-secondary" onClick={() => void clearCache()}>
-              清除模型能力缓存
-            </button>
-            <span className="data-note">探到的上下文长度与思考档位。删掉后重新探测。</span>
-          </div>
-          <div className="data-row data-danger">
-            <button className="btn btn-danger-quiet" onClick={() => void clearAll()}>
+        <h3>危险</h3>
+        <div className="set-rows">
+          <div className="set-row is-danger">
+            <div className="set-label">
               清空全部对话
-            </button>
-            <span className="data-note">所有会话文件。项目文件夹不动。</span>
+              <span className="set-desc">所有会话文件；项目文件夹不动，不能撤销</span>
+            </div>
+            <div className="set-control">
+              <button className="btn btn-danger-quiet" onClick={() => void clearAll()}>
+                清空
+              </button>
+            </div>
           </div>
         </div>
       </section>
 
       <section className="sheet-section">
         <h3>关于</h3>
-        <div className="group">
-          <p className="data-note">
-            对位 {info?.version ?? '…'} · Electron {info?.electron ?? '…'}
-          </p>
-        </div>
+        <p className="set-desc">
+          对位 {info?.version ?? '…'} · Electron {info?.electron ?? '…'}
+        </p>
       </section>
     </>
   )

@@ -59,7 +59,7 @@ export function InstructionPage() {
                 </button>
               )}
             </h3>
-            <div className="group">
+            <div>
               <p className="prompt-hint">{hint}</p>
               <textarea
                 className="prompt-box"
