@@ -17,6 +17,7 @@ interface HNode {
   properties?: Record<string, unknown>
   children?: HNode[]
   value?: string
+  position?: { start?: { offset?: number }; end?: { offset?: number } }
 }
 
 /**
@@ -33,6 +34,9 @@ export const katexTrust = (context: { command: string }) =>
  */
 const SEGMENT = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/
 
+const DISPLAY_MATH = /\\\[([\s\S]*?)\\\]/g
+const INLINE_MATH = /\\\(([\s\S]*?)\\\)/g
+
 export function normalizeMath(source: string) {
   return source
     .split(SEGMENT)
@@ -40,10 +44,164 @@ export function normalizeMath(source: string) {
       index % 2 === 1
         ? part
         : part
-            .replace(/\\\[([\s\S]*?)\\\]/g, (_, body: string) => `\n$$\n${body.trim()}\n$$\n`)
-            .replace(/\\\(([\s\S]*?)\\\)/g, (_, body: string) => `$${body.trim()}$`)
+            .replace(DISPLAY_MATH, (_, body: string) => `\n$$\n${body.trim()}\n$$\n`)
+            .replace(INLINE_MATH, (_, body: string) => `$${body.trim()}$`)
     )
     .join('')
+}
+
+/**
+ * Maps offsets in a normalised text back to the text it came from.
+ *
+ * A replacement has no character-to-character correspondence with what it
+ * replaced (`\[x\]` is five characters, `\n$$\nx\n$$\n` is nine), so an offset
+ * inside one is clamped to the edge the caller asks for: a span that begins in
+ * a replacement begins at its first source character, and one that ends in it
+ * ends at its last. Between replacements the mapping is a constant shift.
+ */
+export interface SourceEdits {
+  /** Offset in the normalised text → offset in the source text. */
+  toSource(offset: number, edge: 'start' | 'end'): number
+}
+
+const IDENTITY_EDITS: SourceEdits = { toSource: (offset) => offset }
+
+/** One run of normalised text that replaced one run of source text. */
+interface Edit {
+  normStart: number
+  normEnd: number
+  srcStart: number
+  srcEnd: number
+}
+
+/**
+ * `normalizeMath` for a document, plus the map back to the file.
+ *
+ * The text is produced by the same two replacements, in the same order, so an
+ * answer and a document of the same source render identically. The one
+ * difference is an inline formula written inside a display formula
+ * (`\[a \(b\) c\]`), which the answer path rewrites and this one leaves
+ * alone: it is invalid LaTeX, and keeping the map simple is worth more than
+ * reproducing it.
+ *
+ * `SourceEdits` is what `sourceSpans` needs, so a span written into the DOM can
+ * carry the file's own offsets even after remark-math's rewrites.
+ */
+export function normalizeMathMapped(source: string): { text: string; edits: SourceEdits } {
+  const chunks: Chunk[] = []
+  let base = 0
+  source.split(SEGMENT).forEach((part, index) => {
+    // Odd indices are code spans and fences: `normalizeMath` never touches them.
+    if (index % 2 === 1) chunks.push(exact(part, base))
+    else chunks.push(...normalisePart(part, base))
+    base += part.length
+  })
+
+  let text = ''
+  const edits: Edit[] = []
+  for (const chunk of chunks) {
+    if (!chunk.exact) {
+      edits.push({
+        normStart: text.length,
+        normEnd: text.length + chunk.text.length,
+        srcStart: chunk.srcStart,
+        srcEnd: chunk.srcEnd
+      })
+    }
+    text += chunk.text
+  }
+  return { text, edits: sourceEdits(edits, text.length) }
+}
+
+/** A run of text; `exact` runs map to their source range character by character. */
+interface Chunk {
+  text: string
+  srcStart: number
+  srcEnd: number
+  exact: boolean
+}
+
+const exact = (text: string, srcStart: number): Chunk => ({
+  text,
+  srcStart,
+  srcEnd: srcStart + text.length,
+  exact: true
+})
+
+const replaced = (text: string, srcStart: number, srcEnd: number): Chunk => ({
+  text,
+  srcStart,
+  srcEnd,
+  exact: false
+})
+
+/** Display formulas first, then inline ones in the text left untouched, as `normalizeMath` does. */
+function normalisePart(part: string, base: number): Chunk[] {
+  const chunks: Chunk[] = []
+  let last = 0
+  for (const match of part.matchAll(DISPLAY_MATH)) {
+    const at = match.index ?? 0
+    if (at > last) chunks.push(exact(part.slice(last, at), base + last))
+    chunks.push(replaced(`\n$$\n${(match[1] ?? '').trim()}\n$$\n`, base + at, base + at + match[0].length))
+    last = at + match[0].length
+  }
+  if (last < part.length) chunks.push(exact(part.slice(last), base + last))
+
+  const out: Chunk[] = []
+  for (const chunk of chunks) {
+    if (!chunk.exact) {
+      out.push(chunk)
+      continue
+    }
+    let inner = 0
+    for (const match of chunk.text.matchAll(INLINE_MATH)) {
+      const at = match.index ?? 0
+      if (at > inner) out.push(exact(chunk.text.slice(inner, at), chunk.srcStart + inner))
+      out.push(
+        replaced(`$${(match[1] ?? '').trim()}$`, chunk.srcStart + at, chunk.srcStart + at + match[0].length)
+      )
+      inner = at + match[0].length
+    }
+    if (inner < chunk.text.length) out.push(exact(chunk.text.slice(inner), chunk.srcStart + inner))
+  }
+  return out
+}
+
+/** A binary search over the disjoint, ordered replacements, then a constant shift. */
+function sourceEdits(edits: readonly Edit[], length: number): SourceEdits {
+  if (edits.length === 0) return IDENTITY_EDITS
+  // Shift contributed by the first n replacements: what `toSource` adds to an
+  // offset that sits after them. Adjacent replacements never overlap.
+  const shiftAfter: number[] = []
+  let shift = 0
+  for (const edit of edits) {
+    shift += edit.srcEnd - edit.srcStart - (edit.normEnd - edit.normStart)
+    shiftAfter.push(shift)
+  }
+
+  return {
+    toSource(offset, edge) {
+      const at = Math.max(0, Math.min(Math.floor(offset), length))
+      let lo = 0
+      let hi = edits.length - 1
+      let hit = -1
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1
+        if (edits[mid].normStart <= at) {
+          hit = mid
+          lo = mid + 1
+        } else hi = mid - 1
+      }
+      if (hit < 0) return at
+
+      const edit = edits[hit]
+      if (at >= edit.normEnd) return at + shiftAfter[hit]
+      // An offset exactly at the start is outside the replacement for an end
+      // edge: the text before it ends where the replacement begins.
+      if (edge === 'end' && at <= edit.normStart) return at + (hit > 0 ? shiftAfter[hit - 1] : 0)
+      return edge === 'start' ? edit.srcStart : edit.srcEnd
+    }
+  }
 }
 
 /** Strips the `$$`/`$` a model may add around an already-fenced expression. */
@@ -111,12 +269,17 @@ function textOf(node: HNode): string {
   return (node.children ?? []).map(textOf).join('')
 }
 
-function mathNode(tex: string, display: boolean): HNode {
+/**
+ * The formula keeps the source position of the node it replaced, so a document
+ * can map a selection inside it back to the `$…$` the reader wrote.
+ */
+function mathNode(tex: string, display: boolean, position?: HNode['position']): HNode {
   return {
     type: 'element',
     tagName: 'math-node',
     properties: display ? { dataTex: tex, dataDisplay: 'true' } : { dataTex: tex },
-    children: []
+    children: [],
+    ...(position ? { position } : {})
   }
 }
 
@@ -137,7 +300,9 @@ export function rehypeMath() {
         // A fenced formula is a `pre` holding a math `code`: the block goes away.
         const code = node.tagName === 'pre' ? (node.children ?? []).find((c) => c.type === 'element') : undefined
         if (code && classesOf(code).includes('language-math')) {
-          children[i] = mathNode(textOf(node), true)
+          // `displayMath` builds the `pre` itself for a lone inline formula, and
+          // that wrapper has no position of its own; the code inside does.
+          children[i] = mathNode(textOf(node), true, node.position ?? code.position)
           continue
         }
         const classes = classesOf(node)
@@ -146,7 +311,7 @@ export function rehypeMath() {
           classes.includes('math-display') ||
           classes.includes('math-inline')
         ) {
-          children[i] = mathNode(textOf(node), classes.includes('math-display'))
+          children[i] = mathNode(textOf(node), classes.includes('math-display'), node.position)
           continue
         }
         visit(node)

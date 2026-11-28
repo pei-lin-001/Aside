@@ -1,0 +1,43 @@
+import { memo, useMemo } from 'react'
+import Markdown from 'react-markdown'
+import type { AsideRange } from './docSource'
+import { COMPONENTS } from './Markdown'
+import { REMARK_PLUGINS, documentRehypePlugins } from './markdownPlugins'
+import { normalizeMathMapped } from './mathRender'
+
+/**
+ * A markdown document from the reader's project.
+ *
+ * The same plugins and the same components as an answer, plus the two passes
+ * that carry the file's offsets into the DOM (`sourceSpans`) and draw the
+ * asides back into the text (`asideMarks`). Math is normalised with the mapped
+ * variant, because every span it writes has to point at the file, not at the
+ * rewritten text remark parses.
+ *
+ * The whole document is parsed in one piece: it does not stream, and a re-parse
+ * only happens when the text, the ranges or the figure scope change.
+ */
+export const DocMarkdown = memo(function DocMarkdown({
+  source,
+  ranges = [],
+  scope = 'doc'
+}: {
+  source: string
+  /** Merged asides, from `mergeRanges(docMarkers(...))`. */
+  ranges?: readonly AsideRange[]
+  /** Distinguishes this document's figure ids from any other block's. */
+  scope?: string
+}) {
+  const { text, edits } = useMemo(() => normalizeMathMapped(source), [source])
+  const plugins = useMemo(
+    () => documentRehypePlugins({ figures: true, scope, source: text, edits, ranges }),
+    [text, edits, ranges, scope]
+  )
+  return (
+    <div className="prose">
+      <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={plugins} components={COMPONENTS}>
+        {text}
+      </Markdown>
+    </div>
+  )
+})

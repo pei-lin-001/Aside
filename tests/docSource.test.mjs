@@ -1,0 +1,154 @@
+// Where a rendered document's pieces sit in the file: line offsets for the code
+// view, merged aside ranges for the marks, and the resolution of every aside
+// against the text as it is now. Pure functions, no DOM.
+
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { buildTextLocator } from '../src/renderer/src/anchor.ts'
+import { docMarkers, mergeRanges, sourceLines, splitByRanges } from '../src/renderer/src/docSource.ts'
+import { appendNode, createDocumentSession, forkDocThread, forkThread } from '../src/renderer/src/session.ts'
+
+/** A mark as `docMarkers` hands one over. */
+const mark = (id, createdAt, start, end) => ({
+  thread: { id, parentThreadId: 'main', nodeIds: [], createdAt },
+  state: 'exact',
+  range: { start, end }
+})
+
+const noRange = (id, createdAt) => ({
+  thread: { id, parentThreadId: 'main', nodeIds: [], createdAt },
+  state: 'lost'
+})
+
+test('sourceLines 给出每行的文本与偏移，空文件没有行', () => {
+  assert.deepEqual(sourceLines(''), [])
+  assert.deepEqual(sourceLines('a'), [{ text: 'a', start: 0, end: 1 }])
+  assert.deepEqual(sourceLines('a\nbc\n'), [
+    { text: 'a', start: 0, end: 1 },
+    { text: 'bc', start: 2, end: 4 },
+    // The newline after the last line is the empty line an editor shows.
+    { text: '', start: 5, end: 5 }
+  ])
+  // Every line's slice is the line, and lines tile the text.
+  const text = '第一行\n\n  const b = 2\n'
+  for (const line of sourceLines(text)) assert.equal(text.slice(line.start, line.end), line.text)
+  assert.equal(sourceLines(text).map((line) => line.text).join('\n'), text)
+})
+
+test('mergeRanges 合并重叠、最新的旁问胜出，整篇不进区间', () => {
+  const merged = mergeRanges([
+    mark('t2', 20, 14, 21),
+    mark('t1', 10, 6, 18),
+    noRange('t3', 30)
+  ])
+  assert.deepEqual(merged, [{ start: 6, end: 21, threadIds: ['t1', 't2'], newest: 't2' }])
+})
+
+test('mergeRanges 不合并只相接的两段，每段仍指向自己的旁问', () => {
+  const merged = mergeRanges([mark('t1', 1, 0, 5), mark('t2', 2, 5, 9)])
+  assert.deepEqual(merged, [
+    { start: 0, end: 5, threadIds: ['t1'], newest: 't1' },
+    { start: 5, end: 9, threadIds: ['t2'], newest: 't2' }
+  ])
+})
+
+test('mergeRanges 含在另一段里时取并集，最新一条仍是 createdAt 最大的', () => {
+  const merged = mergeRanges([mark('t2', 5, 2, 4), mark('t1', 1, 0, 10), mark('t3', 9, 3, 6)])
+  assert.deepEqual(merged, [{ start: 0, end: 10, threadIds: ['t1', 't2', 't3'], newest: 't3' }])
+  assert.deepEqual(mergeRanges([]), [])
+})
+
+test('splitByRanges 在区间起止处切开，跨多个区间也按阅读顺序', () => {
+  const ranges = mergeRanges([mark('t1', 1, 12, 14), mark('t2', 2, 15, 17)])
+  assert.deepEqual(splitByRanges('abcdefgh', 10, ranges), [
+    { text: 'ab', start: 10, end: 12 },
+    { text: 'cd', start: 12, end: 14, range: ranges[0] },
+    { text: 'e', start: 14, end: 15 },
+    { text: 'fg', start: 15, end: 17, range: ranges[1] },
+    { text: 'h', start: 17, end: 18 }
+  ])
+  // A range that starts before the node or ends after it is clipped to it.
+  assert.deepEqual(splitByRanges('xyz', 10, ranges), [
+    { text: 'xy', start: 10, end: 12 },
+    { text: 'z', start: 12, end: 13, range: ranges[0] }
+  ])
+  assert.deepEqual(splitByRanges('abc', 100, ranges), [{ text: 'abc', start: 100, end: 103 }])
+  assert.deepEqual(splitByRanges('', 5, ranges), [])
+})
+
+const TEXT = '# 标题\n\n第一段文字\n\n第二段文字\n'
+const DOC = { text: TEXT, hash: 'hash-1' }
+const DOC_REF = { kind: 'file', projectId: 'p1', path: 'a.md' }
+
+function asideAt(session, start, end, docHash = DOC.hash) {
+  const locator = buildTextLocator({ text: TEXT, start, end, docHash })
+  return forkDocThread(session, session.mainThreadId, locator, undefined)
+}
+
+test('docMarkers 解出每条旁问的位置与状态，同一份正文不重算', () => {
+  let session = createDocumentSession(DOC_REF)
+  const first = asideAt(session, 6, 11)
+  session = first.session
+  const second = asideAt(session, 14, 19)
+  session = second.session
+
+  const marks = docMarkers(session, DOC)
+  assert.deepEqual(
+    marks.map((entry) => ({ id: entry.thread.id, state: entry.state, range: entry.range })),
+    [
+      { id: first.threadId, state: 'exact', range: { start: 6, end: 11 } },
+      { id: second.threadId, state: 'exact', range: { start: 14, end: 19 } }
+    ]
+  )
+  assert.equal(docMarkers(session, DOC), marks)
+
+  // A re-read of the same session against different text resolves again, and the
+  // passage is found where it moved to rather than where it used to be.
+  const shifted = { text: '前言\n\n' + TEXT, hash: 'hash-2' }
+  const moved = docMarkers(session, shifted)
+  assert.notEqual(moved, marks)
+  assert.equal(moved[0].state, 'moved')
+  assert.deepEqual(moved[0].range, { start: 10, end: 15 })
+})
+
+test('docMarkers 不画整篇旁问，也不画已经找不到的段落', () => {
+  let session = createDocumentSession(DOC_REF)
+  const whole = forkDocThread(session, session.mainThreadId, { kind: 'whole' }, undefined)
+  session = whole.session
+  const aside = asideAt(session, 6, 11)
+  session = aside.session
+
+  const marks = docMarkers(session, DOC)
+  const wholeMark = marks.find((entry) => entry.thread.id === whole.threadId)
+  assert.equal(wholeMark.state, 'exact')
+  assert.equal(wholeMark.range, undefined)
+  assert.deepEqual(mergeRanges(marks).map((range) => range.threadIds), [[aside.threadId]])
+
+  const gone = docMarkers(session, { text: '完全换掉的一段文字', hash: 'hash-3' })
+  const lost = gone.find((entry) => entry.thread.id === aside.threadId)
+  assert.equal(lost.state, 'lost')
+  assert.equal(lost.range, undefined)
+})
+
+test('旁问里的分支共用同一条正文位置', () => {
+  let session = createDocumentSession(DOC_REF)
+  const aside = asideAt(session, 6, 11)
+  session = aside.session
+  const node = { id: 'u1', role: 'user', content: '追问', createdAt: Date.now() }
+  session = appendNode(session, aside.threadId, node)
+  const branch = forkThread(session, aside.threadId, node.id, undefined)
+  session = branch.session
+
+  const marks = docMarkers(session, DOC)
+  assert.deepEqual(
+    marks.map((entry) => entry.range),
+    [
+      { start: 6, end: 11 },
+      { start: 6, end: 11 }
+    ]
+  )
+  // One passage, one mark; both asides ride on it.
+  const [range] = mergeRanges(marks)
+  assert.deepEqual(range.threadIds.slice().sort(), [aside.threadId, branch.threadId].sort())
+})

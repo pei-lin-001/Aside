@@ -56,8 +56,18 @@ export const styleIsSafe = (value: string) => cssIsSafe(value)
  * `Link`, which hands http(s) to the system browser and never navigates this
  * window. Anything that could run or read (`javascript:`, `data:`, `file:`) is
  * still out, and `//host` is rejected because it inherits the page's protocol.
+ *
+ * `allowRelative` is for a document: with a project root, `src/a.ts` is a path
+ * inside that project, and `Link` hands it to the same opener the tool rows use.
+ * The main process still confirms the path is inside the project, so this only
+ * decides whether the address survives the sanitizer.
  */
-export const linkHrefIsAllowed = (value: string) => {
+export const linkHrefIsAllowed = (value: string, allowRelative = false) => {
   const trimmed = value.trim().toLowerCase()
-  return trimmed === '' || /^(#|https?:\/\/|mailto:|tel:)/.test(trimmed)
+  if (trimmed === '') return true
+  if (/^(#|https?:\/\/|mailto:|tel:)/.test(trimmed)) return true
+  if (!allowRelative) return false
+  // A scheme (`javascript:`, `data:`, `file:`) or a protocol-relative `//host`
+  // are not project paths; neither is anything starting at the filesystem root.
+  return !/^[a-z][a-z0-9+.-]*:/.test(trimmed) && !/^[/\\]/.test(trimmed)
 }

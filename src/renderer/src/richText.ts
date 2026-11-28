@@ -221,6 +221,11 @@ export interface SanitizeOptions {
    * renders in pieces, and `fig-1` in two pieces would be one id twice.
    */
   idPrefix?: string
+  /**
+   * A document with a project root may link to a path in that project; an answer
+   * without one has no base to resolve `src/a.ts` against, so it is dropped.
+   */
+  allowRelativeLinks?: boolean
 }
 
 const isElement = (node: HNode) => node.type === 'element'
@@ -339,7 +344,7 @@ export function sanitizeFigures(options: SanitizeOptions = {}) {
           const href = value.trim()
           const anchor = name === 'href' && tagOf(node) === 'a'
           if (anchor) {
-            if (!href || !linkHrefIsAllowed(href)) continue
+            if (!href || !linkHrefIsAllowed(href, options.allowRelativeLinks)) continue
           } else if (!href.startsWith('#')) continue
 
           // Internal references follow the rewritten id, so two answers cannot

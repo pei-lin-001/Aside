@@ -22,6 +22,7 @@ interface HNode {
   properties?: Record<string, unknown>
   children?: HNode[]
   value?: string
+  position?: { start?: { offset?: number }; end?: { offset?: number } }
 }
 
 export interface FigureFenceOptions {
@@ -393,7 +394,12 @@ export function figureFence(options: FigureFenceOptions) {
             type: 'element',
             tagName: 'div',
             properties: { className: ['figure'], 'data-fig': figId },
-            children: content
+            children: content,
+            // The fence's own position, so a document can map a selection in the
+            // drawing back to the ```html block it came from. The markup inside
+            // has positions of its own, but they count from the fence body and
+            // mean nothing in the file.
+            ...(node.position ? { position: node.position } : {})
           }
           continue
         }

@@ -35,7 +35,21 @@ function MathBlock({ tex }: { tex: string }) {
   return <div className="prose-math" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
-function CodeBlock({ code, lang, live }: { code: string; lang: string; live?: boolean }) {
+function CodeBlock({
+  code,
+  lang,
+  live,
+  dataSrc,
+  dataAside
+}: {
+  code: string
+  lang: string
+  live?: boolean
+  /** Set only for a document: the fence body's offsets in the file. */
+  dataSrc?: string
+  /** Set only for a document: the asides covering this fence. */
+  dataAside?: string
+}) {
   const [html, setHtml] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [near, setNear] = useState(false)
@@ -111,7 +125,7 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live?: bo
   }
 
   return (
-    <figure className="code" ref={figure}>
+    <figure className="code" ref={figure} data-src={dataSrc} data-aside={dataAside}>
       <figcaption className="code-bar">
         <span className="code-lang">{lang || 'text'}</span>
         <button
@@ -176,16 +190,33 @@ const Link: Components['a'] = ({ href, children }) => (
  * and including it would defeat the memo and re-render every formula per frame.
  */
 const MathNode = memo(
-  function MathNode({ 'data-tex': tex, 'data-display': display }: { 'data-tex'?: string; 'data-display'?: string }) {
+  function MathNode({
+    'data-tex': tex,
+    'data-display': display,
+    'data-src': src,
+    'data-aside': aside
+  }: {
+    'data-tex'?: string
+    'data-display'?: string
+    /** Only a document carries these: the formula's `$…$` and the asides on it. */
+    'data-src'?: string
+    'data-aside'?: string
+  }) {
     return (
       <span
+        data-src={src}
+        data-aside={aside}
         dangerouslySetInnerHTML={{
           __html: renderMath(tex ?? '', display === 'true')
         }}
       />
     )
   },
-  (a, b) => a['data-tex'] === b['data-tex'] && a['data-display'] === b['data-display']
+  (a, b) =>
+    a['data-tex'] === b['data-tex'] &&
+    a['data-display'] === b['data-display'] &&
+    a['data-src'] === b['data-src'] &&
+    a['data-aside'] === b['data-aside']
 )
 
 /** `math-node` is not an intrinsic element, so Components cannot name it. */
@@ -201,24 +232,37 @@ const LiveContext = createContext(false)
 /**
  * One set for both modes, at module level. react-markdown treats a new component
  * function as a new element type, so components created inside render would
- * unmount and remount every block on every streamed frame.
+ * unmount and remount every block on every streamed frame. `DocMarkdown` shares
+ * this set: the same answer and document markup is what the source spans were
+ * measured against.
  */
-const COMPONENTS: ComponentsWithMath = {
-  pre: ({ children }) => {
+export const COMPONENTS: ComponentsWithMath = {
+  pre: ({ children, ...rest }) => {
     const live = useContext(LiveContext)
     const child = Array.isArray(children) ? children[0] : children
     // A bare `<pre>` written inside a figure has no `<code>` child; it is
     // markup, not a fenced block, so it keeps its own contents.
     if (!isValidElement(child) || child.type !== 'code') return <pre>{children}</pre>
-    const props = (child.props ?? {}) as { className?: string; children?: unknown }
-    const lang = /language-([\w+-]+)/.exec(props.className ?? '')?.[1] ?? ''
-    const code = String(props.children ?? '').replace(/\n$/, '')
+    const codeProps = (child.props ?? {}) as {
+      className?: string
+      children?: unknown
+      'data-src'?: string
+      'data-aside'?: string
+    }
+    const lang = /language-([\w+-]+)/.exec(codeProps.className ?? '')?.[1] ?? ''
+    const code = String(codeProps.children ?? '').replace(/\n$/, '')
+    // A document marks the fence body on the `code` element (the range the
+    // reader can quote); the element itself only knows the whole fence. None of
+    // this exists in an answer, so its markup is unchanged.
+    const pre = rest as { 'data-src'?: string; 'data-aside'?: string }
+    const src = codeProps['data-src'] ?? pre['data-src']
+    const aside = pre['data-aside'] ?? codeProps['data-aside']
     // A widget runs script and owns a frame; it only exists once it has fully
     // arrived, since re-mounting it per frame would restart it. `html`/`svg`
     // fences never reach here: `figureFence` already turned them into DOM.
     if (lang === 'widget') return live ? null : <WidgetFigure html={code} />
     if (MATH_LANGS.has(lang)) return <MathBlock tex={code} />
-    return <CodeBlock code={code} lang={lang} live={live} />
+    return <CodeBlock code={code} lang={lang} live={live} dataSrc={src} dataAside={aside} />
   },
   table: Table,
   a: Link,
