@@ -108,7 +108,7 @@ export interface Preferences {
     leading?: number
     /** Width of the reading column, in px. */
     col?: number
-    /** Absent in profiles saved before the reading font existed; defaults to wenkai. */
+    /** Absent in profiles saved before the reading font existed; defaults to the system face. */
     font?: ReadingFont
   }
 }

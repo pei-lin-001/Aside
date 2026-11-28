@@ -2,13 +2,17 @@ import type { Preferences, ReadingFont } from './types'
 
 /** The reading fonts in the order 阅读 lists them; labels are set in the face they name. */
 export const READING_FONTS: readonly { value: ReadingFont; label: string }[] = [
+  { value: 'system', label: '系统字体' },
   { value: 'wenkai', label: '霞鹜文楷' },
   { value: 'serif', label: '思源宋体' },
-  { value: 'sans', label: '思源黑体' },
-  { value: 'system', label: '苹方（系统）' }
+  { value: 'sans', label: '思源黑体' }
 ]
 
-export const DEFAULT_READING_FONT: ReadingFont = 'wenkai'
+/**
+ * Each platform's own face (PingFang on macOS, Microsoft YaHei on Windows, Noto
+ * Sans CJK on Linux): nothing to download, and it reads like the rest of the OS.
+ */
+export const DEFAULT_READING_FONT: ReadingFont = 'system'
 
 /** Every reading preference with the built-in default filled in. */
 export interface Reading {
@@ -29,7 +33,7 @@ const clamp = (value: unknown, min: number, max: number, fallback: number) =>
 
 /**
  * Profiles saved before the reading font existed simply lack the field, so it is
- * defaulted here instead of being migrated: absent means 霞鹜文楷.
+ * defaulted here instead of being migrated: absent means the system face.
  */
 export function normalizeReading(raw: Preferences['reading'] | undefined): Reading {
   return {

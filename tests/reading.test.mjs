@@ -19,13 +19,13 @@ test('阅读偏好：没有字体字段的旧配置读成默认字体', () => {
     fontScale: 1.08,
     leading: 1.9,
     col: 780,
-    font: 'wenkai'
+    font: 'system'
   })
 })
 
 test('阅读偏好：每个可选字体都原样保留，未知值退回默认', () => {
   for (const font of READING_FONTS) assert.equal(normalizeReading({ font: font.value }).font, font.value)
-  for (const bad of ['comic', '', 42, null, {}]) assert.equal(normalizeReading({ font: bad }).font, 'wenkai')
+  for (const bad of ['comic', '', 42, null, {}]) assert.equal(normalizeReading({ font: bad }).font, 'system')
 })
 
 test('阅读偏好：字号、行距、栏宽仍被夹在可用范围内', () => {
@@ -39,7 +39,7 @@ test('阅读偏好：字号、行距、栏宽仍被夹在可用范围内', () =>
     fontScale: 0.85,
     leading: 1.5,
     col: 560,
-    font: 'wenkai'
+    font: 'system'
   })
   // Not a number, not even a real one: the designed value.
   assert.equal(normalizeReading({ fontScale: NaN, leading: Infinity }).fontScale, 1)

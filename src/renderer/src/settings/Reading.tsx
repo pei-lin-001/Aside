@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Icon } from '../icons/Icon'
 import { MarkdownView } from '../Markdown'
 import { Select } from '../Select'
@@ -5,6 +6,7 @@ import { READING_FONTS, normalizeReading } from '../../../shared/reading'
 import { THEME_PREFERENCES, normalizeTheme } from '../../../shared/theme'
 import type { ReadingFont } from '../../../shared/types'
 import { useChat } from '../store'
+import { loadWenkai } from '../webfonts'
 
 /** A specimen, not a promise: the same prose pipeline the answers go through. */
 const SPECIMEN = [
@@ -47,6 +49,8 @@ const nearest = (steps: { value: number }[], value: number) =>
 export function ReadingPage() {
   const settings = useChat((s) => s.settings)
   const update = useChat((s) => s.updateSettings)
+  // The 霞鹜文楷 choice is set in its own face.
+  useEffect(loadWenkai, [])
   if (!settings) return null
   const reading = normalizeReading(settings.preferences?.reading)
   const theme = normalizeTheme(settings.preferences?.theme)

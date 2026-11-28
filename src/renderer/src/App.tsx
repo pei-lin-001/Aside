@@ -13,6 +13,7 @@ import { normalizeReading } from '../../shared/reading'
 import { normalizeTheme } from '../../shared/theme'
 import { useTheme } from './theme'
 import { useChat } from './store'
+import { loadWenkai } from './webfonts'
 
 export function App() {
   const ready = useChat((s) => s.ready)
@@ -58,6 +59,7 @@ export function App() {
     style.setProperty('--reader-leading', String(reading.leading))
     style.setProperty('--col', `${reading.col}px`)
     style.setProperty('--read', `var(--stack-${reading.font})`)
+    if (reading.font === 'wenkai') loadWenkai()
   }, [reading.fontScale, reading.leading, reading.col, reading.font])
 
   if (!ready) return <div className="boot">正在打开笔记…</div>

@@ -1,8 +1,7 @@
-// Type first: the four families the reading preference can pick, and Inter for
-// the interface. fonts.css carries the Noto and Inter faces (woff2 only); WenKai
-// ships its own unicode-range chunks, already woff2 only.
+// Type first: fonts.css carries the Noto and Inter faces (woff2 only). WenKai's
+// hundred-odd @font-face rules load only once it is picked (webfonts.ts); the
+// default reading face is the system's own.
 import './fonts.css'
-import 'lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css'
 import 'katex/dist/katex.min.css'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'

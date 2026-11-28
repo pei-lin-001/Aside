@@ -128,9 +128,12 @@
   --stack-serif: 'Noto Serif SC', 'Songti SC', 'STSong', 'PingFang SC', 'Hiragino Sans GB',
     serif;
   --stack-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  --stack-system: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', -apple-system,
-    sans-serif;
-  --read: var(--stack-wenkai);
+  /* The platform's own faces: macOS, then Windows, then Linux. Nothing here is
+     bundled, so the default reading font costs no download. */
+  --stack-system: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC',
+    'Source Han Sans SC', system-ui, sans-serif;
+  --read: var(--stack-system);
 
   /* One size per rank. Prose multiplies the reader's scale; the branch pane keeps
      its slightly smaller setting off the same multiplier. */
