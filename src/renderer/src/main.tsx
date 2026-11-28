@@ -1,17 +1,7 @@
 // Type first: the four families the reading preference can pick, and Inter for
-// the interface. Every face is unicode-range split, so only the chunks a page
-// actually shows are decoded.
-import '@fontsource-variable/inter'
-import '@fontsource/noto-serif-sc/chinese-simplified-400.css'
-import '@fontsource/noto-serif-sc/chinese-simplified-600.css'
-import '@fontsource/noto-serif-sc/latin-400.css'
-import '@fontsource/noto-serif-sc/latin-600.css'
-import '@fontsource/noto-sans-sc/chinese-simplified-400.css'
-import '@fontsource/noto-sans-sc/chinese-simplified-500.css'
-import '@fontsource/noto-sans-sc/chinese-simplified-600.css'
-import '@fontsource/noto-sans-sc/latin-400.css'
-import '@fontsource/noto-sans-sc/latin-500.css'
-import '@fontsource/noto-sans-sc/latin-600.css'
+// the interface. fonts.css carries the Noto and Inter faces (woff2 only); WenKai
+// ships its own unicode-range chunks, already woff2 only.
+import './fonts.css'
 import 'lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css'
 import 'katex/dist/katex.min.css'
 import { createRoot } from 'react-dom/client'

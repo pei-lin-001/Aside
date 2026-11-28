@@ -53,6 +53,11 @@ function readTokens(element: Element): string {
   const leading = parseFloat(style.lineHeight)
   // A ratio, not pixels: the frame's own font-size is what it multiplies.
   const line = Number.isFinite(leading) ? +(leading / size).toFixed(3) : 1.78
+  // The reader's font is named but not carried: a frame is an opaque-origin
+  // document, so it cannot load the app's woff2 files (Chromium blocks font
+  // requests in subframes on file://, and CORS blocks them in dev). Figures fall
+  // back to the system CJK face; carrying the face over would need a custom
+  // app:// scheme, or the main process handing the frame the font bytes.
   return `:root { ${vars} }
 body { font-family: ${style.fontFamily}; font-size: ${size}px; line-height: ${line}; color: var(--ink); }`
 }

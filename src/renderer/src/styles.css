@@ -544,9 +544,28 @@
   flex-direction: column;
 }
 
+/* The head is a band of the page's own paper, not a frame: text that scrolls up
+   dies under its lower edge instead of running into the meta line. The fade
+   mirrors the one above the composer, and is exactly as tall as the scroller's
+   top padding, so nothing is dimmed while the thread sits at the top. */
 .page-head {
   position: relative;
+  /* Above the scroller, so the fade can sit over it; popovers inside the pane
+     keep their own, higher layers. */
+  z-index: 2;
   padding: 40px clamp(24px, 5vw, 56px) 0;
+  background: var(--paper);
+}
+
+.page-head::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 24px;
+  background: linear-gradient(to bottom, var(--paper) 25%, transparent);
+  pointer-events: none;
 }
 
 .page-title {
@@ -1836,11 +1855,26 @@
 }
 
 .margin-head {
+  position: relative;
+  /* Same band-and-fade as the page head, in the margin's own tint. */
+  z-index: 2;
   flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   gap: 8px;
   padding: 14px 10px 6px 16px;
+  background: var(--margin);
+}
+
+.margin-head::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 12px;
+  background: linear-gradient(to bottom, var(--margin) 25%, transparent);
+  pointer-events: none;
 }
 
 .crumbs {
@@ -1905,7 +1939,8 @@ button.crumb:hover {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding-top: 4px;
+  /* Room for the head's fade: the first line starts where it turns clear. */
+  padding-top: 12px;
   /* Room for the jump rail (22px wide, 12px off the pane's edge). 16px here
      plus the thread's own 16px keeps the last characters clear of the longest
      tick with or without a scrollbar. Reserved unconditionally: the rail
