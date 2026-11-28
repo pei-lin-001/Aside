@@ -190,23 +190,13 @@
   }
 }
 
-/* A 4px pill that only reads as a line, not a system scroll trough. */
-::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
+/* No scrollbars anywhere: content still scrolls by wheel, trackpad and keys;
+   the jump rail shows where the reader is (docs/design.md §五). */
+* {
+  scrollbar-width: none;
 }
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-corner {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background-color: color-mix(in srgb, var(--ink) 16%, transparent);
-  border: 4px solid transparent;
-  background-clip: content-box;
-  border-radius: 99px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in srgb, var(--ink) 32%, transparent);
+*::-webkit-scrollbar {
+  display: none;
 }
 
 .boot {
@@ -389,6 +379,24 @@
   font-weight: 400;
   letter-spacing: 0.04em;
   color: var(--ink-3);
+}
+
+.rail-label-toggle {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-height: var(--ctl-sm);
+  border-radius: var(--r-sm);
+  text-align: left;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.rail-label-toggle:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+.rail-label-toggle svg {
+  flex: 0 0 auto;
 }
 
 .rail-project {
@@ -1440,6 +1448,91 @@
   overflow-y: auto;
 }
 
+/* --- process -------------------------------------------------------------- */
+
+.process {
+  margin-bottom: 8px;
+}
+
+.process-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 22px;
+  margin-left: -5px;
+  padding: 0 7px 0 5px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--ink-3);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.process-toggle:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.process-chevron {
+  flex: 0 0 auto;
+  transition: transform var(--fast) var(--ease);
+}
+.process-open .process-chevron {
+  transform: rotate(90deg);
+}
+
+.process-summary {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.process-fail {
+  color: var(--danger);
+}
+
+.process-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.process-dot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: process-pulse 1.4s var(--ease) infinite;
+}
+.process-target {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+}
+
+@keyframes process-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.process-body {
+  margin: 2px 0 10px;
+}
+
+/* The narration a call interrupted is still prose, just no longer the answer. */
+.process-text {
+  color: var(--ink-2);
+}
+.process-text .prose {
+  color: inherit;
+}
+
 @layer prose {
   /* --- code ----------------------------------------------------------------- */
 
@@ -2283,9 +2376,8 @@ button.crumb:hover {
   padding-top: 12px;
   /* Room for the jump rail (22px wide, 12px off the pane's edge). 16px here
      plus the thread's own 16px keeps the last characters clear of the longest
-     tick with or without a scrollbar. Reserved unconditionally: the rail
-     comes and goes as rounds arrive, and a reflow on every new question would
-     be worse. */
+     tick. Reserved unconditionally: the rail comes and goes as rounds arrive,
+     and a reflow on every new question would be worse. */
   padding-right: 16px;
 }
 
@@ -2762,7 +2854,7 @@ button.crumb:hover {
   position: absolute;
   top: 0;
   bottom: 0;
-  /* Clear of the 12px scrollbar, and inside the pane's own padding. */
+  /* Clear of the jump rail, and inside the pane's own padding. */
   right: 12px;
   z-index: 4;
   width: 22px;
@@ -4616,7 +4708,7 @@ button.crumb:hover {
   flex-direction: column;
   gap: 1px;
   padding: 2px 8px 10px;
-  /* Leave the sheet's grips free of the scrollbar. */
+  /* Leave the sheet's grips free. */
   margin: 0 6px 6px 0;
 }
 

@@ -1,8 +1,11 @@
 import { useState } from 'react'
 import type { Project, SessionMeta } from '../../shared/types'
-import { FolderIcon, GearIcon, PanelIcon } from './Icons'
+import { ChevronIcon, FolderIcon, GearIcon, PanelIcon } from './Icons'
 import { askConfirm } from './Confirm'
 import { useChat } from './store'
+
+/** Whether the loose conversations are folded; a reader choice, so it survives restarts. */
+const CHATS_KEY = 'study-rail-chats'
 
 const dateLabel = (ts: number) => {
   const minutes = Math.round((Date.now() - ts) / 60000)
@@ -27,6 +30,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const setSettingsOpen = useChat((s) => s.setSettingsOpen)
   const mac = window.api.platform === 'darwin'
   const [foldedProjects, setFoldedProjects] = useState<string[]>([])
+  const [chatsOpen, setChatsOpen] = useState(() => localStorage.getItem(CHATS_KEY) !== 'closed')
 
   // A chat whose project is gone is still readable; it falls back to the top list.
   const known = new Set(projects.map((project) => project.id))
@@ -64,6 +68,21 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         : [...previous, project.id]
     )
 
+  const toggleChats = () => {
+    const next = !chatsOpen
+    setChatsOpen(next)
+    localStorage.setItem(CHATS_KEY, next ? 'open' : 'closed')
+  }
+
+  // Starting a conversation should reveal it, even if the list was folded.
+  const startChat = () => {
+    if (!chatsOpen) {
+      setChatsOpen(true)
+      localStorage.setItem(CHATS_KEY, 'open')
+    }
+    void newSession()
+  }
+
   const chatsIn = (project: Project) => sessions.filter((session) => session.projectId === project.id)
 
   /**
@@ -93,14 +112,26 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           >
             <PanelIcon open />
           </button>
-          <button className="rail-new" onClick={() => void newSession()} title="新对话">
+          <button className="rail-new" onClick={startChat} title="新对话">
             ＋
           </button>
         </div>
       </div>
       <div className="rail-list">
-        {loose.length > 0 && <h3 className="rail-label">对话</h3>}
-        {loose.map((session) => row(session, false))}
+        {loose.length > 0 && (
+          <>
+            <button
+              type="button"
+              className="rail-label rail-label-toggle"
+              aria-expanded={chatsOpen}
+              onClick={toggleChats}
+            >
+              <ChevronIcon open={chatsOpen} />
+              <span>对话</span>
+            </button>
+            {chatsOpen && loose.map((session) => row(session, false))}
+          </>
+        )}
 
         {projects.length > 0 && <h3 className="rail-label">项目</h3>}
         {projects.map((project) => {
@@ -114,6 +145,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                   aria-expanded={open}
                   title={project.root}
                 >
+                  <ChevronIcon open={open} />
                   <FolderIcon />
                   <span className="rail-project-name">{project.name}</span>
                 </button>

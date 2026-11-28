@@ -13,6 +13,9 @@ const WIDGET_CSP =
 const WIDGET_BASE = `
 html, body { margin: 0; padding: 0; background: transparent; }
 body { overflow-wrap: anywhere; }
+/* The page shows no scrollbars; a widget's own boxes follow the same rule. */
+* { scrollbar-width: none !important; }
+*::-webkit-scrollbar { display: none !important; }
 input, select, button { font: inherit; accent-color: var(--accent); }
 button {
   padding: 1px 11px; border: 1px solid var(--rule-2); border-radius: var(--r-xs);

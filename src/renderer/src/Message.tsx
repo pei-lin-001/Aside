@@ -4,6 +4,7 @@ import type { MessageNode, Part, Session, ToolCall } from '../../shared/types'
 import { CheckIcon, CopyIcon, ForkIcon, RetryIcon } from './Icons'
 import { SentAttachments } from './attachmentView'
 import { MarkdownView } from './Markdown'
+import { partitionAnswer, TOOL_NAME, type LiveStatus, type ProcessSummary } from './answerParts'
 import { selectionText } from './selection'
 import { threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
@@ -24,7 +25,7 @@ function Thoughts({ reasoning, live }: { reasoning: string; live: boolean }) {
   const [manual, setManual] = useState<boolean | null>(null)
   const open = manual ?? live
   const chars = reasoning.trim().length
-  // The thinking body has its own scrollbar (40vh cap), so it follows on its
+  // The thinking body scrolls inside its own 40vh cap, so it follows on its
   // own: the thread's scroller cannot reach inside it.
   const body = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -73,15 +74,6 @@ function Thoughts({ reasoning, live }: { reasoning: string; live: boolean }) {
   )
 }
 
-/** Where the last selection inside a reply ended, so the button lands under it. */
-const TOOL_NAME: Record<string, string> = {
-  ls: '列目录',
-  read: '读取',
-  grep: '搜索',
-  find: '查找',
-  write: '写入',
-  edit: '修改'
-}
 const TOOL_STATE: Record<string, string> = {
   running: '执行中',
   ok: '完成',
@@ -155,7 +147,8 @@ function intoChunks(parts: Part[]): Chunk[] {
       out.push(part)
       continue
     }
-    // A call waiting for approval must keep its own row and its two buttons.
+    // A pending call stands alone if it ever reaches the fold; Message usually
+    // keeps it outside so its two buttons stay reachable.
     const last = out[out.length - 1]
     if (part.call.status === 'pending') out.push({ kind: 'tool-run', calls: [part.call] })
     else if (last?.kind === 'tool-run' && last.calls[0].status !== 'pending') last.calls.push(part.call)
@@ -224,6 +217,95 @@ function ToolRun({
   )
 }
 
+/** Everything that led to the answer, folded into one quiet row. */
+function ProcessFold({
+  parts,
+  summary,
+  live,
+  open,
+  onToggle,
+  openTools,
+  toggleTool,
+  approve,
+  nodeId
+}: {
+  parts: Part[]
+  summary: ProcessSummary
+  live: LiveStatus | null
+  open: boolean
+  onToggle: () => void
+  openTools: (id: string) => boolean
+  toggleTool: (id: string) => void
+  approve: (callId: string, allow: boolean) => void
+  nodeId: string
+}) {
+  const chunks = intoChunks(parts)
+  const thinkingLive = live?.label === '思考中'
+  return (
+    <div className={`process ${open ? 'process-open' : ''}`}>
+      <button type="button" className="process-toggle" aria-expanded={open} onClick={onToggle}>
+        <svg
+          className="process-chevron"
+          width="10"
+          height="10"
+          viewBox="0 0 10 10"
+          aria-hidden="true"
+        >
+          <path
+            d="M3.5 2.5 6.5 5 3.5 7.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        {live ? (
+          <span className="process-live">
+            <span className="process-dot" aria-hidden="true" />
+            <span>{live.label}</span>
+            {live.target && <span className="process-target">{live.target}</span>}
+          </span>
+        ) : (
+          <span className="process-summary">
+            {`过程${summary.thinking > 0 ? ` · 思考 ${summary.thinking} 次` : ''}${
+              summary.calls > 0 ? ` · 调用 ${summary.calls} 次` : ''
+            }`}
+            {summary.failed > 0 && (
+              <span className="process-fail">{` · 失败 ${summary.failed}`}</span>
+            )}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="process-body">
+          {chunks.map((part, index) =>
+            part.kind === 'text' ? (
+              <div className="process-text" key={index}>
+                <MarkdownView content={part.text} scope={`${nodeId}-process-${index}`} />
+              </div>
+            ) : part.kind === 'reasoning' ? (
+              <Thoughts
+                key={index}
+                reasoning={part.text}
+                live={thinkingLive && index === chunks.length - 1}
+              />
+            ) : (
+              <ToolRun
+                key={part.calls[0].id}
+                calls={part.calls}
+                open={openTools}
+                toggle={toggleTool}
+                approve={approve}
+              />
+            )
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface Picked {
   text: string
   x: number
@@ -236,21 +318,29 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
   const retry = useChat((s) => s.retry)
   const approveTool = useChat((s) => s.approveTool)
   const forks = threadsForkedAt(session, node.id)
-  // Legacy nodes kept every call in one list; show them above the prose.
+  // Legacy nodes kept reasoning and calls outside `parts`; fold them in the
+  // same order instead of showing a second transcript.
   const segments: Part[] = node.parts?.length
     ? node.parts
     : [
+        ...(node.reasoning ? [{ kind: 'reasoning' as const, text: node.reasoning }] : []),
         ...(node.tools?.length ? node.tools.map((call) => ({ kind: 'tool' as const, call })) : []),
         ...(node.content ? [{ kind: 'text' as const, text: node.content }] : [])
       ]
-  const chunks = intoChunks(segments)
+  const partition = partitionAnswer(segments, streaming)
+  // An approval keeps its own row outside the fold: opening a long transcript
+  // just to answer one write would be louder than the decision itself.
+  const folded = partition.process.filter(
+    (part) => !(part.kind === 'tool' && part.call.status === 'pending')
+  )
   const isUser = node.role === 'user'
   const body = useRef<HTMLDivElement>(null)
   const [picked, setPicked] = useState<Picked | null>(null)
   const [copied, setCopied] = useState(false)
   const [openTools, setOpenTools] = useState<string[]>([])
+  const [processOpen, setProcessOpen] = useState(false)
   const copy = () => {
-    void navigator.clipboard.writeText(node.content)
+    void navigator.clipboard.writeText(partition.answerText)
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1400)
   }
@@ -297,10 +387,6 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
       data-node-id={node.id}
     >
       <div className="msg-body" ref={body}>
-        {/* Reasoning now travels inside `parts`; older nodes kept it in one blob. */}
-        {!isUser && !node.parts?.length && node.reasoning && (
-          <Thoughts reasoning={node.reasoning} live={streaming && !node.content.trim()} />
-        )}
         {isUser ? (
           <>
             {node.attachments?.length ? <SentAttachments refs={node.attachments} /> : null}
@@ -308,67 +394,70 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
           </>
         ) : (
           <>
-            {chunks.map((part, index) =>
-              part.kind === 'text' ? (
-                <MarkdownView
-                  key={index}
-                  content={part.text}
-                  live={streaming}
-                  // A reply can hold several text blocks; the index keeps their
-                  // figures from sharing an id.
-                  scope={`${node.id}-${index}`}
-                />
-              ) : part.kind === 'reasoning' ? (
-                <Thoughts
-                  key={index}
-                  reasoning={part.text}
-                  live={streaming && index === chunks.length - 1}
-                />
-              ) : (
-                <ToolRun
-                  key={part.calls[0].id}
-                  calls={part.calls}
-                  open={(id) => openTools.includes(id)}
-                  toggle={(id) =>
-                    setOpenTools((previous) =>
-                      previous.includes(id)
-                        ? previous.filter((item) => item !== id)
-                        : [...previous, id]
-                    )
-                  }
-                  approve={approveTool}
-                />
-              )
+            {folded.length > 0 && (
+              <ProcessFold
+                parts={folded}
+                summary={partition.summary}
+                live={partition.liveStatus}
+                open={processOpen}
+                onToggle={() => setProcessOpen((value) => !value)}
+                openTools={(id) => openTools.includes(id)}
+                toggleTool={(id) =>
+                  setOpenTools((previous) =>
+                    previous.includes(id)
+                      ? previous.filter((item) => item !== id)
+                      : [...previous, id]
+                  )
+                }
+                approve={approveTool}
+                nodeId={node.id}
+              />
             )}
+            {partition.pending.map((call) => (
+              <ToolRow key={call.id} call={call} open={false} toggle={() => {}} approve={approveTool} />
+            ))}
+            {partition.answer.map((part, index) => (
+              <MarkdownView
+                key={index}
+                content={part.text}
+                live={streaming}
+                // A reply can hold several answer blocks; the index keeps their
+                // figures from sharing an id.
+                scope={`${node.id}-answer-${index}`}
+              />
+            ))}
             {streaming && <span className="caret" aria-label="正在生成" />}
           </>
         )}
         {node.error && <p className="msg-error">{node.error}</p>}
         {/* Nothing to copy or regenerate until the answer has finished arriving. */}
-        {!streaming && node.content.trim() && (
-          <div className="msg-acts">
-            <button
-              type="button"
-              className="msg-act"
-              onClick={copy}
-              title={copied ? '已复制' : '复制'}
-              aria-label={copied ? '已复制' : '复制'}
-            >
-              {copied ? <CheckIcon /> : <CopyIcon />}
-            </button>
-            {!isUser && tail && forks.length === 0 && (
-              <button
-                type="button"
-                className="msg-act"
-                onClick={() => void retry(threadId)}
-                title="重试"
-                aria-label="重试"
-              >
-                <RetryIcon />
-              </button>
-            )}
-          </div>
-        )}
+        {!streaming &&
+          (partition.answerText.trim() || (!isUser && tail && forks.length === 0)) && (
+            <div className="msg-acts">
+              {partition.answerText.trim() && (
+                <button
+                  type="button"
+                  className="msg-act"
+                  onClick={copy}
+                  title={copied ? '已复制' : '复制'}
+                  aria-label={copied ? '已复制' : '复制'}
+                >
+                  {copied ? <CheckIcon /> : <CopyIcon />}
+                </button>
+              )}
+              {!isUser && tail && forks.length === 0 && (
+                <button
+                  type="button"
+                  className="msg-act"
+                  onClick={() => void retry(threadId)}
+                  title="重试"
+                  aria-label="重试"
+                >
+                  <RetryIcon />
+                </button>
+              )}
+            </div>
+          )}
         {forks.length > 0 && (
           <div className="fork-list">
             {forks.map((thread) => (
