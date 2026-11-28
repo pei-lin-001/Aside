@@ -306,3 +306,36 @@ test('data: URL 每轮只建一次，同一个附件在各轮之间复用', () =
   assert.throws(() => imageDataUrl({ ...ref, id: id('e') }, data), /没有读到内容/)
   assert.throws(() => imageDataUrl(ref, undefined), /没有读到内容/)
 })
+
+test('thread.capture 计入引用：未发送的截图不会被 GC 删掉', () => {
+  const session = {
+    nodes: { u1: { attachments: [image()] } },
+    threads: {
+      main: { nodeIds: ['u1'] },
+      aside: {
+        nodeIds: [],
+        capture: { id: id('c'), kind: 'image', name: 'pdf-p3.png', mime: 'image/png', size: 900 }
+      }
+    }
+  }
+  assert.deepEqual([...referencedAttachmentIds(session)].sort(), [id('a'), id('c')].sort())
+
+  // A draft capture is referenced while its first question is still unsent:
+  // the GC sees it and leaves the file alone.
+  const now = 10_000_000
+  const files = [{ name: `${id('c')}.png`, mtimeMs: now - 60_000 }]
+  assert.deepEqual(
+    attachmentGcCandidates(files, referencedAttachmentIds(session), { now, graceMs: 0 }),
+    []
+  )
+
+  // Once the session is gone the file is collectable again.
+  assert.deepEqual(
+    attachmentGcCandidates(files, referencedAttachmentIds(null), { now, graceMs: 0 }),
+    [`${id('c')}.png`]
+  )
+
+  // A damaged capture is not a reference: the same hash test the schema uses.
+  const damaged = { threads: { aside: { capture: { id: 'not-a-hash' } } } }
+  assert.deepEqual([...referencedAttachmentIds(damaged)], [])
+})

@@ -68,7 +68,7 @@ function oldFile() {
 /** The file a stage-2 document session was about, and the aside's own file. */
 const DOC = { kind: 'file', projectId: 'p1', path: 'notes/a.md' }
 
-/** A file written by this build: schema 3, anchors with their file, no mirror. */
+/** A file written by this build: schema 4, anchors with their file, no mirror. */
 function newFile() {
   return {
     id: 'new',
@@ -229,13 +229,13 @@ test('不是对象或没有节点/线程表时返回 null', () => {
   assert.equal(normalizeSession({ threads: {} }), null)
 })
 
-test('写回时写 schema 3、写锚点，并由锚点派生镜像', () => {
+test('写回时写 schema 4、写锚点，并由锚点派生镜像', () => {
   const oldSession = normalizeSession(oldFile())
   const session = normalizeSession(newFile())
   const stored = storedSession(session)
 
-  assert.equal(SESSION_SCHEMA, 3)
-  assert.equal(stored.schema, 3)
+  assert.equal(SESSION_SCHEMA, 4)
+  assert.equal(stored.schema, 4)
   assert.deepEqual(stored.threads.aside.anchor, {
     kind: 'doc',
     doc: DOC,
@@ -382,4 +382,178 @@ test('节点原样往返：parts、processMs 0、timing、wire、usage 一个不
   assert.equal(stored.nodes.a1.processMs, 0)
   // Through JSON, exactly what a save and a reload do.
   assert.deepEqual(normalizeSession(JSON.parse(JSON.stringify(stored))).nodes.a1, answer)
+})
+
+const PDF_TEXT = {
+  kind: 'pdfText',
+  page: 3,
+  start: 10,
+  end: 16,
+  lineStart: 2,
+  lineEnd: 3,
+  text: '一块原文',
+  before: '前文',
+  after: '后文',
+  docHash: 'b'.repeat(64)
+}
+const PDF_REGION = {
+  kind: 'pdfRegion',
+  page: 4,
+  rect: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
+  docHash: 'c'.repeat(64)
+}
+const IMAGE_REGION = {
+  kind: 'imageRegion',
+  rect: { x: 0, y: 0, width: 1, height: 1 },
+  docHash: 'd'.repeat(64)
+}
+const CAPTURE = {
+  id: 'e'.repeat(64),
+  kind: 'image',
+  name: 'paper-p4.png',
+  mime: 'image/png',
+  size: 1234,
+  width: 100,
+  height: 80
+}
+
+/** The stage-2 fixture with one of the new locators on its aside. */
+function pdfFile(locator, extra = {}) {
+  const file = newFile()
+  file.threads.aside.anchor = { kind: 'doc', doc: DOC, locator, after: 'q1' }
+  Object.assign(file.threads.aside, extra)
+  return file
+}
+
+test('三种新 locator 原样往返，schema 是 4', () => {
+  for (const locator of [PDF_TEXT, PDF_REGION, IMAGE_REGION]) {
+    const session = normalizeSession(pdfFile(locator))
+    assert.deepEqual(session.threads.aside.anchor.locator, locator)
+    const saved = JSON.parse(JSON.stringify(storedSession(session)))
+    assert.equal(saved.schema, 4)
+    assert.deepEqual(normalizeSession(saved).threads.aside.anchor.locator, locator)
+  }
+})
+
+test('坏的 pdfText 丢锚点，线程、引文与节点保留', () => {
+  const bad = [
+    { ...PDF_TEXT, page: 0 },
+    { ...PDF_TEXT, page: 1.5 },
+    { ...PDF_TEXT, page: '3' },
+    { ...PDF_TEXT, start: -1 },
+    { ...PDF_TEXT, start: 10, end: 10 },
+    { ...PDF_TEXT, start: 12, end: 10 },
+    { ...PDF_TEXT, start: 1.5 },
+    { ...PDF_TEXT, lineStart: 0 },
+    { ...PDF_TEXT, lineStart: 3, lineEnd: 2 },
+    { ...PDF_TEXT, lineStart: 1.5 },
+    { ...PDF_TEXT, text: '' },
+    { ...PDF_TEXT, before: 42 },
+    { ...PDF_TEXT, after: null },
+    { ...PDF_TEXT, docHash: 42 }
+  ]
+  for (const locator of bad) {
+    const session = normalizeSession(pdfFile(locator))
+    assert.equal(session.threads.aside.anchor, undefined, JSON.stringify(locator))
+    assert.equal(session.threads.aside.quote, '梯度下降')
+    assert.deepEqual(session.threads.aside.nodeIds, ['q1'])
+  }
+})
+
+test('坏的矩形 / 页号丢锚点，线程其余部分保留', () => {
+  const badRegion = [
+    { ...PDF_REGION, page: 0 },
+    { ...PDF_REGION, page: 1.5 },
+    { ...PDF_REGION, rect: null },
+    { ...PDF_REGION, rect: { x: -0.1, y: 0, width: 0.2, height: 0.2 } },
+    { ...PDF_REGION, rect: { x: 0, y: 0, width: 0, height: 0.2 } },
+    { ...PDF_REGION, rect: { x: 0, y: 0, width: 1.2, height: 0.2 } },
+    { ...PDF_REGION, rect: { x: 0.9, y: 0, width: 0.2, height: 0.2 } },
+    { ...PDF_REGION, rect: { x: 0, y: 0.9, width: 0.2, height: 0.2 } },
+    { ...PDF_REGION, rect: { x: 0, y: 0, width: Number.NaN, height: 0.2 } },
+    { ...PDF_REGION, docHash: null },
+    { ...IMAGE_REGION, rect: { x: 0, y: 0, width: -1, height: 1 } },
+    { ...IMAGE_REGION, docHash: 42 }
+  ]
+  for (const locator of badRegion) {
+    const session = normalizeSession(pdfFile(locator))
+    assert.equal(session.threads.aside.anchor, undefined, JSON.stringify(locator))
+    assert.equal(session.threads.aside.quote, '梯度下降')
+    assert.deepEqual(session.threads.aside.nodeIds, ['q1'])
+  }
+})
+
+test('未知 locator kind 保留，线程不丢', () => {
+  const future = { kind: 'page', page: 2 }
+  const session = normalizeSession(pdfFile(future))
+  assert.deepEqual(session.threads.aside.anchor.locator, future)
+})
+
+test('Thread.capture 校验：坏值只丢 capture，锚点和线程保留', () => {
+  const good = normalizeSession(pdfFile(PDF_REGION, { capture: CAPTURE }))
+  assert.deepEqual(good.threads.aside.capture, CAPTURE)
+  const saved = JSON.parse(JSON.stringify(storedSession(good)))
+  assert.deepEqual(normalizeSession(saved).threads.aside.capture, CAPTURE)
+
+  for (const capture of [
+    null,
+    'capture',
+    { ...CAPTURE, id: 'short' },
+    { ...CAPTURE, id: 'E'.repeat(64) },
+    { ...CAPTURE, kind: 'pdf' },
+    { ...CAPTURE, mime: 'application/pdf' },
+    { ...CAPTURE, mime: '' },
+    { ...CAPTURE, size: -1 },
+    { ...CAPTURE, size: '1234' }
+  ]) {
+    const session = normalizeSession(pdfFile(PDF_REGION, { capture }))
+    assert.equal(session.threads.aside.capture, undefined, JSON.stringify(capture))
+    assert.deepEqual(session.threads.aside.anchor.locator, PDF_REGION)
+    assert.equal(session.threads.aside.quote, '梯度下降')
+  }
+})
+
+test('excerpt.page 只收 >=1 的整数，坏值丢整个摘录', () => {
+  const excerpt = {
+    title: 'papers/attention.pdf',
+    text: '本页原文',
+    mode: 'lines',
+    fromLine: 2,
+    toLine: 3,
+    page: 3
+  }
+  const session = normalizeSession(pdfFile(PDF_TEXT, { excerpt }))
+  assert.deepEqual(session.threads.aside.excerpt, excerpt)
+
+  for (const page of [0, -1, 1.5, '3']) {
+    const bad = normalizeSession(pdfFile(PDF_TEXT, { excerpt: { ...excerpt, page } }))
+    assert.equal(bad.threads.aside.excerpt, undefined, String(page))
+    assert.deepEqual(bad.threads.aside.anchor.locator, PDF_TEXT)
+    assert.equal(bad.threads.aside.quote, '梯度下降')
+  }
+
+  // No page is still a text-file excerpt, unchanged.
+  const plain = normalizeSession(
+    pdfFile(PDF_TEXT, { excerpt: { title: 'a.md', text: '全文', mode: 'whole' } })
+  )
+  assert.deepEqual(plain.threads.aside.excerpt, {
+    title: 'a.md',
+    text: '全文',
+    mode: 'whole'
+  })
+})
+
+test('schema 1–3 的旧文件照常读，新的 4 也照常读', () => {
+  for (const schema of [1, 2, 3, 4]) {
+    const file = { ...newFile(), schema }
+    const session = normalizeSession(file)
+    assert.ok(session, String(schema))
+    assert.equal(session.schema, schema)
+    assert.deepEqual(session.threads.aside.anchor.locator, LOCATOR)
+    assert.equal(session.threads.aside.quote, '梯度下降')
+  }
+  // A file without a version still reads as the first one.
+  const legacy = newFile()
+  delete legacy.schema
+  assert.equal(normalizeSession(legacy).schema, 1)
 })

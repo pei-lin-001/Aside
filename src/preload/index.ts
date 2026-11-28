@@ -40,6 +40,8 @@ const api: Api = {
   removeProject: (id: string) => ipcRenderer.invoke('project:remove', id),
   readDoc: (request: { projectId: string; path: string }) =>
     ipcRenderer.invoke('doc:read', request),
+  releaseDoc: (request: { projectId: string; path: string }) =>
+    ipcRenderer.invoke('doc:release', request),
   listDocDir: (request: { projectId: string; path: string }) =>
     ipcRenderer.invoke('doc:list', request),
   indexDocFiles: (request: { projectId: string }) =>

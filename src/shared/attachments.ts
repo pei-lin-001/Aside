@@ -406,13 +406,23 @@ export function imageDataUrl(
 /** The attachment ids a stored session still references, for the GC pass. */
 export function referencedAttachmentIds(session: unknown): Set<string> {
   const out = new Set<string>()
+  const add = (value: unknown) => {
+    if (typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)) out.add(value)
+  }
   const nodes = (session as { nodes?: Record<string, { attachments?: unknown }> } | null)?.nodes
-  if (!nodes || typeof nodes !== 'object') return out
-  for (const node of Object.values(nodes)) {
-    if (!node || typeof node !== 'object' || !Array.isArray(node.attachments)) continue
-    for (const ref of node.attachments) {
-      const id = (ref as { id?: unknown } | null)?.id
-      if (typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)) out.add(id)
+  if (nodes && typeof nodes === 'object') {
+    for (const node of Object.values(nodes)) {
+      if (!node || typeof node !== 'object' || !Array.isArray(node.attachments)) continue
+      for (const ref of node.attachments) add((ref as { id?: unknown } | null)?.id)
+    }
+  }
+  // A region aside's screenshot is still only referenced by the thread until
+  // its first question is sent; a GC pass that ignores it deletes the draft.
+  const threads = (session as { threads?: Record<string, { capture?: unknown }> } | null)?.threads
+  if (threads && typeof threads === 'object') {
+    for (const thread of Object.values(threads)) {
+      if (!thread || typeof thread !== 'object') continue
+      add((thread.capture as { id?: unknown } | null | undefined)?.id)
     }
   }
   return out

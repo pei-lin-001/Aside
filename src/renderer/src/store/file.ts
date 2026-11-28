@@ -24,6 +24,14 @@ let reading: string | null = null
 /** Every read takes a number, and only the newest one may write the snapshot. */
 let readSeq = 0
 
+/** Drops the main process's open token for a file that is no longer on screen. */
+function release(doc: DocRef | undefined): void {
+  if (doc?.kind !== 'file') return
+  void window.api
+    .releaseDoc({ projectId: doc.projectId, path: normalizeDocPath(doc.path) })
+    .catch(() => undefined)
+}
+
 export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
   /**
    * One file read: the first open of a file, or a re-read of the one on screen.
@@ -90,6 +98,9 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // Already reading it: keep the snapshot, the scroll position, the
       // selection and the margin's focus. A second click is not a move.
       if (view.kind === 'file' && docKey(view.doc) === key) return
+      // Leaving one file for another releases its token; the next open issues
+      // a fresh one, so a closed file's bytes stop being reachable.
+      if (get().openDoc?.key !== key) release(get().openDoc?.doc)
       // `openProjectPath` already read the file; that snapshot is newer than
       // any read still in flight for this key, so starting a new generation
       // makes the older answer drop itself.
@@ -115,6 +126,7 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
     closeFile() {
       // The margin keeps its focus: closing the file the reader was looking at
       // must not close the aside they were reading beside it.
+      release(get().openDoc?.doc)
       set({ view: { kind: 'conversation' }, openDoc: null })
     },
 
@@ -212,7 +224,7 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       }
     },
 
-    forkDoc(doc, locator, quote) {
+    forkDoc(doc, locator, quote, extras) {
       const { session, settings, openDoc, view, focusThreadId, convoOpen } = get()
       if (!session || !settings) return
       // The selection was drawn on the rendered text, so a snapshot is there.
@@ -220,6 +232,18 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // the reader could not have selected anything in it anyway.
       if (!openDoc || openDoc.key !== docKey(doc) || openDoc.status !== 'ready' || !openDoc.file)
         return
+      // A PDF / image view plans its own excerpt and saves its own capture; the
+      // store has no pdf.js and no canvas, so it only plans for a text file.
+      const text = openDoc.file.kind === 'text' ? openDoc.file : undefined
+      const excerpt =
+        extras?.excerpt ??
+        (text
+          ? planExcerpt({
+              title: doc.kind === 'file' ? normalizeDocPath(doc.path) : docLabel(doc),
+              text: text.text,
+              locator
+            })
+          : undefined)
       // The new aside hangs off whatever the right column is showing: the
       // conversation layer or the focused aside. Same rule as the column
       // itself, so the parent cannot be one thing on screen and another in the
@@ -243,12 +267,11 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
           after: parent?.nodeIds.at(-1) ?? null
         },
         settings.branchPresetId,
-        quote,
-        planExcerpt({
-          title: doc.kind === 'file' ? normalizeDocPath(doc.path) : docLabel(doc),
-          text: openDoc.file.text,
-          locator
-        })
+        {
+          ...(quote ? { quote } : {}),
+          ...(excerpt ? { excerpt } : {}),
+          ...(extras?.capture ? { capture: extras.capture } : {})
+        }
       )
       // The right column follows the reader to the new aside; the wash in the
       // text comes with it, because the marks are recomputed from the same table.

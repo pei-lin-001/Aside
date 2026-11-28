@@ -1,6 +1,9 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
+import { cpSync, mkdirSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 
 /**
  * Drop the legacy `.woff` and `.ttf` sources from every @font-face rule.
@@ -23,6 +26,33 @@ const woff2Only = (): Plugin => ({
   }
 })
 
+/**
+ * The pdf.js resources that are files, not imports: CMaps, standard fonts,
+ * wasm decoders and ICC profiles. Which one a document needs is only known at
+ * runtime, so they cannot be `?url` imports; the build copies the four folders
+ * beside the renderer bundle and `aside://pdfjs` serves them from there.
+ *
+ * The source is resolved through the package, never a hard-coded node_modules
+ * path: pnpm's store layout is not the project's to know. `out/**` is already
+ * in electron-builder's `files`, so the copy rides into the app archive.
+ */
+const pdfjsAssets = (): Plugin => ({
+  name: 'pdfjs-assets',
+  apply: 'build',
+  writeBundle(options) {
+    const outDir = options.dir ?? (options.file ? dirname(options.file) : undefined)
+    if (!outDir) return
+    const source = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
+    const target = join(outDir, 'pdfjs')
+    // Rebuild from a clean folder: a file removed from a newer pdf.js must not
+    // survive from the previous build.
+    rmSync(target, { recursive: true, force: true })
+    mkdirSync(target, { recursive: true })
+    for (const folder of ['cmaps', 'standard_fonts', 'wasm', 'iccs'])
+      cpSync(join(source, folder), join(target, folder), { recursive: true })
+  }
+})
+
 // electron-vite already knows where main / preload / renderer live.
 // electron-vite only builds the sections declared here; empty objects mean
 // "use the default entry" (src/main/index.ts, src/preload/index.ts).
@@ -39,7 +69,7 @@ export default defineConfig({
   main: { build: { minify: 'oxc' } },
   preload: { build: { minify: 'oxc' } },
   renderer: {
-    plugins: [react(), woff2Only()],
+    plugins: [react(), woff2Only(), pdfjsAssets()],
     build: { minify: 'oxc', cssMinify: 'lightningcss' }
   }
 })

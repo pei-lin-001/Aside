@@ -1,6 +1,7 @@
 import type { StateCreator, StoreApi } from 'zustand'
 import type { ErrorAction, ErrorContext } from '../../../shared/errors'
 import type { Notice, NoticeKind } from '../../../shared/notice'
+import type { ForkExtras } from '../session'
 import type {
   AttachmentRef,
   CloudAccount,
@@ -145,7 +146,7 @@ interface Store {
   /** Folds or unfolds the rail, and closes the popover when folding. */
   setRailOpen(open: boolean): void
   /** Opens an aside on a passage of `doc` under the thread the right column shows. */
-  forkDoc(doc: DocRef, locator: DocLocator, quote?: string): void
+  forkDoc(doc: DocRef, locator: DocLocator, quote?: string, extras?: ForkExtras): void
   /** Shows or hides the conversation layer beside an open file. */
   setConvoOpen(open: boolean): void
   setPreset(threadId: string, presetId: string): void

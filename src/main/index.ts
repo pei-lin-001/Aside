@@ -4,13 +4,15 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  protocol,
   safeStorage,
   shell,
   type WebContents
 } from 'electron'
-import { watch, type FSWatcher } from 'node:fs'
-import { open, realpath, rm } from 'node:fs/promises'
+import { createReadStream, watch, type FSWatcher } from 'node:fs'
+import { open, realpath, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { Readable } from 'node:stream'
 import type {
   AttachmentRef,
   AttachmentUpload,
@@ -36,7 +38,8 @@ import {
   settleAttachments
 } from './attachmentStore'
 import { readJSONFile } from './atomicJson'
-import { indexProjectFiles, listProjectDir, probeProjectPaths, projectRootOf, readProjectFile } from './docRead'
+import { indexProjectFiles, listProjectDir, probeProjectPaths, projectRootOf, readDocFile } from './docRead'
+import { contentType, docTokens, inside, parseRange, pdfjsAssetPath } from './docProtocol'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
 import { existingInside } from './tools'
@@ -69,6 +72,24 @@ import {
 // build would write to .../study-chat, so sessions would seem to vanish.
 // The folder name is permanent: renaming the product must not orphan sessions.
 app.setName('study-chat')
+
+// The renderer fetches PDF and image bytes over `aside://` instead of receiving
+// them through IPC. Privileges are only read before `whenReady`, so this cannot
+// move next to the handler below. `standard` gives the two hosts real meaning;
+// `secure` keeps it out of Chromium's insecure-origin bucket; `stream` lets a
+// 100 MB PDF arrive as a body instead of one buffer.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'aside',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true
+    }
+  }
+])
 
 // A packaged build takes its icon from the bundle; a dev window would otherwise
 // show Electron's own icon in the Dock.
@@ -147,6 +168,169 @@ function openExternally(url: string) {
   }
   if (!EXTERNAL_PROTOCOLS.has(protocol)) return
   void shell.openExternal(url)
+}
+
+// --- aside:// ---------------------------------------------------------------
+
+/**
+ * Headers every `aside://` response carries. `no-store` keeps a changed file
+ * from arriving from Chromium's cache under an old `?v`; the CORS pair lets a
+ * `file://` page (and pdf.js's fetches from it) read a custom scheme.
+ */
+const ASIDE_HEADERS: Record<string, string> = {
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Cross-Origin-Resource-Policy': 'cross-origin',
+  'Access-Control-Allow-Origin': '*'
+}
+
+const ASIDE_PREFLIGHT: Record<string, string> = {
+  ...ASIDE_HEADERS,
+  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': 'Range',
+  'Access-Control-Max-Age': '600'
+}
+
+/** No body and no path: an unopenable token says nothing about why. */
+const asideNotFound = () => new Response(null, { status: 404, headers: ASIDE_HEADERS })
+const asideForbidden = () => new Response(null, { status: 403, headers: ASIDE_HEADERS })
+
+/**
+ * Where the pdf.js resource files live. A dev run reads the installed package;
+ * a packaged app reads the copy the renderer build puts beside its bundle
+ * (`out/renderer/pdfjs`, carried inside the asar).
+ */
+function pdfjsRoot(): string {
+  return app.isPackaged
+    ? join(__dirname, '../renderer/pdfjs')
+    : join(app.getAppPath(), 'node_modules/pdfjs-dist')
+}
+
+/**
+ * One open PDF or image. The token names a file the reader opened; the project
+ * root and containment are resolved again on every request, so the token is an
+ * entry point, never a capability to read an arbitrary path. Missing and
+ * forbidden paths answer the same shape, with no path in the response.
+ */
+async function serveDoc(method: string, url: URL, rangeHeader: string | null): Promise<Response> {
+  const token = url.pathname.replace(/^\/+/, '')
+  if (!/^[a-f0-9]{32}$/.test(token)) return asideNotFound()
+  const target = docTokens.get(token)
+  if (!target) return asideNotFound()
+
+  let root: string
+  try {
+    root = await projectRootOf(await listProjects(), target.projectId)
+  } catch {
+    return asideNotFound()
+  }
+
+  let full: string
+  let size: number
+  try {
+    const resolved = await existingInside(root, target.path)
+    const info = await stat(resolved.full)
+    if (!info.isFile()) return asideNotFound()
+    full = resolved.full
+    size = info.size
+  } catch {
+    return asideForbidden()
+  }
+
+  const range = parseRange(rangeHeader, size)
+  if (range === 'invalid') {
+    return new Response(null, {
+      status: 416,
+      headers: { ...ASIDE_HEADERS, 'Content-Range': `bytes */${size}` }
+    })
+  }
+  const start = range ? range.start : 0
+  const end = range ? range.end : size - 1
+  const length = size === 0 ? 0 : end - start + 1
+  const headers: Record<string, string> = {
+    ...ASIDE_HEADERS,
+    'Content-Type': target.mime,
+    'Accept-Ranges': 'bytes',
+    'Content-Length': String(length),
+    ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {})
+  }
+  const status = range ? 206 : 200
+  if (method === 'HEAD' || length === 0) return new Response(null, { status, headers })
+  const body = Readable.toWeb(createReadStream(full, { start, end })) as unknown as BodyInit
+  return new Response(body, { status, headers })
+}
+
+/**
+ * pdf.js's cmaps / standard fonts / wasm / iccs. Lexical containment is checked
+ * first, then the real path is checked again so a symlink cannot lead out of
+ * the resource root. These files are small and fetched once per document, so
+ * they are served whole with no Range handling.
+ */
+async function servePdfjs(method: string, url: URL): Promise<Response> {
+  const lexical = pdfjsAssetPath(pdfjsRoot(), url.pathname)
+  if (!lexical) return asideNotFound()
+  let full: string
+  let size: number
+  try {
+    let root = await realpath(pdfjsRoot())
+    full = await realpath(lexical)
+    // A packaged app reads from inside app.asar, which has no real filesystem
+    // entries for realpath; the archive is immutable and holds no symlinks, so
+    // the lexical containment above is the bound there.
+    if (!app.isPackaged) {
+      if (!inside(root, full)) return asideForbidden()
+    } else {
+      full = lexical
+      root = pdfjsRoot()
+      if (!inside(root, full)) return asideForbidden()
+    }
+    const info = await stat(full)
+    if (!info.isFile()) return asideNotFound()
+    size = info.size
+  } catch {
+    if (!app.isPackaged) return asideNotFound()
+    // Fall back to the lexical path for an asar read that realpath could not
+    // describe; `stat` and `createReadStream` still go through Electron's asar
+    // layer.
+    try {
+      const info = await stat(lexical)
+      if (!info.isFile()) return asideNotFound()
+      full = lexical
+      size = info.size
+    } catch {
+      return asideNotFound()
+    }
+  }
+  const headers: Record<string, string> = {
+    ...ASIDE_HEADERS,
+    'Content-Type': contentType(full),
+    'Content-Length': String(size)
+  }
+  if (method === 'HEAD' || size === 0) return new Response(null, { status: 200, headers })
+  return new Response(Readable.toWeb(createReadStream(full)) as unknown as BodyInit, {
+    status: 200,
+    headers
+  })
+}
+
+async function handleAside(request: Request): Promise<Response> {
+  let url: URL
+  try {
+    url = new URL(request.url)
+  } catch {
+    return asideNotFound()
+  }
+  if (request.method === 'OPTIONS')
+    return new Response(null, { status: 204, headers: ASIDE_PREFLIGHT })
+  if (request.method !== 'GET' && request.method !== 'HEAD')
+    return new Response(null, {
+      status: 405,
+      headers: { ...ASIDE_HEADERS, Allow: 'GET, HEAD, OPTIONS' }
+    })
+  if (url.hostname === 'doc')
+    return serveDoc(request.method, url, request.headers.get('range'))
+  if (url.hostname === 'pdfjs') return servePdfjs(request.method, url)
+  return asideNotFound()
 }
 
 // --- document watchers ------------------------------------------------------
@@ -274,6 +458,11 @@ app.whenReady().then(async () => {
   // the system theme; the renderer reports the real error on boot.
   const saved = await getSettings().catch(() => null)
   nativeTheme.themeSource = normalizeTheme(saved?.preferences?.theme)
+
+  // The bytes path for PDFs and images: `aside://doc/<token>` and
+  // `aside://pdfjs/...`. Registered before the window exists, so its first
+  // fetch already finds a handler.
+  protocol.handle('aside', (request) => handleAside(request))
 
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:save', async (_e, settings: Settings) => {
@@ -438,8 +627,24 @@ app.whenReady().then(async () => {
   // --- documents ------------------------------------------------------------
 
   ipcMain.handle('doc:read', async (_e, request: { projectId: string; path: string }) => {
-    return readProjectFile(await documentRoot(request.projectId), request.path)
+    return readDocFile(
+      await documentRoot(request.projectId),
+      request.path,
+      request.projectId
+    )
   })
+
+  // Closing a file releases its token; the next open issues a fresh one. A
+  // repeated release is a no-op, because a view unmount and a store close can
+  // both ask.
+  ipcMain.handle(
+    'doc:release',
+    (_e, request: { projectId: string; path: string } | null) => {
+      if (!request || typeof request.projectId !== 'string' || typeof request.path !== 'string')
+        return
+      docTokens.release(request.projectId, request.path)
+    }
+  )
 
   ipcMain.handle('doc:list', async (_e, request: { projectId: string; path: string }) => {
     return listProjectDir(await documentRoot(request.projectId), request.path)

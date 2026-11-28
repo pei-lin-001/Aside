@@ -180,3 +180,25 @@ test('路径入口的项目来自 sessionProjectId，由 App 放进 ProjectPaths
   assert.match(message, /toolPaths\(node\)/, 'Message 没有从 wire 取工具行的路径')
   assert.match(message, /useProjectPaths\(\)/, 'Message 没有读 ProjectPaths 上下文')
 })
+
+// Step 2: a file read is a discriminated union. The text reader must narrow on
+// `kind` before touching `text`, or a PDF would be read as if it were decoded
+// text; and the entry chunk must not gain pdf.js — only the lazy `pdf.ts` may
+// import it (a later step adds the view).
+test('DocFile 是可辨识联合，文件视图先看 kind', async () => {
+  const view = await read('FileView.tsx')
+  assert.match(view, /file\??\.kind === 'text'/, 'FileView 没有按 kind 收窄文件快照')
+  assert.match(view, /text\.text/, 'FileView 的文本分支没有从收窄后的快照读 text')
+  assert.doesNotMatch(view, /pdfjs-dist/, 'FileView 直接引了 pdfjs-dist，入口 chunk 会背上它')
+
+  const margin = await read('Margin.tsx')
+  assert.match(
+    margin,
+    /openDoc\.file\.kind !== 'text'/,
+    'Margin 还在对非文本文件解析 text 锚点'
+  )
+
+  const file = await read('store/file.ts')
+  assert.match(file, /openDoc\.file\.kind === 'text'/, 'store/file 没有按 kind 收窄文件快照')
+  assert.match(file, /releaseDoc\(/, '换文件时没有释放旧 token')
+})

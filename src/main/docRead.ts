@@ -1,7 +1,24 @@
 import { open, readFile, readdir, stat } from 'node:fs/promises'
-import type { DocEntry, DocFile, DocIndex, DocListing, DocProbe, Project } from '../shared/types.ts'
+import type {
+  DocEntry,
+  DocFile,
+  DocIndex,
+  DocListing,
+  DocProbe,
+  DocTextFile,
+  Project
+} from '../shared/types.ts'
+import { normalizeDocPath } from '../shared/docRef.ts'
 import { SKIP_DIRS, showPath, walkFiles } from './fileWalk.ts'
-import { sha256Hex } from './hashing.ts'
+import { sha256File, sha256Hex } from './hashing.ts'
+import {
+  TOO_LARGE,
+  binaryKindOf,
+  maxBytesOf,
+  mimeOf,
+  readHead
+} from './docKind.ts'
+import { docTokens, docUrl } from './docProtocol.ts'
 import { decodeBytes } from './textEncoding.ts'
 import { MAX_BYTES, MAX_FILES, ToolError, existingInside } from './tools.ts'
 
@@ -65,24 +82,22 @@ async function firstChunkIsText(full: string): Promise<boolean> {
 }
 
 /**
- * One project file as text. The offsets a locator stores are offsets in
- * `text`, so the bytes are decoded once and their line endings folded to `\n`
- * here; a CRLF file and its LF twin must read as the same document.
+ * The decode-and-normalise half of `doc:read`. The offsets a locator stores
+ * are offsets in `text`, so the bytes are decoded once and their line endings
+ * folded to `\n` here; a CRLF file and its LF twin must read as the same
+ * document.
  */
-export async function readProjectFile(root: string, path: string): Promise<DocFile> {
-  const resolved = await existingInside(root, path)
-  const info = await stat(resolved.full)
-  if (!info.isFile()) throw new ToolError(`这不是文件：${path}`)
-  if (info.size > MAX_READ_BYTES) {
+async function readTextFile(full: string, size: number, path: string): Promise<DocTextFile> {
+  if (size > MAX_READ_BYTES) {
     // A PDF, an image or an archive over the ceiling is not a text file that
     // happens to be large; telling the reader to shrink it sends them off to
     // make a file this view still cannot open. Only text gets the size answer.
-    if (!(await firstChunkIsText(resolved.full))) {
+    if (!(await firstChunkIsText(full))) {
       throw new ToolError(`这不是文本文件：${path}`)
     }
-    throw new ToolError('文件太大，换个小一点的')
+    throw new ToolError(TOO_LARGE)
   }
-  const decoded = decodeBytes(await readFile(resolved.full))
+  const decoded = decodeBytes(await readFile(full))
   if (!decoded) throw new ToolError(`这不是文本文件：${path}`)
   // `decodeBytes` leaves the file's own line endings alone (a write round trip
   // depends on that); a document position does not, so the view's text is
@@ -91,14 +106,40 @@ export async function readProjectFile(root: string, path: string): Promise<DocFi
   const truncated = whole.length > MAX_BYTES
   const text = truncated ? whole.slice(0, MAX_BYTES) : whole
   return {
+    kind: 'text',
     text,
     encoding: decoded.encoding,
     // The hash names this exact text, so a locator resolved against it can say
     // whether the file changed without reading the bytes again.
     hash: await sha256Hex(Buffer.from(text, 'utf8')),
-    bytes: info.size,
+    bytes: size,
     truncated
   }
+}
+
+/**
+ * `doc:read`: text, a PDF, or an image. Classification happens before a text
+ * decode, so a 30 MB PDF is not read as if it were text and then refused; its
+ * bytes are hashed as a stream and only a token and a URL travel to the
+ * renderer. The containment check is the same one every tool uses, on every
+ * call — a token names a file, never a path the window supplied.
+ */
+export async function readDocFile(
+  root: string,
+  path: string,
+  projectId: string
+): Promise<DocFile> {
+  const resolved = await existingInside(root, path)
+  const info = await stat(resolved.full)
+  if (!info.isFile()) throw new ToolError(`这不是文件：${path}`)
+  const binary = binaryKindOf(path, await readHead(resolved.full))
+  if (!binary) return readTextFile(resolved.full, info.size, path)
+  if (info.size > maxBytesOf(binary)) throw new ToolError(TOO_LARGE)
+  const mime = mimeOf(binary, path)
+  const hash = await sha256File(resolved.full)
+  // One token while the file is open; the URL's `v` names this exact content.
+  const token = docTokens.issue({ projectId, path: normalizeDocPath(path), mime })
+  return { kind: binary, mime, hash, bytes: info.size, url: docUrl(token, hash) }
 }
 
 /**

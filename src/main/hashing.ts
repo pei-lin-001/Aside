@@ -1,4 +1,5 @@
 import { createHash, webcrypto } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 
 /**
  * Above this, the digest runs off the main thread: `subtle.digest` hands the
@@ -14,4 +15,26 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
     return createHash('sha256').update(bytes).digest('hex')
   const digest = await webcrypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>)
   return Buffer.from(digest).toString('hex')
+}
+
+/**
+ * The SHA-256 of a file's raw bytes, read in chunks. A PDF is up to 512 MB and
+ * is never loaded whole: the stream's chunks feed the hash as they arrive, so
+ * the hash costs the file's size in time but a few hundred KB in memory.
+ */
+export async function sha256File(full: string): Promise<string> {
+  const hash = createHash('sha256')
+  const stream = createReadStream(full)
+  try {
+    await new Promise<void>((resolvePromise, reject) => {
+      stream.on('data', (chunk) => hash.update(chunk))
+      stream.on('error', reject)
+      stream.on('end', () => resolvePromise())
+    })
+  } finally {
+    // A read error and a normal end both reach here; destroying an ended stream
+    // is a no-op.
+    stream.destroy()
+  }
+  return hash.digest('hex')
 }

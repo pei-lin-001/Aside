@@ -31,7 +31,12 @@ import {
 } from '../src/renderer/src/session.ts'
 import { referencedAttachmentIds } from '../src/shared/attachments.ts'
 import { excerptText } from '../src/shared/docExcerpt.ts'
-import { branchNote, docAsideNote, systemPromptFor } from '../src/shared/prompts.ts'
+import {
+  branchNote,
+  captureNote,
+  docAsideNote,
+  systemPromptFor
+} from '../src/shared/prompts.ts'
 import { planExcerpt, requestPlan } from '../src/renderer/src/documentContext.ts'
 import { buildTextLocator } from '../src/renderer/src/anchor.ts'
 
@@ -40,6 +45,9 @@ const NOTE = branchNote()
 
 /** The note a document aside opens with. */
 const DOC_NOTE = docAsideNote()
+
+/** The note a framed-region aside opens with. */
+const CAPTURE_NOTE = captureNote()
 
 function message(id, role, content, extra = {}) {
   return { id, role, content, createdAt: id.length, ...extra }
@@ -880,7 +888,7 @@ test('文件旁问的 after 把父线程截在创建那一刻', () => {
     main,
     { doc: docFile('notes/a.md'), locator: { kind: 'whole' }, after: 'a1' },
     'quick',
-    '整篇'
+    { quote: '整篇' }
   )
   session = aside.session
   session = append(session, aside.threadId, message('d1', 'user', '这一段什么意思'))
@@ -960,8 +968,7 @@ test('文件旁问的首问带旁注、文件和引文，第二轮逐字节重�
     main,
     { doc: docFile('notes/优化.md'), locator, after: 'a1' },
     'quick',
-    quote,
-    excerpt
+    { quote, excerpt }
   )
   session = aside.session
   session = append(session, aside.threadId, message('d1', 'user', '这句话什么意思'))
@@ -1006,8 +1013,7 @@ test('摘录计入上下文大小，和真正发送的字节同一份量', () =>
     main,
     { doc: docFile('notes/a.md'), locator, after: 'u1' },
     'quick',
-    quote,
-    excerpt
+    { quote, excerpt }
   )
   session = append(aside.session, aside.threadId, message('d1', 'user', '什么意思'))
 
@@ -1036,8 +1042,7 @@ test('forkDocThread 存下 doc、locator、after 与 excerpt', () => {
     session.mainThreadId,
     { doc, locator, after: null },
     'quick',
-    '原文',
-    excerpt
+    { quote: '原文', excerpt }
   )
   const thread = next.threads[threadId]
   assert.deepEqual(thread.anchor, { kind: 'doc', doc, locator, after: null })
@@ -1073,7 +1078,7 @@ test('docAnchorOf：沿线程链取最后一个文件锚点，返回整份锚点
     main,
     { doc: otherDoc, locator: passage, after: null },
     'quick',
-    '一段'
+    { quote: '一段' }
   )
   session = aside.session
   assert.deepEqual(docAnchorOf(session, aside.threadId), {
@@ -1109,7 +1114,7 @@ test('asidesForDoc 只给那份文件的旁问，含其内的分支', () => {
     main,
     { doc: firstDoc, locator: docLocator(10, 10, '开头'), after: null },
     'quick',
-    '开头'
+    { quote: '开头' }
   )
   session = first.session
   const other = forkDocThread(
@@ -1117,7 +1122,7 @@ test('asidesForDoc 只给那份文件的旁问，含其内的分支', () => {
     main,
     { doc: otherDoc, locator: docLocator(20, 20, '别的'), after: null },
     'quick',
-    '别的'
+    { quote: '别的' }
   )
   session = other.session
   const nested = forkThread(session, first.threadId, 'answer-a', 'quick')
@@ -1127,7 +1132,7 @@ test('asidesForDoc 只给那份文件的旁问，含其内的分支', () => {
     main,
     { doc: firstDoc, locator: { kind: 'whole' }, after: null },
     'quick',
-    '整篇'
+    { quote: '整篇' }
   )
   session = whole.session
 
@@ -1148,7 +1153,7 @@ test('threadLabel：还没有提问时先取引文的第一行', () => {
     session.mainThreadId,
     { doc: docFile('notes/a.md'), locator: { kind: 'whole' }, after: null },
     'quick',
-    '第一行引文\n第二行引文'
+    { quote: '第一行引文\n第二行引文' }
   )
   session = aside.session
   assert.equal(threadLabel(session, session.threads[aside.threadId]), '第一行引文')
@@ -1182,4 +1187,174 @@ test('文件进首问，不进系统提示词', () => {
   assert.equal(main.base, aside.base)
   assert.equal(main.reserve, aside.reserve)
   assert.deepEqual(main.options, aside.options)
+})
+
+/** A PDF text locator: page text offsets are not read by the walk. */
+function pdfTextLocator(page = 3) {
+  return {
+    kind: 'pdfText',
+    page,
+    start: 0,
+    end: 2,
+    lineStart: 1,
+    lineEnd: 1,
+    text: '原文',
+    before: '',
+    after: '',
+    docHash: 'hash'
+  }
+}
+
+const PDF_REGION = {
+  kind: 'pdfRegion',
+  page: 4,
+  rect: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
+  docHash: 'hash'
+}
+
+const IMAGE_REGION = {
+  kind: 'imageRegion',
+  rect: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
+  docHash: 'hash'
+}
+
+const CAPTURE = {
+  id: 'c'.repeat(64),
+  kind: 'image',
+  name: 'paper-p4.png',
+  mime: 'image/png',
+  size: 900,
+  width: 120,
+  height: 80
+}
+
+test('walk 按 locator kind 选文件旁注或截图旁注', () => {
+  for (const [locator, note] of [
+    [pdfTextLocator(), DOC_NOTE],
+    [PDF_REGION, CAPTURE_NOTE],
+    [IMAGE_REGION, CAPTURE_NOTE]
+  ]) {
+    let session = createSession()
+    const main = session.mainThreadId
+    session = append(session, main, message('u1', 'user', '主问题'))
+    session = append(session, main, message('a1', 'assistant', '主回答'))
+    const aside = forkDocThread(
+      session,
+      main,
+      { doc: docFile('papers/a.pdf'), locator, after: 'a1' },
+      'quick'
+    )
+    session = aside.session
+    session = append(session, aside.threadId, message('d1', 'user', '这一块是什么'))
+
+    assert.deepEqual(
+      contextMessages(session, aside.threadId, 0, undefined, 0, {
+        note: NOTE,
+        documentNote: DOC_NOTE,
+        captureNote: CAPTURE_NOTE
+      }).map(({ content }) => content),
+      ['主问题', '主回答', withQuote('这一块是什么', undefined, note)],
+      locator.kind
+    )
+  }
+})
+
+test('forkDocThread 的 extras 收下 quote、excerpt 与 capture', () => {
+  const session = createSession()
+  const excerpt = { title: 'papers/a.pdf', text: '原文', mode: 'whole', page: 4 }
+  const { session: next, threadId } = forkDocThread(
+    session,
+    session.mainThreadId,
+    { doc: docFile('papers/a.pdf'), locator: PDF_REGION, after: null },
+    'quick',
+    { quote: '一段引文', excerpt, capture: CAPTURE }
+  )
+  const thread = next.threads[threadId]
+  assert.equal(thread.quote, '一段引文')
+  assert.deepEqual(thread.excerpt, excerpt)
+  assert.deepEqual(thread.capture, CAPTURE)
+})
+
+test('threadLabel：没有引文时，PDF 截图给页号，图片截图给框选', () => {
+  let session = createSession()
+  const pdf = forkDocThread(
+    session,
+    session.mainThreadId,
+    { doc: docFile('papers/a.pdf'), locator: PDF_REGION, after: null },
+    'quick',
+    { capture: CAPTURE }
+  )
+  session = pdf.session
+  assert.equal(threadLabel(session, session.threads[pdf.threadId]), '第 4 页')
+
+  const image = forkDocThread(
+    session,
+    session.mainThreadId,
+    { doc: docFile('shots/a.png'), locator: IMAGE_REGION, after: null },
+    'quick',
+    { capture: CAPTURE }
+  )
+  session = image.session
+  assert.equal(threadLabel(session, session.threads[image.threadId]), '框选')
+
+  // A capture-less empty aside still reads as 新分支.
+  const empty = forkDocThread(
+    session,
+    session.mainThreadId,
+    { doc: docFile('papers/a.pdf'), locator: PDF_REGION, after: null },
+    'quick'
+  )
+  session = empty.session
+  assert.equal(threadLabel(session, session.threads[empty.threadId]), '新分支')
+})
+
+test('只有图没有字的首问不留末尾空行，附件照常跟着', () => {
+  assert.equal(withQuote('', undefined, CAPTURE_NOTE), CAPTURE_NOTE)
+  assert.equal(withQuote('', '引文'), '针对这段：\n> 引文')
+  assert.equal(
+    withQuote('', undefined, CAPTURE_NOTE, {
+      title: 'papers/a.pdf',
+      text: '原文',
+      mode: 'whole',
+      page: 4
+    }),
+    [CAPTURE_NOTE, '文件：papers/a.pdf\n第 4 页：\n原文'].join('\n\n')
+  )
+
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '主问题'))
+  const aside = forkDocThread(
+    session,
+    main,
+    { doc: docFile('papers/a.pdf'), locator: PDF_REGION, after: 'u1' },
+    'quick',
+    { capture: CAPTURE }
+  )
+  session = aside.session
+  session = append(
+    session,
+    aside.threadId,
+    message('d1', 'user', '', { attachments: [CAPTURE] })
+  )
+
+  const messages = contextMessages(session, aside.threadId, 0, undefined, 0, {
+    note: NOTE,
+    documentNote: DOC_NOTE,
+    captureNote: CAPTURE_NOTE
+  })
+  assert.deepEqual(messages.at(-1), {
+    role: 'user',
+    content: CAPTURE_NOTE,
+    attachments: [CAPTURE]
+  })
+  // The same call twice is the same bytes: no clock, no planning.
+  assert.deepEqual(
+    contextMessages(session, aside.threadId, 0, undefined, 0, {
+      note: NOTE,
+      documentNote: DOC_NOTE,
+      captureNote: CAPTURE_NOTE
+    }),
+    messages
+  )
 })

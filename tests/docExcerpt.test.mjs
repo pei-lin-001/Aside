@@ -10,7 +10,8 @@ import {
   EXCERPT_TOKENS,
   WINDOW_LINES,
   WINDOW_TOKENS,
-  planExcerpt
+  planExcerpt,
+  planPdfExcerpt
 } from '../src/renderer/src/documentContext.ts'
 import { estimateTokens } from '../src/shared/tokens.ts'
 
@@ -170,4 +171,120 @@ test('normalizeExcerpt 只收完整、有界的一种形状', () => {
     { title: 'a.md', text: 'x'.repeat(EXCERPT_MAX_CHARS + 1), mode: 'whole' }
   ])
     assert.equal(normalizeExcerpt(value), undefined, JSON.stringify(value))
+})
+
+/** A page locator only carries line numbers here; planning reads no offsets. */
+function pageLocator(lineStart, lineEnd = lineStart) {
+  return {
+    kind: 'pdfText',
+    page: 3,
+    start: 0,
+    end: 1,
+    lineStart,
+    lineEnd,
+    text: '引文',
+    before: '',
+    after: '',
+    docHash: 'hash'
+  }
+}
+
+test('excerptText 的 PDF 字节：页行、页号与行号', () => {
+  assert.equal(
+    excerptText({
+      title: 'papers/attention.pdf',
+      text: '整页文字',
+      mode: 'whole',
+      page: 3
+    }),
+    '文件：papers/attention.pdf\n第 3 页：\n整页文字'
+  )
+  assert.equal(
+    excerptText({
+      title: 'papers/attention.pdf',
+      text: '第一行\n第二行',
+      mode: 'lines',
+      fromLine: 12,
+      toLine: 131,
+      page: 3
+    }),
+    '文件：papers/attention.pdf\n第 3 页 · 第 12–131 行：\n第一行\n第二行'
+  )
+  // No page keeps the text-file bytes exactly.
+  assert.equal(
+    excerptText({ title: 'a.md', text: '整页文字', mode: 'whole' }),
+    '文件：a.md\n整页文字'
+  )
+})
+
+test('normalizeExcerpt 接受页号，拒绝坏的页号', () => {
+  const whole = { title: 'papers/a.pdf', text: '正文', mode: 'whole', page: 7 }
+  assert.deepEqual(normalizeExcerpt(whole), whole)
+  for (const page of [0, -1, 1.5, '7', null])
+    assert.equal(normalizeExcerpt({ ...whole, page }), undefined, String(page))
+})
+
+test('planPdfExcerpt：整页放得下就带整页和页号', () => {
+  const pageText = '第一页第一行。\n第二行。\n第三行。'
+  const excerpt = planPdfExcerpt({
+    title: 'papers/a.pdf',
+    page: 2,
+    pageText,
+    locator: pageLocator(2)
+  })
+  assert.deepEqual(excerpt, {
+    title: 'papers/a.pdf',
+    text: pageText,
+    mode: 'whole',
+    page: 2
+  })
+  assert.ok(estimateTokens(excerptText(excerpt)) <= EXCERPT_TOKENS)
+})
+
+test('planPdfExcerpt：一页放不下就给页内一窗，页号与页内行号都在', () => {
+  const lines = []
+  for (let i = 1; i <= 400; i += 1) lines.push(`${i}:${'x'.repeat(500)}`)
+  const pageText = lines.join('\n')
+  const excerpt = planPdfExcerpt({
+    title: 'papers/a.pdf',
+    page: 5,
+    pageText,
+    locator: pageLocator(200, 201)
+  })
+
+  assert.equal(excerpt.mode, 'lines')
+  assert.equal(excerpt.page, 5)
+  assert.ok(excerpt.fromLine <= 200)
+  assert.ok(excerpt.toLine >= 201)
+  assert.ok(excerpt.text.includes(lines[199]))
+  assert.ok(excerpt.text.includes(lines[200]))
+  assert.ok(estimateTokens(excerpt.text) <= WINDOW_TOKENS)
+})
+
+test('planPdfExcerpt：字符上限硬截，行号跟着截断', () => {
+  const pageText = 'x'.repeat(EXCERPT_MAX_CHARS + 8000)
+  const excerpt = planPdfExcerpt({
+    title: 'papers/a.pdf',
+    page: 1,
+    pageText,
+    locator: pageLocator(1)
+  })
+  assert.equal(excerpt.mode, 'lines')
+  assert.equal(excerpt.text.length, EXCERPT_MAX_CHARS)
+  assert.equal(excerpt.fromLine, 1)
+  assert.equal(excerpt.toLine, 1)
+  assert.equal(excerpt.page, 1)
+})
+
+test('planPdfExcerpt：空页和坏页号没有可带的材料', () => {
+  assert.equal(
+    planPdfExcerpt({ title: 'a.pdf', page: 1, pageText: '', locator: pageLocator(1) }),
+    undefined
+  )
+  for (const page of [0, -1, 1.5])
+    assert.equal(
+      planPdfExcerpt({ title: 'a.pdf', page, pageText: '正文', locator: pageLocator(1) }),
+      undefined,
+      String(page)
+    )
 })

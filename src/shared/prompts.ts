@@ -215,6 +215,21 @@ export const DOC_ASIDE_PROMPT = [
   '- 这一栏比正文窄：图更小，SVG 的 viewBox 宽不超过 360。'
 ].join('\n')
 
+/**
+ * The same kind of aside note, for a region the reader framed instead of a
+ * passage they selected. The material is an image, not the file's text, so it
+ * asks the model to read what is in the frame first and answer that; the page
+ * or image around it is not the subject.
+ */
+export const CAPTURE_ASIDE_PROMPT = [
+  '（这是一条截图旁问：读者在文件里框出了一块来问你。）',
+  '- 先看清这块图里是什么：一条公式、一张图、一张表，还是版式的一部分。',
+  '- 针对它回答：它在说什么、怎么读、为什么这样写。框外的东西不当成材料，也不要复述整篇。',
+  '- 图里看不清的地方就说看不清，不要猜。',
+  '- 从这一块直接接着讲：不要重新介绍整篇文档，也不顺势展开新的话题。',
+  '- 这一栏比正文窄：图更小，SVG 的 viewBox 宽不超过 360。'
+].join('\n')
+
 /** Lifted from the tool loop: the model needs to know the sandbox before it acts. */
 function projectSection(root: string) {
   return [
@@ -248,6 +263,11 @@ export function branchNote(prompts?: PromptOverrides): string {
  */
 export function docAsideNote(): string {
   return DOC_ASIDE_PROMPT
+}
+
+/** The built-in note a region aside's first question opens with. */
+export function captureNote(): string {
+  return CAPTURE_ASIDE_PROMPT
 }
 
 /**

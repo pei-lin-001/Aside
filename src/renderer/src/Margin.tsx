@@ -137,6 +137,9 @@ export function Margin() {
   const lost = useMemo(() => {
     if (!anchor || !openDoc?.file || openDoc.status !== 'ready') return false
     if (openDoc.key !== docKey(anchor.doc)) return false
+    // PDF and image anchors are resolved by their own views; resolving a
+    // locator this module does not know would always say lost.
+    if (openDoc.file.kind !== 'text') return false
     return (
       resolveAnchor(anchor.locator, { text: openDoc.file.text, hash: openDoc.file.hash })
         .state === 'lost'

@@ -231,6 +231,18 @@ export type Anchor =
       after?: string | null
     }
 
+/**
+ * A rectangle on a displayed page or image, normalised to 0–1 with the origin
+ * at the top-left. Normalised because the page width follows the window, the
+ * right column and the reading width: CSS pixels would be wrong after a resize.
+ */
+export interface DocRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 /** Where in a file a file-anchored aside points. */
 export type DocLocator =
   /** Ask about the whole text: no position and no marks. */
@@ -251,6 +263,35 @@ export type DocLocator =
       /** SHA-256 of the text the offsets came from; unchanged means no search. */
       docHash: string
     }
+  | {
+      kind: 'pdfText'
+      /** 1-based page number. */
+      page: number
+      /** Offset into the page text built by `buildPageText`; UTF-16 code units. */
+      start: number
+      end: number
+      /** 1-based line numbers inside the page text; for the excerpt and the UI. */
+      lineStart: number
+      lineEnd: number
+      /** The selected page text, cut to `SELECTION_MAX`, searched for later. */
+      text: string
+      before: string
+      after: string
+      /** SHA-256 of the PDF's raw bytes. */
+      docHash: string
+    }
+  | {
+      kind: 'pdfRegion'
+      /** 1-based page number. */
+      page: number
+      rect: DocRect
+      docHash: string
+    }
+  | {
+      kind: 'imageRegion'
+      rect: DocRect
+      docHash: string
+    }
 
 /**
  * A conversation is a tree of threads. The main thread has no parent;
@@ -269,6 +310,12 @@ export interface Thread {
    * opened; see `src/shared/docExcerpt.ts`.
    */
   excerpt?: DocumentExcerpt
+  /**
+   * The screenshot a region aside was opened on. It lives in the attachment
+   * store like any other image, and is read by the first question's attachment
+   * and by the thumbnail at the top of the right column.
+   */
+  capture?: AttachmentRef
   nodeIds: string[]
   presetId?: string
   thinking?: string
@@ -330,8 +377,12 @@ export type DocRef =
   | { kind: 'paper'; paperId: string }
   | { kind: 'draft'; draftId: string }
 
-/** One read of a project file; offsets and the hash both describe `text`. */
-export interface DocFile {
+/** One read of a project file, as the file view receives it. Never persisted. */
+export type DocFile = DocTextFile | DocBinaryFile
+
+/** One read of a project text file; offsets and the hash both describe `text`. */
+export interface DocTextFile {
+  kind: 'text'
   /** Decoded text with CRLF folded to `\n`, never longer than the reader's cap. */
   text: string
   encoding: TextEncoding
@@ -341,6 +392,18 @@ export interface DocFile {
   bytes: number
   /** The file was longer than the 240 000-character cap; `text` is its prefix. */
   truncated: boolean
+}
+
+/** One read of a PDF or an image. The bytes are fetched over `aside://doc`, not IPC. */
+export interface DocBinaryFile {
+  kind: 'pdf' | 'image'
+  mime: string
+  /** SHA-256 of the file's raw bytes; the URL's `v` is this value. */
+  hash: string
+  /** Bytes on disk. */
+  bytes: number
+  /** `aside://doc/<token>?v=<hash>`; in memory only, never written to a session. */
+  url: string
 }
 
 /** One row of a project directory listing. */
@@ -579,8 +642,10 @@ export interface Api {
   /** Opens the native folder picker; null when the reader cancels. */
   openProject(): Promise<Project | null>
   removeProject(id: string): Promise<void>
-  /** One project file as text; refuses binary, oversized and out-of-project paths. */
+  /** One project file as text, PDF or image; refuses oversized and out-of-project paths. */
   readDoc(request: { projectId: string; path: string }): Promise<DocFile>
+  /** Releases the open token for a file; the next read issues a new one. */
+  releaseDoc(request: { projectId: string; path: string }): Promise<void>
   /** One directory of a project, filtered and capped at 300 rows. */
   listDocDir(request: { projectId: string; path: string }): Promise<DocListing>
   /** The project's files for ⌘P; same ignore rules as find, capped at 4000. */

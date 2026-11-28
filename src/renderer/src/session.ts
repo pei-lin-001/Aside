@@ -1,5 +1,6 @@
 import {
   branchNote,
+  captureNote,
   systemPromptFor,
   type PromptOverrides
 } from '../../shared/prompts.ts'
@@ -13,7 +14,9 @@ import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
 import { attachmentsTokens } from '../../shared/attachments.ts'
 import type {
   Anchor,
+  AttachmentRef,
   ChatMessage,
+  DocLocator,
   DocRef,
   MessageNode,
   Provider,
@@ -74,8 +77,10 @@ interface Entry {
 interface ThreadNotes {
   /** A branch forked from a message. */
   note?: string
-  /** An aside anchored in a file. */
+  /** An aside anchored in a file's text. */
   documentNote?: string
+  /** An aside anchored in a framed region; the material is an image. */
+  captureNote?: string
 }
 
 /**
@@ -139,7 +144,13 @@ function walk(
         ? thread.nodeIds.find((id) => session.nodes[id]?.role === 'user')
         : undefined
     const threadNote =
-      index > 0 ? (thread.anchor?.kind === 'doc' ? notes?.documentNote : notes?.note) : undefined
+      index > 0
+        ? thread.anchor?.kind === 'doc'
+          ? isCaptureLocator(thread.anchor.locator)
+            ? notes?.captureNote
+            : notes?.documentNote
+          : notes?.note
+        : undefined
     for (const id of ids) {
       const node = session.nodes[id]
       // An interrupted or failed answer is not worth replaying to the model, but
@@ -171,6 +182,11 @@ function walk(
   return spaced
 }
 
+/** Whether this locator's material is a framed image rather than text. */
+export function isCaptureLocator(locator: Pick<DocLocator, 'kind'>): boolean {
+  return locator.kind === 'pdfRegion' || locator.kind === 'imageRegion'
+}
+
 /** What a branch's first question opens with: its note, the file text, then the passage. */
 export function withQuote(
   content: string,
@@ -189,7 +205,10 @@ export function withQuote(
       .join('\n')
     head.push(`针对这段：\n${quoted}`)
   }
-  return head.length ? `${head.join('\n\n')}\n\n${content}` : content
+  if (!head.length) return content
+  // A region aside's first question may be nothing but its screenshot; adding
+  // the separator then would leave a trailing blank line in the request.
+  return content ? `${head.join('\n\n')}\n\n${content}` : head.join('\n\n')
 }
 
 /**
@@ -331,6 +350,8 @@ export interface ContextOptions {
    * caller that predates the document prompt sends exactly what it did before.
    */
   documentNote?: string
+  /** The note a region aside opens with; defaults to the built-in text. */
+  captureNote?: string
 }
 
 /** Where trimming settles once the budget is crossed, as a share of the budget. */
@@ -417,7 +438,8 @@ export function contextMessages(
 function contextNotes(options?: ContextOptions): ThreadNotes {
   return {
     note: options?.note ?? branchNote(),
-    documentNote: options?.documentNote
+    documentNote: options?.documentNote,
+    captureNote: options?.captureNote ?? captureNote()
   }
 }
 
@@ -654,9 +676,15 @@ export function threadLabel(session: Session, thread: Thread): string {
     }
   }
   // A passage just selected has no question yet; its first quoted line names it
-  // in the tree and the breadcrumb until one is asked.
+  // in the tree and the breadcrumb until one is asked. A framed region has no
+  // quote, so its page (or the fact that it is a frame) does.
   const quote = thread.quote?.trim().split('\n')[0].trim()
   if (quote) return quote.slice(0, 28)
+  if (thread.capture) {
+    const locator = thread.anchor?.kind === 'doc' ? thread.anchor.locator : undefined
+    if (locator?.kind === 'pdfRegion') return `第 ${locator.page} 页`
+    return '框选'
+  }
   return '新分支'
 }
 
@@ -819,21 +847,29 @@ export function patchNode(session: Session, nodeId: string, patch: Partial<Messa
   return next
 }
 
+/** Everything a file aside's first question may carry beyond its quote. */
+export interface ForkExtras {
+  quote?: string
+  excerpt?: DocumentExcerpt
+  capture?: AttachmentRef
+}
+
 /** One new thread on the tree; the anchor says where it grew from. */
 function addFork(
   session: Session,
   parentThreadId: string,
   anchor: Anchor,
   presetId: string | undefined,
-  quote?: string,
-  excerpt?: DocumentExcerpt
+  extras: ForkExtras = {}
 ): { session: Session; threadId: string } {
+  const { quote, excerpt, capture } = extras
   const thread: Thread = {
     id: uid(),
     parentThreadId,
     anchor,
     ...(quote ? { quote } : {}),
     ...(excerpt ? { excerpt } : {}),
+    ...(capture ? { capture } : {}),
     nodeIds: [],
     presetId,
     createdAt: Date.now()
@@ -851,36 +887,25 @@ export function forkThread(
   presetId: string | undefined,
   quote?: string
 ): { session: Session; threadId: string } {
-  return addFork(
-    session,
-    parentThreadId,
-    { kind: 'node', nodeId: forkFromNodeId },
-    presetId,
+  return addFork(session, parentThreadId, { kind: 'node', nodeId: forkFromNodeId }, presetId, {
     quote
-  )
+  })
 }
 
 /**
  * An aside opened in a file. The anchor carries the file, the passage and the
- * parent's last message at creation; the excerpt is the text its first question
- * will carry, planned once so every later turn replays the same bytes.
+ * parent's last message at creation; the excerpt — and, for a framed region,
+ * the screenshot — are the material its first question will carry, planned
+ * once so every later turn replays the same bytes.
  */
 export function forkDocThread(
   session: Session,
   parentThreadId: string,
   anchor: Omit<Extract<Anchor, { kind: 'doc' }>, 'kind'>,
   presetId: string | undefined,
-  quote?: string,
-  excerpt?: DocumentExcerpt
+  extras: ForkExtras = {}
 ): { session: Session; threadId: string } {
-  return addFork(
-    session,
-    parentThreadId,
-    { kind: 'doc', ...anchor },
-    presetId,
-    quote,
-    excerpt
-  )
+  return addFork(session, parentThreadId, { kind: 'doc', ...anchor }, presetId, extras)
 }
 
 export function setThreadPreset(session: Session, threadId: string, presetId: string): Session {

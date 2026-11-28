@@ -110,23 +110,62 @@ export function resolveAnchor(
     return { state: 'exact', range: { start: position.start, end: position.end } }
   }
 
-  // 3. Edited elsewhere only: the original slice is still the passage.
-  if (doc.text.slice(position.start, position.end) === position.text) {
-    return { state: 'exact', range: { start: position.start, end: position.end } }
+  // 3. Edited elsewhere only: the original slice is still the passage, then
+  //    the shared search rules look for a moved copy.
+  return findTextAnchor({ text: doc.text, locator: position })
+}
+
+/**
+ * The fields finding a passage reads; line numbers are for the UI, not for
+ * searching. Whole files and single PDF pages store the same five fields, so
+ * both resolve through this one function and cannot drift apart.
+ */
+export interface TextPosition {
+  start: number
+  end: number
+  text: string
+  before: string
+  after: string
+  docHash: string
+}
+
+/**
+ * Find a stored passage in one text: the original offsets first, then the same
+ * passage with context narrowing the duplicates, then the nearest copy. The
+ * unchanged-hash shortcut belongs to the caller that knows the current hash; a
+ * PDF page has no separate hash here, and its slice at the old offsets is the
+ * same evidence.
+ *
+ * A locator whose neighbourhood was rewritten but whose passage still occurs
+ * is `moved`, not `lost`: the reader changed the sentences around it, not the
+ * sentence they asked about. Only a passage that occurs nowhere is lost.
+ *
+ * Shared by `resolveAnchor` (a whole file) and `resolvePdfTextAnchor` (one
+ * page): the page is the text's boundary, the rules are the same.
+ */
+export function findTextAnchor(input: {
+  text: string
+  locator: TextPosition
+}): ResolvedAnchor {
+  const { text, locator } = input
+
+  // 1. The offsets still describe the stored passage.
+  if (text.slice(locator.start, locator.end) === locator.text) {
+    return { state: 'exact', range: { start: locator.start, end: locator.end } }
   }
 
-  // 4. The passage is somewhere; context narrows the duplicates down to the
+  // 2. The passage is somewhere; context narrows the duplicates down to the
   //    one the reader actually selected.
-  const found = findAll(doc.text, position.text)
+  const found = findAll(text, locator.text)
   if (found.length === 0) return { state: 'lost' }
-  const narrowed = found.filter((at) => contextMatches(doc.text, at, position))
+  const narrowed = found.filter((at) => contextMatches(text, at, locator))
 
-  // 5. Several plausible occurrences: the one closest to where it used to be.
-  // 6. Every occurrence was rejected only because its 48 characters of context
+  // 3. Several plausible occurrences: the one closest to where it used to be.
+  // 4. Every occurrence was rejected only because its 48 characters of context
   //    changed: the passage itself is still there, so mark the nearest copy.
   //    "Lost" is reserved for a passage that occurs nowhere at all (above).
   const pool = narrowed.length > 0 ? narrowed : found
-  return movedTo(nearest(pool, position.start), position.text.length)
+  return movedTo(nearest(pool, locator.start), locator.text.length)
 }
 
 /**

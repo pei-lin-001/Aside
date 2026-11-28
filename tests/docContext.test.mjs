@@ -4,7 +4,7 @@ import test from 'node:test'
 import { EXCERPT_TOKENS, requestPlan } from '../src/renderer/src/documentContext.ts'
 import { promptReserve } from '../src/renderer/src/session.ts'
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../src/shared/tokens.ts'
-import { branchNote, docAsideNote, systemPromptFor } from '../src/shared/prompts.ts'
+import { branchNote, captureNote, docAsideNote, systemPromptFor } from '../src/shared/prompts.ts'
 
 test('请求计划只由根目录和读者改写决定', () => {
   const root = '/tmp/project'
@@ -23,7 +23,8 @@ test('请求计划只由根目录和读者改写决定', () => {
     assert.equal(plan.reserve, expected)
     assert.deepEqual(plan.options, {
       note: branchNote(input.prompts),
-      documentNote: docAsideNote()
+      documentNote: docAsideNote(),
+      captureNote: captureNote()
     })
     assert.equal('document' in plan, false)
   }

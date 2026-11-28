@@ -10,7 +10,7 @@ import {
   listProjectDir,
   probeProjectPaths,
   projectRootOf,
-  readProjectFile
+  readDocFile
 } from '../src/main/docRead.ts'
 import { encodeText } from '../src/main/textEncoding.ts'
 
@@ -34,7 +34,7 @@ test('读 UTF-8 / GB18030 / UTF-16：解码、换行归一、字节数与文本�
   const text = '第一行\n第二行 · 中文\n'
 
   await writeFile(join(root, 'utf8.txt'), Buffer.from(raw, 'utf8'))
-  const utf8 = await readProjectFile(root, 'utf8.txt')
+  const utf8 = await readDocFile(root, 'utf8.txt', 'p1')
   assert.equal(utf8.text, text)
   assert.equal(utf8.encoding, 'utf-8')
   // Bytes on disk, not characters, and not the normalised length.
@@ -44,22 +44,23 @@ test('读 UTF-8 / GB18030 / UTF-16：解码、换行归一、字节数与文本�
   assert.equal(utf8.hash, sha256(text))
 
   await writeFile(join(root, 'gbk.txt'), encodeText(raw, 'gb18030'))
-  const gbk = await readProjectFile(root, './gbk.txt')
+  const gbk = await readDocFile(root, './gbk.txt', 'p1')
   assert.equal(gbk.text, text)
   assert.equal(gbk.encoding, 'gb18030')
   assert.equal(gbk.hash, utf8.hash)
 
   await writeFile(join(root, 'le.txt'), encodeText(raw, 'utf-16le'))
-  assert.equal((await readProjectFile(root, 'le.txt')).encoding, 'utf-16le')
+  assert.equal((await readDocFile(root, 'le.txt', 'p1')).encoding, 'utf-16le')
   await writeFile(join(root, 'be.txt'), encodeText(raw, 'utf-16be'))
-  assert.equal((await readProjectFile(root, 'be.txt')).encoding, 'utf-16be')
-  assert.equal((await readProjectFile(root, 'be.txt')).text, text)
+  assert.equal((await readDocFile(root, 'be.txt', 'p1')).encoding, 'utf-16be')
+  assert.equal((await readDocFile(root, 'be.txt', 'p1')).text, text)
 })
 
 test('空文件是空文本，不是错误', async (t) => {
   const { root } = await workspace(t)
   await writeFile(join(root, 'empty.txt'), Buffer.alloc(0))
-  assert.deepEqual(await readProjectFile(root, 'empty.txt'), {
+  assert.deepEqual(await readDocFile(root, 'empty.txt', 'p1'), {
+    kind: 'text',
     text: '',
     encoding: 'utf-8',
     hash: sha256(''),
@@ -72,7 +73,7 @@ test('超过 240 000 字符截断，正文里没有提示句', async (t) => {
   const { root } = await workspace(t)
   const long = 'a'.repeat(240_001)
   await writeFile(join(root, 'long.txt'), long)
-  const file = await readProjectFile(root, 'long.txt')
+  const file = await readDocFile(root, 'long.txt', 'p1')
   assert.equal(file.text.length, 240_000)
   assert.equal(file.truncated, true)
   assert.equal(file.bytes, 240_001)
@@ -82,54 +83,56 @@ test('超过 240 000 字符截断，正文里没有提示句', async (t) => {
 
   // Exactly the cap is not truncated.
   await writeFile(join(root, 'exact.txt'), 'a'.repeat(240_000))
-  assert.equal((await readProjectFile(root, 'exact.txt')).truncated, false)
+  assert.equal((await readDocFile(root, 'exact.txt', 'p1')).truncated, false)
 })
 
 test('二进制、文件夹和不存在的路径各自拒绝', async (t) => {
   const { root } = await workspace(t)
   await writeFile(join(root, 'bin.dat'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]))
-  await assert.rejects(readProjectFile(root, 'bin.dat'), /这不是文本文件：bin\.dat/)
+  await assert.rejects(readDocFile(root, 'bin.dat', 'p1'), /这不是文本文件：bin\.dat/)
   await mkdir(join(root, 'folder'))
-  await assert.rejects(readProjectFile(root, 'folder'), /这不是文件：folder/)
-  await assert.rejects(readProjectFile(root, 'gone.txt'), /没有这个路径或链接已失效：gone\.txt/)
+  await assert.rejects(readDocFile(root, 'folder', 'p1'), /这不是文件：folder/)
+  await assert.rejects(readDocFile(root, 'gone.txt', 'p1'), /没有这个路径或链接已失效：gone\.txt/)
 })
 
 test('项目外、绝对路径与指向外面的符号链接都拒绝', async (t) => {
   const { root, outside } = await workspace(t)
   await writeFile(join(outside, 'secret.txt'), 'secret')
   await assert.rejects(
-    readProjectFile(root, '../outside/secret.txt'),
+    readDocFile(root, '../outside/secret.txt', 'p1'),
     /路径跑到项目外面了/
   )
-  await assert.rejects(readProjectFile(root, '/etc/hosts'), /只接受项目内的相对路径/)
+  await assert.rejects(readDocFile(root, '/etc/hosts', 'p1'), /只接受项目内的相对路径/)
   await symlink(join(outside, 'secret.txt'), join(root, 'link.txt'))
-  await assert.rejects(readProjectFile(root, 'link.txt'), /链接到了项目外面/)
+  await assert.rejects(readDocFile(root, 'link.txt', 'p1'), /链接到了项目外面/)
 })
 
 test('超过 2 MB：文本拒绝大小，二进制仍报不是文本', async (t) => {
   const { root } = await workspace(t)
   await writeFile(join(root, 'big.txt'), Buffer.alloc(2_000_001, 0x61))
-  await assert.rejects(readProjectFile(root, 'big.txt'), /文件太大，换个小一点的/)
+  await assert.rejects(readDocFile(root, 'big.txt', 'p1'), /文件太大，换个小一点的/)
 
-  // A binary over the ceiling is not a large text file: the reader opened a
-  // PDF or an image, and "shrink it" would be advice that cannot work.
+  // A binary over the ceiling is not a large text file: "shrink it" would be
+  // advice that cannot work. A .png name now opens as an image instead.
   const png = Buffer.alloc(2_000_001)
   png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-  await writeFile(join(root, 'big.png'), png)
-  await assert.rejects(readProjectFile(root, 'big.png'), /这不是文本文件：big\.png/)
+  await writeFile(join(root, 'big.dat'), png)
+  await assert.rejects(readDocFile(root, 'big.dat', 'p1'), /这不是文本文件：big\.dat/)
 
   // A character cut by the 8 KB sniff is still text: the chunk ends there, the
   // file does not.
   const crossing = Buffer.alloc(2_000_001, 0x61)
   Buffer.from('中').copy(crossing, 8 * 1024 - 1)
   await writeFile(join(root, 'crossing.txt'), crossing)
-  await assert.rejects(readProjectFile(root, 'crossing.txt'), /文件太大，换个小一点的/)
+  await assert.rejects(readDocFile(root, 'crossing.txt', 'p1'), /文件太大，换个小一点的/)
 
-  // Small files keep their old answers.
+  // Small files keep their old answers; a .png name is now an image.
+  await writeFile(join(root, 'small.dat'), png.subarray(0, 64))
+  await assert.rejects(readDocFile(root, 'small.dat', 'p1'), /这不是文本文件：small\.dat/)
   await writeFile(join(root, 'small.png'), png.subarray(0, 64))
-  await assert.rejects(readProjectFile(root, 'small.png'), /这不是文本文件：small\.png/)
+  assert.equal((await readDocFile(root, 'small.png', 'p1')).kind, 'image')
   await writeFile(join(root, 'small.txt'), '一行\n')
-  assert.equal((await readProjectFile(root, 'small.txt')).text, '一行\n')
+  assert.equal((await readDocFile(root, 'small.txt', 'p1')).text, '一行\n')
 })
 
 test('listProjectDir：目录在前，隐藏项、依赖目录和符号链接不列', async (t) => {
@@ -258,4 +261,23 @@ test('projectRootOf：从项目列表取根，未知项目或不在的文件夹�
   const missing = [{ id: 'p2', name: '旧项目', root: gone, createdAt: 1 }]
   await rm(gone, { recursive: true, force: true })
   await assert.rejects(projectRootOf(missing, 'p2'), /项目文件夹不在了/)
+})
+
+test('readDocFile：文本与 PDF 各自返回 DocFile 联合的一支', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(join(root, 'a.txt'), '一\n')
+  const text = await readDocFile(root, 'a.txt', 'p1')
+  assert.equal(text.kind, 'text')
+  assert.equal(text.text, '一\n')
+
+  const bytes = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n')
+  await writeFile(join(root, 'a.pdf'), bytes)
+  const pdf = await readDocFile(root, 'a.pdf', 'p1')
+  assert.equal(pdf.kind, 'pdf')
+  assert.equal(pdf.mime, 'application/pdf')
+  assert.equal(pdf.bytes, bytes.length)
+  assert.equal(pdf.hash, createHash('sha256').update(bytes).digest('hex'))
+  // Bytes never ride on this return; only a token and the content address do.
+  assert.match(pdf.url, /^aside:\/\/doc\/[a-f0-9]{32}\?v=[a-f0-9]{64}$/)
+  assert.equal('text' in pdf, false)
 })

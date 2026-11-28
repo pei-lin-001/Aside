@@ -30,6 +30,8 @@ export interface DocumentExcerpt {
   /** 1-based, inclusive; only `lines` carries them. */
   fromLine?: number
   toLine?: number
+  /** PDF only: the 1-based page these lines come from. */
+  page?: number
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -47,24 +49,31 @@ const line = (value: unknown): value is number =>
  */
 export function normalizeExcerpt(value: unknown): DocumentExcerpt | undefined {
   if (!isRecord(value)) return undefined
-  const { title, text, mode } = value
+  const { title, text, mode, page } = value
   if (!filled(title) || typeof text !== 'string') return undefined
   // The cap is a storage rule: a file longer than this is not an excerpt.
   if (text.length > EXCERPT_MAX_CHARS) return undefined
-  if (mode === 'whole') return { title, text, mode: 'whole' }
+  // A page is either absent (a text file) or a real page number.
+  if (page !== undefined && !line(page)) return undefined
+  const paged = page === undefined ? {} : { page }
+  if (mode === 'whole') return { title, text, mode: 'whole', ...paged }
   if (mode !== 'lines') return undefined
   const { fromLine, toLine } = value
   if (!line(fromLine) || !line(toLine) || toLine < fromLine) return undefined
-  return { title, text, mode: 'lines', fromLine, toLine }
+  return { title, text, mode: 'lines', fromLine, toLine, ...paged }
 }
 
 /**
  * The block a first question opens with, before the quote. One path line, the
- * lines it covers when it is a window, then the text itself — the same shape
- * whether it was planned today or read from a file written months ago.
+ * page when the excerpt is from a PDF, the lines it covers when it is a
+ * window, then the text itself — the same shape whether it was planned today
+ * or read from a file written months ago.
  */
 export function excerptText(excerpt: DocumentExcerpt): string {
   const head = `文件：${excerpt.title}`
-  if (excerpt.mode === 'whole') return `${head}\n${excerpt.text}`
-  return `${head}\n第 ${excerpt.fromLine}–${excerpt.toLine} 行：\n${excerpt.text}`
+  const page = excerpt.page === undefined ? '' : `第 ${excerpt.page} 页`
+  if (excerpt.mode === 'whole')
+    return page ? `${head}\n${page}：\n${excerpt.text}` : `${head}\n${excerpt.text}`
+  const lines = `第 ${excerpt.fromLine}–${excerpt.toLine} 行`
+  return `${head}\n${page ? `${page} · ` : ''}${lines}：\n${excerpt.text}`
 }

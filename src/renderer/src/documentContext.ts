@@ -1,5 +1,6 @@
 import {
   branchNote,
+  captureNote,
   docAsideNote,
   type PromptOverrides
 } from '../../shared/prompts.ts'
@@ -62,7 +63,8 @@ export function requestPlan(input: {
     reserve: base,
     options: {
       note: branchNote(input.prompts),
-      documentNote: docAsideNote()
+      documentNote: docAsideNote(),
+      captureNote: captureNote()
     }
   }
 }
@@ -108,6 +110,55 @@ export function planExcerpt(input: {
     fromLine: window.fromLine,
     toLine
   }
+}
+
+/**
+ * The text a PDF text aside's first question carries: this one page, not the
+ * whole document. The whole page travels when it fits the excerpt budget; a
+ * 300-page book cannot, and an attachment is a different pipeline. Otherwise
+ * the window around the anchor travels, capped by lines, tokens and characters.
+ *
+ * Page text has no Markdown headings, so there is no heading to snap the window
+ * to; only the line window and the token budget decide its edges.
+ */
+export function planPdfExcerpt(input: {
+  /** Project-relative path, so the model knows which file this is. */
+  title: string
+  /** 1-based page number. */
+  page: number
+  /** `buildPageText().text` for that page. */
+  pageText: string
+  locator: Extract<DocLocator, { kind: 'pdfText' }>
+}): DocumentExcerpt | undefined {
+  const page = input.page
+  if (!Number.isInteger(page) || page < 1) return undefined
+  const text = input.pageText
+  if (!text) return undefined
+  const whole: DocumentExcerpt = { title: input.title, text, mode: 'whole', page }
+  if (estimateTokens(excerptText(whole)) <= EXCERPT_TOKENS) return whole
+
+  const lines = text.split('\n')
+  const clamp = (line: number) => Math.max(1, Math.min(lines.length, Math.floor(line)))
+  const from = clamp(input.locator.lineStart)
+  const to = Math.max(from, clamp(input.locator.lineEnd))
+  const half = Math.floor(WINDOW_LINES / 2)
+  let start = clamp(from - half)
+  let end = clamp(to + half)
+  const windowText = () => lines.slice(start - 1, end).join('\n')
+  while (estimateTokens(windowText()) > WINDOW_TOKENS && (start < from || end > to)) {
+    // Take lines from the side with more slack so the anchor stays in the
+    // middle; the anchor's own lines are never dropped.
+    if (end > to && (end - to >= from - start || start === from)) end -= 1
+    else start += 1
+  }
+  let out = windowText()
+  let toLine = end
+  if (out.length > EXCERPT_MAX_CHARS) {
+    out = out.slice(0, EXCERPT_MAX_CHARS)
+    // The line row describes the lines that really travel.
+    toLine = Math.min(end, start + out.split('\n').length - 1)
+  }
+  return { title: input.title, text: out, mode: 'lines', fromLine: start, toLine, page }
 }
 
 /** 1-based line numbers of markdown headings; a heading is `# ` through `###### `. */

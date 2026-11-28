@@ -138,7 +138,22 @@ export function FileView({
     }
   }, [key, reloadDoc])
 
+  // Switching to a session or a new conversation unmounts this view without
+  // going through closeFile; the file's token must not outlive the view. A
+  // repeated release is a no-op, so changing files is safe too.
+  useEffect(() => {
+    if (!fileDoc) return
+    const target = { projectId: fileDoc.projectId, path: fileDoc.path }
+    return () => {
+      void window.api.releaseDoc(target).catch(() => undefined)
+    }
+  }, [fileDoc?.projectId, fileDoc?.path])
+
   const file = openDoc?.key === key && openDoc.status === 'ready' ? openDoc.file : undefined
+  // The reader's marks and the copy action only exist for text: a PDF or an
+  // image has its own bytes and its own readers (a later step), and its
+  // locators never resolve against `file.text`.
+  const text = file?.kind === 'text' ? file : undefined
   const missing = openDoc?.key === key && openDoc.status === 'missing'
   const failure = openDoc?.key === key && openDoc.status === 'error' ? openDoc.error : undefined
   const path = doc.kind === 'file' ? normalizeDocPath(doc.path) : ''
@@ -170,9 +185,9 @@ export function FileView({
   const marks = useMemo(
     () =>
       session
-        ? docMarkers(session, doc, file ? { text: file.text, hash: file.hash } : NO_TEXT)
+        ? docMarkers(session, doc, text ? { text: text.text, hash: text.hash } : NO_TEXT)
         : NO_MARKS,
-    [session?.threads, doc, file?.text, file?.hash]
+    [session?.threads, doc, text?.text, text?.hash]
   )
   const ranges = useMemo(() => mergeRanges(marks), [marks])
 
@@ -244,12 +259,12 @@ export function FileView({
   }
 
   const fork = (at: DocPick) => {
-    if (!file) return
+    if (!text) return
     const locator: DocLocator = buildTextLocator({
-      text: file.text,
+      text: text.text,
       start: at.start,
       end: at.end,
-      docHash: file.hash
+      docHash: text.hash
     })
     // The quote is the file's own text for that span, not the rendered text: a
     // passage over a formula, inline code or a fence keeps the markers, so the
@@ -260,15 +275,15 @@ export function FileView({
   }
 
   const copy = () => {
-    if (!file) return
-    void navigator.clipboard.writeText(file.text)
+    if (!text) return
+    void navigator.clipboard.writeText(text.text)
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1400)
   }
 
   const name = fileName(doc)
   const folder = folderName(doc, projectName)
-  const encoding = file && file.encoding !== 'utf-8' ? ENCODING_LABEL[file.encoding] : undefined
+  const encoding = text && text.encoding !== 'utf-8' ? ENCODING_LABEL[text.encoding] : undefined
 
   return (
     <>
@@ -299,13 +314,13 @@ export function FileView({
           </div>
           <div className="file-meta">
             {encoding && <span>{encoding}</span>}
-            {file?.truncated && <span>已截断</span>}
+            {text?.truncated && <span>已截断</span>}
             {!convoOpen && focusThreadId === null && (
               <button type="button" className="file-act" onClick={() => setConvoOpen(true)}>
                 对话
               </button>
             )}
-            {file && !asMarkdown && (
+            {text && !asMarkdown && (
               <button type="button" className="file-act" onClick={copy} aria-live="polite">
                 {copied ? '已复制' : '复制'}
               </button>
@@ -332,12 +347,18 @@ export function FileView({
             <p className="file-error">{failure}</p>
           </article>
         ) : file ? (
-          asMarkdown ? (
-            <DocMarkdown source={file.text} ranges={ranges} scope={key} />
+          text ? (
+            asMarkdown ? (
+              <DocMarkdown source={text.text} ranges={ranges} scope={key} />
+            ) : (
+              <article className="file-sheet file-code">
+                <SourceCode text={text.text} path={path} ranges={ranges} />
+              </article>
+            )
           ) : (
-            <article className="file-sheet file-code">
-              <SourceCode text={file.text} path={path} ranges={ranges} />
-            </article>
+            // A PDF or an image gets its own view in a later step; until then
+            // the sheet stays empty rather than borrowing the text reader.
+            <article className="file-sheet" />
           )
         ) : null}
       </div>
