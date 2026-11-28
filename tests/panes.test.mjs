@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -202,3 +202,57 @@ test('DocFile 是可辨识联合，文件视图先看 kind', async () => {
   assert.match(file, /openDoc\.file\.kind === 'text'/, 'store/file 没有按 kind 收窄文件快照')
   assert.match(file, /releaseDoc\(/, '换文件时没有释放旧 token')
 })
+
+// Step 3: a PDF is a stack of pages and an image is one sheet; both are the
+// file view's children, and pdf.js stays behind `pdf.ts`'s dynamic import so
+// the entry chunk never carries the parser for a reader who never opens one.
+test('PDF 与图片各走自己的视图，pdfjs-dist 只在 pdf.ts', async () => {
+  const view = await read('FileView.tsx')
+  for (const name of ['PdfView', 'ImageView']) {
+    assert.match(view, new RegExp(`from '\\./${name}'`), `FileView 没有 import ${name}`)
+    assert.match(view, new RegExp(`<${name}\\b`), `FileView 没有用 <${name}>`)
+  }
+  assert.match(view, /pdfPage\.pages > 1/, '页眉没有当前页 / 总页数')
+  assert.match(view, /1 页/, '单页 PDF 的页眉不是 1 页')
+  assert.doesNotMatch(view, /pdfjs-dist/, 'FileView 直接引了 pdfjs-dist')
+
+  const pdfView = await read('PdfView.tsx')
+  assert.match(pdfView, /from '\.\/pdf'/, 'PdfView 没有经过 pdf.ts')
+  assert.doesNotMatch(pdfView, /pdfjs-dist/, 'PdfView 直接引了 pdfjs-dist')
+  assert.match(pdfView, /IntersectionObserver/, 'PdfView 没有虚拟化页槽')
+  assert.match(pdfView, /OVERSCAN = '100% 0px'/, 'PdfView 的虚拟化范围不是一屏上下')
+  assert.match(pdfView, /rootMargin: OVERSCAN/, 'PdfView 没有用 OVERSCAN 作观察范围')
+  assert.match(pdfView, /limitCanvas\(/, 'PdfView 没有给 canvas 封顶')
+  assert.match(pdfView, /placeFromScroll\(/, 'PdfView 重排前没有记住页内位置')
+  assert.match(pdfView, /scrollForPlace\(/, 'PdfView 重排后没有回到那一页')
+
+  const pdf = await read('pdf.ts')
+  assert.match(pdf, /await import\('pdfjs-dist'\)/, 'pdf.ts 没有动态 import pdfjs-dist')
+  assert.match(pdf, /pdf\.worker\.min\.mjs\?url/, 'pdf.ts 没有用 ?url 拿 worker')
+  assert.match(pdf, /workerPort/, 'pdf.ts 没有把 worker 交给 workerPort')
+  for (const folder of ['cmaps', 'standard_fonts', 'wasm', 'iccs'])
+    assert.match(
+      pdf,
+      new RegExp(`aside://pdfjs/${folder}/`),
+      `pdf.ts 没有 ${folder} 的 aside 地址`
+    )
+
+  // The lazy boundary is a fact about the whole renderer, not just the two
+  // files above: one mention of the package, and it is the dynamic import.
+  const mentions = []
+  for (const file of await rendererSources(src))
+    if ((await readFile(file, 'utf8')).includes('pdfjs-dist'))
+      mentions.push(file.slice(src.length + 1))
+  assert.deepEqual(mentions, ['pdf.ts'], 'pdfjs-dist 出现在 pdf.ts 之外')
+})
+
+/** Every TypeScript source under the renderer, at any depth. */
+async function rendererSources(dir) {
+  const out = []
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...(await rendererSources(full)))
+    else if (/\.(ts|tsx)$/.test(entry.name)) out.push(full)
+  }
+  return out
+}

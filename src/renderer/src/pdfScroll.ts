@@ -41,6 +41,35 @@ export function pageAtScroll(input: { scrollTop: number; pages: readonly PageBox
   return pages.length
 }
 
+/**
+ * Every page's place in the stack, from the width and each page's ratio.
+ *
+ * Each page's height is its width times the displayed page's height / width,
+ * so a mixed portrait-and-landscape PDF keeps its own shape. The first page's
+ * ratio is the caller's placeholder for pages it has not seen yet. The view
+ * lays its slots out from these boxes, so the scroll arithmetic and the
+ * rendered heights cannot disagree.
+ */
+export function pageBoxes(input: {
+  /** CSS width of a page; fit-width gives every page the same one. */
+  width: number
+  /** The space between pages in CSS px; the last page has none after it. */
+  gap?: number
+  /** One height / width ratio per page, in page order. */
+  ratios: readonly number[]
+}): PageBox[] {
+  const width = Math.max(0, finite(input.width))
+  const gap = Math.max(0, finite(input.gap ?? 0))
+  const boxes: PageBox[] = []
+  let top = 0
+  for (const ratio of input.ratios) {
+    const height = Math.max(0, finite(ratio)) * width
+    boxes.push({ top, height })
+    top += height + gap
+  }
+  return boxes
+}
+
 /** The page and fraction at the top of the viewport. */
 export function placeFromScroll(input: {
   scrollTop: number

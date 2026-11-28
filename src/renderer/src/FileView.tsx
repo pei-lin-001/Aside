@@ -8,7 +8,9 @@ import { DocMarkdown } from './DocMarkdown'
 import { boundaryOf, sourceElements, spansFromDom } from './docSelection'
 import { docMarkers, mergeRanges, resolveSelection, type DocMark } from './docSource'
 import { Icon } from './icons/Icon'
+import { ImageView, type ImageSize } from './ImageView'
 import { markdownFile } from './projectFiles'
+import { PdfView, type PdfPageState } from './PdfView'
 import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
 import { watchSelection, type PickedPassage } from './selection'
 import { SourceCode } from './SourceCode'
@@ -82,6 +84,10 @@ export function FileView({
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   const [pick, setPick] = useState<DocPick | null>(null)
   const [copied, setCopied] = useState(false)
+  // Data the binary views read out of the file itself: the page the reader is
+  // on, the image's natural size. The head shows them like any other datum.
+  const [pdfPage, setPdfPage] = useState<PdfPageState | null>(null)
+  const [imageSize, setImageSize] = useState<ImageSize | null>(null)
   // Which file a remembered place was restored for: a re-read changes the
   // snapshot but not the reader's place, so it must not restore again.
   const restored = useRef<string | null>(null)
@@ -98,10 +104,13 @@ export function FileView({
     void ensureDoc(doc)
   }, [key, hasSnapshot, ensureDoc])
 
-  // A chip measured against another file would fork the wrong passage.
+  // A chip measured against another file would fork the wrong passage, and a
+  // page number or image size belongs to the file it was read from.
   useEffect(() => {
     setPick(null)
     setCopied(false)
+    setPdfPage(null)
+    setImageSize(null)
   }, [key])
 
   // The file can change under the reader. The main process watches its folder,
@@ -150,10 +159,12 @@ export function FileView({
   }, [fileDoc?.projectId, fileDoc?.path])
 
   const file = openDoc?.key === key && openDoc.status === 'ready' ? openDoc.file : undefined
-  // The reader's marks and the copy action only exist for text: a PDF or an
-  // image has its own bytes and its own readers (a later step), and its
-  // locators never resolve against `file.text`.
+  // Text has marks and a copy action; a PDF and an image have their own views
+  // (PdfView / ImageView) and their own bytes, and their locators never resolve
+  // against `file.text`.
   const text = file?.kind === 'text' ? file : undefined
+  const pdf = file?.kind === 'pdf' ? file : undefined
+  const image = file?.kind === 'image' ? file : undefined
   const missing = openDoc?.key === key && openDoc.status === 'missing'
   const failure = openDoc?.key === key && openDoc.status === 'error' ? openDoc.error : undefined
   const path = doc.kind === 'file' ? normalizeDocPath(doc.path) : ''
@@ -315,6 +326,12 @@ export function FileView({
           <div className="file-meta">
             {encoding && <span>{encoding}</span>}
             {text?.truncated && <span>已截断</span>}
+            {pdf && pdfPage && (
+              <span>{pdfPage.pages > 1 ? `${pdfPage.page} / ${pdfPage.pages}` : '1 页'}</span>
+            )}
+            {image && imageSize && (
+              <span>{`${imageSize.width} × ${imageSize.height}`}</span>
+            )}
             {!convoOpen && focusThreadId === null && (
               <button type="button" className="file-act" onClick={() => setConvoOpen(true)}>
                 对话
@@ -355,9 +372,14 @@ export function FileView({
                 <SourceCode text={text.text} path={path} ranges={ranges} />
               </article>
             )
+          ) : pdf ? (
+            // Keyed by URL: a reload is a new hash and a new document, and the
+            // old one's transport must not outlive it. The view reports the
+            // page count and the page under the reader's top edge to the head.
+            <PdfView key={pdf.url} file={pdf} scroller={scroller} onPage={setPdfPage} />
+          ) : image ? (
+            <ImageView key={image.url} file={image} onSize={setImageSize} />
           ) : (
-            // A PDF or an image gets its own view in a later step; until then
-            // the sheet stays empty rather than borrowing the text reader.
             <article className="file-sheet" />
           )
         ) : null}

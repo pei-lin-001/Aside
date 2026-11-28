@@ -18,6 +18,11 @@
   --margin: #ece8de;
   --margin-raise: #e4dfd2;
 
+  /* A PDF page and an image sheet are the document's own paper, not a surface
+     of the theme: their photographs, charts and colours are what the reader is
+     reading, so this one value is kept in the dark theme too. */
+  --pdf-paper: #fffdf8;
+
   /* Ink: a near-black carrying the green of the brand, then three quieter ranks. */
   --ink: #1d211e;
   --ink-2: #454c46;
@@ -5923,4 +5928,53 @@ button.crumb:hover {
   font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--danger);
+}
+
+/* ---------------------------------------------------------------------------
+   PDF 与图片（第三阶段）
+
+   A PDF page is a sheet of its own paper laid on the page: the same raised
+   sheet language as a text file, one sheet per page, sized to the reading
+   column. The page's own margins are part of the document, so the sheet adds
+   none. `--pdf-paper` keeps the same value in both themes.
+--------------------------------------------------------------------------- */
+
+.pdf-pages {
+  max-width: var(--col);
+  margin-inline: auto;
+}
+
+.pdf-page {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--r-xs);
+  background: var(--pdf-paper);
+  box-shadow: var(--shadow-1);
+}
+
+.pdf-page + .pdf-page {
+  margin-top: 24px;
+}
+
+/* pdf.js writes into the canvas' pixels; its CSS size comes from the page's
+   own viewport, so a slot's rounding can never stretch the image. */
+.pdf-canvas {
+  display: block;
+  max-width: 100%;
+}
+
+/* An image is the sheet's only content: fitted to the column, never enlarged,
+   and centred when it is smaller than the sheet. */
+.file-image {
+  padding: 32px;
+  background: var(--pdf-paper);
+}
+
+.file-image img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  margin-inline: auto;
 }
