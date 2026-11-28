@@ -3,7 +3,7 @@
 /* ---------------------------------------------------------------------------
    Margin — a scholar's annotated codex.
    The page is set type; the margin answers in a different voice.
-   Scale: 4px spacing grid, radius 4 / 6 / 10 / 14, three surfaces only.
+   Scale: 4px spacing grid, radius 4 / 6 / 10 / 14 / 22, three surfaces only.
 --------------------------------------------------------------------------- */
 
 :root {
@@ -53,6 +53,7 @@
   --r-sm: 6px;
   --r-md: 10px;
   --r-lg: 14px;
+  --r-xl: 22px; /* the composer: a surface, not a field */
 
   /* elevation */
   --shadow-1: 0 1px 2px rgba(12, 24, 18, 0.06);
@@ -1480,33 +1481,47 @@
 
 
 .composer-margin {
+  position: relative;
   padding: 8px 12px 12px;
-  border-top: 1px solid var(--rule-2);
   background: var(--margin);
 }
 
-/* One border and a soft lift. On focus the border takes the accent; a second
-   ring on top of it made the box read as two frames. */
+/* Same edge as the page composer's: the margin's own tone fades the last lines
+   out, instead of a rule drawn across the pane above the box. */
+.composer-margin::before {
+  content: '';
+  position: absolute;
+  top: -12px;
+  right: 0;
+  left: 0;
+  height: 12px;
+  background: linear-gradient(to top, var(--margin) 25%, transparent);
+  pointer-events: none;
+}
+
+/* The box lifts by tone and a wide, soft shadow rather than by a line, in both
+   panes: one raised surface, one hairline just dark enough to keep its edge,
+   and no frame at all. On focus only the shadow deepens — a coloured border
+   cut the page, and a ring on top of the border drew a second box. */
 .composer-box {
   max-width: var(--col);
   margin-inline: auto;
   padding: 11px 13px 9px;
-  border: 1px solid var(--rule-2);
-  border-radius: var(--r-lg);
+  border: 1px solid rgba(23, 29, 26, 0.06);
+  border-radius: var(--r-xl);
   background: var(--paper-raise);
-  box-shadow: var(--shadow-1), 0 10px 24px -18px rgba(12, 24, 18, 0.3);
-  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+  box-shadow: var(--shadow-1), 0 16px 36px -20px rgba(12, 24, 18, 0.22);
+  transition: box-shadow var(--fast) var(--ease);
 }
 
 .composer-box:focus-within {
-  border-color: var(--accent);
-  box-shadow: var(--shadow-1), 0 10px 26px -14px rgba(12, 24, 18, 0.34);
+  box-shadow: var(--shadow-1), 0 20px 44px -22px rgba(12, 24, 18, 0.28);
 }
 
+/* A step less radius in the narrow pane, where the box is smaller throughout. */
 .composer-margin .composer-box {
   padding: 9px 11px 8px;
-  border-radius: var(--r-md);
-  background: var(--margin-raise);
+  border-radius: 18px;
 }
 
 .composer-input {
@@ -1641,8 +1656,7 @@
   border-radius: 50%;
   background: var(--accent);
   color: #f3f6f0;
-  transition: background var(--fast) var(--ease), color var(--fast) var(--ease),
-    box-shadow var(--fast) var(--ease);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
 }
 .send:hover:not(:disabled) {
   background: var(--accent-ink);
@@ -1651,20 +1665,21 @@
   background: var(--accent-ink);
 }
 .send:disabled {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--rule);
-  color: var(--ink-3);
+  /* Still a filled disc: a soft tint of the accent instead of a ring, so the
+     button only changes weight, never shape. */
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
   cursor: not-allowed;
 }
 
+/* Stop is the same disc, in the danger tone. */
 .send-stop {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--danger);
-  color: var(--danger);
+  background: var(--danger);
+  color: #f3f6f0;
 }
-.send-stop:hover {
-  background: var(--danger-wash);
-  color: var(--danger);
+.send-stop:hover:not(:disabled),
+.send-stop:active:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 86%, var(--ink));
 }
 
 /* --- live stats under a composer -----------------------------------------
