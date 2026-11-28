@@ -202,6 +202,18 @@ export interface Usage {
   cacheWrite?: number
 }
 
+/**
+ * A thought the reader jots down while studying. It belongs to the
+ * conversation and never reaches the model, so it is stored beside the thread
+ * tree rather than inside it. `text` is markdown.
+ */
+export interface Note {
+  id: string
+  text: string
+  createdAt: number
+  updatedAt: number
+}
+
 export interface Session {
   id: string
   title: string
@@ -216,6 +228,8 @@ export interface Session {
   named?: boolean
   /** Running total over every node, recomputed when a node's usage changes. */
   usage?: Usage
+  /** The reader's own notes; absent in conversations saved before notes existed. */
+  notes?: Note[]
 }
 
 /** One answer that reported usage, flattened for the usage page. */

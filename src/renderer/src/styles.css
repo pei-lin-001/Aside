@@ -568,6 +568,7 @@
 /* --- page ----------------------------------------------------------------- */
 
 .page {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -4065,4 +4066,293 @@ button.crumb:hover {
 
 .chart-table .is-num {
   text-align: right;
+}
+
+/* --- notes ----------------------------------------------------------------
+   One quiet button in the gutter under the reading area, and the card it
+   unfolds. The card is paper lifted by tone and a wide shadow, never a frame.
+   Notes are ink on paper: the vermilion stays reserved for asking aside.
+------------------------------------------------------------------------- */
+
+.note-dock {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  /* The folded card still holds its space above the button; only what is seen
+     may take the pointer, or it would swallow clicks in the page behind it. */
+  pointer-events: none;
+}
+
+.note-launch {
+  position: relative;
+  flex: 0 0 auto;
+  width: calc(var(--ctl) + 2px);
+  height: calc(var(--ctl) + 2px);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--paper-raise);
+  color: var(--ink-3);
+  pointer-events: auto;
+  box-shadow: var(--shadow-1), 0 10px 24px -14px color-mix(in srgb, var(--shade) 24%, transparent);
+  transition: color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+.note-launch:hover,
+.note-launch.is-open {
+  color: var(--ink);
+  box-shadow: var(--shadow-1), 0 14px 30px -14px color-mix(in srgb, var(--shade) 32%, transparent);
+}
+
+/* The count is a state, not a badge to show off: two tones, no outline. */
+.note-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  border-radius: 99px;
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* Folded, the card is still mounted (the draft lives in it), only out of sight.
+   Visibility waits for the fade so the card does not vanish in one step. */
+.note-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-1), var(--shadow-pop);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(6px);
+  transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease),
+    visibility 0s linear var(--fast);
+}
+
+.note-card.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+  /* Shown at once, so the draft can take the caret as the card rises. */
+  transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease),
+    visibility 0s linear 0s;
+}
+
+.note-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px 4px 14px;
+}
+
+.note-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+}
+
+.note-count {
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+.note-collapse {
+  margin-left: auto;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.note-collapse:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.note-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  padding: 2px 12px 6px 12px;
+}
+
+.note-item {
+  margin: 0 -4px;
+  padding: 6px 8px 4px;
+  border-radius: var(--r-sm);
+  transition: background var(--fast) var(--ease);
+}
+.note-item:hover,
+.note-item:focus-within {
+  background: var(--fill-hover);
+}
+
+.note-text .prose {
+  font-size: var(--fs-read-sm);
+  line-height: 1.66;
+  color: var(--ink);
+}
+/* A note is jotted line by line; markdown would otherwise join the lines. */
+.note-text .prose :is(p, li, h1, h2, h3, h4, blockquote) {
+  white-space: pre-wrap;
+}
+.note-text .prose p {
+  margin-bottom: 0.55em;
+}
+.note-text .prose :is(h1, h2, h3, h4) {
+  margin: 0.7em 0 0.3em;
+  font-size: var(--fs-md);
+}
+
+.note-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--ctl-sm);
+  margin-top: 2px;
+}
+
+.note-time {
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+/* The two quiet acts only show while the note is under the pointer or the
+   caret. They stay in the tab order, so focus reveals them too. */
+.note-acts {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.note-item:hover .note-acts,
+.note-item:focus-within .note-acts {
+  opacity: 1;
+}
+
+.note-act {
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.note-act:hover {
+  background: var(--fill-active);
+  color: var(--ink-2);
+}
+.note-act-danger:hover {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+.note-item.is-editing {
+  background: var(--fill-hover);
+}
+
+.note-edit {
+  display: block;
+  width: 100%;
+  max-height: 180px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  font-family: var(--read);
+  font-size: var(--fs-read-sm);
+  line-height: 1.62;
+  resize: none;
+  overflow-y: auto;
+}
+.note-edit:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.note-edit-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.note-text-btn {
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.note-text-btn:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.note-text-btn-primary {
+  color: var(--accent-ink);
+  font-weight: 500;
+}
+.note-text-btn:disabled {
+  color: var(--ink-3);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.note-compose {
+  flex: 0 0 auto;
+  padding: 4px 12px 12px;
+}
+
+/* A field sunk a tone into the raised card, with no border at all. */
+.note-draft {
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  max-height: 140px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  font-family: var(--read);
+  font-size: var(--fs-read-sm);
+  line-height: 1.62;
+  color: var(--ink);
+  resize: none;
+  overflow-y: auto;
+  transition: box-shadow var(--fast) var(--ease);
+}
+.note-draft::placeholder {
+  color: var(--ink-3);
+}
+.note-draft:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
 }

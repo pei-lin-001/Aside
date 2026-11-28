@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { MessageNode, Part, Session, ToolCall } from '../../shared/types'
 import { CheckIcon, CopyIcon, ForkIcon, RetryIcon } from './Icons'
 import { MarkdownView } from './Markdown'
+import { selectionText } from './selection'
 import { threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
 
@@ -69,20 +70,6 @@ function Thoughts({ reasoning, live }: { reasoning: string; live: boolean }) {
       )}
     </div>
   )
-}
-
-/**
- * KaTeX puts every formula in the DOM twice (MathML for readers, HTML for the
- * eye), so a raw selection reads "e iπ+1=0e iπ+1=0". Swap each rendered formula
- * for its TeX source before reading, which the quote can typeset again.
- */
-function selectionText(range: Range): string {
-  const frag = range.cloneContents()
-  for (const node of frag.querySelectorAll('.katex')) {
-    const tex = node.querySelector('annotation')?.textContent?.trim()
-    node.replaceWith(tex ? `$${tex}$` : '')
-  }
-  return frag.textContent?.trim() ?? ''
 }
 
 /** Where the last selection inside a reply ended, so the button lands under it. */

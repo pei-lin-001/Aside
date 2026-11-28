@@ -13,6 +13,12 @@ import type {
 } from '../../shared/types'
 import { belongsToActiveStream } from '../../shared/streamEvent'
 import { branchNote } from '../../shared/prompts'
+import {
+  addNote as appendNote,
+  editNote as updateNote,
+  normalizeSessionNotes,
+  removeNote as dropNote
+} from '../../shared/notes'
 import * as tree from './session'
 import { uid } from './session'
 
@@ -67,6 +73,10 @@ interface Store {
   focus(threadId: string | null): void
   setPreset(threadId: string, presetId: string): void
   setThinking(threadId: string, thinking: string): void
+  /** Adds one note to the open conversation; empty text is ignored. */
+  addNote(text: string): void
+  editNote(id: string, text: string): void
+  removeNote(id: string): void
   ensureModelMeta(
     providerId: string,
     model: string,
@@ -502,11 +512,14 @@ export const useChat = create<Store>((set, get) => ({
   async openSession(id, options) {
     if (get().stream) get().stop()
     try {
-      const session = await window.api.loadSession(id)
-      if (!session) {
+      const stored = await window.api.loadSession(id)
+      if (!stored) {
         if (!options?.quiet) set({ notice: '这个对话文件不存在。' })
         return false
       }
+      // Notes arrived after the first conversations were written, so the file
+      // may have no field at all; from here on the session always has a list.
+      const session = normalizeSessionNotes(stored)
       set({ session, focusThreadId: null })
       get().updateSettings({ activeSessionId: id })
       return true
@@ -811,6 +824,43 @@ export const useChat = create<Store>((set, get) => ({
     const next = tree.setThreadThinking(session, threadId, thinking)
     set({ session: next })
     persist(next)
+  },
+
+  addNote(text) {
+    const session = get().session
+    const clean = text.trim()
+    if (!session || !clean) return
+    const now = Date.now()
+    const next = {
+      ...session,
+      notes: appendNote(session.notes, { id: uid(), text: clean, createdAt: now, updatedAt: now }),
+      updatedAt: now
+    }
+    set({ session: next })
+    // Notes are deliberate writing, not a stream: save before the next keystroke
+    // can hide behind a debounce and be lost to a quit.
+    void persist(next, true)
+  },
+
+  editNote(id, text) {
+    const session = get().session
+    const clean = text.trim()
+    if (!session || !clean) return
+    const notes = updateNote(session.notes, id, clean, Date.now())
+    if (notes === session.notes) return
+    const next = { ...session, notes, updatedAt: Date.now() }
+    set({ session: next })
+    void persist(next, true)
+  },
+
+  removeNote(id) {
+    const session = get().session
+    if (!session) return
+    const notes = dropNote(session.notes, id)
+    if (notes === session.notes) return
+    const next = { ...session, notes, updatedAt: Date.now() }
+    set({ session: next })
+    void persist(next, true)
   },
 
   updateSettings(patch) {
