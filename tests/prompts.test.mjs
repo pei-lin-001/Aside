@@ -85,7 +85,7 @@ test('图形契约自带三个短例子，总长受控', () => {
   const fences = FIGURE_RULES.match(/```html\n[\s\S]*?\n```/g) ?? []
   assert.equal(fences.length, 3)
   for (const fence of fences) assert.ok(fence.length < 500, '例子要短')
-  assert.ok(FIGURE_RULES.length < 4000, `契约太长：${FIGURE_RULES.length}`)
+  assert.ok(FIGURE_RULES.length < 6000, `契约太长：${FIGURE_RULES.length}`)
 })
 
 test('项目只在给了根目录时出现', () => {
@@ -124,6 +124,20 @@ test('系统提示词带「怎么讲才能让人懂」，分支说明另有换�
   assert.match(PLAIN_RULES, /讲完就停/)
   assert.match(PLAIN_RULES, /诚实地说/)
   assert.match(branchNote(), /不要用同样的术语再说一遍/)
+})
+
+test('图示不限张数，能交互就做成交互的，并给出 widget 的写法', () => {
+  assert.doesNotMatch(FIGURE_RULES, /不超过三张|拿不准就不画/)
+  assert.match(FIGURE_RULES, /能交互就做成交互的/)
+  assert.match(FIGURE_RULES, /```widget\n[\s\S]*?<script>[\s\S]*?```/)
+})
+
+test('讲解要直白、不压缩；分支不再要求比主回答短', async () => {
+  const { PLAIN_RULES } = await import('../src/shared/prompts.ts')
+  assert.match(PLAIN_RULES, /直白/)
+  assert.match(PLAIN_RULES, /不压缩/)
+  assert.doesNotMatch(branchNote(), /比主回答短/)
+  assert.match(systemPromptFor({}), /不由"简洁"决定/)
 })
 
 test('独立公式要求 $$ 各自单独成行', () => {

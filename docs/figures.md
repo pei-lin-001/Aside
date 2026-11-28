@@ -53,7 +53,7 @@
 
 ## widget 的定位
 
-`widget` 是逃生口，不是默认：它是 `sandbox="allow-scripts"` 的 iframe（没有 `allow-same-origin`，拿不到本文档和 `window.api`），`referrerPolicy="no-referrer"`、CSP `default-src 'none'`（只放行内联样式、内联脚本与 `data:` / `blob:` 资源），高度通过 `postMessage` 上报并核对 `event.source`，上限 1400px。
+`widget` 用于需要脚本的交互（模拟、动画、拖拽、随机试验）；`data-var` / `data-plot` 能做的仍优先用它们，因为更轻。它是 `sandbox="allow-scripts"` 的 iframe（没有 `allow-same-origin`，拿不到本文档和 `window.api`），`referrerPolicy="no-referrer"`、CSP `default-src 'none'`（只放行内联样式、内联脚本与 `data:` / `blob:` 资源），高度通过 `postMessage` 上报并核对 `event.source`，上限 1400px。
 
 为了不像一扇窗：挂载时对 iframe 自身 `getComputedStyle`，把 `--ink*` / `--accent*` / `--tone-*` / `--rule*` / `--paper*` / `--margin*` / `--r-*` / `--sans` / `--mono` / 实际字号、行高、字体写进 `srcdoc`，所以 widget 里的 `var(--accent)` 和正文是同一个值，分支面板里也跟着衬线；没有硬编码的色板。沙箱文档加载不到应用打包的 woff2，字体退回系统字体（原因和以后的修法在 `Figure.tsx`）。第一次高度上报之前 `opacity: 0`，之后淡入，不会先闪一块 150px 的空白再跳。
 
