@@ -11,6 +11,7 @@ import {
   resolveInside,
   runTool
 } from '../src/main/tools.ts'
+import { encodeText } from '../src/main/textEncoding.ts'
 
 async function workspace(t) {
   const base = await mkdtemp(join(tmpdir(), 'study-chat-tools-'))
@@ -29,10 +30,11 @@ async function expectMissing(path) {
 }
 
 test('工具清单与写操作标记一致', () => {
-  assert.deepEqual(TOOL_SPECS.map((spec) => spec.name), ['ls', 'read', 'grep', 'write', 'edit'])
+  assert.deepEqual(TOOL_SPECS.map((spec) => spec.name), ['ls', 'read', 'grep', 'find', 'write', 'edit'])
   assert.equal(mutates('write'), true)
   assert.equal(mutates('edit'), true)
   assert.equal(mutates('read'), false)
+  assert.equal(mutates('find'), false)
   assert.equal(mutates('unknown'), false)
 })
 
@@ -218,7 +220,7 @@ test('写前预览展示差异但不修改文件，越界预览直接失败', as
     root,
     'write',
     { path: 'nested/new.txt', content: 'hello\n' },
-    writePreview.fingerprint
+    { fingerprint: writePreview.fingerprint }
   )
   assert.equal(created.ok, true)
   assert.equal(await readFile(join(root, 'nested', 'new.txt'), 'utf8'), 'hello\n')
@@ -250,7 +252,7 @@ test('审批后目标被修改、创建或删除时取消写入并保留审批�
     root,
     'write',
     { path: 'modified.txt', content: 'agent\n' },
-    modified.fingerprint
+    { fingerprint: modified.fingerprint }
   )
   assert.deepEqual(modifiedResult, {
     ok: false,
@@ -267,7 +269,7 @@ test('审批后目标被修改、创建或删除时取消写入并保留审批�
     root,
     'write',
     { path: 'created.txt', content: 'agent\n' },
-    created.fingerprint
+    { fingerprint: created.fingerprint }
   )
   assert.deepEqual(createdResult, {
     ok: false,
@@ -284,7 +286,7 @@ test('审批后目标被修改、创建或删除时取消写入并保留审批�
     root,
     'write',
     { path: 'deleted.txt', content: 'agent\n' },
-    deleted.fingerprint
+    { fingerprint: deleted.fingerprint }
   )
   assert.deepEqual(deletedResult, {
     ok: false,
@@ -304,7 +306,7 @@ test('审批指纹覆盖完整内容，不受 16k 预览截断影响', async (t)
   assert.match(preview.text, /审批预览已截断/)
   assert.match(preview.fingerprint, /^[a-f0-9]{64}$/)
 
-  const result = await runTool(root, 'write', { path: 'large.txt', content }, preview.fingerprint)
+  const result = await runTool(root, 'write', { path: 'large.txt', content }, { fingerprint: preview.fingerprint })
   assert.equal(result.ok, true)
   assert.equal(await readFile(join(root, 'large.txt'), 'utf8'), content)
 })
@@ -316,16 +318,191 @@ test('未知工具返回明确错误而不抛出', async (t) => {
   assert.deepEqual(result, { ok: false, text: '没有这个工具：shell' })
 })
 
-test('edit 拒绝非 UTF-8 文件，一个字节都不改', async (t) => {
+test('UTF-16 文件按原编码读写，BOM 和其余字节不变', async (t) => {
   const { root } = await workspace(t)
-  // UTF-16LE with a BOM: `readFile(…,'utf8')` would turn this into mojibake.
-  const original = Buffer.from('\ufeff标题\n正文', 'utf16le')
-  await writeFile(join(root, 'gbk.md'), original)
+  const original = Buffer.from('\ufeff标题\r\n正文\r\n', 'utf16le')
+  await writeFile(join(root, 'utf16.txt'), original)
 
-  const result = await runTool(root, 'edit', { path: 'gbk.md', old: '正文', new: '改好' })
-  assert.equal(result.ok, false)
-  assert.match(result.text, /不是 UTF-8 文本/)
-  assert.deepEqual(await readFile(join(root, 'gbk.md')), original)
+  const read = await runTool(root, 'read', { path: 'utf16.txt' })
+  assert.equal(read.ok, true)
+  assert.match(read.text, /UTF-16 LE/)
+  assert.match(read.text, /正文/)
+
+  const preview = await previewMutation(root, 'edit', {
+    path: 'utf16.txt',
+    old: '正文',
+    new: '改好'
+  })
+  assert.match(preview.text, /\+改好/)
+  const result = await runTool(
+    root,
+    'edit',
+    { path: 'utf16.txt', old: '正文', new: '改好' },
+    { fingerprint: preview.fingerprint }
+  )
+  assert.equal(result.ok, true)
+  assert.match(result.text, /UTF-16 LE/)
+  assert.deepEqual(await readFile(join(root, 'utf16.txt')), Buffer.from('\ufeff标题\r\n改好\r\n', 'utf16le'))
+})
+
+test('GB18030 文件读出解码后的文字，改回同样的编码，未动的字节不变', async (t) => {
+  const { root } = await workspace(t)
+  const original = encodeText('第一行\r\n第二行\r\n第三行\r\n', 'gb18030')
+  await writeFile(join(root, 'notes.txt'), original)
+
+  const read = await runTool(root, 'read', { path: 'notes.txt' })
+  assert.equal(read.ok, true)
+  assert.match(read.text, /· GB18030/)
+  assert.match(read.text, /2│第二行/)
+
+  const preview = await previewMutation(root, 'edit', {
+    path: 'notes.txt',
+    old: '第二行',
+    new: '新的一行\n再一行'
+  })
+  assert.match(preview.text, /\+新的一行/)
+  const result = await runTool(
+    root,
+    'edit',
+    { path: 'notes.txt', old: '第二行', new: '新的一行\n再一行' },
+    { fingerprint: preview.fingerprint }
+  )
+  assert.equal(result.ok, true)
+  assert.match(result.text, /GB18030/)
+  const expected = encodeText('第一行\r\n新的一行\r\n再一行\r\n第三行\r\n', 'gb18030')
+  assert.deepEqual(await readFile(join(root, 'notes.txt')), expected)
+  // The unchanged head keeps its exact bytes, including CRLF.
+  assert.deepEqual(expected.subarray(0, 8), original.subarray(0, 8))
+})
+
+test('write 覆盖 GB18030 文件保持编码；新文件总是 UTF-8', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(join(root, 'legacy.txt'), encodeText('旧内容\n', 'gb18030'))
+
+  const preview = await previewMutation(root, 'write', {
+    path: 'legacy.txt',
+    content: '新的内容\n'
+  })
+  assert.match(preview.text, /-旧内容/)
+  const result = await runTool(
+    root,
+    'write',
+    { path: 'legacy.txt', content: '新的内容\n' },
+    { fingerprint: preview.fingerprint }
+  )
+  assert.equal(result.ok, true)
+  assert.match(result.text, /GB18030/)
+  assert.deepEqual(await readFile(join(root, 'legacy.txt')), encodeText('新的内容\n', 'gb18030'))
+
+  const fresh = await runTool(root, 'write', { path: 'fresh.txt', content: '新的内容\n' })
+  assert.equal(fresh.ok, true)
+  assert.doesNotMatch(fresh.text, /GB18030|UTF-16/)
+  assert.deepEqual(await readFile(join(root, 'fresh.txt')), Buffer.from('新的内容\n', 'utf8'))
+})
+
+test('GB18030 文件写不进四字节区的字符，审批之前就明确报错', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(join(root, 'legacy.txt'), encodeText('旧内容\n', 'gb18030'))
+
+  await assert.rejects(
+    previewMutation(root, 'write', { path: 'legacy.txt', content: '😀\n' }),
+    /GB18030 两字节区里没有字符「😀」（U\+1F600）/
+  )
+  const preview = await previewMutation(root, 'edit', {
+    path: 'legacy.txt',
+    old: '旧内容',
+    new: '新内容'
+  })
+  await assert.rejects(
+    previewMutation(root, 'edit', { path: 'legacy.txt', old: '旧内容', new: '😀' }),
+    /GB18030 两字节区里没有字符/
+  )
+  // The original bytes are untouched by either refusal.
+  assert.deepEqual(await readFile(join(root, 'legacy.txt')), encodeText('旧内容\n', 'gb18030'))
+  assert.ok(preview.fingerprint)
+})
+
+test('grep 在 GB18030 文件里按解码后的文字命中', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(join(root, 'gbk.txt'), encodeText('第一行\n第二行 关键词\n', 'gb18030'))
+
+  const result = await runTool(root, 'grep', { pattern: '关键词' })
+  assert.equal(result.ok, true)
+  assert.match(result.text, /gbk\.txt:2:第二行 关键词/)
+})
+
+test('find 按 glob 找文件：文件名、路径、排序、忽略和上限说明', async (t) => {
+  const { root, outside: outsideDir } = await workspace(t)
+  await mkdir(join(root, 'src', 'deep'), { recursive: true })
+  await mkdir(join(root, 'node_modules', 'pkg'), { recursive: true })
+  await mkdir(join(root, '.hidden'), { recursive: true })
+  await writeFile(join(root, 'a.ts'), '')
+  await writeFile(join(root, 'src', 'b.ts'), '')
+  await writeFile(join(root, 'src', 'deep', 'test-one.ts'), '')
+  await writeFile(join(root, 'src', 'deep', 'c.js'), '')
+  await writeFile(join(root, 'node_modules', 'pkg', 'index.ts'), '')
+  await writeFile(join(root, '.hidden', 'secret.ts'), '')
+  await writeFile(join(root, '.dot.ts'), '')
+  await writeFile(join(root, 'README.MD'), '')
+
+  const all = await runTool(root, 'find', { pattern: '*.ts' })
+  assert.equal(all.ok, true)
+  assert.deepEqual(all.text.split('\n').slice(1), ['a.ts', 'src/b.ts', 'src/deep/test-one.ts'])
+
+  const nested = await runTool(root, 'find', { pattern: 'src/**/test*' })
+  assert.deepEqual(nested.text.split('\n').slice(1), ['src/deep/test-one.ts'])
+
+  const globstar = await runTool(root, 'find', { pattern: '**/*.ts' })
+  assert.deepEqual(globstar.text.split('\n').slice(1), ['a.ts', 'src/b.ts', 'src/deep/test-one.ts'])
+
+  // Case-insensitive, like grep.
+  const upper = await runTool(root, 'find', { pattern: '*.md' })
+  assert.deepEqual(upper.text.split('\n').slice(1), ['README.MD'])
+
+  // Hidden files and folders need the flag; dependency folders are always skipped.
+  assert.doesNotMatch(all.text, /\.dot\.ts|\.hidden/)
+  const hidden = await runTool(root, 'find', { pattern: '*.ts', hidden: true })
+  assert.match(hidden.text, /\.dot\.ts/)
+  assert.match(hidden.text, /\.hidden\/secret\.ts/)
+  assert.doesNotMatch(hidden.text, /node_modules/)
+
+  const none = await runTool(root, 'find', { pattern: '*.rs' })
+  assert.match(none.text, /没有命中/)
+  const bad = await runTool(root, 'find', { pattern: 42 })
+  assert.equal(bad.ok, false)
+  assert.match(bad.text, /pattern 必须是字符串/)
+
+  // Path confinement is the same as every other tool.
+  const outside = await runTool(root, 'find', { pattern: '*', path: '../..' })
+  assert.equal(outside.ok, false)
+  assert.match(outside.text, /路径跑到项目外面了/)
+
+  // A subpath narrows the walk and is still shown root-relative.
+  const under = await runTool(root, 'find', { pattern: '*.ts', path: 'src' })
+  assert.deepEqual(under.text.split('\n').slice(1), ['src/b.ts', 'src/deep/test-one.ts'])
+  // Pointing straight at a hidden folder is explicit enough to look inside.
+  const inside = await runTool(root, 'find', { pattern: '*.ts', path: '.hidden' })
+  assert.deepEqual(inside.text.split('\n').slice(1), ['.hidden/secret.ts'])
+
+  // A link to the outside is never followed, like every other tool.
+  await writeFile(join(outsideDir, 'secret.ts'), '')
+  await symlink(outsideDir, join(root, 'link'))
+  const linked = await runTool(root, 'find', { pattern: '*.ts' })
+  assert.doesNotMatch(linked.text, /secret/)
+  assert.doesNotMatch(linked.text, /link/)
+})
+
+test('find 到结果上限时说明结果不完整', async (t) => {
+  const { root } = await workspace(t)
+  for (let index = 0; index < 301; index += 1)
+    await writeFile(join(root, `f${String(index).padStart(3, '0')}.txt`), '')
+  const result = await runTool(root, 'find', { pattern: '*.txt' })
+  assert.equal(
+    result.text.split('\n').filter((line) => /^f\d{3}\.txt$/.test(line)).length,
+    300
+  )
+  assert.match(result.text, /到 300 条就停了/)
+  assert.match(result.text, /缩小 path 或 pattern/)
 })
 
 test('read 的 offset/limit 必须是数字，越界会说明总行数', async (t) => {
@@ -351,7 +528,7 @@ test('写入不留下临时文件，原文件被替换而不是被截断', async
   await writeFile(join(root, 'notes.md'), 'old\n')
 
   const first = await previewMutation(root, 'write', { path: 'notes.md', content: 'new\n' })
-  const result = await runTool(root, 'write', { path: 'notes.md', content: 'new\n' }, first.fingerprint)
+  const result = await runTool(root, 'write', { path: 'notes.md', content: 'new\n' }, { fingerprint: first.fingerprint })
   assert.equal(result.ok, true)
   assert.equal(await readFile(join(root, 'notes.md'), 'utf8'), 'new\n')
   assert.deepEqual(
@@ -389,7 +566,7 @@ test('覆盖已有文件保留权限位', async (t) => {
     root,
     'write',
     { path: 'run.sh', content: '#!/bin/sh\necho new\n' },
-    preview.fingerprint
+    { fingerprint: preview.fingerprint }
   )
   assert.equal(result.ok, true)
   assert.equal(await readFile(path, 'utf8'), '#!/bin/sh\necho new\n')
@@ -412,7 +589,7 @@ test('CRLF 文件用 read 看到的 LF 原文也能改，未动的行尾一个�
     root,
     'edit',
     { path: 'crlf.md', old: '第二行', new: '新的一行\n再一行' },
-    preview.fingerprint
+    { fingerprint: preview.fingerprint }
   )
   assert.equal(result.ok, true)
   assert.equal(await readFile(path, 'utf8'), '第一行\r\n新的一行\r\n再一行\r\n第三行\r\n')
@@ -448,9 +625,15 @@ test('read 拒绝二进制文件，不把替换字符塞给模型', async (t) =>
   assert.equal(png.ok, false)
   assert.match(png.text, /不是文本文件/)
 
-  // UTF-16 with ASCII text is full of NUL bytes; it cannot be read as UTF-8 either.
-  await writeFile(join(root, 'utf16.txt'), Buffer.from('title\n', 'utf16le'))
-  assert.match((await runTool(root, 'read', { path: 'utf16.txt' })).text, /不是文本文件/)
+  // UTF-16 with a BOM is text now: decoded, labelled, and not shown as mojibake.
+  await writeFile(join(root, 'utf16.txt'), Buffer.from('\ufefftitle\n', 'utf16le'))
+  const utf16 = await runTool(root, 'read', { path: 'utf16.txt' })
+  assert.equal(utf16.ok, true)
+  assert.match(utf16.text, /UTF-16 LE/)
+  assert.match(utf16.text, /title/)
+  // A file with NULs and no telltale BOM is still binary.
+  await writeFile(join(root, 'raw.bin'), Buffer.from([0x74, 0x00, 0x00, 0x01]))
+  assert.match((await runTool(root, 'read', { path: 'raw.bin' })).text, /不是文本文件/)
 })
 
 test('grep 到命中上限时说明结果不完整，而不是假装搜完了', async (t) => {

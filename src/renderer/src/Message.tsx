@@ -77,6 +77,7 @@ const TOOL_NAME: Record<string, string> = {
   ls: '列目录',
   read: '读取',
   grep: '搜索',
+  find: '查找',
   write: '写入',
   edit: '修改'
 }

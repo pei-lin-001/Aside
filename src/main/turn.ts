@@ -1,4 +1,6 @@
-import type { WireToolCall } from '../shared/types'
+import type { ChatMessage, WireToolCall } from '../shared/types'
+import { estimateTokens } from '../shared/tokens.ts'
+import { ANSWER_TOKENS } from './protocol.ts'
 
 /**
  * The small pure pieces of the tool loop, kept apart from agent.ts because that
@@ -6,20 +8,77 @@ import type { WireToolCall } from '../shared/types'
  */
 
 /**
- * What one tool result may cost the conversation. It is replayed on every later
- * round and every later turn, so a single huge file read must not be able to
- * crowd out everything else.
+ * A tool result is replayed on every later round and every later turn, so one
+ * huge read must not crowd out everything else. The per-result cap is what a
+ * single result may take; the pool is what all results of one turn may take,
+ * and both are in estimated tokens rather than characters (sixty thousand
+ * Chinese characters are sixty thousand tokens, not fifteen thousand).
  */
-export const TOOL_RESULT_CHARS = 60_000
+export const TOOL_RESULT_TOKENS = 12_000
+export const TOOL_RESULTS_TOKENS = 24_000
+/** Never make a result uselessly tiny; a few hundred tokens still says something. */
+export const TOOL_RESULT_FLOOR = 400
+
+/** Tokens left for the model's next answer before tool results may use the rest. */
+function answerReserve(limit: number): number {
+  return Math.min(ANSWER_TOKENS, Math.max(512, Math.floor(limit / 4)))
+}
+
+/** How many tokens this turn's tool results may spend in total. */
+export function toolResultRoom(limit: number | undefined, used: number): number {
+  const known = limit && limit > 0 ? limit : 0
+  const room = known ? Math.max(0, known - used - answerReserve(known)) : TOOL_RESULTS_TOKENS
+  return Math.min(TOOL_RESULTS_TOKENS, room)
+}
 
 /**
- * The same clipped text goes into this turn's history and into the stored wire
- * record. If the two differed, the next turn's prefix would not match what was
- * actually sent and the provider's cache would miss.
+ * A prefix whose estimate fits `tokens`, never splitting a surrogate pair.
+ * Kept linear: results can be a quarter of a megabyte.
  */
-export function clipToolResult(text: string): string {
-  if (text.length <= TOOL_RESULT_CHARS) return text
-  return `${text.slice(0, TOOL_RESULT_CHARS)}\n…（已截断，共 ${text.length} 字符）`
+export function prefixToTokens(text: string, tokens: number): string {
+  let cjk = 0
+  let length = 0
+  for (const char of text) {
+    const isCjk = /[\u3000-\u9fff\uff00-\uffef]/.test(char)
+    const nextCjk = cjk + (isCjk ? 1 : 0)
+    const nextLength = length + char.length
+    if (Math.ceil(nextCjk + (nextLength - nextCjk) / 4) > tokens) break
+    cjk = nextCjk
+    length = nextLength
+  }
+  return text.slice(0, length)
+}
+
+/** The same clipped text goes into this turn's history and into the stored wire. */
+export function clipResult(text: string, tokens: number): string {
+  const total = estimateTokens(text)
+  if (total <= tokens) return text
+  const head = prefixToTokens(text, Math.max(1, tokens - 32))
+  return `${head}\n…（已截断，原结果约 ${total} tokens；用 offset/limit 或更窄的条件再取。）`
+}
+
+/**
+ * The token budget one answer's tool results share. `used` is the conversation
+ * as it stands right now (system, schemas and messages); `remaining` counts the
+ * results this round still has to produce, so several large ones split what is
+ * left instead of each taking the whole pool.
+ */
+export class ToolResultBudget {
+  private left: number
+
+  constructor(input: { limit?: number; used: number }) {
+    this.left = toolResultRoom(input.limit, input.used)
+  }
+
+  take(text: string, remaining = 1): string {
+    const cap = Math.min(
+      TOOL_RESULT_TOKENS,
+      Math.max(TOOL_RESULT_FLOOR, Math.floor(this.left / Math.max(1, remaining)))
+    )
+    const clipped = clipResult(text, cap)
+    this.left = Math.max(0, this.left - estimateTokens(clipped))
+    return clipped
+  }
 }
 
 /**
@@ -45,4 +104,19 @@ export function roundCalls(turn: string, round: number, calls: WireToolCall[]): 
     ...call,
     id: toolRowId(turn, round, index, call.id)
   }))
+}
+
+/**
+ * The wire a stopped round may still contribute. A write that already ran must
+ * stay in the conversation so the model knows the file changed; a call that
+ * never produced a result is dropped rather than left without one — every
+ * protocol pairs a tool call with its result inside the next message.
+ */
+export function stoppedRound(
+  assistant: ChatMessage,
+  calls: WireToolCall[],
+  results: ChatMessage[]
+): ChatMessage[] {
+  if (assistant.role !== 'assistant' || !calls.length || calls.length !== results.length) return []
+  return [{ ...assistant, toolCalls: calls }, ...results]
 }

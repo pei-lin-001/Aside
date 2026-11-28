@@ -16,12 +16,13 @@ import {
   requestContextLimit,
   resetAnswer,
   roundJoiner,
-  settlePendingTools,
+  settleStoppedTools,
   startupCandidates,
   totalUsage,
   withQuote
 } from '../src/renderer/src/session.ts'
 import { branchNote } from '../src/shared/prompts.ts'
+import { stoppedRound } from '../src/main/turn.ts'
 
 /** The built-in note every branch's first question opens with. */
 const NOTE = branchNote()
@@ -249,7 +250,7 @@ test('裁剪按节点整段丢弃：工具调用和它的结果不会只剩一�
     if (messages[at - 1].role === 'user') assert.equal(messages[at].role, 'assistant')
 })
 
-test('停止或重新打开后，等待审批的工具行不再是能点的等待状态', () => {
+test('停止或重新打开后，等待审批和正在跑的工具行都有终态', () => {
   const pending = {
     id: 'r0_0_c1',
     name: 'write',
@@ -257,12 +258,14 @@ test('停止或重新打开后，等待审批的工具行不再是能点的等�
     status: 'pending',
     preview: '+x'
   }
-  const done = { id: 'r0_1_c2', name: 'read', args: 'a.md', status: 'ok', output: 'ok' }
+  const running = { id: 'r0_1_c2', name: 'grep', args: 'needle', status: 'running' }
+  const done = { id: 'r0_2_c3', name: 'read', args: 'a.md', status: 'ok', output: 'ok' }
   const session = mainWith(
     node('u1', 'user', '改一下'),
     node('a1', 'assistant', '先看看', {
       parts: [
         { kind: 'tool', call: pending },
+        { kind: 'tool', call: running },
         { kind: 'tool', call: done },
         { kind: 'text', text: '先看看' }
       ],
@@ -271,20 +274,55 @@ test('停止或重新打开后，等待审批的工具行不再是能点的等�
     })
   )
 
-  const settled = settlePendingTools(session)
+  const settled = settleStoppedTools(session)
   assert.notEqual(settled, session)
   assert.equal(settled.nodes.a1.parts[0].call.status, 'denied')
   assert.equal(settled.nodes.a1.parts[0].call.output, '已停止，没有执行。')
   assert.equal(settled.nodes.a1.parts[0].call.preview, '+x')
+  // It started but its result is gone: no spinner after a reload.
+  assert.equal(settled.nodes.a1.parts[1].call.status, 'error')
+  assert.equal(settled.nodes.a1.parts[1].call.output, '已停止，结果没有返回。')
   // A row that already finished keeps its identity; its output is not rewritten.
-  assert.equal(settled.nodes.a1.parts[1], session.nodes.a1.parts[1])
+  assert.equal(settled.nodes.a1.parts[2], session.nodes.a1.parts[2])
   assert.equal(settled.nodes.a1.tools[0].status, 'denied')
   assert.equal(session.nodes.a1.parts[0].call.status, 'pending')
+  assert.equal(session.nodes.a1.parts[1].call.status, 'running')
 
-  // Nothing waits: the same object comes back, so opening a session costs nothing.
-  assert.equal(settlePendingTools(settled), settled)
+  // Nothing is open: the same object comes back, so opening a session costs nothing.
+  assert.equal(settleStoppedTools(settled), settled)
   const plain = mainWith(node('u1', 'user', '问'), node('a1', 'assistant', '答'))
-  assert.equal(settlePendingTools(plain), plain)
+  assert.equal(settleStoppedTools(plain), plain)
+})
+
+test('停止时已经跑完的写入留在 wire 里，回放时调用和结果仍然配对', () => {
+  const ran = { id: 'r0_0_t1_w1', name: 'write', args: '{"path":"a.md"}' }
+  const never = { id: 'r0_1_t1_w2', name: 'write', args: '{"path":"b.md"}' }
+  const assistant = { role: 'assistant', content: '改两个文件', toolCalls: [ran, never] }
+  const result = { role: 'tool', toolCallId: ran.id, name: 'write', content: '写入 a.md（1 行）' }
+  const wire = stoppedRound(assistant, [ran], [result])
+
+  const session = mainWith(
+    node('u1', 'user', '改两个文件'),
+    node('a1', 'assistant', '改两个文件', { wire }),
+    node('u2', 'user', '继续')
+  )
+  const messages = contextMessages(session, session.mainThreadId)
+  assert.deepEqual(
+    messages.map((message) => message.role),
+    ['user', 'assistant', 'tool', 'assistant', 'user']
+  )
+  assert.deepEqual(
+    messages[1].toolCalls.map((call) => call.id),
+    [ran.id]
+  )
+  assert.equal(messages[2].toolCallId, ran.id)
+  // The provider sees a complete call/result pair, plus the interrupted note,
+  // and never a second call that has no answer.
+  assert.equal(messages[3].content, INTERRUPTED_NOTE)
+  assert.equal(
+    messages.some((message) => message.role === 'assistant' && (message.toolCalls ?? []).some((call) => call.id === never.id)),
+    false
+  )
 })
 
 test('重试清掉旧的用量和 wire，会话总量被替换而不是叠加', () => {

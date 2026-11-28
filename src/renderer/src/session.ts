@@ -1,5 +1,6 @@
 import { branchNote, systemPromptFor, type PromptOverrides } from '../../shared/prompts.ts'
 import { isLocalEndpoint } from '../../shared/providerConfig.ts'
+import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
 import type { ChatMessage, MessageNode, Session, Thread, ToolCall, Usage } from '../../shared/types'
 
 export const uid = () =>
@@ -205,15 +206,9 @@ export function totalUsage(session: Session): Usage | undefined {
   return total
 }
 
-/** Measured JSON size of the project tool block, in tokens. */
-export const TOOL_SCHEMA_TOKENS = 520
-
-/** CJK is roughly one token per character; latin roughly four characters. */
-export function estimateTokens(text: string): number {
-  let cjk = 0
-  for (const char of text) if (/[\u3000-\u9fff\uff00-\uffef]/.test(char)) cjk += 1
-  return Math.ceil(cjk + (text.length - cjk) / 4)
-}
+// The estimator and the tool block's measured size come from the shared layer:
+// the agent prices the same bytes when it clips a tool result.
+export { TOOL_SCHEMA_TOKENS, estimateTokens }
 
 /**
  * Nodes are immutable and replaced on every patch, so the cost of a settled
@@ -310,7 +305,7 @@ function keptEntries(
  */
 export function promptReserve(input: { root?: string; prompts?: PromptOverrides }): number {
   const system = systemPromptFor({ root: input.root, prompts: input.prompts })
-  // `TOOL_SCHEMA_TOKENS` is the measured JSON size of the project tool block.
+  // `TOOL_SCHEMA_TOKENS` is measured from the same schemas the agent sends.
   return estimateTokens(system) + (input.root ? TOOL_SCHEMA_TOKENS : 0)
 }
 
@@ -444,17 +439,27 @@ export function inheritedNodes(session: Session, threadId: string): MessageNode[
  * An approval can only be answered while its turn is live. After a stop or a
  * reload the two buttons would send a click to a request that is gone, and the
  * row would sit pending forever; the click that never happened is a refusal.
+ * A row that was already running has no result coming either, so it is closed
+ * as an error rather than left at 执行中.
  */
-export function settlePendingTools(session: Session): Session {
-  const pending = (call: ToolCall) => call.status === 'pending'
-  const settle = (call: ToolCall): ToolCall =>
-    pending(call) ? { ...call, status: 'denied', output: '已停止，没有执行。' } : call
+export function settleStoppedTools(session: Session): Session {
+  // A pending row never ran: the click that would allow it can no longer come.
+  // A running row did start; without its result the honest state is an error,
+  // not 执行中 forever after a reload.
+  const open = (call: ToolCall) => call.status === 'pending' || call.status === 'running'
+  const settle = (call: ToolCall): ToolCall => {
+    if (call.status === 'pending')
+      return { ...call, status: 'denied', output: '已停止，没有执行。' }
+    if (call.status === 'running')
+      return { ...call, status: 'error', output: '已停止，结果没有返回。' }
+    return call
+  }
   let changed = false
   const nodes: Record<string, MessageNode> = {}
   for (const [id, node] of Object.entries(session.nodes)) {
     const waiting =
-      node.parts?.some((part) => part.kind === 'tool' && pending(part.call)) ||
-      node.tools?.some(pending)
+      node.parts?.some((part) => part.kind === 'tool' && open(part.call)) ||
+      node.tools?.some(open)
     if (!waiting) {
       nodes[id] = node
       continue
@@ -465,7 +470,7 @@ export function settlePendingTools(session: Session): Session {
       ...(node.parts
         ? {
             parts: node.parts.map((part) =>
-              part.kind === 'tool' && pending(part.call)
+              part.kind === 'tool' && open(part.call)
                 ? { ...part, call: settle(part.call) }
                 : part
             )

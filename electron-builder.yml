@@ -5,6 +5,11 @@ directories:
 files:
   - out/**
   - package.json
+# node's Worker reads with its own fs and cannot see inside app.asar. The grep
+# worker is a separate, self-contained bundle, so unpack exactly that file and
+# grepRunner points at the unpacked copy.
+asarUnpack:
+  - out/main/chunks/grepWorker-*.js
 mac:
   target: dmg
   category: public.app-category.productivity

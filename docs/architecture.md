@@ -6,7 +6,7 @@
 src/main/       Electron 主进程
   index.ts      窗口、IPC、请求取消、项目根目录二次校验
   agent.ts      ReAct 工具循环、写前审批、轮次上限（24）
-  turn.ts       纯工具循环辅助：结果裁剪、工具调用 id
+  turn.ts       纯工具循环辅助：结果预算、工具调用 id、停止时的一轮
   approvals.ts  写前审批的等待与停止（从 index.ts 拆出，可脱离 Electron 测试）
   providers.ts  三种协议的请求与流、用量映射、断线重试
   protocol.ts   请求体拼装：三种协议与五种思考写法
@@ -18,6 +18,12 @@ src/main/       Electron 主进程
   openaiCapability.ts      OpenAI 兼容端点的档位探测与错误文案解析
   secretRecord.ts  key 的加密记录与绑定校验
   tools.ts      项目内的文件工具、写前预览与安全边界
+  fileWalk.ts   项目内遍历：忽略目录、隐藏目录、符号链接与文件数上限
+  grepCore.ts   一次内容搜索的全部逻辑（worker 与测试共用）
+  grepRunner.ts 在 worker 线程里跑 grep：10 秒期限、停止、部分结果
+  grepWorker.ts 搜索 worker 的入口（?modulePath 单独打包，随 asar 解包）
+  glob.ts       find 的无依赖 glob 匹配
+  textEncoding.ts  按内容识别 UTF-8 / UTF-16 / GB18030，并按原编码写回
 src/preload/    contextBridge，只暴露 src/shared/types.ts 里的 Api
 src/renderer/src/  React 界面
   App.tsx       外壳：左栏、主栏、分支栏、笔记、设置
@@ -42,6 +48,8 @@ src/shared/     共用类型和纯规则
   reading.ts    阅读字体与字号 / 行距 / 栏宽的缺省值
   usageRecords.ts    会话里的用量记录展开
   notes.ts      笔记的纯规则（可见范围、引文、排序）
+  toolSchemas.ts    文件工具的 schema（主进程发送、界面估价共用）
+  tokens.ts     token 估算与工具 schema 开销
 tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 ```
 
@@ -230,12 +238,17 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 
 ## 项目与文件工具
 
-项目根目录加入时先做 `realpath`，聊天请求还会再次确认它仍在 `projects.json` 中；模型只能看到这个根目录内的文件。现有工具是 `ls`、`read`、`grep`、`write`、`edit`，没有 `bash` 或 `find`。
+项目根目录加入时先做 `realpath`，聊天请求还会再次确认它仍在 `projects.json` 中；模型只能看到这个根目录内的文件。现有工具是 `ls`、`read`、`grep`、`find`、`write`、`edit`，没有 `bash`。schema 在 `src/shared/toolSchemas.ts`：主进程据此发送，界面用同一份算出工具块占多少 token（`src/shared/tokens.ts`），不再维护手写常数。
 
-- `ls` 列目录，`read` 按行号和 `offset` / `limit` 读取文本，`grep` 用大小写不敏感正则搜索；`grep` 跳过常见依赖 / 构建目录、二进制和大文件，并限制命中数与访问文件数，到上限时在结果里说明不完整。`read` 拒绝含 NUL 的二进制文件。
+- `ls` 列目录；`read` 按行号和 `offset` / `limit` 读取文本；`grep` 用大小写不敏感正则搜索内容；`find` 按 glob 找文件名 / 路径。`grep` 与 `find` 共用 `fileWalk.ts`：跳过 `.git`、`node_modules` 和常见构建目录，不跟符号链接，并限制访问文件数与结果数，到上限时在结果里说明不完整。`grep` 默认不进隐藏目录，还跳过二进制和超过 1MB 的文件；`find` 默认连隐藏文件也跳过，`hidden` 打开两者。
+- `find` 的匹配无依赖（`glob.ts`）：`*` 只在同一段内，`**` 跨目录（`**/` 也可以为零层），`?` 一个字符，其余按字面量；大小写不敏感。不含 `/` 的模式匹配任意层级的文件名，含 `/` 的按项目根相对路径匹配。结果排序后以根目录相对路径返回。
+- `grep` 的遍历和正则不在主线程：`grepRunner.ts` 把参数交给 `grepWorker.ts`（electron-vite 的 `?modulePath` 打成自包含文件，测试里直接跑 `.ts`），10 秒期限或停止信号都会 `terminate()` worker，并保留已经找到的命中。打包后 `out/` 在 `app.asar` 里，node 的 Worker 读不了 asar，所以 `electron-builder.yml` 的 `asarUnpack` 只解出 `out/main/chunks/grepWorker-*.js`，`workerFile()` 把路径改到 `app.asar.unpacked`；worker 起不来时搜索返回工具错误，不会退回主线程跑正则。`(a+)+$` 这类灾难性正则因此卡不住界面；结果末尾会说明是超时、被停止还是到了上限，并建议缩小 `path` / `glob`。
+- 工具结果按 token 预算裁剪（`turn.ts`），不是固定字符数：单条最多约 12k tokens，一轮共享约 24k tokens；先扣掉窗口里已经用掉的上下文，并给下一条回答留位置，再按本轮剩余结果数平分，最低保底 400 tokens。裁剪后的文本同时进本轮历史和落盘 `wire`，末尾说明被截断、原结果多大、怎么接着取（`offset/limit` 或更窄的条件）。一轮里几个大结果不会把窗口挤爆。
 - `write` 可创建父目录并整文件覆盖，`edit` 只替换唯一原文；两者都需要用户批准。覆盖已有文件保留它的权限位。`edit` 按 LF 比较原文，写回时把插入行的行尾改成文件自己的行尾，未碰到的字节不变（CRLF 文件不会因为模型看不见 `\r` 而改不动）。
-- 写前审批行展示统一 diff 预览，并生成覆盖完整规范化路径、目标是否存在、完整修改前内容和完整修改后内容的 SHA-256 fingerprint；批准后执行前会重新预览并比对。审批期间目标被修改、创建或删除时取消写入，要求重新读取。16k 预览截断不影响 fingerprint。
-- 参数按 schema 校验：`read.path`、`grep.pattern`，以及 `write` 的 `path/content`、`edit` 的 `path/old/new` 都必须是字符串。缺失的 `content` / `new` 会报参数错误，不会被当成空串或字符串 `"undefined"` 写入。
+- 文本编码按内容识别（`textEncoding.ts`）：UTF-8（含 BOM）、带 BOM 的 UTF-16 LE/BE，以及能按 GB18030 完整解码且不含 NUL 的 GBK/GB18030 文本；含 NUL 或解码不了的是「这不是文本文件」。`read` 在 header 标出非 UTF-8 的编码，`grep`、审批 diff 和 `edit` 都用解码后的文字。写回沿用文件原来的编码（新文件一律 UTF-8），覆盖 GBK 笔记不会悄悄变成 UTF-8。GBK 的反向表在第一次需要时按两字节区解码生成（约 10ms）；四字节 GB18030 字符能读，写回时明确报错，不猜映射。`edit` 还会做无损往返检查：同一字符有别的字节写法、或文件不是规范编码时拒绝修改，要求先转 UTF-8 或整体 `write`。
+- 写前审批行展示统一 diff 预览，并生成覆盖完整规范化路径、是否存在、编码、完整修改前内容和完整修改后内容的 SHA-256 fingerprint；批准后执行前会重新预览并比对。审批期间目标被修改、创建或删除时取消写入，要求重新读取。16k 预览截断不影响 fingerprint。
+- 停止一轮时，已经产生结果的调用连同结果留在 `wire` 里（正在跑的 `grep` 被停止时返回已找到的那部分），模型下次知道文件已经改了；没有结果的调用不写进去，免得留下没有结果的 `tool_use`。界面上仍在 `pending` / `running` 的行由 `settleStoppedTools()` 收尾成「已停止，没有执行。」/「已停止，结果没有返回。」；停止后主进程补发的最终行仍会覆盖到该节点上。已经点了批准但停止先到的写不会执行，停止后才到的审批行也不会留下两个按不动的按钮。
+- 参数按 schema 校验：`read.path`、`grep.pattern`、`find.pattern`，以及 `write` 的 `path/content`、`edit` 的 `path/old/new` 都必须是字符串。缺失的 `content` / `new` 会报参数错误，不会被当成空串或字符串 `"undefined"` 写入。
 - 文件路径统一相对项目根目录解析，绝对路径、`..` 越界和 Windows 盘符绝对路径都会被拒绝；指向项目外的符号链接也会被拒绝。本机没有 shell 注入面。
 - 单次读取 / 预览 / 修改有大小上限（读取约 240KB，写入约 2MB），写入不留临时文件。
 

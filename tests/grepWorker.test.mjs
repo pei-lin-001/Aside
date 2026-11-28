@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import { Worker } from 'node:worker_threads'
+
+import { GREP_TIMEOUT_MS, runGrep, workerFile } from '../src/main/grepRunner.ts'
+import { runTool } from '../src/main/tools.ts'
+
+async function workspace(t) {
+  const base = await mkdtemp(join(tmpdir(), 'study-chat-grep-'))
+  const root = join(base, 'project')
+  await mkdir(root)
+  t.after(() => rm(base, { recursive: true, force: true }))
+  return root
+}
+
+const job = (root, pattern, extra = {}) => ({
+  root,
+  from: root,
+  pattern,
+  maxHits: 80,
+  maxFiles: 4000,
+  ...extra
+})
+
+test('grep 在 worker 里跑完整流程，命中按行走', async (t) => {
+  const root = await workspace(t)
+  await writeFile(join(root, 'a.md'), 'alpha one\nbeta\nALPHA two\n')
+  await writeFile(join(root, 'b.txt'), 'nothing\n')
+
+  const outcome = await runGrep(job(root, 'alpha'))
+  assert.equal(outcome.error, undefined)
+  assert.equal(outcome.timedOut, false)
+  assert.equal(outcome.aborted, false)
+  assert.equal(outcome.visited, 2)
+  assert.deepEqual(outcome.hits, ['a.md:1:alpha one', 'a.md:3:ALPHA two'])
+  assert.equal(GREP_TIMEOUT_MS, 10_000)
+})
+
+test('灾难性正则在期限内终止，进程和部分结果都还在', async (t) => {
+  const root = await workspace(t)
+  await writeFile(join(root, 'slow.txt'), `${'a'.repeat(40)}b\n`)
+  const started = Date.now()
+  const outcome = await runGrep(job(root, '(a+)+$'), { timeoutMs: 300 })
+  const elapsed = Date.now() - started
+
+  assert.equal(outcome.timedOut, true)
+  assert.equal(outcome.aborted, false)
+  // Still responsive: the deadline, not the regex, ended it.
+  assert.ok(elapsed < 5000, `took ${elapsed}ms`)
+  assert.deepEqual(outcome.hits, [])
+})
+
+test('停止信号会杀掉正在跑的正则，并保留之前的命中', async (t) => {
+  const root = await workspace(t)
+  await writeFile(join(root, 'first.txt'), 'needle\n')
+  await writeFile(join(root, 'slow.txt'), `${'a'.repeat(40)}b needle\n`)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 150)
+  t.after(() => clearTimeout(timer))
+
+  const started = Date.now()
+  const outcome = await runGrep(job(root, 'needle|(a+)+$'), { signal: controller.signal })
+  const elapsed = Date.now() - started
+
+  assert.equal(outcome.aborted, true)
+  assert.equal(outcome.timedOut, false)
+  assert.ok(elapsed < 5000, `took ${elapsed}ms`)
+  // Work finished before the stop is kept, not thrown away.
+  assert.deepEqual(outcome.hits, ['first.txt:1:needle'])
+})
+
+test('打包后把 worker 路径改到 app.asar.unpacked，开发构建保持不变', () => {
+  const packaged =
+    '/Applications/旁问.app/Contents/Resources/app.asar/out/main/chunks/grepWorker-ab.js'
+  assert.equal(
+    workerFile(packaged),
+    '/Applications/旁问.app/Contents/Resources/app.asar.unpacked/out/main/chunks/grepWorker-ab.js'
+  )
+  // The dev build has the worker next to the main bundle.
+  const dev = '/repo/out/main/chunks/grepWorker-ab.js'
+  assert.equal(workerFile(dev), dev)
+  // Windows separators are kept as they are.
+  assert.equal(
+    workerFile('C:\\App\\resources\\app.asar\\out\\main\\chunks\\grepWorker-ab.js'),
+    'C:\\App\\resources\\app.asar.unpacked\\out\\main\\chunks\\grepWorker-ab.js'
+  )
+  // Already unpacked: leave it alone.
+  const unpacked = '/x/app.asar.unpacked/out/main/chunks/grepWorker-ab.js'
+  assert.equal(workerFile(unpacked), unpacked)
+  // Only a path segment named app.asar counts.
+  assert.equal(workerFile('/x/app.asarchive/worker.js'), '/x/app.asarchive/worker.js')
+})
+
+test('worker 文件不见了是工具错误，不会让主进程崩掉', async (t) => {
+  const root = await workspace(t)
+  const outcome = await runGrep(job(root, 'needle'), {
+    spawn: () => new Worker('/tmp/definitely-missing-grep-worker-xyz.js')
+  })
+  assert.ok(outcome.error)
+  assert.deepEqual(outcome.hits, [])
+})
+
+test('已经停止的回合不会启动工具，更不会搜整个项目', async (t) => {
+  const root = await workspace(t)
+  await writeFile(join(root, 'a.md'), 'needle\n')
+  const controller = new AbortController()
+  controller.abort()
+
+  const grep = await runTool(root, 'grep', { pattern: 'needle' }, { signal: controller.signal })
+  assert.deepEqual(grep, { ok: false, text: '已停止，没有执行。' })
+  const find = await runTool(root, 'find', { pattern: '*.md' }, { signal: controller.signal })
+  assert.deepEqual(find, { ok: false, text: '已停止，没有执行。' })
+})
+
+test('worker 起不来时返回错误，不把异常抛给对话', async () => {
+  const outcome = await runGrep(job('/tmp', 'x'), {
+    spawn: () => {
+      throw new Error('worker 启动失败')
+    }
+  })
+  assert.equal(outcome.error, 'worker 启动失败')
+  assert.deepEqual(outcome.hits, [])
+})

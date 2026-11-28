@@ -1,9 +1,11 @@
-import type { ChatEvent, ChatMessage, ChatRequest, ToolCall, ToolSchema } from '../shared/types'
+import type { ChatEvent, ChatMessage, ChatRequest, ToolCall, ToolSchema, WireToolCall } from '../shared/types'
 import { streamChat } from './providers'
 import { keyForProvider } from './store'
 import { systemPromptFor } from '../shared/prompts'
-import { TOOL_SPECS, mutates, previewMutation, runTool } from './tools'
-import { clipToolResult, roundCalls } from './turn'
+import { mutates, previewMutation, runTool } from './tools'
+import { toolSchemas } from '../shared/toolSchemas'
+import { messageTokens, toolSchemaTokens } from '../shared/tokens'
+import { ToolResultBudget, roundCalls, stoppedRound } from './turn'
 
 /** How many tool round-trips one answer may take before we stop it. */
 const MAX_ROUNDS = 24
@@ -19,6 +21,8 @@ function describeArgs(name: string, args: Record<string, unknown>) {
   if (name === 'read' || name === 'ls') return String(args.path ?? '.')
   if (name === 'grep')
     return `${String(args.pattern ?? '')}${args.path ? ` · ${String(args.path)}` : ''}${args.glob ? ` · ${String(args.glob)}` : ''}`
+  if (name === 'find')
+    return `${String(args.pattern ?? '')}${args.path ? ` · ${String(args.path)}` : ''}`
   if (name === 'write' || name === 'edit') return String(args.path ?? '').trim() || '（未给出路径）'
   return JSON.stringify(args)
 }
@@ -43,9 +47,7 @@ export async function runTurn(
 ): Promise<void> {
   const { requestId } = req
   const root = req.root
-  const tools: ToolSchema[] | undefined = root
-    ? TOOL_SPECS.map(({ name, description, parameters }) => ({ name, description, parameters }))
-    : undefined
+  const tools: ToolSchema[] | undefined = root ? toolSchemas() : undefined
   // One system prompt for main and branch alike: a branch inherits the main
   // column's messages, and providers only cache a prefix they have seen whole.
   const system: ChatMessage = {
@@ -100,21 +102,31 @@ export async function runTurn(
       ...(thinking ? { reasoning: thinking } : {})
     }
     history.push(assistant)
+    // What every result of this round may spend, against the window and what
+    // the conversation already costs (system, schemas and history included).
+    const budget = new ToolResultBudget({
+      limit: req.contextLimit,
+      used: messageTokens(history) + toolSchemaTokens(tools ?? [])
+    })
     const answers: ChatMessage[] = []
-    const answer = (call: { id: string; name: string }, content: string) => {
+    // The calls that produced a result, in order. A stopped round keeps these
+    // in the wire; a call that never ran is dropped instead of left dangling.
+    const completed: WireToolCall[] = []
+    const answer = (call: WireToolCall, content: string) => {
       const message: ChatMessage = {
         role: 'tool',
         toolCallId: call.id,
         name: call.name,
-        content: clipToolResult(content)
+        content
       }
       history.push(message)
       answers.push(message)
     }
 
-    for (const call of calls) {
-      // Stop means stop: never park on an approval nobody will answer.
-      if (signal.aborted) return
+    for (const [index, call] of calls.entries()) {
+      // Stop means stop: never park on an approval nobody will answer. The
+      // results already in hand still go into the wire below.
+      if (signal.aborted) break
       const args = parseArgs(call.args)
       const row: ToolCall = {
         id: call.id,
@@ -122,6 +134,7 @@ export async function runTurn(
         args: describeArgs(call.name, args),
         status: mutates(call.name) ? 'pending' : 'running'
       }
+      const left = calls.length - index
 
       let outcome = { ok: false, text: '' }
       if (row.status === 'pending') {
@@ -132,28 +145,47 @@ export async function runTurn(
           previewFingerprint = preview.fingerprint
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
+          // Previewing reads the file, so a stop can land meanwhile; a row
+          // emitted now would show buttons that nothing is waiting on.
+          if (signal.aborted) break
           const failed: ToolCall = { ...row, status: 'error', output: message }
           hooks.onEvent({ requestId, type: 'tool', call: failed })
-          answer(call, `工具参数未通过安全校验：${message}`)
+          answer(call, budget.take(`工具参数未通过安全校验：${message}`, left))
+          completed.push(call)
           continue
         }
+        if (signal.aborted) break
         hooks.onEvent({ requestId, type: 'tool', call: row })
         const allow = await hooks.approve(row)
         if (!allow) {
+          // A stop is not a refusal: stop() already settled the row, and the
+          // call never ran, so it does not belong in the wire.
+          if (signal.aborted) break
           const denied = { ...row, status: 'denied' as const, output: '已拒绝' }
           hooks.onEvent({ requestId, type: 'tool', call: denied })
-          answer(call, '用户拒绝了这次写入，文件没有改动。')
+          answer(call, budget.take('用户拒绝了这次写入，文件没有改动。', left))
+          completed.push(call)
           continue
         }
         row.status = 'running'
         hooks.onEvent({ requestId, type: 'tool', call: row })
         // The allow click and the stop button can race: an aborted turn must
         // not write after the reader has stopped it.
-        if (signal.aborted) return
-        outcome = await runTool(root, call.name, args, previewFingerprint)
+        if (signal.aborted) {
+          hooks.onEvent({
+            requestId,
+            type: 'tool',
+            call: { ...row, status: 'error', output: '已停止，没有执行。' }
+          })
+          break
+        }
+        outcome = await runTool(root, call.name, args, {
+          signal,
+          fingerprint: previewFingerprint
+        })
       } else {
         hooks.onEvent({ requestId, type: 'tool', call: row })
-        outcome = await runTool(root, call.name, args)
+        outcome = await runTool(root, call.name, args, { signal })
       }
 
       const done: ToolCall = {
@@ -163,12 +195,21 @@ export async function runTurn(
         output: outcome.text.split('\n').slice(0, 24).join('\n').slice(0, 4000)
       }
       hooks.onEvent({ requestId, type: 'tool', call: done })
-      answer(call, outcome.text)
-      if (signal.aborted) return
+      answer(call, budget.take(outcome.text, left))
+      completed.push(call)
+      if (signal.aborted) break
     }
 
-    // Only a round with every result in hand is a valid thing to replay; an
-    // interrupted one is dropped rather than half-kept.
+    if (signal.aborted) {
+      // The model must know a write that already ran; calls that never got a
+      // result are dropped, so no tool call is left without one.
+      const wire = stoppedRound(assistant, completed, answers)
+      if (wire.length) {
+        added.push(...wire)
+        reportWire()
+      }
+      return
+    }
     added.push(assistant, ...answers)
     reportWire()
   }

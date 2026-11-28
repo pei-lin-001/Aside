@@ -11,119 +11,43 @@ import {
   stat,
   writeFile
 } from 'node:fs/promises'
-import { dirname, isAbsolute, join as joinPath, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { TOOL_SPECS, mutates } from '../shared/toolSchemas.ts'
+import { showPath, walkFiles } from './fileWalk.ts'
+import { compileGlob } from './glob.ts'
+import { compileGrep } from './grepCore.ts'
+import { GREP_TIMEOUT_MS, runGrep } from './grepRunner.ts'
+import {
+  ENCODING_LABEL,
+  decodeBytes,
+  encodeText,
+  isLossless,
+  type DecodedText,
+  type TextEncoding
+} from './textEncoding.ts'
+
+export { TOOL_SPECS, mutates }
+export type { ToolSpec } from '../shared/toolSchemas.ts'
 
 /**
  * The file tools the model may call inside a project. Everything is resolved
  * against one root and refused when it escapes — no `..`, no absolute paths,
- * no symlink that points elsewhere.
+ * no symlink that points elsewhere. The schemas live in shared/toolSchemas.ts
+ * because the renderer needs them to price the request.
  */
-
-export interface ToolSpec {
-  name: string
-  description: string
-  parameters: Record<string, unknown>
-  /** Writes change the folder, so the reader has to say yes first. */
-  mutates?: boolean
-}
-
-export const TOOL_SPECS: ToolSpec[] = [
-  {
-    name: 'ls',
-    description: 'List a directory inside the project. Directories are marked with a trailing slash.',
-    parameters: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'Directory relative to the project root. Default "."' }
-      }
-    }
-  },
-  {
-    name: 'read',
-    description:
-      'Read a UTF-8 text file inside the project. Returns lines prefixed with their 1-based line number.',
-    parameters: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'File path relative to the project root.' },
-        offset: { type: 'number', description: 'First line to return (1-based).' },
-        limit: { type: 'number', description: 'How many lines to return. Default 400.' }
-      },
-      required: ['path']
-    }
-  },
-  {
-    name: 'grep',
-    description:
-      'Search file contents under a folder (case-insensitive regular expression). Returns path:line:text. Skips binaries, .git, node_modules, and files over 1 MB.',
-    parameters: {
-      type: 'object',
-      properties: {
-        pattern: { type: 'string', description: 'Regular expression to look for.' },
-        path: { type: 'string', description: 'Folder relative to the project root. Default "."' },
-        glob: {
-          type: 'string',
-          description: 'Only search files whose path contains this text, e.g. ".md".'
-        }
-      },
-      required: ['pattern']
-    }
-  },
-  {
-    name: 'write',
-    description:
-      'Create or fully overwrite a text file inside the project. Parent folders are created. Use edit for small changes.',
-    mutates: true,
-    parameters: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'File path relative to the project root.' },
-        content: { type: 'string', description: 'Full new contents of the file.' }
-      },
-      required: ['path', 'content']
-    }
-  },
-  {
-    name: 'edit',
-    description:
-      'Replace one exact occurrence of `old` with `new` in a project file. Fails when `old` is missing or appears more than once.',
-    mutates: true,
-    parameters: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'File path relative to the project root.' },
-        old: { type: 'string', description: 'Exact text to replace, including indentation.' },
-        new: { type: 'string', description: 'Replacement text.' }
-      },
-      required: ['path', 'old', 'new']
-    }
-  }
-]
 
 const MAX_ENTRIES = 300
 const MAX_FILES = 4000
 const MAX_HITS = 80
-const SKIP_DIRS = new Set([
-  '.git',
-  'node_modules',
-  '__pycache__',
-  '.venv',
-  'venv',
-  'dist',
-  'build',
-  '.next',
-  '.cache',
-  '.idea',
-  '.vscode'
-])
+const MAX_FIND = 300
 const MAX_LINES = 400
 const MAX_BYTES = 240_000
 const MAX_MUTATION_BYTES = 2_000_000
-/** How much of one grep hit line is shown, keeping the match in view. */
-const MAX_HIT_CHARS = 200
+const MAX_GREP_FILE_BYTES = 1_000_000
 
 export class ToolError extends Error {}
 
+const show = showPath
 function containsPath(root: string, full: string): boolean {
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`
   return full === root || full.startsWith(prefix)
@@ -139,6 +63,13 @@ function optionalString(args: Record<string, unknown>, key: string): string | un
   const value = args[key]
   if (value === undefined) return undefined
   if (typeof value !== 'string') throw new ToolError(`${key} 必须是字符串。`)
+  return value
+}
+
+function optionalBoolean(args: Record<string, unknown>, key: string): boolean | undefined {
+  const value = args[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') throw new ToolError(`${key} 必须是布尔值。`)
   return value
 }
 
@@ -229,11 +160,6 @@ async function writableInside(root: string, target: string): Promise<{ root: str
 const clip = (text: string) =>
   text.length > MAX_BYTES ? `${text.slice(0, MAX_BYTES)}\n…（已截断）` : text
 
-const show = (root: string, full: string) => {
-  const rel = relative(root, full)
-  return rel ? rel.split(sep).join('/') : '.'
-}
-
 async function ls(root: string, args: { path?: string }) {
   const target = optionalString(args as Record<string, unknown>, 'path')
   const resolved = await existingInside(root, target ?? '.')
@@ -257,13 +183,11 @@ async function read(root: string, args: { path: string; offset?: number; limit?:
   const info = await stat(file)
   if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
   if (info.size > 2_000_000) throw new ToolError('文件太大，换个小一点的。')
-  // `readFile(…, 'utf8')` would turn a binary file into replacement characters:
-  // a NUL byte is the usual sign of one (UTF-16 text has them too), and a
-  // screen of mojibake only costs tokens.
-  const raw = await readFile(file)
-  if (raw.includes(0)) throw new ToolError(`这不是文本文件：${target}`)
-  const text = raw.toString('utf8')
-  const lines = text.split('\n')
+  // The encoding is detected from the bytes; a binary file (or UTF-16 without
+  // its BOM) comes back as null and is refused instead of shown as mojibake.
+  const decoded = decodeBytes(await readFile(file))
+  if (!decoded) throw new ToolError(`这不是文本文件：${target}`)
+  const lines = decoded.text.split('\n')
   const offset = Number(args.offset ?? 1)
   const limit = Number(args.limit ?? MAX_LINES)
   if (!Number.isFinite(offset) || offset < 1) throw new ToolError('offset 必须是大于 0 的数字。')
@@ -275,81 +199,112 @@ async function read(root: string, args: { path: string; offset?: number; limit?:
   const width = String(start + slice.length - 1).length
   const body = slice.map((line, index) => `${String(start + index).padStart(width, ' ')}│${line}`).join('\n')
   const more = start - 1 + slice.length < lines.length
-  return clip(`$ read ${show(resolved.root, file)}\n${body}${more ? '\n…（还有更多行）' : ''}`)
+  const encoding = decoded.encoding === 'utf-8' ? '' : ` · ${ENCODING_LABEL[decoded.encoding]}`
+  return clip(
+    `$ read ${show(resolved.root, file)}${encoding}\n${body}${more ? '\n…（还有更多行）' : ''}`
+  )
 }
 
-/** One hit line at a readable width, never cut away from the match itself. */
-function grepLine(line: string, matchAt: number): string {
-  const clean = line.replace(/\r$/, '')
-  if (clean.length <= MAX_HIT_CHARS) return clean.trim()
-  const start = Math.max(0, matchAt - 40)
-  const window = clean.slice(start, start + MAX_HIT_CHARS)
-  return `${start > 0 ? '…' : ''}${window}${start + MAX_HIT_CHARS < clean.length ? '…' : ''}`
-}
-
-async function grep(root: string, args: { pattern: string; path?: string; glob?: string }) {
+/** A grep result, as the model sees it. The walk itself runs in a worker. */
+async function grep(
+  root: string,
+  args: { pattern: string; path?: string; glob?: string },
+  signal?: AbortSignal
+) {
   const pattern = requiredString(args as Record<string, unknown>, 'pattern')
   const target = optionalString(args as Record<string, unknown>, 'path')
   const glob = optionalString(args as Record<string, unknown>, 'glob')
-  let test: RegExp
-  try {
-    test = new RegExp(pattern, 'i')
-  } catch {
-    throw new ToolError('这个正则写不出来，换个简单点的。')
-  }
+  // Fail before a worker is started: an invalid regex is an argument error, not
+  // a search that mysteriously finds nothing.
+  compileGrep(pattern)
   const resolved = await existingInside(root, target ?? '.')
   const from = resolved.full
   if (!(await stat(from)).isDirectory()) throw new ToolError(`这不是文件夹：${target ?? '.'}`)
-  const hits: string[] = []
-  let visited = 0
 
-  const walk = async (dir: string) => {
-    if (hits.length >= MAX_HITS || visited >= MAX_FILES) return
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
-    for (const entry of entries) {
-      if (hits.length >= MAX_HITS || visited >= MAX_FILES) return
-      const full = joinPath(dir, entry.name)
-      if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.')) continue
-        await walk(full)
-        continue
-      }
-      // Symlinks are skipped throughout grep; use read/ls for one explicit target.
-      if (!entry.isFile() || entry.isSymbolicLink()) continue
-      if (glob && !relative(resolved.root, full).includes(glob)) continue
-      const info = await stat(full).catch(() => null)
-      if (!info || info.size > 1_000_000) continue
-      visited += 1
-      const text = await readFile(full, 'utf8').catch(() => null)
-      if (text === null || text.includes('\u0000')) continue
-      const lines = text.split('\n')
-      for (let index = 0; index < lines.length; index += 1) {
-        const found = test.exec(lines[index])
-        if (!found) continue
-        hits.push(
-          `${show(resolved.root, full)}:${index + 1}:${grepLine(lines[index], found.index)}`
-        )
-        if (hits.length >= MAX_HITS) return
-      }
-    }
-  }
+  const outcome = await runGrep(
+    {
+      root: resolved.root,
+      from,
+      pattern,
+      ...(glob ? { glob } : {}),
+      maxHits: MAX_HITS,
+      maxFiles: MAX_FILES,
+      maxFileBytes: MAX_GREP_FILE_BYTES
+    },
+    { signal, timeoutMs: GREP_TIMEOUT_MS }
+  )
+  if (outcome.error) throw new ToolError(`搜索失败：${outcome.error}`)
 
-  await walk(from)
   const head = `$ grep ${pattern} ${show(resolved.root, from)}${glob ? ` --${glob}` : ''}`
-  if (!hits.length) return `${head}\n（没有命中）`
-  // A silent stop at a cap reads as "the folder has nothing else", and the
-  // model then answers from a partial picture. Say so, and say what to do.
+  if (!outcome.hits.length && !outcome.aborted && !outcome.timedOut) return `${head}\n（没有命中）`
+  // A silent stop at a cap reads as "the folder has nothing else"; say what
+  // happened and what the model can do about it.
+  const tail = outcome.aborted
+    ? `\n…（已停止，只返回了已经找到的 ${outcome.hits.length} 条。）`
+    : outcome.timedOut
+      ? `\n…（搜索超过 ${Math.round(GREP_TIMEOUT_MS / 1000)} 秒就停了，只返回了已经找到的 ${outcome.hits.length} 条；缩小 path 或 glob 再搜。）`
+      : outcome.cappedByHits
+        ? `\n…（到 ${MAX_HITS} 条命中就停了，可能还有更多；缩小 path 或 glob 再搜。）`
+        : outcome.cappedByFiles
+          ? `\n…（每个文件夹最多搜 ${MAX_FILES} 个文件，命中可能不完整；缩小 path 再搜。）`
+          : ''
+  const body = outcome.hits.length ? `\n${outcome.hits.join('\n')}` : ''
+  return clip(`${head}${body}${tail}`)
+}
+
+/** Files matching a glob, sorted, relative to the root. */
+async function find(
+  root: string,
+  args: { pattern: string; path?: string; hidden?: boolean },
+  signal?: AbortSignal
+) {
+  const pattern = requiredString(args as Record<string, unknown>, 'pattern')
+  if (!pattern.trim()) throw new ToolError('pattern 不能为空。')
+  const target = optionalString(args as Record<string, unknown>, 'path')
+  const hidden = optionalBoolean(args as Record<string, unknown>, 'hidden') ?? false
+  const test = compileGlob(pattern)
+  const resolved = await existingInside(root, target ?? '.')
+  if (!(await stat(resolved.full)).isDirectory()) throw new ToolError(`这不是文件夹：${target ?? '.'}`)
+
+  const matches: string[] = []
+  // An explicit path inside a hidden folder is the reader asking for it; the
+  // hidden rule applies to what the walk reaches from there, not to the start.
+  const base = show(resolved.root, resolved.full)
+  const summary = await walkFiles({
+    root: resolved.root,
+    from: resolved.full,
+    hidden,
+    maxFiles: MAX_FILES,
+    stopped: () => signal?.aborted === true,
+    onFile: (_full, rel) => {
+      // The walk skips hidden folders; a dotfile at a visible level is hidden
+      // too, and a pattern like "*.md" should not surface .DS_Store unasked.
+      if (!hidden) {
+        const sub = base === '.' ? rel : rel.slice(base.length + 1)
+        if (sub.split('/').some((part) => part.startsWith('.'))) return
+      }
+      if (!test.test(rel)) return
+      matches.push(rel)
+      if (matches.length >= MAX_FIND) return false
+    }
+  })
+  matches.sort((a, b) => a.localeCompare(b))
+
+  const head = `$ find ${pattern} ${show(resolved.root, resolved.full)}${hidden ? ' --hidden' : ''}`
+  if (!matches.length) return `${head}\n（没有命中）`
   const tail =
-    hits.length >= MAX_HITS
-      ? `\n…（到 ${MAX_HITS} 条命中就停了，可能还有更多；缩小 path 或 glob 再搜。）`
-      : visited >= MAX_FILES
-        ? `\n…（每个文件夹最多搜 ${MAX_FILES} 个文件，命中可能不完整；缩小 path 再搜。）`
-        : ''
-  return clip(`${head}\n${hits.join('\n')}${tail}`)
+    matches.length >= MAX_FIND
+      ? `\n…（到 ${MAX_FIND} 条就停了，可能还有更多；缩小 path 或 pattern。）`
+      : summary.capped
+        ? `\n…（每个文件夹最多看 ${MAX_FILES} 个文件，结果可能不完整；缩小 path 再搜。）`
+        : summary.stopped
+          ? '\n…（已停止，结果可能不完整。）'
+          : ''
+  return clip(`${head}\n${matches.join('\n')}${tail}`)
 }
 
 /** Write beside the target, then rename: a crash leaves the old file, not half a new one. */
-async function writeAtomic(file: string, content: string) {
+async function writeAtomic(file: string, content: Buffer) {
   const temp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`
   try {
     // The rename replaces the inode, which would silently drop the executable
@@ -358,7 +313,7 @@ async function writeAtomic(file: string, content: string) {
       (info) => info.mode & 0o777,
       () => undefined
     )
-    await writeFile(temp, content, 'utf8')
+    await writeFile(temp, content)
     if (mode !== undefined) await chmod(temp, mode)
     await rename(temp, file)
   } finally {
@@ -366,15 +321,30 @@ async function writeAtomic(file: string, content: string) {
   }
 }
 
-/**
- * `readFile(…, 'utf8')` is lossy: a UTF-16 or GBK file comes back with
- * replacement characters, and writing that string back rewrites every byte.
- */
-function decodeText(raw: Buffer, target: string): string {
-  const text = raw.toString('utf8')
-  if (!Buffer.from(text, 'utf8').equals(raw))
-    throw new ToolError(`${target} 不是 UTF-8 文本，不会写回；先转码成 UTF-8 再改。`)
-  return text
+function decodeFile(raw: Buffer, target: string): DecodedText {
+  const decoded = decodeBytes(raw)
+  if (!decoded) throw new ToolError(`这不是文本文件：${target}`)
+  return decoded
+}
+
+/** A text file, but only if an edit can keep every byte it does not touch. */
+function decodeForEdit(raw: Buffer, target: string): DecodedText {
+  const decoded = decodeFile(raw, target)
+  if (!isLossless(decoded.text, raw, decoded.encoding))
+    throw new ToolError(
+      `${target} 里的字符不能按 ${ENCODING_LABEL[decoded.encoding]} 无损写回；先转成 UTF-8，或用 write 整体替换。`
+    )
+  return decoded
+}
+
+function encodeFor(text: string, encoding: TextEncoding, target: string): Buffer {
+  try {
+    return encodeText(text, encoding)
+  } catch (error) {
+    throw new ToolError(
+      `${target}：${error instanceof Error ? error.message : String(error)}。去掉这个字符，或先转成 UTF-8。`
+    )
+  }
 }
 
 /** The only index of `needle`, -1 when absent; repeated text is an error, not a guess. */
@@ -437,10 +407,19 @@ async function write(root: string, args: { path: string; content: string }) {
   const content = requiredString(args as Record<string, unknown>, 'content')
   const resolved = await writableInside(root, target)
   const file = resolved.full
+  // A full overwrite keeps the file's encoding: converting a GBK note to UTF-8
+  // behind the reader's back would change every Chinese byte in it. New files
+  // are always UTF-8.
+  const info = await lstat(file).catch(() => null)
+  if (info && !info.isFile()) throw new ToolError(`这不是文件：${target}`)
+  const existing = info ? decodeFile(await readFile(file), target) : null
+  const encoding = existing?.encoding ?? 'utf-8'
+  const bytes = encodeFor(content, encoding, target)
   await mkdir(dirname(file), { recursive: true })
-  await writeAtomic(file, content)
+  await writeAtomic(file, bytes)
   const lines = content.split('\n').length
-  return `写入 ${show(resolved.root, file)}（${lines} 行）`
+  const label = encoding === 'utf-8' ? '' : `，${ENCODING_LABEL[encoding]}`
+  return `写入 ${show(resolved.root, file)}（${lines} 行${label}）`
 }
 
 async function edit(root: string, args: { path: string; old: string; new: string }) {
@@ -452,9 +431,11 @@ async function edit(root: string, args: { path: string; old: string; new: string
   const info = await stat(file)
   if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
   if (info.size > MAX_MUTATION_BYTES) throw new ToolError('文件太大，无法安全修改。')
-  const text = decodeText(await readFile(file), target)
-  await writeAtomic(file, applyEdit(text, old, replacement))
-  return `改好 ${show(resolved.root, file)}`
+  const decoded = decodeForEdit(await readFile(file), target)
+  const after = applyEdit(decoded.text, old, replacement)
+  await writeAtomic(file, encodeFor(after, decoded.encoding, target))
+  const label = decoded.encoding === 'utf-8' ? '' : `（${ENCODING_LABEL[decoded.encoding]}）`
+  return `改好 ${show(resolved.root, file)}${label}`
 }
 
 const MAX_PREVIEW = 16_000
@@ -465,14 +446,23 @@ export interface MutationPreview {
   fingerprint: string
 }
 
-function mutationFingerprint(
-  canonicalPath: string,
-  beforeExists: boolean,
-  before: string,
+function mutationFingerprint(state: {
+  canonical: string
+  exists: boolean
+  encoding: TextEncoding
+  before: string
   after: string
-): string {
+}): string {
   return createHash('sha256')
-    .update(JSON.stringify({ canonicalPath, beforeExists, before, after }))
+    .update(
+      JSON.stringify({
+        canonical: state.canonical,
+        beforeExists: state.exists,
+        encoding: state.encoding,
+        before: state.before,
+        after: state.after
+      })
+    )
     .digest('hex')
 }
 
@@ -526,6 +516,8 @@ interface MutationState {
   shown: string
   canonical: string
   exists: boolean
+  /** The encoding the file is in now; a write keeps it. */
+  encoding: TextEncoding
   before: string
   after: string
 }
@@ -549,12 +541,17 @@ async function mutationState(
     if (info && !info.isFile()) throw new ToolError(`这不是文件：${target}`)
     if (info && info.size > MAX_MUTATION_BYTES)
       throw new ToolError('文件太大，无法安全生成修改预览。')
-    const before = info ? decodeText(await readFile(resolved.full), target) : ''
+    const existing = info ? decodeFile(await readFile(resolved.full), target) : null
+    const encoding = existing?.encoding ?? 'utf-8'
+    // Refuse before asking for approval if the new text cannot live in the
+    // file's own encoding; a GBK note cannot hold an emoji.
+    encodeFor(content, encoding, target)
     return {
       shown: show(resolved.root, resolved.full),
       canonical: resolved.full,
       exists: !!info,
-      before,
+      encoding,
+      before: existing?.text ?? '',
       after: content
     }
   }
@@ -568,15 +565,18 @@ async function mutationState(
     if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
     if (info.size > MAX_MUTATION_BYTES)
       throw new ToolError('文件太大，无法安全生成修改预览。')
-    const before = decodeText(await readFile(resolved.full), target)
+    const decoded = decodeForEdit(await readFile(resolved.full), target)
     if (Buffer.byteLength(replacement, 'utf8') > MAX_MUTATION_BYTES)
       throw new ToolError('替换内容太大，无法安全生成修改预览。')
+    const after = applyEdit(decoded.text, old, replacement)
+    encodeFor(after, decoded.encoding, target)
     return {
       shown: show(resolved.root, resolved.full),
       canonical: resolved.full,
       exists: true,
-      before,
-      after: applyEdit(before, old, replacement)
+      encoding: decoded.encoding,
+      before: decoded.text,
+      after
     }
   }
 
@@ -591,7 +591,7 @@ export async function previewMutation(
   const state = await mutationState(root, name, args)
   return {
     text: buildDiffPreview(state.shown, state.before, state.after, state.exists),
-    fingerprint: mutationFingerprint(state.canonical, state.exists, state.before, state.after)
+    fingerprint: mutationFingerprint(state)
   }
 }
 
@@ -605,7 +605,7 @@ async function currentFingerprint(
   args: Record<string, unknown>
 ): Promise<string> {
   const state = await mutationState(root, name, args)
-  return mutationFingerprint(state.canonical, state.exists, state.before, state.after)
+  return mutationFingerprint(state)
 }
 
 export interface ToolResult {
@@ -613,21 +613,30 @@ export interface ToolResult {
   text: string
 }
 
+export interface ToolRunOptions {
+  /** Stops a long search; a write that already started is allowed to finish. */
+  signal?: AbortSignal
+  /** The state the reader approved; a write must still match it. */
+  fingerprint?: string
+}
+
 export async function runTool(
   root: string,
   name: string,
   args: Record<string, unknown>,
-  expectedFingerprint?: string
+  options: ToolRunOptions = {}
 ): Promise<ToolResult> {
+  const { signal, fingerprint } = options
   try {
-    if (expectedFingerprint && mutates(name)) {
+    if (signal?.aborted) return { ok: false, text: '已停止，没有执行。' }
+    if (fingerprint && mutates(name)) {
       let current: string
       try {
         current = await currentFingerprint(root, name, args)
       } catch {
         throw new ToolError('文件在审批后发生变化，已取消写入。请重新读取并请求修改。')
       }
-      if (current !== expectedFingerprint)
+      if (current !== fingerprint)
         throw new ToolError('文件在审批后发生变化，已取消写入。请重新读取并请求修改。')
     }
     switch (name) {
@@ -636,7 +645,9 @@ export async function runTool(
       case 'read':
         return { ok: true, text: await read(root, args as { path: string }) }
       case 'grep':
-        return { ok: true, text: await grep(root, args as { pattern: string }) }
+        return { ok: true, text: await grep(root, args as { pattern: string }, signal) }
+      case 'find':
+        return { ok: true, text: await find(root, args as { pattern: string }, signal) }
       case 'write':
         return { ok: true, text: await write(root, args as { path: string; content: string }) }
       case 'edit':
@@ -649,5 +660,3 @@ export async function runTool(
     return { ok: false, text }
   }
 }
-
-export const mutates = (name: string) => TOOL_SPECS.find((spec) => spec.name === name)?.mutates ?? false

@@ -19,6 +19,7 @@ pnpm typecheck    # TypeScript 检查
 - 应用数据目录仍叫 `study-chat`（`main/index.ts` 里 `app.setName('study-chat')`）。改名不会让已有会话消失；**不要**把它改成 `旁问`，否则旧数据找不到。
 - 图标源文件是 `build/icon.svg`，`build/icon.png` 是 1024 的成品；dev 运行时 `app.dock.setIcon()` 会临时换上这张图标，否则 Dock 里显示的是 Electron 自己的。
 - `pnpm build` 的输出在 `out/`；`pnpm dist` 的安装包在 `dist/`。
+- 打包后 `out/` 在 `app.asar` 里，但 grep 的 worker 用 `node:worker_threads` 直接读文件，看不到 asar。worker 由 electron-vite 的 `?modulePath` 单独打成自包含文件；`electron-builder.yml` 的 `asarUnpack` 只解出 `out/main/chunks/grepWorker-*.js`，`grepRunner.ts` 把路径改到 `app.asar.unpacked`。所以升级 electron-vite 后如果 worker 的产物名或目录变了，要同步改这条 glob；改错了表现为搜索返回「搜索失败」，不会退回主线程跑正则。
 
 ## 测试
 
@@ -38,7 +39,7 @@ pnpm -s typecheck                  # 类型检查
 - **提示词**：主对话与分支共用同一套系统提示词、带同一份说人话规则和图示契约、契约列出全部可用的色调 / 零件 / 属性 / 公式写法和求值器支持的函数、项目段只在有根目录时出现、三个例子且总长受控、不对模型提产品名。
 - **供应商**：URL 规范化与 loopback 边界、凭据 / query / hash 拒绝、协议与 key binding、旧版 Key 的裸密文与 `plain:` 迁移、思考格式与 `false` 语义、OpenAI 兼容错误文案解析、能力缓存持久化 / 隔离 / 部分刷新 / 损坏修复、供应商模板与 key 状态。
 - **流**：SSE 跨 chunk、CRLF、多行 `data:`、NDJSON 行号报错、`thinking` / `answer` 分流、并行工具调用按槽位累积、400 点名字段时重试、中断后不再发第二次请求、`UND_ERR_SOCKET` 在未收到字节时重连。
-- **文件工具**：读写 / 搜索、参数类型、`offset` / `limit`、写前预览与审批 fingerprint、预览后目标变化取消、绝对路径与 `..` 拒绝、符号链接逃逸、非 UTF-8 文件拒绝写回、写入不留临时文件。
+- **文件工具**：读写 / 搜索 / `find` glob、参数类型、`offset` / `limit`、写前预览与审批 fingerprint、预览后目标变化取消、绝对路径与 `..` 拒绝、符号链接逃逸、GB18030 与 UTF-16 的读取和按原编码写回、GBK 不可逆字符的拒绝、worker 里的搜索超时 / 停止 / worker 起不来、写入不留临时文件。
 - **图示与正文**：围栏分类与 hast（id 由位置决定、`id` / `for` / `aria-*` / `url(#…)` 加前缀、`<input value>` / `<option selected>` 改成初始值、`.steps` 追加导航、半截 HTML 不抛错）、独立公式扶正、表达式求值器、`figureHtml` 的安全规则、内联 SVG 清洗、正文标记的 class / `data-link` 白名单、控件条居中。
 - **界面纯逻辑**：两个面板都走 `Conversation`、滚动类名唯一、空状态两个面板都有、跳转栏轮次、统计行的速度与用量、用量页的聚合与图表刻度、阅读项的范围钳制、供应商模板与 key 状态、笔记的可见范围 / 引文 / 布局、流式事件归属。
 - **存储**：JSON 缺失 fallback、损坏文件报错、`0600` 写入、同路径并发写的顺序与临时文件清理。

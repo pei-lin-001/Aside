@@ -141,6 +141,13 @@ function persist(session: Session, immediate = false): Promise<boolean> {
 /** Ids whose delete is in flight or done; a late save must not resurrect them. */
 const deletedSessions = new Set<string>()
 
+/**
+ * Requests the reader stopped: the turn is closed in the UI, but the main
+ * process still has to report the final state of a tool it was running and the
+ * wire of a round that ran before the stop. Those events land on the node.
+ */
+const settling = new Map<string, { sessionId: string; nodeId: string }>()
+
 function scheduleSettingsSave(settings: Settings) {
   window.clearTimeout(settingsTimer)
   const revision = ++settingsRevision
@@ -327,16 +334,29 @@ export const useChat = create<Store>((set, get) => ({
     set({ settings, keyStatus, sessions, projects, ready: true, bootError: null })
 
     window.api.onChatEvent((event) => {
-      // Stop can clear the old stream and immediately start a new one. Late
-      // deltas/tools/finals from the old request must not leak into the new node.
-      if (!belongsToActiveStream(get().stream, event)) return
-      if (event.type === 'delta') return queueDelta(event.channel, event.text)
+      const state = get()
+      if (!state.session) return
+      const active = state.stream
+      const onActive = active?.requestId === event.requestId
+      // A stopped request may still finish the tool it was running and report
+      // the round that ran; those events belong on its node, not in the bin.
+      const stopped = onActive ? undefined : settling.get(event.requestId)
+      if (!onActive && !stopped) return
+      const final = event.type === 'error' || event.type === 'aborted' || event.type === 'done'
+      // The request is over, even if the reader has moved to another session:
+      // stop remembering it so a long-lived window does not accumulate stops.
+      if (stopped && final) settling.delete(event.requestId)
+      if (stopped && stopped.sessionId !== state.session.id) return
+      const nodeId = onActive ? active!.nodeId : stopped!.nodeId
+      if (!state.session.nodes[nodeId]) return
+
+      if (event.type === 'delta') {
+        if (onActive) queueDelta(event.channel, event.text)
+        return
+      }
       if (event.type === 'usage') {
-        const { session: live, stream: active } = get()
-        if (!live || !active) return
-        const node = live.nodes[active.nodeId]
-        if (!node) return
-        const next = tree.patchNode(live, active.nodeId, {
+        const node = state.session.nodes[nodeId]
+        const next = tree.patchNode(state.session, nodeId, {
           usage: tree.addUsage(node.usage, event.usage)
         })
         set({ session: { ...next, usage: tree.totalUsage(next) } })
@@ -344,30 +364,44 @@ export const useChat = create<Store>((set, get) => ({
         return
       }
       if (event.type === 'wire') {
-        const { session: live, stream: active } = get()
-        if (!live || !active || !live.nodes[active.nodeId]) return
-        // Cumulative, so each report replaces the last.
-        set({ session: tree.patchNode(live, active.nodeId, { wire: event.messages }) })
-        persist(get().session ?? live)
+        // Cumulative, so each report replaces the last. A stopped round may
+        // still have run a write before the stop; this keeps that record.
+        const next = tree.patchNode(state.session, nodeId, { wire: event.messages })
+        set({ session: next })
+        persist(next)
         return
       }
       if (event.type === 'tool') {
         // Queued prose belongs to the round that just called the tool; land it
         // first, or the row jumps above its own narration.
         flushDelta()
-        const { session: live, stream: active } = get()
-        if (!live || !active || !belongsToActiveStream(active, event)) return
-        const node = live.nodes[active.nodeId]
+        const live = get()
+        if (!live.session) return
+        const node = live.session.nodes[nodeId]
         if (!node) return
-        proseAfterTool = true
+        if (onActive) proseAfterTool = true
+        // An approval row that arrives after the stop has no live request to
+        // answer it; settle it here rather than show two dead buttons.
+        const call =
+          !onActive && event.call.status === 'pending'
+            ? { ...event.call, status: 'denied' as const, output: '已停止，没有执行。' }
+            : event.call
         // The call sits where it happened: between the prose before it and after.
         const parts = node.parts ?? []
-        const index = parts.findIndex((part) => part.kind === 'tool' && part.call.id === event.call.id)
+        const index = parts.findIndex((part) => part.kind === 'tool' && part.call.id === call.id)
         const next =
           index >= 0
-            ? parts.map((part, at) => (at === index ? { kind: 'tool' as const, call: event.call } : part))
-            : [...parts, { kind: 'tool' as const, call: event.call }]
-        set({ session: tree.patchNode(live, active.nodeId, { parts: next }) })
+            ? parts.map((part, at) => (at === index ? { kind: 'tool' as const, call } : part))
+            : [...parts, { kind: 'tool' as const, call }]
+        set({ session: tree.patchNode(live.session, nodeId, { parts: next }) })
+        return
+      }
+      // A final event for a request the reader already stopped: the node and
+      // its last tool rows are final now, so save them and stop listening.
+      if (stopped) {
+        settling.delete(event.requestId)
+        const live = get()
+        if (live.session) persist(live.session, true)
         return
       }
       // Land anything still queued before closing the stream, or the tail is lost.
@@ -509,7 +543,7 @@ export const useChat = create<Store>((set, get) => ({
       }
       // A quit while waiting for approval leaves a row whose buttons can only
       // reach a request that no longer exists; settle it on the way in.
-      set({ session: tree.settlePendingTools(stored), focusThreadId: null })
+      set({ session: tree.settleStoppedTools(stored), focusThreadId: null })
       get().updateSettings({ activeSessionId: id })
       return true
     } catch (error) {
@@ -612,11 +646,13 @@ export const useChat = create<Store>((set, get) => ({
     const { stream } = get()
     if (!stream) return
     flushDelta()
-    window.api.abort(stream.requestId)
     const session = get().session
+    // Listen for the final rows and wire the main process still owes this turn.
+    if (session) settling.set(stream.requestId, { sessionId: session.id, nodeId: stream.nodeId })
+    window.api.abort(stream.requestId)
     // A write parked on approval is never executed once the turn is aborted;
     // leaving the row pending would keep two buttons that answer nothing.
-    const settled = session ? tree.settlePendingTools(session) : session
+    const settled = session ? tree.settleStoppedTools(session) : session
     const node = settled?.nodes[stream.nodeId]
     const next =
       settled && node && !node.content.trim()
