@@ -24,6 +24,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   // this list on every streamed frame.
   const currentId = useChat((s) => s.session?.id)
   const openSession = useChat((s) => s.openSession)
+  const openProject = useChat((s) => s.openProject)
   const newSession = useChat((s) => s.newSession)
   const removeSession = useChat((s) => s.removeSession)
   const addProject = useChat((s) => s.addProject)
@@ -40,34 +41,38 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const known = new Set(projects.map((project) => project.id))
   const loose = sessions.filter((session) => !session.projectId || !known.has(session.projectId))
 
-  const row = (session: SessionMeta, nested: boolean) => (
-    <div
-      key={session.id}
-      className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
-    >
-      <button
-        className="rail-open"
-        onClick={() => void openSession(session.id)}
-        title={session.title || '未命名的钻研'}
+  const row = (session: SessionMeta, nested: boolean) => {
+    const title = session.title || '未命名的钻研'
+    return (
+      <div
+        key={session.id}
+        className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
       >
-        <span className="rail-title">{session.title || '未命名的钻研'}</span>
-        <span className="rail-date">{dateLabel(session.updatedAt)}</span>
-      </button>
-      <button
-        className="rail-del"
-        aria-label="删除这场对话"
-        data-name="删除对话"
-        onClick={() => {
-          void askConfirm({
-            title: `删除「${session.title || '未命名的钻研'}」？`,
-            detail: '这场对话的全文会从磁盘上删除。'
-          }).then((yes) => yes && void removeSession(session.id))
-        }}
-      >
-        <Icon name="trash" size="sm" />
-      </button>
-    </div>
-  )
+        <button className="rail-open" onClick={() => void openSession(session.id)} title={title}>
+          {/* openSession sends a file session to its document, so the glyph says
+              what the row will show before it is clicked. */}
+          <span className="rail-title-row">
+            {session.doc && <Icon name="file" size="sm" className="rail-file" />}
+            <span className="rail-title">{title}</span>
+          </span>
+          <span className="rail-date">{dateLabel(session.updatedAt)}</span>
+        </button>
+        <button
+          className="rail-del"
+          aria-label="删除这场对话"
+          data-name="删除对话"
+          onClick={() => {
+            void askConfirm({
+              title: `删除「${title}」？`,
+              detail: '这场对话的全文会从磁盘上删除。'
+            }).then((yes) => yes && void removeSession(session.id))
+          }}
+        >
+          <Icon name="trash" size="sm" />
+        </button>
+      </div>
+    )
+  }
 
   const toggleProject = (project: Project) =>
     setFoldedProjects((previous) =>
@@ -185,8 +190,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
               <div className="rail-project-row">
                 <button
                   className="rail-project-open"
-                  onClick={() => toggleProject(project)}
-                  aria-expanded={open}
+                  onClick={() => openProject(project.id)}
                   title={project.root}
                 >
                   <Icon name="folder" size="sm" />
@@ -208,15 +212,18 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                 >
                   <Icon name="trash" size="sm" />
                 </button>
-                {/* The same place as the section heads' chevrons: the row's own
-                    button above carries the state for assistive tech. */}
-                <span
+                {/* The name opens the project page; this end cap is the
+                    folder's own fold, so both stay one click apart. */}
+                <button
+                  type="button"
                   className="rail-chevron-end"
-                  aria-hidden="true"
+                  aria-expanded={open}
+                  aria-label={open ? '收起项目' : '展开项目'}
+                  data-name={open ? '收起项目' : '展开项目'}
                   onClick={() => toggleProject(project)}
                 >
                   <Icon name="chevron" size="sm" className={`rail-chevron${open ? ' is-open' : ''}`} />
-                </span>
+                </button>
               </div>
               {open && chatsIn(project).map((session) => row(session, true))}
             </div>

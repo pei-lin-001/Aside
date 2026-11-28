@@ -74,9 +74,18 @@ export const docSlice: SliceCreator<DocSlice> = (set, get) => ({
   },
 
   openProject(projectId, path = '') {
+    const target = normalizeDocPath(path)
+    const { view } = get()
+    // The project's name in the rail is always clickable; while its page is
+    // already showing, that click is not a move and must not leave a step the
+    // reader has to back through twice.
+    if (view.kind === 'project' && view.projectId === projectId && view.path === target) return
     const stack = pushView(get().viewStack, currentEntry(get()))
     set({
-      view: { kind: 'project', projectId, path: normalizeDocPath(path) },
+      view: { kind: 'project', projectId, path: target },
+      // The project page is not a conversation, so an aside opened from one
+      // must not keep the margin pane beside it.
+      focusThreadId: null,
       openDoc: null,
       asidesOpen: false,
       viewStack: stack

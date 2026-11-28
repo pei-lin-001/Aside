@@ -26,6 +26,28 @@ test('App 通过 ConversationView 渲染主栏', async () => {
   assert.doesNotMatch(app, /<Conversation\b/, 'App 绕过 ConversationView 直接渲染了 Conversation')
 })
 
+// The third view is a page of the project, not another conversation pane.
+test('App 对 project 视图渲染 ProjectView', async () => {
+  const app = await read('App.tsx')
+  assert.match(app, /from '\.\/ProjectView'/, 'App 没有 import ProjectView')
+  assert.match(
+    app,
+    /view\.kind === 'project'[\s\S]{0,200}<ProjectView/,
+    'App 没有把 project 视图交给 ProjectView'
+  )
+})
+
+// 2.7: a file session reads like any conversation row, with a glyph before the
+// title; the project name opens the project page while the chevron folds.
+test('左栏的文件会话行带 file 图标', async () => {
+  const rail = await read('Rail.tsx')
+  assert.match(
+    rail,
+    /session\.doc\s*&&\s*<Icon name="file"/,
+    'Rail 没有给带 doc 的会话行加 file 图标'
+  )
+})
+
 test('滚动容器只有一个类名，不在各面板里重复列出', async () => {
   const conversation = await read('Conversation.tsx')
   assert.match(conversation, /pane-scroll/, 'Conversation 没有给滚动容器加 pane-scroll')

@@ -1955,6 +1955,39 @@
   :root[data-theme='dark'] .code-body .shiki span {
     color: var(--shiki-dark, inherit);
   }
+
+  /* --- a whole file --------------------------------------------------------- */
+
+  /* One block, one span per line: the line's offsets live on the span, so a
+     selection inside it resolves to the file without guessing at syntax. Long
+     lines scroll inside the block and do not wrap. */
+  .doc-code-body {
+    padding: 12px 14px;
+    font-family: var(--mono);
+    font-size: var(--fs-sm);
+    line-height: 1.62;
+  }
+  .doc-line {
+    display: block;
+    min-height: 1lh;
+    white-space: pre;
+  }
+  .doc-code .doc-line span {
+    color: var(--shiki-light, inherit);
+  }
+  :root[data-theme='dark'] .doc-code .doc-line span {
+    color: var(--shiki-dark, inherit);
+  }
+
+  /* A passage that was asked about: the wash is the whole mark, no border, no
+     icon, no label (docs/design.md §三). A formula or a fence cannot hold a
+     `mark`, so it takes the same wash itself. */
+  .prose mark.aside-mark,
+  .prose [data-aside] {
+    background: var(--aside-wash);
+    color: inherit;
+    border-radius: var(--r-xs);
+  }
 }
 
 /* --- composer ------------------------------------------------------------- */
@@ -5322,4 +5355,120 @@ button.crumb:hover {
   font-family: var(--read);
   font-size: var(--fs-read);
   line-height: var(--reader-leading);
+}
+
+/* ---------------------------------------------------------------------------
+   项目页（第二阶段 2.2）：recent files, path breadcrumb, directory rows.
+
+   The page is paper, not a table: rows are real directory entries and only the
+   hovered one lifts off the surface, so a listing reads as text. Type comes from
+   the three roles — names in --ui, paths in --mono, the count as quiet data.
+   Nothing here adds a line: the head fades, and rows sit on the page directly.
+--------------------------------------------------------------------------- */
+
+.doc-page {
+  max-width: var(--col);
+  margin-inline: auto;
+}
+
+/* The recent files sit above the breadcrumb, spaced from it as one block. */
+.doc-recent {
+  margin-bottom: 16px;
+}
+
+.doc-label {
+  margin: 0 0 2px;
+  padding: 0 8px;
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+}
+
+.doc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One row for a real directory entry: a glyph, a name, a quiet hover. */
+.doc-row {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  width: 100%;
+  min-height: var(--ctl);
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  color: var(--ink);
+  transition: background var(--fast) var(--ease);
+}
+.doc-row:hover {
+  background: var(--fill-hover);
+}
+.doc-row:active {
+  background: var(--fill-active);
+}
+.doc-row > .icon {
+  color: var(--ink-3);
+}
+
+.doc-row-name,
+.doc-row-path {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.doc-row-name {
+  font-size: var(--fs-sm);
+}
+/* A recent row names its file by the project-relative path, which is data. */
+.doc-row-path {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+/* The breadcrumb reuses the margin's crumb markup; only its place on the page
+   is new, so it starts where the labels do. */
+.doc-crumbs {
+  margin: 0 0 4px;
+  padding: 0 8px;
+}
+
+/* Shown only when the folder holds more rows than the page was given. */
+.doc-count {
+  margin: 4px 0 0;
+  padding: 0 8px;
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+/* A page-sized error is one sentence in danger ink; the sentence is the whole
+   message, so no frame or second line is added around it. */
+.doc-error {
+  margin: 8px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--danger);
+}
+
+/* A document session in the rail: one glyph before the title, on the title's
+   own line, so the row keeps the height of a plain conversation's. */
+.rail-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  min-width: 0;
+}
+/* The title is the flex item that gives way, so a long name ellipsizes instead
+   of pushing the date out of the row. */
+.rail-title-row > .rail-title {
+  min-width: 0;
+}
+.rail-file {
+  color: var(--ink-3);
 }

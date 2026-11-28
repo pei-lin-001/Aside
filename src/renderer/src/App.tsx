@@ -5,6 +5,7 @@ import { Margin } from './Margin'
 import { Notebook } from './Notebook'
 import { HoverNames } from './HoverNames'
 import { Icon } from './icons/Icon'
+import { ProjectView } from './ProjectView'
 import { Rail } from './Rail'
 import { NoticeBar } from './Notice'
 import { Settings } from './Settings'
@@ -78,6 +79,13 @@ export function App() {
         {view.kind === 'conversation' ? (
           <ConversationView
             threadId={mainThreadId}
+            rail={rail}
+            onToggleRail={toggleRail}
+          />
+        ) : view.kind === 'project' ? (
+          <ProjectView
+            projectId={view.projectId}
+            path={view.path}
             rail={rail}
             onToggleRail={toggleRail}
           />
