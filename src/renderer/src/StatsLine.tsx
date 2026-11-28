@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '../../shared/types'
-import { docKey, sessionProjectId } from '../../shared/docRef'
+import { sessionProjectId } from '../../shared/docRef'
 import { collectUsageRecords } from '../../shared/usageRecords'
 import {
   answerSpeed,
@@ -172,11 +172,6 @@ export function StatsLine({ threadId }: { threadId: string }) {
   // prompt itself and read as usage the reader has not made.
   const total = used + tail
   const percent = limit > 0 && total > plan.reserve ? (total / limit) * 100 : undefined
-  const truncated =
-    session?.doc !== undefined &&
-    openDoc?.key === docKey(session.doc) &&
-    openDoc.status === 'ready' &&
-    openDoc.file?.truncated === true
 
   return (
     <div className="stats-line">
@@ -206,11 +201,6 @@ export function StatsLine({ threadId }: { threadId: string }) {
         <span className="stats-group" title={`${fmtContext(total)} / ${fmtContext(limit)}`}>
           <ProgressRing fraction={percent / 100} />
           <span className="stats-item">{Math.max(0, Math.round(percent))}%</span>
-        </span>
-      ) : null}
-      {truncated ? (
-        <span className="stats-group stats-truncated">
-          <span className="stats-item">已截断</span>
         </span>
       ) : null}
     </div>

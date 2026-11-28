@@ -105,3 +105,18 @@ test('工具根从 sessionProjectId 取，统计行与请求共用 requestPlan',
   assert.match(request, /snapshot/, 'streamInto 没有收快照')
   assert.doesNotMatch(request, /documentSource\(/, 'streamInto 又读了一次 store')
 })
+
+// 2.1 (step 7): the project the text's paths point into comes from
+// `sessionProjectId()`, never `session.projectId` — a file session keeps its
+// project inside `session.doc`. With no project the context is null and nothing
+// in the text or the tool rows is clickable.
+test('路径入口的项目来自 sessionProjectId，由 App 放进 ProjectPaths 上下文', async () => {
+  const app = await read('App.tsx')
+  assert.match(app, /sessionProjectId\(s\.session\)/, 'App 没有从 sessionProjectId 取项目')
+  assert.doesNotMatch(app, /session\??\.projectId/, 'App 还在读 session.projectId')
+  assert.match(app, /<ProjectPathsContext\.Provider/, 'App 没有放进 ProjectPaths 上下文')
+
+  const message = await read('Message.tsx')
+  assert.match(message, /toolPaths\(node\)/, 'Message 没有从 wire 取工具行的路径')
+  assert.match(message, /useProjectPaths\(\)/, 'Message 没有读 ProjectPaths 上下文')
+})

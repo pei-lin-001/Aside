@@ -202,17 +202,8 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
     // A document's question is about a text the request has to carry. Refusing
     // here keeps a send from leaving an aside behind that says nothing about
     // anything, and each sentence says what to do about it.
-    if (session.doc) {
-      if (!openDoc || openDoc.key !== docKey(session.doc) || openDoc.status === 'loading')
-        return { ok: false, notice: textNotice('文件还在读') }
-      if (openDoc.status === 'missing')
-        return { ok: false, notice: textNotice('文件不在了，换个文件再问') }
-      if (openDoc.status === 'error')
-        return {
-          ok: false,
-          notice: textNotice(openDoc.error ?? '文件读不出来，换个文件再问')
-        }
-    }
+    const docBlocked = documentBlocker(session, openDoc)
+    if (docBlocked) return { ok: false, notice: docBlocked }
 
     const blocked = sendBlocker(session, settings, threadId)
     if (blocked) return { ok: false, notice: blocked }
@@ -376,6 +367,13 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       // A retry is the same question asked again: it keeps the document the
       // reader sent with it, not whatever the file reads as now.
       const snapshot = documentSource(session, get().openDoc, threadId)
+      // A retry must not leave without the document either: same states, same
+      // sentences as `admit`, and checked before the answer is cleared.
+      const docBlocked = documentBlocker(session, get().openDoc)
+      if (docBlocked) {
+        set({ notice: docBlocked })
+        return
+      }
       const thread = session.threads[threadId]
       const last = thread?.nodeIds.at(-1)
       const node = last ? session.nodes[last] : undefined
@@ -476,6 +474,24 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       if (stream) window.api.approveTool(stream.requestId, callId, allow)
     }
   }
+}
+
+/**
+ * Why a document thread cannot send right now, or undefined when it can.
+ *
+ * A question about a file is carried by that file's text: without a snapshot
+ * the request would be about nothing. Every send path — the composer, the
+ * whole-file aside and retry — refuses here, with one sentence per state, so a
+ * retry cannot slip out without the document either.
+ */
+function documentBlocker(session: Session, openDoc: OpenDoc | null): Notice | undefined {
+  if (!session.doc) return undefined
+  if (!openDoc || openDoc.key !== docKey(session.doc) || openDoc.status === 'loading')
+    return textNotice('文件还在读')
+  if (openDoc.status === 'missing') return textNotice('文件不在了，换个文件再问')
+  if (openDoc.status === 'error')
+    return textNotice(openDoc.error ?? '文件读不出来，换个文件再问')
+  return undefined
 }
 
 /**

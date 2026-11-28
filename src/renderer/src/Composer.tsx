@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type Dispatch, type DragEvent, type SetStateAction } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type DragEvent,
+  type SetStateAction
+} from 'react'
 import type { AttachmentRef, Provider } from '../../shared/types'
 import { attachmentBlocked, attachmentGate, attachmentRefusal } from '../../shared/attachments'
 import {
@@ -8,6 +16,7 @@ import {
   type PendingAttachment,
   openAttachment
 } from './attachmentView'
+import { clearDraft, draftKey, readDraft, writeDraft } from './composerDraft'
 import { Icon } from './icons/Icon'
 import { Select } from './Select'
 import { StatsLine } from './StatsLine'
@@ -47,24 +56,32 @@ export function Composer({
   onSend,
   onFocus
 }: Props) {
-  const [text, setText] = useState('')
+  // The composer needs one thread's preset row and the session's identity, not
+  // the session: a streamed delta replaces it every frame.
+  const sessionId = useChat((s) => s.session?.id)
+  // One composer is one session and thread. The same instance may be handed a
+  // different one (another conversation, the whole-file aside appearing) without
+  // being unmounted, so the key is also where the words are saved and loaded.
+  const composerKey = draftKey(sessionId, threadId)
+  const [text, setText] = useState(() => readDraft(composerKey))
   const [dropping, setDropping] = useState(false)
   const [viewing, setViewing] = useState<AttachmentRef | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const ownerRef = useRef('')
+  // The text as of the last render: a refused send puts its words back only if
+  // the reader has not typed something newer in the meantime.
+  const textRef = useRef(text)
+  textRef.current = text
   const send = useChat((s) => s.send)
   const stop = useChat((s) => s.stop)
   const streaming = useChat((s) => s.stream !== null)
-  // The composer needs one thread's preset row and the session's identity, not
-  // the session: a streamed delta replaces it every frame.
-  const sessionId = useChat((s) => s.session?.id)
   const mainThreadId = useChat((s) => s.session?.mainThreadId)
   // A document session's root is not a main conversation; only the presence of
   // a document changes which preset a thread with no choice of its own takes.
   const hasDoc = useChat((s) => Boolean(s.session?.doc))
   const docLoading = useChat((s) => s.openDoc?.status === 'loading')
   const thread = useChat((s) => s.session?.threads[threadId])
-  ownerRef.current = `${sessionId ?? ''}:${threadId}`
+  ownerRef.current = composerKey
   const settings = useChat((s) => s.settings)
   const setPreset = useChat((s) => s.setPreset)
   const setThinking = useChat((s) => s.setThinking)
@@ -97,6 +114,13 @@ export function Composer({
     if (!preset || !attachments.length) return
     void ensureModelMeta(preset.providerId, preset.model)
   }, [preset?.providerId, preset?.model, attachments.length, ensureModelMeta])
+
+  // The words belong to the composer, not to the instance: switching thread
+  // (the whole-file aside appears, another conversation opens) shows that
+  // composer's draft, and the one left behind keeps its own.
+  useEffect(() => {
+    setText(readDraft(composerKey))
+  }, [composerKey])
 
   // A viewer belongs to the thread that opened it.
   useEffect(() => {
@@ -142,6 +166,12 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`
   }
 
+  // The box is as tall as what it holds: a keystroke, a restored draft and the
+  // empty box after a send all go through here instead of each caller resizing.
+  useLayoutEffect(() => {
+    grow()
+  }, [text])
+
   const remove = (id: string) =>
     setAttachments((current) => current.filter((item) => item.ref.id !== id))
 
@@ -174,7 +204,8 @@ export function Composer({
     }
     // The draft is cleared now, not when the answer finishes: `send` resolves
     // only at the end of the stream, and clearing then would wipe whatever the
-    // reader typed while watching it arrive.
+    // reader typed while watching it arrive. The composer's own memory goes with
+    // it, so coming back to this thread does not bring the sent question up.
     const draft = text
     const draftAttachments = attachments
     const owner = ownerRef.current
@@ -183,14 +214,17 @@ export function Composer({
     const deliver =
       onSend ?? ((body: string, files: AttachmentRef[]) => send(threadId, body, files))
     setText('')
+    clearDraft(owner)
     setAttachments([])
-    if (area.current) area.current.style.height = 'auto'
     void deliver(draft, refs).then((sent) => {
       // Refused (no preset, model without vision, deleted provider): put both
       // the words and the files back, unless the reader has moved to another
       // conversation or thread, or newer ones have taken their place.
       if (sent || ownerRef.current !== owner) return
-      setText((current) => current || draft)
+      if (!textRef.current) {
+        setText(draft)
+        writeDraft(owner, draft)
+      }
       setAttachments((current) => (current.length ? current : draftAttachments))
     })
   }
@@ -249,7 +283,7 @@ export function Composer({
           placeholder={placeholder}
           onChange={(event) => {
             setText(event.target.value)
-            grow()
+            writeDraft(composerKey, event.target.value)
           }}
           onFocus={onFocus}
           onPaste={(event) => {

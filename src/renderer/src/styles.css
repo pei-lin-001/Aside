@@ -1065,6 +1065,13 @@
   font-size: var(--fs-2xs);
 }
 
+/* The same argument as a button (2.1): a path the row was pointed at. The UA
+   centres a button's text, which would cut the start of a long path off inside
+   the ellipsis; it starts where the plain span did. */
+.tool-arg.doc-path {
+  text-align: left;
+}
+
 .tool-state {
   flex: 0 0 auto;
   font-size: var(--fs-2xs);
@@ -1647,6 +1654,21 @@
   }
   .link:hover {
     text-decoration-color: var(--accent);
+  }
+
+  /* A path in the text is body text until it is hovered (2.7, 三·4): no colour,
+     no rule and no weight at rest, so a sentence with five paths still reads as
+     one sentence. On hover one hairline says it can be opened, and the ink stays
+     the ink it was. */
+  .doc-path {
+    color: inherit;
+    text-decoration: none;
+    text-underline-offset: 2px;
+  }
+  .doc-path:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--hair);
+    text-decoration-thickness: 1px;
   }
 
   .prose .caret {
@@ -2508,9 +2530,6 @@
 
 /* A file the request carries only the first 240 000 characters of: a state on
    the same line, not a note of its own. */
-.stats-truncated {
-  color: var(--ink-3);
-}
 
 @container (max-width: 380px) {
   .stats-cache,

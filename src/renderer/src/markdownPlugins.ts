@@ -1,8 +1,9 @@
 /**
  * The plugin chain `MarkdownView` runs, kept apart from the component so a test
  * can parse an answer without a browser: the same order, the same options, and
- * no React in the way. A document runs the same chain plus the two passes that
- * carry source offsets into the DOM (`documentRehypePlugins`).
+ * no React in the way. A document runs the same chain plus the passes that turn
+ * paths into links and carry source offsets into the DOM
+ * (`documentRehypePlugins`).
  */
 
 import type { Options } from 'react-markdown'
@@ -13,7 +14,7 @@ import type { AsideRange } from './docSource.ts'
 import { displayMath } from './displayMath.ts'
 import { figureFence } from './figureFence.ts'
 import { scopeCss } from './figureCss.ts'
-import { asideMarks, sourceSpans } from './markdownSource.ts'
+import { asideMarks, docPaths, sourceSpans } from './markdownSource.ts'
 import { rehypeMath, type SourceEdits } from './mathRender.ts'
 import { sanitizeFigures } from './richText.ts'
 
@@ -28,8 +29,12 @@ export interface PluginOptions {
   scope: string
 }
 
-/** The chain both an answer and a document share; documents append two passes. */
-function chain({ figures, scope, allowRelativeLinks }: PluginOptions & { allowRelativeLinks: boolean }): PluginList {
+/** The chain both an answer and a document share; documents append three passes. */
+function answerChain({
+  figures,
+  scope,
+  allowRelativeLinks
+}: PluginOptions & { allowRelativeLinks: boolean }): PluginList {
   return [
     rehypeRaw,
     // Order matters: raw first so model markup exists as nodes, then the filter,
@@ -45,9 +50,18 @@ function chain({ figures, scope, allowRelativeLinks }: PluginOptions & { allowRe
   ]
 }
 
-export function rehypePlugins({ figures, scope }: PluginOptions): PluginList {
-  // An answer has no project root, so `src/a.ts` is nowhere to go: it is dropped.
-  return chain({ figures, scope, allowRelativeLinks: false })
+export interface AnswerPluginOptions extends PluginOptions {
+  /**
+   * The conversation lives in a project, so `src/a.ts` has somewhere to point:
+   * relative links survive the filter and paths in the text become links. A
+   * conversation without one renders exactly as it did before this existed.
+   */
+  project?: boolean
+}
+
+export function rehypePlugins({ figures, scope, project = false }: AnswerPluginOptions): PluginList {
+  const chain = answerChain({ figures, scope, allowRelativeLinks: project })
+  return project ? [...chain, docPaths] : chain
 }
 
 export interface DocumentPluginOptions extends PluginOptions {
@@ -60,18 +74,20 @@ export interface DocumentPluginOptions extends PluginOptions {
 }
 
 /**
- * A document's chain: the answer chain, then the offsets.
+ * A document's chain: the answer chain, then the paths and the offsets.
  *
- * `sourceSpans` must run after math and the figure fences exist (they are the
- * constructs it marks as whole ranges) and after `docPaths` will have replaced
- * paths with links; `asideMarks` must see the `data-src` attributes
- * `sourceSpans` wrote.
+ * `docPaths` must run after the sanitizer and after the fences and formulas
+ * exist, and before the spans are measured (a link's label is still an exact
+ * range of the file). `sourceSpans` must run after math and the figure fences
+ * exist; `asideMarks` must see the `data-src` attributes `sourceSpans` wrote.
  */
 export function documentRehypePlugins(options: DocumentPluginOptions): PluginList {
   return [
     // A document lives in a project, so a relative link is a path in that project.
-    ...chain({ figures: options.figures, scope: options.scope, allowRelativeLinks: true }),
-    // docPaths belongs here, before spans are measured (step 7 of the plan).
+    ...answerChain({ figures: options.figures, scope: options.scope, allowRelativeLinks: true }),
+    // Before the spans are measured: the link is what the reader clicks, and its
+    // label still has to be an exact range of the file.
+    docPaths,
     [sourceSpans, { source: options.source, edits: options.edits }],
     [asideMarks, { ranges: options.ranges }]
   ]

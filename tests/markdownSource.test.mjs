@@ -227,6 +227,42 @@ test('文件里的相对链接与外部链接都保留，图片仍然不出现',
   assert.equal(img.length, 0)
 })
 
+test('文档里的路径变成链接，链接文字仍是文件里的精确区间', () => {
+  const source = '见 src/a.ts 与 `src/b.md` 结束。\n'
+  const tree = documentTree(source)
+  const anchors = elementsOf(tree, 'a')
+  assert.deepEqual(
+    anchors.map((node) => [node.properties.href, textOf(node)]),
+    [
+      ['src/a.ts', 'src/a.ts'],
+      ['src/b.md', 'src/b.md']
+    ]
+  )
+  // `docPaths` runs before `sourceSpans`: the label is still an exact span, so
+  // selecting it resolves to those characters of the file and not to the
+  // paragraph around them.
+  const span = elementsOf(anchors[0], 'span').find((node) => hasClass(node, 'src'))
+  assert.ok(span, '链接文字有自己的 span')
+  assert.equal(sliceOf(source, span), textOf(span))
+  // Inline code keeps its own range (the backticks), with the link around it.
+  const code = elementsOf(anchors[1], 'code')[0]
+  assert.equal(sliceOf(source, code), '`src/b.md`')
+})
+
+test('回答在有项目时才保留相对链接', () => {
+  const source = '[相对](docs/a.md) 与 [外部](https://example.com/a)\n'
+  const html = (project) =>
+    renderToStaticMarkup(
+      createElement(
+        Markdown,
+        { remarkPlugins: REMARK_PLUGINS, rehypePlugins: rehypePlugins({ figures: true, scope: 'zz', project }) },
+        normalizeMath(source)
+      )
+    )
+  assert.deepEqual(hrefs(html(false)), ['https://example.com/a'])
+  assert.deepEqual(hrefs(html(true)), ['docs/a.md', 'https://example.com/a'])
+})
+
 test('文档模式仍拒绝能执行或越出项目的地址', () => {
   const html = documentHtml(
     ['[脚本](javascript:alert(1))', '[数据](data:text/html;base64,PHNjcmlwdD4=)', '[根](/etc/passwd)', '[协议](//evil.example/x)'].join(

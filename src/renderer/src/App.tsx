@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ConfirmHost } from './Confirm'
 import { ConversationView } from './ConversationView'
 import { DocumentView } from './DocumentView'
@@ -9,8 +9,10 @@ import { Icon } from './icons/Icon'
 import { ProjectView } from './ProjectView'
 import { Rail } from './Rail'
 import { NoticeBar } from './Notice'
+import { ProjectPathsContext } from './projectPaths'
 import { Settings } from './Settings'
 import { describeError } from '../../shared/errors'
+import { sessionProjectId } from '../../shared/docRef'
 import { normalizeReading } from '../../shared/reading'
 import { normalizeTheme } from '../../shared/theme'
 import { useTheme } from './theme'
@@ -25,6 +27,16 @@ export function App() {
   const view = useChat((s) => s.view)
   const bootError = useChat((s) => s.bootError)
   const settings = useChat((s) => s.settings)
+  // The project every path in the text points into. A file session has no
+  // `projectId` of its own, so it comes from `sessionProjectId()`; a plain
+  // conversation has none, and then nothing in the text is clickable.
+  const projectId = useChat((s) => (s.session ? sessionProjectId(s.session) : undefined))
+  const openProjectPath = useChat((s) => s.openProjectPath)
+  const paths = useMemo(
+    () =>
+      projectId ? { projectId, open: (path: string) => void openProjectPath(projectId, path) } : null,
+    [projectId, openProjectPath]
+  )
 
   // The rail folds away; the choice survives a restart.
   const [rail, setRail] = useState(() => localStorage.getItem('study-rail') !== 'closed')
@@ -76,26 +88,28 @@ export function App() {
   return (
     <div className={`shell ${rail ? '' : 'rail-folded'}`}>
       <Rail onFold={toggleRail} folded={!rail} />
-      <main className="page">
-        {view.kind === 'conversation' ? (
-          <ConversationView
-            threadId={mainThreadId}
-            rail={rail}
-            onToggleRail={toggleRail}
-          />
-        ) : view.kind === 'project' ? (
-          <ProjectView
-            projectId={view.projectId}
-            path={view.path}
-            rail={rail}
-            onToggleRail={toggleRail}
-          />
-        ) : (
-          <DocumentView doc={view.doc} rail={rail} onToggleRail={toggleRail} />
-        )}
-        <Notebook />
-      </main>
-      <Margin />
+      <ProjectPathsContext.Provider value={paths}>
+        <main className="page">
+          {view.kind === 'conversation' ? (
+            <ConversationView
+              threadId={mainThreadId}
+              rail={rail}
+              onToggleRail={toggleRail}
+            />
+          ) : view.kind === 'project' ? (
+            <ProjectView
+              projectId={view.projectId}
+              path={view.path}
+              rail={rail}
+              onToggleRail={toggleRail}
+            />
+          ) : (
+            <DocumentView doc={view.doc} rail={rail} onToggleRail={toggleRail} />
+          )}
+          <Notebook />
+        </main>
+        <Margin />
+      </ProjectPathsContext.Provider>
       <Settings />
       <ConfirmHost />
       <NoticeBar />

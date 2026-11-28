@@ -7,6 +7,7 @@ import { Icon } from './icons/Icon'
 import { advanceSplit, emptySplit, hasDefinitions, type SplitState } from './markdownBlocks'
 import { REMARK_PLUGINS, rehypePlugins } from './markdownPlugins'
 import { katexTrust, mathSource, normalizeMath, renderMath } from './mathRender'
+import { useProjectPaths } from './projectPaths'
 
 const LANGS: Record<string, string> = { tsx: 'tsx', jsx: 'jsx', sh: 'bash', zsh: 'bash', py: 'python' }
 
@@ -157,31 +158,52 @@ const Table: Components['table'] = ({ children }) => (
   </div>
 )
 
-const Link: Components['a'] = ({ href, children }) => (
-  <a
-    href={href}
-    className="link"
-    onClick={(event) => {
-      event.preventDefault()
-      if (!href) return
-      if (href.startsWith('#')) {
-        // In-page: an anchor inside a figure points at an element of that
-        // answer. Changing `location.hash` would fight the app's own state.
-        const name = href.slice(1)
-        const scope = event.currentTarget.closest('.prose') ?? document
-        const hit =
-          scope.querySelector(`[id="${name.replace(/["\\]/g, '\\$&')}"]`) ?? document.getElementById(name)
-        hit?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        return
-      }
-      // Main decides what leaves: the URL is not loaded here, and this window
-      // never navigates away from the answer being read.
-      window.api.openLink(href)
-    }}
-  >
-    {children}
-  </a>
-)
+// A scheme or a protocol-relative `//host` leaves the app; anything else is a
+// path inside the reader's own project.
+const ABSOLUTE = /^[a-z][a-z0-9+.-]*:/i
+
+/**
+ * A link in prose. Three destinations, decided by the address alone: a place in
+ * this answer (`#id`), a page the system browser opens, and a path in the
+ * project the conversation lives in.
+ */
+const Link: Components['a'] = ({ href, children, className }) => {
+  const project = useProjectPaths()
+  // `docPaths` marks what it made; every other anchor is a plain link, whatever
+  // a model wrote around it.
+  const path = typeof className === 'string' && className.split(/\s+/).includes('doc-path')
+  return (
+    <a
+      href={href}
+      className={path ? 'doc-path' : 'link'}
+      onClick={(event) => {
+        event.preventDefault()
+        if (!href) return
+        if (href.startsWith('#')) {
+          // In-page: an anchor inside a figure points at an element of that
+          // answer. Changing `location.hash` would fight the app's own state.
+          const name = href.slice(1)
+          const scope = event.currentTarget.closest('.prose') ?? document
+          const hit =
+            scope.querySelector(`[id="${name.replace(/["\\]/g, '\\$&')}"]`) ?? document.getElementById(name)
+          hit?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          return
+        }
+        if (!ABSOLUTE.test(href) && !href.startsWith('//')) {
+          // The main process answers whether it is a file, a folder or gone;
+          // without a project there is nothing a relative path could open.
+          project?.open(href)
+          return
+        }
+        // Main decides what leaves: the URL is not loaded here, and this window
+        // never navigates away from the answer being read.
+        window.api.openLink(href)
+      }}
+    >
+      {children}
+    </a>
+  )
+}
 
 /**
  * A formula, rendered once. The plugin leaves a `math-node` carrying the source;
@@ -285,10 +307,13 @@ const MarkdownBody = memo(function MarkdownBody({
   /** False only for the block still arriving: a half-parsed figure flickers. */
   figures: boolean
 }) {
+  // A project is what makes a path in an answer worth a link; without one the
+  // chain below is byte for byte what it always was.
+  const project = useProjectPaths() !== null
   return (
     <Markdown
       remarkPlugins={REMARK_PLUGINS}
-      rehypePlugins={rehypePlugins({ figures, scope })}
+      rehypePlugins={rehypePlugins({ figures, scope, project })}
       components={COMPONENTS}
     >
       {normalizeMath(content)}

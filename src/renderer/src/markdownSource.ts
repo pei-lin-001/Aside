@@ -1,5 +1,13 @@
 /**
- * The two rehype passes that tie rendered markdown back to the file.
+ * The three rehype passes that tie rendered markdown either to a project path or
+ * to the file it was parsed from.
+ *
+ * `docPaths` makes a path in the text something the reader can click: a path is
+ * a path because it looks like one, and whether it exists is asked on the click
+ * (`doc:probe`). It runs after the sanitizer (which would strip the class and
+ * `href` it adds) and after the fences and formulas exist — those are exactly
+ * the subtrees where `a.b` is code or a diagram, not a file — and in a document
+ * before `sourceSpans` measures the text, so a link's label keeps its offsets.
  *
  * A reader selects characters in the DOM; an aside stores offsets in the
  * document's own text. `sourceSpans` writes those offsets into the tree — every
@@ -18,6 +26,7 @@
 
 import { asideIds, splitByRanges, type AsideRange } from './docSource.ts'
 import type { SourceEdits } from './mathRender.ts'
+import { codePath, findPathMentions } from './projectFiles.ts'
 
 interface Position {
   start?: { offset?: number }
@@ -66,6 +75,111 @@ const sourceRangeOf = (node: HNode): { start: number; end: number } | undefined 
 const isFigure = (node: HNode) => tagOf(node) === 'div' && classesOf(node).includes('figure')
 /** Subtrees whose positions count from somewhere else, or whose shape `Markdown.tsx` depends on. */
 const isOpaque = (node: HNode) => ['pre', 'code', 'math-node'].includes(tagOf(node)) || isFigure(node)
+
+/** The class the CSS and `Link` both know a project path by. */
+const PATH_CLASS = 'doc-path'
+
+/** The one anchor a path becomes, in running text and around inline code. */
+function pathAnchor(path: string, children: HNode[]): HNode {
+  return {
+    type: 'element',
+    tagName: 'a',
+    properties: { className: [PATH_CLASS], href: path },
+    children
+  }
+}
+
+/**
+ * A slice of a text node keeps its own offsets, so a link's label is still an
+ * exact range in a document. Absent when the node has no position (raw HTML a
+ * rehype step built) or when its position does not cover its value.
+ */
+function slicePosition(node: HNode, from: number, to: number): Position | undefined {
+  const start = node.position?.start?.offset
+  const end = node.position?.end?.offset
+  if (typeof start !== 'number' || typeof end !== 'number') return undefined
+  if (end - start !== (node.value ?? '').length) return undefined
+  return { start: { offset: start + from }, end: { offset: start + to } }
+}
+
+/** Inline code whose whole text is one path: the anchor goes around the `code`. */
+function pathCode(node: HNode): HNode | undefined {
+  const only = node.children?.length === 1 ? node.children[0] : undefined
+  if (only?.type !== 'text') return undefined
+  // The backticks are the edges, so a Chinese name needs no delimiter here.
+  const mention = codePath(only.value ?? '')
+  if (!mention) return undefined
+  return pathAnchor(mention.path, [node])
+}
+
+/** One text node with its paths cut out into anchors; the rest is untouched. */
+function pathText(node: HNode): HNode[] {
+  const text = node.value ?? ''
+  const mentions = findPathMentions(text)
+  if (!mentions.length) return [node]
+  const out: HNode[] = []
+  const push = (from: number, to: number) => {
+    if (to <= from) return
+    const position = slicePosition(node, from, to)
+    out.push({ type: 'text', value: text.slice(from, to), ...(position ? { position } : {}) })
+  }
+  let at = 0
+  for (const mention of mentions) {
+    push(at, mention.start)
+    const position = slicePosition(node, mention.start, mention.end)
+    out.push(
+      pathAnchor(mention.path, [
+        { type: 'text', value: text.slice(mention.start, mention.end), ...(position ? { position } : {}) }
+      ])
+    )
+    at = mention.end
+  }
+  push(at, text.length)
+  return out
+}
+
+/**
+ * Paths in an answer or a document become links to the reader's project.
+ *
+ * Only text the reader sees as prose is searched. Fenced code, formulas, figure
+ * markup and the inside of a link are left alone: a path there is source or a
+ * picture, and a link inside a link is not markup. Inline code is the one
+ * construct searched as a whole, because `` `src/a.ts` `` names the same file
+ * the sentence around it does.
+ */
+export function docPaths() {
+  const visit = (parent: HNode) => {
+    const children = parent.children
+    if (!children?.length) return
+    const out: HNode[] = []
+    for (const node of children) {
+      if (node.type === 'text') {
+        out.push(...pathText(node))
+        continue
+      }
+      if (!isElement(node)) {
+        out.push(node)
+        continue
+      }
+      const tag = tagOf(node)
+      if (tag === 'pre' || tag === 'math-node' || tag === 'a' || isFigure(node)) {
+        out.push(node)
+        continue
+      }
+      if (tag === 'code') {
+        out.push(pathCode(node) ?? node)
+        continue
+      }
+      visit(node)
+      out.push(node)
+    }
+    parent.children = out
+  }
+
+  return (tree: HNode): void => {
+    visit(tree)
+  }
+}
 
 export interface SpanOptions {
   /** The markdown text that was parsed — i.e. `normalizeMathMapped(source).text`. */

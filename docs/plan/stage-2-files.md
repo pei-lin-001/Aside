@@ -87,7 +87,7 @@
 - **没有项目的对话什么都不点。** 根目录来自 `sessionProjectId(session)`（`src/shared/docRef.ts`）；`App` 把它放进一个 `ProjectPaths` 上下文，为空时 `docPaths` 插件、`Link`、工具行都不接。文档视图本身也只在项目里存在。
 - **同一份文件只开一场会话**：`docKey(doc)` 在 `sessions: SessionMeta[]` 里查（`docSessionMeta()`），找到就 `openSession(id)`，找不到就 `createDocumentSession(doc)`（纯函数，摆在 `createSession()` 旁边：根线程空、`doc` 就位、`title = docLabel(doc)`、`named: true`）。已经在看同一份文件时不再重开（`docKey(view.doc) === docKey(doc)` 就只改焦点），避免把刚读到的快照和滚动位置扔掉。
 - **打开文件会停掉正在流的回答**：`openSession()` 已经有 `if (get().stream) get().stop()`，`openDocument()` 照做。不这么做，`flushDelta()` 会往新会话里写旧请求的增量（它读 `get().session`）。
-- **返回**：`viewStack: Array<{ view: View; sessionId?: string }>`（不落盘，最多 20 条）。`openDocument()` / `openProject()` 在离开当前视图前压一条；`back()` 弹一条：对话 → `openSession(sessionId)`，文档 → 按 `docKey` 找回那场会话再打开，项目页 → `setView({ kind: 'project', … })`。从右栏或左栏直接 `openSession()` / `newSession()` 清空栈——那是新目的地，不是往回走。
+- **返回**：`viewStack: Array<{ view: View; sessionId?: string }>`（不落盘，最多 20 条）。`openDocument()` / `openProject()` 在离开当前视图前压一条；`back()` 弹一条：对话 → `openSession(sessionId)`，文档 → 按 `docKey` 找回那场会话再打开，项目页 → `setView({ kind: 'project', … })`。从右栏或左栏直接 `openSession()` / `newSession()` 清空栈——那是新目的地，不是往回走。栈空时文档视图回到这份文件所在的文件夹页面（`openProject(projectId, dirname)`，根目录文件回到项目根）；对话与项目页不画 `返回`（项目页从左栏或面包屑走），所以 `返回` 永远不是点不动的按钮。
 
 ### 2.2 项目页
 
@@ -249,7 +249,7 @@ export function resolveSelection(
 | 项目被移除 | 现有级联就够：`SessionMeta.projectId` 是派生的（`sessionIndex.ts` 的 `sessionProjectId()`），`project:remove` 删掉这些会话，渲染层 `removeProject()` 看到当前会话被删就 `openFirst()` / `newSession()`。`openDoc` 与 `viewStack` 跟着清空 |
 | 空会话落盘 | `persist()` 增加一条：`doc` 存在、没有消息、且根线程之外没有线程时跳过（判定抽成纯函数 `blankDocumentSession()`，放进 `session.ts`，有测试）。阶段一写的是「`nodes` 为空就跳过」，那样划出一段又切走会把这条**空旁问**丢掉，所以条件收窄成「一条旁问都没有」 |
 | 在文档里写笔记 | 笔记的 `sessionId` 不能指向一个没落盘的会话。`persist()` 因此加一个 `force` 出口 `pinSession()`；`Notebook` 的 `writeNote` 先 `await pinSession()` 再 `saveNote()`（笔记写入本来就走一个串行队列） |
-| 回到上一处 | 见 2.1 的 `viewStack`。对话的滚动位置由 `scrollMemory.ts` 记住（模块级 `Map`，键 `sessionId:threadId`，文档键 `docKey`），`Thread` 挂载时若记下的位置不贴底就恢复并停掉跟随，否则照旧贴底 |
+| 回到上一处 | 见 2.1 的 `viewStack`。对话的滚动位置由 `scrollMemory.ts` 记住（模块级 `Map`，键 `sessionId:threadId`，文档键 `docKey`）；只有记下的位置会恢复：在中间就恢复并停掉跟随，贴底就照旧贴底。没有记录的对话/线程按今天的样子打开（不滚动，跟不跟随由它打开时离尾部多远决定），文件从开头打开 |
 | 底部草稿 | `Composer` 的文本草稿目前是组件 state，切换视图就没了。把文本草稿提到一个模块级 `Map`（键 `sessionId:threadId`），切回来时还在；附件托盘不跨视图保留（它的分类是异步的，跨会话复活反而危险） |
 
 ### 2.7 布局
@@ -468,7 +468,7 @@ interface DocState {
 | `tests/docRef.test.mjs`（扩） | `recentDocs()`：同 `docKey` 取最新、按 `updatedAt` 倒序、只取本项目、上限 5；`normalizeDocPath` 与 `docKey` 一致 |
 | `tests/docContext.test.mjs`（扩） | `requestPlan()`：有快照时 `reserve` 含正文段且 `options.documentWindow` 与 `planDocumentContext()` 一致；没有快照时与今天逐字节相同；`StatsLine` 与 `streamInto` 用同一个 reserve |
 | `tests/presets.test.mjs`（扩） | `usesMainPreset(threadId, mainThreadId, hasDoc)` 四种组合 |
-| `tests/scrollMemory.test.mjs`（新） | `restoreTop()`：记下的位置贴底 → 跟随；记下的位置在中间 → 恢复且不跟随；超出范围钳制；没有记录 → 跟随 |
+| `tests/scrollMemory.test.mjs`（新） | `restoreTop()`：记下的位置贴底 → 跟随；记下的位置在中间 → 恢复且不跟随；超出范围钳制；没有记录时 `recallScroll()` 给 `undefined`，调用方不滚动、按原样打开 |
 | `tests/composerDraft.test.mjs`（新） | 草稿表：同一个键取回、发送后清空、不同会话 / 线程不串 |
 | `tests/view.test.mjs`（扩） | `viewFor()` 不变；`viewStack` 的压 / 弹（纯函数 `pushView()` / `popView()`，最多 20 条） |
 | `tests/panes.test.mjs`（改） | `DocumentView` 和另外两个面板一样只能通过 `<Conversation>` 渲染；`App` 对 `project` 视图渲染 `ProjectView`；`Rail.tsx` 对带 `doc` 的会话渲染 `<Icon name="file"`（和 `Conversation` 的约束一样是源码钉子） |

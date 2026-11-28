@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { MessageNode, Part, ToolCall, Thread } from '../../shared/types'
 import { Icon } from './icons/Icon'
@@ -17,6 +17,8 @@ import {
   type LiveStep,
   type ProcessSummary
 } from './answerParts'
+import { toolPaths, type ToolTarget } from './projectFiles'
+import { useProjectPaths } from './projectPaths'
 import { watchSelection, type PickedPassage } from './selection'
 import { threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
@@ -90,13 +92,18 @@ function ToolRow({
   call,
   open,
   toggle,
-  approve
+  approve,
+  target
 }: {
   call: ToolCall
   open: boolean
   toggle: () => void
   approve: (callId: string, allow: boolean) => void
+  /** The place this call was pointed at, when the project can open it. */
+  target?: ToolTarget
 }) {
+  const project = useProjectPaths()
+  const place = project && target ? { path: target.path, open: project.open } : undefined
   return (
     <div
       className={`tool is-${call.status} ${call.status === 'pending' || open ? 'is-open' : ''}`}
@@ -105,7 +112,22 @@ function ToolRow({
       <div className="tool-head">
         <Icon name={TOOL_ICON[call.name] ?? 'process'} size="sm" />
         <span className="tool-name">{TOOL_NAME[call.name] ?? call.name}</span>
-        <span className="tool-arg">{call.args}</span>
+        {place ? (
+          // The row's own text stays the label: `grep` prints three fields, and
+          // only the wire says which of them is the folder. The click opens it.
+          <button
+            type="button"
+            className="tool-arg doc-path"
+            onClick={(event) => {
+              event.stopPropagation()
+              place.open(place.path)
+            }}
+          >
+            {call.args}
+          </button>
+        ) : (
+          <span className="tool-arg">{call.args}</span>
+        )}
         {call.status === 'pending' ? (
           <span className="tool-ask">
             <button
@@ -184,17 +206,25 @@ function ToolRun({
   calls,
   open,
   toggle,
-  approve
+  approve,
+  targets
 }: {
   calls: ToolCall[]
   open: (id: string) => boolean
   toggle: (id: string) => void
   approve: (callId: string, allow: boolean) => void
+  targets: Record<string, ToolTarget>
 }) {
   const [expanded, setExpanded] = useState(false)
   if (calls.length === 1)
     return (
-      <ToolRow call={calls[0]} open={open(calls[0].id)} toggle={() => toggle(calls[0].id)} approve={approve} />
+      <ToolRow
+        call={calls[0]}
+        open={open(calls[0].id)}
+        toggle={() => toggle(calls[0].id)}
+        approve={approve}
+        target={targets[calls[0].id]}
+      />
     )
   // One failure in sixty is not a failed round; say how many, keep the line calm.
   const failed = calls.filter((call) => call.status === 'error' || call.status === 'denied').length
@@ -223,6 +253,7 @@ function ToolRun({
               open={open(call.id)}
               toggle={() => toggle(call.id)}
               approve={approve}
+              target={targets[call.id]}
             />
           ))}
         </div>
@@ -397,6 +428,7 @@ function ProcessFold({
   openTools,
   toggleTool,
   approve,
+  targets,
   nodeId
 }: {
   parts: Part[]
@@ -409,6 +441,8 @@ function ProcessFold({
   openTools: (id: string) => boolean
   toggleTool: (id: string) => void
   approve: (callId: string, allow: boolean) => void
+  /** Each row's path in the project, from the raw calls this answer made. */
+  targets: Record<string, ToolTarget>
   nodeId: string
 }) {
   const chunks = intoChunks(parts)
@@ -469,6 +503,7 @@ function ProcessFold({
                 open={openTools}
                 toggle={toggleTool}
                 approve={approve}
+                targets={targets}
               />
             )
           )}
@@ -561,6 +596,9 @@ export const Message = memo(function Message({
   const [copied, setCopied] = useState(false)
   const [openTools, setOpenTools] = useState<string[]>([])
   const [processOpen, setProcessOpen] = useState(false)
+  // A path in a tool row is the raw call's own: `args` is a line written for
+  // the reader and cannot be split back into fields.
+  const targets = useMemo(() => toolPaths(node), [node.wire, node.parts, node.tools])
   const copy = () => {
     void navigator.clipboard.writeText(partition.answerText)
     setCopied(true)
@@ -616,11 +654,19 @@ export const Message = memo(function Message({
                   )
                 }
                 approve={approveTool}
+                targets={targets}
                 nodeId={node.id}
               />
             )}
             {partition.pending.map((call) => (
-              <ToolRow key={call.id} call={call} open={false} toggle={() => {}} approve={approveTool} />
+              <ToolRow
+                key={call.id}
+                call={call}
+                open={false}
+                toggle={() => {}}
+                approve={approveTool}
+                target={targets[call.id]}
+              />
             ))}
             {partition.answer.map((part, index) => (
               <LiveMarkdown

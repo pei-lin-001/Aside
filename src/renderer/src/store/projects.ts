@@ -1,4 +1,6 @@
+import { sessionProjectId } from '../../../shared/docRef'
 import type { Project } from '../../../shared/types'
+import { viewFor } from '../view'
 import { openFirst } from './boot'
 import { reportError } from './notice'
 import type { ProjectsSlice, SliceCreator } from './types'
@@ -23,8 +25,14 @@ export const projectsSlice: SliceCreator<ProjectsSlice> = (set, get) => ({
   },
 
   async removeProject(id) {
+    const state = get()
+    const open = state.session
+    // A page belongs to the project it was opened from, and a conversation to
+    // the project its file or its own id names — including a file session that
+    // was never saved and so is not in `sessions` at all.
+    const pageGone = state.view.kind === 'project' && state.view.projectId === id
+    const sessionGone = open !== null && sessionProjectId(open) === id
     // The project and its conversations go together; the folder on disk stays.
-    const doomed = get().sessions.filter((session) => session.projectId === id)
     try {
       await window.api.removeProject(id)
       const [projects, sessions] = await Promise.all([
@@ -32,9 +40,22 @@ export const projectsSlice: SliceCreator<ProjectsSlice> = (set, get) => ({
         window.api.listSessions()
       ])
       set({ projects, sessions })
-      // The open conversation may have just been deleted with it.
-      if (doomed.some((session) => session.id === get().session?.id)) {
+      if (sessionGone) {
+        // openFirst and newSession each reset the view, the document and the
+        // history; nothing of the removed project may stay open behind them.
         if (!(await openFirst(get, sessions.map((meta) => meta.id)))) await get().newSession()
+        return
+      }
+      if (pageGone) {
+        // The conversation the page was opened over is still there; returning
+        // to it is the way back now that the project has no page to show.
+        set({
+          view: open ? viewFor(open) : { kind: 'conversation' },
+          openDoc: null,
+          viewStack: [],
+          focusThreadId: null,
+          asidesOpen: false
+        })
       }
     } catch (error) {
       reportError(error, { what: '移除项目' })

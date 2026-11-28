@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SKIP_MIN_NODES } from './contentVisibility'
 import { Message } from './Message'
 import { followAfterScroll, type Follow } from './scrollFollow'
+import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
 import { useChat } from './store'
 
 /**
@@ -12,6 +13,10 @@ const SCROLLER = '.pane-scroll'
 
 export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 'margin' }) {
   const session = useChat((s) => s.session)
+  // The same thread id comes back in every conversation, so the session is half
+  // the key the scroll position is kept under.
+  const sessionId = useChat((s) => s.session?.id)
+  const memoryKey = `${sessionId ?? ''}:${threadId}`
   const stream = useChat((s) => s.stream)
   // A callback ref in state, not a plain ref: the first render of an empty
   // thread returns a different element, so an effect keyed on `threadId` would
@@ -32,12 +37,25 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   // Following is driven by observed growth, not by a scroll after each render:
   // markdown, KaTeX, highlighted code and figures all settle after React paints,
   // so a scroll issued in an effect lands short and the tail drifts away.
-  useEffect(() => {
+  //
+  // Layout timing: a restored place is set before the first paint, so coming
+  // back to a thread does not show its top for a frame and then jump.
+  useLayoutEffect(() => {
     const scroller = content?.closest<HTMLElement>(SCROLLER)
     if (!scroller || !content) return
 
-    const nearTail = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 96
-    follow.current = { stick: nearTail(), top: scroller.scrollTop }
+    const nearTail = () =>
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < NEAR_TAIL
+    // A recorded place is restored; a thread that has none opens where it
+    // opens today, and follows output only if that place is already the tail.
+    const spot = recallScroll(memoryKey)
+    if (spot) {
+      const start = restoreTop(spot, scroller.scrollHeight - scroller.clientHeight)
+      scroller.scrollTop = start.top
+      follow.current = { stick: start.stick, top: start.top }
+    } else {
+      follow.current = { stick: nearTail(), top: scroller.scrollTop }
+    }
     const pin = () => {
       if (follow.current.stick) scroller.scrollTop = scroller.scrollHeight
     }
@@ -48,6 +66,9 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
     // answer; only an upward move is.
     const onScroll = () => {
       follow.current = followAfterScroll(follow.current, scroller.scrollTop, nearTail())
+      // Written here and nowhere else: at unmount the DOM already holds the next
+      // thread's content, and its offset is not this thread's place.
+      rememberScroll(memoryKey, { top: scroller.scrollTop, atBottom: nearTail() })
     }
 
     scroller.addEventListener('scroll', onScroll, { passive: true })
@@ -59,7 +80,7 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
       scroller.removeEventListener('scroll', onScroll)
       observer.disconnect()
     }
-  }, [content, threadId])
+  }, [content, memoryKey])
 
   // A new answer always lands in view, even when the reader was up in the
   // history: sending is an act, not a stray scroll.

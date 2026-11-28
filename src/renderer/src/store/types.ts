@@ -129,6 +129,8 @@ interface Store {
   back(): Promise<void>
   /** Reads the open document if the snapshot is not already for this file. */
   ensureDoc(doc: DocRef): Promise<void>
+  /** Reads the open document again; the snapshot stays until the new one arrives. */
+  reloadDoc(): Promise<void>
   /** Lists a project directory if the page is not already showing it. */
   ensureDir(projectId: string, path: string): Promise<void>
   /** Saves the open session even if it is a document session with nothing asked. */
@@ -196,6 +198,7 @@ export type DocSlice = Pick<
   | 'openProjectPath'
   | 'back'
   | 'ensureDoc'
+  | 'reloadDoc'
   | 'ensureDir'
   | 'pinSession'
   | 'forkDoc'

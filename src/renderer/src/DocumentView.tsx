@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { docKey, docLabel } from '../../shared/docRef'
 import { ENCODING_LABEL } from '../../shared/textEncoding'
@@ -10,6 +10,7 @@ import { boundaryOf, sourceElements, spansFromDom } from './docSelection'
 import { docMarkers, mergeRanges, resolveSelection, type DocMark } from './docSource'
 import { Icon } from './icons/Icon'
 import { markdownFile } from './projectFiles'
+import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
 import { docAsideRows, docComposerThreadId, wholeAside } from './session'
 import { watchSelection, type PickedPassage } from './selection'
 import { SourceCode } from './SourceCode'
@@ -52,7 +53,11 @@ export function DocumentView({
   const session = useChat((s) => s.session)
   const openDoc = useChat((s) => s.openDoc)
   const ensureDoc = useChat((s) => s.ensureDoc)
+  const reloadDoc = useChat((s) => s.reloadDoc)
   const back = useChat((s) => s.back)
+  // 返回 is drawn only where it leads somewhere: the history, or a file's own
+  // folder for a document opened without any (2.1).
+  const canBack = useChat((s) => s.viewStack.length > 0)
   const focus = useChat((s) => s.focus)
   const setAsidesOpen = useChat((s) => s.setAsidesOpen)
   const forkDoc = useChat((s) => s.forkDoc)
@@ -61,6 +66,9 @@ export function DocumentView({
   const [pick, setPick] = useState<DocPick | null>(null)
 
   const key = docKey(doc)
+  // A document is one file of a project today; the ref's other kinds have no
+  // reader yet, and nothing here may watch or re-read them.
+  const fileDoc = doc.kind === 'file' ? doc : null
   // The snapshot can be cleared without the file changing: opening the same
   // session from the rail is a fresh destination. Keyed on whether there is one
   // for this file, so loading and a failure do not start a read loop.
@@ -74,10 +82,65 @@ export function DocumentView({
     setPick(null)
   }, [key])
 
+  // The file can change under the reader. The main process watches its folder,
+  // and the window regaining focus is the fallback for a watcher that went
+  // quiet (an atomic save, a network mount). Both only ask for a re-read: the
+  // text, the marks and the margin resolve against the new snapshot, while a
+  // request already sent keeps the copy it was sent with.
+  useEffect(() => {
+    if (!fileDoc) return
+    void window.api
+      .watchDoc({ projectId: fileDoc.projectId, path: fileDoc.path })
+      .catch(() => undefined)
+    const onFocus = () => {
+      if (document.hasFocus()) void reloadDoc()
+    }
+    window.addEventListener('focus', onFocus)
+    const stop = window.api.onDocChanged((change) => {
+      // Asked of the store, not of this render: a change that lands while the
+      // view is moving belongs to whatever file is open when it arrives.
+      const open = useChat.getState().openDoc
+      const changed = docKey({
+        kind: 'file',
+        projectId: change.projectId,
+        path: change.path
+      })
+      if (!open || open.key !== changed) return
+      void reloadDoc()
+    })
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      stop()
+      // The folder was watched for the file that was open, not for the window.
+      void window.api.watchDoc(null).catch(() => undefined)
+    }
+  }, [key, reloadDoc])
+
   const file = openDoc?.key === key && openDoc.status === 'ready' ? openDoc.file : undefined
   const missing = openDoc?.key === key && openDoc.status === 'missing'
   const failure = openDoc?.key === key && openDoc.status === 'error' ? openDoc.error : undefined
   const docText = file ? { text: file.text, hash: file.hash } : NO_TEXT
+
+  // Where the reader left this file. A file is not a conversation: a document
+  // opened for the first time starts at its beginning, so only a place that was
+  // actually recorded is restored. The listener is what records it; at unmount
+  // the DOM already holds the next view's content, whose offset is not this
+  // file's place. Layout timing so a remembered place is in position before the
+  // first paint.
+  useLayoutEffect(() => {
+    const scroller = body?.closest<HTMLElement>('.pane-scroll')
+    if (!scroller || !file) return
+    const spot = recallScroll(key)
+    if (spot)
+      scroller.scrollTop = restoreTop(spot, scroller.scrollHeight - scroller.clientHeight).top
+    const onScroll = () =>
+      rememberScroll(key, {
+        top: scroller.scrollTop,
+        atBottom: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < NEAR_TAIL
+      })
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => scroller.removeEventListener('scroll', onScroll)
+  }, [body, key, file])
 
   // Both the marks in the text and the list in the margin resolve against the
   // same answer; a streamed delta replaces the session but not its threads, so
@@ -195,9 +258,11 @@ export function DocumentView({
                 {path || docLabel(doc)}
               </span>
               <div className="doc-meta">
-                <button type="button" className="doc-back" onClick={() => void back()}>
-                  返回
-                </button>
+                {(canBack || doc.kind === 'file') && (
+                  <button type="button" className="doc-back" onClick={() => void back()}>
+                    返回
+                  </button>
+                )}
                 {listed.length > 0 && (
                   <button
                     type="button"
