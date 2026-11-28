@@ -98,6 +98,21 @@ test('供应商配置校验 id、名称和协议，并返回规范化副本', ()
   )
 })
 
+test('目录 id 可缺、可留；旧设置读回来不会多出字段，坏值直接丢弃', () => {
+  // Settings saved before the catalog existed have no id, and must not gain one.
+  assert.equal('catalogId' in normalizeProvider(provider), false)
+  assert.equal(normalizeProvider({ ...provider, catalogId: 'deepseek' }).catalogId, 'deepseek')
+  assert.equal(normalizeProvider({ ...provider, catalogId: ' zai ' }).catalogId, 'zai')
+  // A hand-edited or newer-build value is dropped, not thrown: the provider
+  // still works, it just reads as one configured by hand.
+  for (const catalogId of ['', '   ', 'Not A Catalog', 'x'.repeat(41), 'café'])
+    assert.equal(
+      'catalogId' in normalizeProvider({ ...provider, catalogId }),
+      false,
+      JSON.stringify(catalogId)
+    )
+})
+
 test('API key 的 binding 同时绑定协议和规范化地址', () => {
   assert.equal(
     providerBinding({ kind: 'openai', baseURL: 'https://API.example.com/v1/' }),
@@ -117,7 +132,7 @@ test('API key 的 binding 同时绑定协议和规范化地址', () => {
   )
 })
 
-test('Anthropic 使用 x-api-key，其他协议使用 Bearer，空 key 不带认证头', () => {
+test('Anthropic 使用 x-api-key，其他协议使用 Bearer，目录里的 Bearer 端点例外', () => {
   assert.deepEqual(providerAuthHeaders({ kind: 'anthropic' }, 'sk-ant'), {
     'x-api-key': 'sk-ant'
   })
@@ -128,6 +143,15 @@ test('Anthropic 使用 x-api-key，其他协议使用 Bearer，空 key 不带认
     authorization: 'Bearer sk-ollama'
   })
   assert.deepEqual(providerAuthHeaders({ kind: 'anthropic' }, ''), {})
+  // MiniMax and Vercel speak the Anthropic protocol with a bearer token.
+  assert.deepEqual(
+    providerAuthHeaders({ kind: 'anthropic', catalogId: 'minimax' }, 'sk-minimax'),
+    { authorization: 'Bearer sk-minimax' }
+  )
+  assert.deepEqual(
+    providerAuthHeaders({ kind: 'anthropic', catalogId: 'anthropic' }, 'sk-ant'),
+    { 'x-api-key': 'sk-ant' }
+  )
 })
 
 test('协议类型只接受三个明确值', () => {

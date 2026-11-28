@@ -2,7 +2,7 @@ import type { ChatRequest, ToolSchema, Usage, WireToolCall } from '../shared/typ
 import {
   normalizeProvider,
   providerAuthHeaders,
-  thinkingFormatOf
+  requestThinkingFormat
 } from '../shared/providerConfig.ts'
 import { buildProtocolBody, chatEndpoint, hasCacheControl, stripCacheControl } from './protocol.ts'
 import { readNDJSON, readSSE } from './streamParsers.ts'
@@ -93,7 +93,8 @@ export async function streamChat(
 
   const body = buildProtocolBody({
     kind: provider.kind,
-    thinkingFormat: thinkingFormatOf(provider),
+    ...(provider.catalogId ? { catalogId: provider.catalogId } : {}),
+    thinkingFormat: requestThinkingFormat(provider, model),
     model,
     temperature,
     messages,

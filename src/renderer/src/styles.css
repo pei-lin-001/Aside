@@ -1843,6 +1843,20 @@
   }
 }
 
+.select-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-bottom: 4px;
+  background: var(--paper-raise);
+}
+
+.select-search-in {
+  width: 100%;
+  min-width: 180px;
+  height: var(--ctl-sm);
+}
+
 .select-option {
   display: flex;
   align-items: center;
@@ -3634,6 +3648,36 @@ button.crumb:hover {
 
 .template:hover {
   background: var(--fill-hover);
+}
+
+.template-search {
+  flex: 1;
+  max-width: 260px;
+}
+
+/* The catalog is long; the sheet itself must not grow to two screens. */
+.catalog-list {
+  max-height: 46vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* One catalog group: a quiet label, then the same two-column grid as before. */
+.catalog-group {
+  margin-top: 10px;
+}
+
+.catalog-group-name {
+  padding: 2px 8px 6px;
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+}
+
+.catalog-custom {
+  margin-top: 10px;
+  border-top: 1px solid var(--rule);
 }
 
 .template-name {

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { Select } from './Select'
+import { fmtTokens } from './settings/charts/scale'
 import { failureIsMissingKey } from './settings/providerView'
 import { useChat } from './store'
 
@@ -24,8 +25,8 @@ export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
     void ensure(providerId)
   }, [providerId, cacheVersion, ensure])
 
-  const ids = (catalog ?? []).map((model) => model.id)
-  if (ids.length === 0)
+  const known = catalog ?? []
+  if (known.length === 0)
     return (
       <div className="model-fallback">
         <input
@@ -52,12 +53,24 @@ export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
       </div>
     )
 
-  if (value && !ids.includes(value)) ids.unshift(value)
+  // The window is known up front for a catalog model, so the picker can show it
+  // and the context ring has its budget before the first send.
+  const options = known.map((model) => ({
+    value: model.id,
+    label: model.name && model.name !== model.id ? model.name : model.id,
+    ...(model.contextWindow ? { hint: fmtTokens(model.contextWindow) } : {})
+  }))
+  // A preset may point at a model the list no longer offers; show it so the
+  // field is not silently empty, and let the reader pick another.
+  if (value && !known.some((model) => model.id === value))
+    options.unshift({ value, label: value })
+
   return (
     <Select
       ariaLabel={ariaLabel}
       value={value}
-      options={ids.map((id) => ({ value: id, label: id }))}
+      options={options}
+      searchable={options.length > 12}
       onChange={onChange}
     />
   )

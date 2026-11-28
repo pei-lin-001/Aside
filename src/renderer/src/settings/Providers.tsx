@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Provider, ProviderKind, ThinkingFormat } from '../../../shared/types'
+import { catalogEntry, catalogEntryById, catalogGroups } from '../../../shared/providerCatalog'
 import { isLoopbackBaseURL, thinkingFormatOf } from '../../../shared/providerConfig'
 import { askConfirm } from '../Confirm'
 import { ProviderAccount } from '../ProviderAccount'
@@ -8,14 +9,15 @@ import { uid } from '../session'
 import { useChat } from '../store'
 import { Field, Fold } from './Fold'
 import {
+  CUSTOM_PROVIDER,
   KEY_STATE_LABELS,
   KIND_LABELS,
-  PROVIDER_TEMPLATES,
   STOCK_URLS,
   THINKING_FORMAT_LABELS,
   hostOf,
   keyState,
   needsKey,
+  providerFromCatalog,
   providerFromTemplate
 } from './providerView'
 
@@ -34,6 +36,7 @@ export function ProvidersPage() {
   const [secretAvailable, setSecretAvailable] = useState(true)
   const [openId, setOpenId] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
+  const [query, setQuery] = useState('')
 
   useEffect(() => {
     void window.api.secretAvailable().then(setSecretAvailable).catch(() => setSecretAvailable(false))
@@ -126,15 +129,24 @@ export function ProvidersPage() {
     }
   }
 
-  const addFrom = (templateId: string) => {
-    const template = PROVIDER_TEMPLATES.find((item) => item.id === templateId)
-    if (!template) return
-    const provider = providerFromTemplate(template, uid())
-    update({ providers: [...settings.providers, provider] })
+  const closePicker = () => {
     setPicking(false)
-    // Open it straight away: a template is a starting point, the next step is editing.
+    setQuery('')
+  }
+
+  const add = (provider: Provider) => {
+    update({ providers: [...settings.providers, provider] })
+    closePicker()
+    // Open it straight away: the next step is pasting the key.
     setOpenId(provider.id)
   }
+
+  const addFromCatalog = (entryId: string) => {
+    const entry = catalogEntryById(entryId)
+    if (entry) add(providerFromCatalog(entry, uid()))
+  }
+
+  const addCustom = () => add(providerFromTemplate(CUSTOM_PROVIDER, uid()))
 
   return (
     <>
@@ -261,7 +273,7 @@ export function ProvidersPage() {
                       )}
                     </span>
                   </Field>
-                  {provider.kind === 'openai' && (
+                  {provider.kind === 'openai' && !catalogEntry(provider) && (
                     <>
                       <Field label="思考格式" plain hint="决定思考档位怎样写进请求">
                         <Select
@@ -319,25 +331,46 @@ export function ProvidersPage() {
         </div>
 
         {picking ? (
-          <div className="template-picker" role="group" aria-label="选一个模板">
+          <div className="template-picker" role="group" aria-label="选择一个供应商">
             <div className="template-head">
-              <span>从哪个模板开始？之后都可以改。</span>
-              <button type="button" className="btn btn-quiet" onClick={() => setPicking(false)}>
+              <input
+                className="in template-search"
+                placeholder="搜索"
+                aria-label="搜索供应商"
+                autoFocus
+                value={query}
+                spellCheck={false}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              <button type="button" className="btn btn-quiet" onClick={closePicker}>
                 取消
               </button>
             </div>
-            <div className="template-grid">
-              {PROVIDER_TEMPLATES.map((template) => (
-                <button
-                  type="button"
-                  key={template.id}
-                  className="template"
-                  onClick={() => addFrom(template.id)}
-                >
-                  <span className="template-name">{template.label}</span>
-                  <span className="template-hint">{template.hint}</span>
-                </button>
+            <div className="catalog-list">
+              {catalogGroups(query).map((group) => (
+                <div className="catalog-group" key={group.id}>
+                  <div className="catalog-group-name">{group.label}</div>
+                  <div className="template-grid">
+                    {group.providers.map((entry) => (
+                      <button
+                        type="button"
+                        key={entry.id}
+                        className="template"
+                        onClick={() => addFromCatalog(entry.id)}
+                      >
+                        <span className="template-name">{entry.name}</span>
+                        <span className="template-hint">{hostOf(entry.baseURL)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ))}
+              <div className="template-grid catalog-custom">
+                <button type="button" className="template" onClick={addCustom}>
+                  <span className="template-name">{CUSTOM_PROVIDER.label}</span>
+                  <span className="template-hint">{CUSTOM_PROVIDER.hint}</span>
+                </button>
+              </div>
             </div>
           </div>
         ) : (

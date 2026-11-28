@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { RetryIcon } from './Icons'
 import { Select } from './Select'
+import { catalogEntry } from '../../shared/providerCatalog'
 import { failureIsMissingKey } from './settings/providerView'
 import { useChat } from './store'
 
@@ -49,6 +50,9 @@ export function ThinkSelect({
   const ensure = useChat((s) => s.ensureModelMeta)
   const refresh = useChat((s) => s.refreshModelMeta)
   const [refreshing, setRefreshing] = useState(false)
+  // A catalog model's levels come from the built-in data, not from a probe, so
+  // there is nothing for the re-read button to ask the server about.
+  const fromCatalog = !!catalogEntry(provider)
 
   useEffect(() => {
     void ensure(providerId, model)
@@ -73,7 +77,7 @@ export function ThinkSelect({
           }))}
           onChange={onChange}
         />
-        {variant === 'field' && (
+        {variant === 'field' && !fromCatalog && (
           <button
             type="button"
             className={`think-refresh${refreshing ? ' is-refreshing' : ''}`}

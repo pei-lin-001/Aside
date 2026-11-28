@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
 export interface SelectOption {
   value: string
@@ -14,6 +14,11 @@ interface Props {
   ariaLabel: string
   /** `field` matches the settings inputs; `quiet` is the inline model picker. */
   variant?: 'field' | 'quiet'
+  /**
+   * Put a filter field at the top of the popup. Worth it only for long lists
+   * (a catalog with hundreds of models); typing picks, arrows still walk.
+   */
+  searchable?: boolean
 }
 
 /**
@@ -22,14 +27,36 @@ interface Props {
  * one cannot match the page. Focus moves to the listbox while it is open, so
  * arrow keys, Home/End, Enter and Escape all work from the keyboard.
  */
-export function Select({ value, options, onChange, ariaLabel, variant = 'field' }: Props) {
+export function Select({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  variant = 'field',
+  searchable = false
+}: Props) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
+  const [query, setQuery] = useState('')
   const [anchor, setAnchor] = useState({ left: 0, top: 0, bottom: 0, width: 0 })
   const [flip, setFlip] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
+  const pop = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+
+  // The popup only ever shows what the filter allows; a commit takes the row
+  // the reader sees, not its index in the full list.
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    if (!needle) return options
+    return options.filter(
+      (option) =>
+        option.label.toLowerCase().includes(needle) ||
+        option.value.toLowerCase().includes(needle)
+    )
+  }, [options, query])
 
   const selectedIndex = Math.max(
     0,
@@ -44,6 +71,8 @@ export function Select({ value, options, onChange, ariaLabel, variant = 'field' 
     // Rough popup height: 8px padding + 28px per row, capped at 260px.
     const height = Math.min(options.length * 28 + 8, 260)
     setFlip(rect.bottom + height + 8 > window.innerHeight)
+    // Reopening starts from the full list, with the chosen row highlighted.
+    setQuery('')
     setActive(selectedIndex)
     setOpen(true)
   }
@@ -54,22 +83,22 @@ export function Select({ value, options, onChange, ariaLabel, variant = 'field' 
   }
 
   const commit = (index: number) => {
-    const option = options[index]
+    const option = visible[index]
     if (option && option.value !== value) onChange(option.value)
     close(true)
   }
 
   useEffect(() => {
     if (!open) return
-    list.current?.focus()
+    ;(searchable ? search.current : list.current)?.focus()
     const dismiss = (event: PointerEvent) => {
       const target = event.target as Node
-      if (list.current?.contains(target) || button.current?.contains(target)) return
+      if (pop.current?.contains(target) || button.current?.contains(target)) return
       close(false)
     }
     // The popup scrolls its own list to keep the active row visible; ignore that.
     const onScroll = (event: Event) => {
-      if (list.current?.contains(event.target as Node)) return
+      if (pop.current?.contains(event.target as Node)) return
       close(false)
     }
     window.addEventListener('pointerdown', dismiss)
@@ -80,11 +109,11 @@ export function Select({ value, options, onChange, ariaLabel, variant = 'field' 
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', onScroll)
     }
-  }, [open])
+  }, [open, searchable])
 
   useEffect(() => {
     if (!open) return
-    const row = list.current?.children[active] as HTMLElement | undefined
+    const row = list.current?.querySelector<HTMLElement>('[data-active="true"]')
     row?.scrollIntoView({ block: 'nearest' })
   }, [open, active])
 
@@ -94,7 +123,7 @@ export function Select({ value, options, onChange, ariaLabel, variant = 'field' 
       close(true)
     } else if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setActive((index) => Math.min(index + 1, options.length - 1))
+      setActive((index) => Math.min(index + 1, visible.length - 1))
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
       setActive((index) => Math.max(index - 1, 0))
@@ -103,8 +132,8 @@ export function Select({ value, options, onChange, ariaLabel, variant = 'field' 
       setActive(0)
     } else if (event.key === 'End') {
       event.preventDefault()
-      setActive(options.length - 1)
-    } else if (event.key === 'Enter' || event.key === ' ') {
+      setActive(visible.length - 1)
+    } else if (event.key === 'Enter' || (event.key === ' ' && !searchable)) {
       event.preventDefault()
       commit(active)
     } else if (event.key === 'Tab') {
@@ -143,12 +172,8 @@ export function Select({ value, options, onChange, ariaLabel, variant = 'field' 
 
       {open && (
         <div
-          ref={list}
+          ref={pop}
           className="select-pop"
-          role="listbox"
-          tabIndex={-1}
-          aria-label={ariaLabel}
-          aria-activedescendant={`${id}-${active}`}
           style={{
             left: anchor.left,
             minWidth: anchor.width,
@@ -158,27 +183,53 @@ export function Select({ value, options, onChange, ariaLabel, variant = 'field' 
           }}
           onKeyDown={onKeyDown}
         >
-          {options.map((option, index) => (
-            <button
-              key={option.value}
-              id={`${id}-${index}`}
-              type="button"
-              role="option"
-              aria-selected={option.value === value}
-              data-active={index === active}
-              className="select-option"
-              onPointerEnter={() => setActive(index)}
-              onClick={() => commit(index)}
-            >
-              <span className="select-option-label">{option.label}</span>
-              {/* A hint right-aligns against the check, so the check reserves
-                  its slot even when the row is not the chosen one. */}
-              {option.hint && <span className="select-option-hint">{option.hint}</span>}
-              <span className="select-check" data-on={option.value === value} aria-hidden="true">
-                ✓
-              </span>
-            </button>
-          ))}
+          {searchable && (
+            <div className="select-search">
+              <input
+                ref={search}
+                className="in select-search-in"
+                value={query}
+                placeholder="搜索"
+                aria-label={`${ariaLabel}：搜索`}
+                aria-activedescendant={`${id}-${active}`}
+                spellCheck={false}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setActive(0)
+                }}
+              />
+            </div>
+          )}
+          <div
+            ref={list}
+            className="select-list"
+            role="listbox"
+            tabIndex={-1}
+            aria-label={ariaLabel}
+            aria-activedescendant={`${id}-${active}`}
+          >
+            {visible.map((option, index) => (
+              <button
+                key={option.value}
+                id={`${id}-${index}`}
+                type="button"
+                role="option"
+                aria-selected={option.value === value}
+                data-active={index === active}
+                className="select-option"
+                onPointerEnter={() => setActive(index)}
+                onClick={() => commit(index)}
+              >
+                <span className="select-option-label">{option.label}</span>
+                {/* A hint right-aligns against the check, so the check reserves
+                    its slot even when the row is not the chosen one. */}
+                {option.hint && <span className="select-option-hint">{option.hint}</span>}
+                <span className="select-check" data-on={option.value === value} aria-hidden="true">
+                  ✓
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

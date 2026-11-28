@@ -4,10 +4,11 @@ import { join } from 'node:path'
 import type { CloudAccount, ModelInfo, ModelMeta, Provider } from '../shared/types'
 import {
   joinProviderURL,
-  thinkingFormatOf,
   normalizeProvider,
-  providerAuthHeaders
+  providerAuthHeaders,
+  requestThinkingFormat
 } from '../shared/providerConfig'
+import { catalogModelMeta, catalogModels } from '../shared/providerCatalog'
 import {
   JSONModelCapabilityStorage,
   ModelCapabilityCache
@@ -59,10 +60,15 @@ export async function modelMeta(
 ): Promise<ModelMeta | null> {
   if (typeof model !== 'string' || !model.trim()) return null
   provider = normalizeProvider(provider)
+  // The built-in catalog is the endpoint's own answer for a model it ships: the
+  // window and the accepted levels come back with no request, no key and no
+  // wait, before the first send rather than after it.
+  const known = catalogModelMeta(provider, model)
+  if (known) return known
   // A declared list is the answer: no request, no guessing, no dependence on
   // a server that may be down or may phrase its error differently.
   const declared = provider.thinking?.levels
-  const format = thinkingFormatOf(provider)
+  const format = requestThinkingFormat(provider, model)
 
   // This dialect never puts a level on the wire, so offering one would be a lie.
   if (format === 'none') return null
@@ -163,6 +169,11 @@ export async function modelMeta(
 /** Every provider exposes a model list: Ollama /api/tags, the others /v1/models. */
 export async function modelCatalog(provider: Provider): Promise<ModelInfo[]> {
   provider = normalizeProvider(provider)
+  // A catalog provider ships its list, so there is nothing to fetch and no key
+  // needed to see it. Ollama publishes its own list, and a custom provider has
+  // only the server to ask.
+  const known = catalogModels(provider)
+  if (known) return known
   const anthropic = provider.kind === 'anthropic'
   const key = (await keyForProvider(provider)).trim()
   const headers: Record<string, string> = { ...providerAuthHeaders(provider, key) }

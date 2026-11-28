@@ -3,39 +3,42 @@ import test from 'node:test'
 
 import { normalizeProvider } from '../src/shared/providerConfig.ts'
 import {
-  PROVIDER_TEMPLATES,
+  CUSTOM_PROVIDER,
   failureIsMissingKey,
   hostOf,
   keyState,
   needsKey,
+  providerFromCatalog,
   providerFromTemplate
 } from '../src/renderer/src/settings/providerView.ts'
+import { catalogEntryById } from '../src/shared/providerCatalog.ts'
 
-test('每个供应商模板都能通过主进程的校验，且只是预填', () => {
-  for (const template of PROVIDER_TEMPLATES) {
-    const provider = providerFromTemplate(template, `id-${template.id}`)
-    assert.doesNotThrow(() => normalizeProvider(provider), template.id)
+test('目录里的每一条都能变成一个合法的供应商，且只是预填', () => {
+  for (const entry of ['deepseek', 'anthropic', 'openrouter', 'ollama', 'ollama-cloud', 'minimax']) {
+    const provider = providerFromCatalog(catalogEntryById(entry), `id-${entry}`)
+    assert.doesNotThrow(() => normalizeProvider(provider), entry)
+    assert.equal(provider.catalogId, entry)
+    assert.equal(provider.baseURL, catalogEntryById(entry).baseURL)
+    assert.equal(provider.name, catalogEntryById(entry).name)
   }
-  assert.deepEqual(
-    PROVIDER_TEMPLATES.map((t) => t.id),
-    ['openai', 'anthropic', 'deepseek', 'openrouter', 'ollama', 'ollama-cloud', 'custom']
-  )
+  const custom = providerFromTemplate(CUSTOM_PROVIDER, 'id-custom')
+  assert.doesNotThrow(() => normalizeProvider(custom))
+  assert.equal(custom.catalogId, undefined)
 })
 
-test('DeepSeek / OpenRouter 模板带各自的思考格式，Ollama 本地指向 11434', () => {
-  const by = (id) => PROVIDER_TEMPLATES.find((t) => t.id === id)
-  assert.equal(providerFromTemplate(by('deepseek'), 'x').thinking.format, 'deepseek')
-  assert.equal(providerFromTemplate(by('openrouter'), 'x').thinking.format, 'openrouter')
-  assert.equal(by('ollama').baseURL, 'http://localhost:11434')
-  assert.equal(by('ollama').kind, 'ollama')
-  assert.equal(providerFromTemplate(by('openai'), 'x').thinking, undefined)
+test('预填带各自的思考格式：DeepSeek 的开关、OpenRouter 的 reasoning、Ollama 的 think', () => {
+  const format = (id) => providerFromCatalog(catalogEntryById(id), 'x').thinking.format
+  assert.equal(format('deepseek'), 'deepseek')
+  assert.equal(format('zai'), 'deepseek')
+  assert.equal(format('openrouter'), 'openrouter')
+  assert.equal(format('ollama'), 'think')
+  assert.equal(format('anthropic'), 'none')
 })
 
-test('模板实例互不共享 thinking 对象', () => {
-  const template = PROVIDER_TEMPLATES.find((t) => t.id === 'deepseek')
-  const a = providerFromTemplate(template, 'a')
+test('目录实例互不共享 thinking 对象', () => {
+  const a = providerFromCatalog(catalogEntryById('deepseek'), 'a')
   a.thinking.format = 'none'
-  assert.equal(providerFromTemplate(template, 'b').thinking.format, 'deepseek')
+  assert.equal(providerFromCatalog(catalogEntryById('deepseek'), 'b').thinking.format, 'deepseek')
 })
 
 test('Key 状态：已保存可用 / 需重新保存 / 未保存', () => {

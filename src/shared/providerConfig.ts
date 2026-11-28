@@ -1,4 +1,5 @@
 import type { Provider, ProviderKind, ThinkingFormat } from './types'
+import { catalogAuthStyle, catalogEntry, catalogModel } from './providerCatalog.ts'
 
 const THINKING_FORMATS: ThinkingFormat[] = [
   'reasoning_effort',
@@ -8,6 +9,9 @@ const THINKING_FORMATS: ThinkingFormat[] = [
   'openrouter',
   'none'
 ]
+
+/** Catalog ids are ours; anything else is a hand-edited value, dropped on read. */
+const CATALOG_ID = /^[a-z0-9-]{1,40}$/
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
@@ -93,6 +97,22 @@ export function thinkingFormatOf(provider: Pick<Provider, 'kind' | 'thinking'>):
   return provider.thinking?.format ?? defaultThinkingFormat(provider.kind)
 }
 
+/**
+ * The dialect a request or a capability actually uses. For a catalog provider the
+ * entry wins — pi's per-model compat knows that one model of a provider speaks a
+ * different dialect than its neighbour — and a custom provider keeps whatever
+ * the reader declared.
+ */
+export function requestThinkingFormat(
+  provider: Pick<Provider, 'kind' | 'catalogId' | 'thinking'>,
+  model?: string
+): ThinkingFormat {
+  if (provider.kind === 'anthropic') return 'none'
+  const entry = catalogEntry(provider)
+  if (!entry) return thinkingFormatOf(provider)
+  return (model ? catalogModel(entry, model)?.format : undefined) ?? entry.format
+}
+
 function normalizeThinking(raw: Provider['thinking']): Provider['thinking'] {
   if (raw == null) return undefined
   if (typeof raw !== 'object' || !THINKING_FORMATS.includes(raw.format))
@@ -113,11 +133,18 @@ export function normalizeProvider(provider: Provider): Provider {
     throw new ProviderConfigError('供应商协议无效。')
 
   const thinking = normalizeThinking(provider.thinking)
+  // An unknown id is not an error: a settings file from a newer build (or a
+  // renamed entry) keeps its list of providers and simply reads as custom.
+  const catalogId =
+    typeof provider.catalogId === 'string' && CATALOG_ID.test(provider.catalogId.trim())
+      ? provider.catalogId.trim()
+      : undefined
   return {
     id: provider.id.trim(),
     name: provider.name.trim(),
     kind: provider.kind,
     baseURL: normalizeProviderBaseURL(provider.baseURL),
+    ...(catalogId ? { catalogId } : {}),
     ...(thinking ? { thinking } : {})
   }
 }
@@ -131,11 +158,13 @@ export function joinProviderURL(baseURL: string, path: string): string {
 }
 
 export function providerAuthHeaders(
-  provider: Pick<Provider, 'kind'>,
+  provider: Pick<Provider, 'kind' | 'catalogId'>,
   key: string
 ): Record<string, string> {
   if (!key) return {}
-  if (provider.kind === 'anthropic') return { 'x-api-key': key }
+  // A few Anthropic-dialect endpoints (MiniMax, Vercel AI Gateway) take a bearer
+  // token, not `x-api-key`; the catalog is the only place that knows which.
+  if (catalogAuthStyle(provider) === 'x-api-key') return { 'x-api-key': key }
   return { authorization: `Bearer ${key}` }
 }
 

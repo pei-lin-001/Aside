@@ -11,6 +11,7 @@ import {
   joinProviderURL,
   validateProviderKind
 } from '../shared/providerConfig.ts'
+import { catalogQuirks } from '../shared/providerCatalog.ts'
 
 export const ANSWER_TOKENS = 8192
 
@@ -220,6 +221,8 @@ export function thinkingField(format: ThinkingFormat, level?: string): Record<st
 
 export function buildProtocolBody(input: {
   kind: ProviderKind | string
+  /** The catalog entry behind the provider; its quirks are keyed by model. */
+  catalogId?: string
   thinkingFormat?: ThinkingFormat
   model: string
   temperature: number
@@ -235,6 +238,11 @@ export function buildProtocolBody(input: {
   const temperature = clampTemperature(kind, input.temperature)
   const tools = toolField(kind, input.tools)
   const format = input.thinkingFormat ?? defaultThinkingFormat(kind)
+  // Declared differences for this one model: some endpoints reject a
+  // temperature next to thinking, and asking for more output than a model takes
+  // is a 400 as well.
+  const quirks = catalogQuirks({ kind, catalogId: input.catalogId }, input.model)
+  const temperatureField = quirks.omitTemperature ? {} : { temperature }
 
   if (kind === 'anthropic') {
     const system = input.messages
@@ -243,8 +251,10 @@ export function buildProtocolBody(input: {
       .join('\n\n')
     return {
       model: input.model,
-      max_tokens: ANSWER_TOKENS,
-      temperature,
+      max_tokens: quirks.maxOutput
+        ? Math.min(ANSWER_TOKENS, quirks.maxOutput)
+        : ANSWER_TOKENS,
+      ...temperatureField,
       // Anthropic caches nothing unless a breakpoint says so. Two are set: the
       // system block (prompt plus the tool schemas before it, identical on every
       // round) and the last block of the history. The tool loop resends the whole
@@ -287,12 +297,17 @@ export function buildProtocolBody(input: {
 
   // A provider left on the default thinking format still speaks DeepSeek's
   // dialect against DeepSeek itself: that API rejects a tool loop whose
-  // assistant tool calls lost the reasoning that produced them.
-  const echoReasoning = format === 'deepseek' || isDeepSeekEndpoint(input.baseURL ?? '')
+  // assistant tool calls lost the reasoning that produced them. Moonshot's Kimi
+  // K3 and a few relayed models ask for the same per model, whatever dialect
+  // they otherwise speak.
+  const echoReasoning =
+    format === 'deepseek' ||
+    isDeepSeekEndpoint(input.baseURL ?? '') ||
+    quirks.echoReasoning === true
 
   return {
     model: input.model,
-    temperature,
+    ...temperatureField,
     messages: openAIMessages(input.messages, { echoReasoning }),
     stream: true,
     // Without this the stream never reports tokens. A server that does not know

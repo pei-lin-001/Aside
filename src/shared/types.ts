@@ -25,6 +25,10 @@ export interface ModelMeta {
 
 export interface ModelInfo {
   id: string
+  /** Display name, when the source publishes one that is not the id. */
+  name?: string
+  /** Context window known in advance, from the built-in provider catalog. */
+  contextWindow?: number
 }
 
 /** Ollama Cloud's /api/balance + /api/usage, flattened for display. */
@@ -43,6 +47,11 @@ export interface Provider {
   kind: ProviderKind
   /** OpenAI-compatible: include /v1. Anthropic: https://api.anthropic.com/v1 */
   baseURL: string
+  /**
+   * The built-in catalog entry this provider was created from. Absent for one
+   * configured by hand, which keeps every field below authoritative.
+   */
+  catalogId?: string
   /**
    * Declared, never guessed: how thinking is expressed on the wire, and the
    * levels this endpoint accepts. Empty means "ask the server, or nothing".

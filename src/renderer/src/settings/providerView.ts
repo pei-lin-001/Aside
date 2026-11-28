@@ -1,4 +1,5 @@
 import { isLocalEndpoint } from '../../../shared/providerConfig.ts'
+import type { CatalogProvider } from '../../../shared/providerCatalog.ts'
 import type { KeyStatus, Provider, ProviderKind, ThinkingFormat } from '../../../shared/types'
 
 /**
@@ -36,44 +37,36 @@ export interface ProviderTemplate {
   name: string
   kind: ProviderKind
   baseURL: string
-  thinking?: Provider['thinking']
 }
 
-/** Only a prefill: every field stays editable once the provider exists. */
-export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
-  { id: 'openai', label: 'OpenAI', hint: 'api.openai.com', name: 'OpenAI', kind: 'openai', baseURL: 'https://api.openai.com/v1' },
-  { id: 'anthropic', label: 'Anthropic', hint: 'api.anthropic.com', name: 'Anthropic', kind: 'anthropic', baseURL: 'https://api.anthropic.com/v1' },
-  {
-    id: 'deepseek',
-    label: 'DeepSeek',
-    hint: 'api.deepseek.com，思考格式 DeepSeek',
-    name: 'DeepSeek',
-    kind: 'openai',
-    baseURL: 'https://api.deepseek.com',
-    thinking: { format: 'deepseek' }
-  },
-  {
-    id: 'openrouter',
-    label: 'OpenRouter',
-    hint: 'openrouter.ai，思考格式 OpenRouter',
-    name: 'OpenRouter',
-    kind: 'openai',
-    baseURL: 'https://openrouter.ai/api/v1',
-    thinking: { format: 'openrouter' }
-  },
-  { id: 'ollama', label: 'Ollama 本地', hint: 'localhost:11434，不需要 Key', name: 'Ollama (本机)', kind: 'ollama', baseURL: 'http://localhost:11434' },
-  { id: 'ollama-cloud', label: 'Ollama Cloud', hint: 'ollama.com', name: 'Ollama Cloud', kind: 'ollama', baseURL: 'https://ollama.com' },
-  { id: 'custom', label: '自定义', hint: '任意 OpenAI 兼容地址', name: '自定义', kind: 'openai', baseURL: 'https://api.example.com/v1' }
-]
+/**
+ * The escape hatch beside the catalog: today's manual form, for an endpoint no
+ * entry lists (a private relay, a local server, an API the catalog has no model
+ * list for). Everything stays editable once it exists.
+ */
+export const CUSTOM_PROVIDER: ProviderTemplate = {
+  id: 'custom',
+  label: '自定义',
+  hint: '任意 OpenAI 兼容地址',
+  name: '自定义',
+  kind: 'openai',
+  baseURL: 'https://api.example.com/v1'
+}
 
-export function providerFromTemplate(template: ProviderTemplate, id: string): Provider {
+/** A catalog entry as a provider: endpoint, protocol and dialect are pre-filled. */
+export function providerFromCatalog(entry: CatalogProvider, id: string): Provider {
   return {
     id,
-    name: template.name,
-    kind: template.kind,
-    baseURL: template.baseURL,
-    ...(template.thinking ? { thinking: { ...template.thinking } } : {})
+    name: entry.name,
+    kind: entry.kind,
+    baseURL: entry.baseURL,
+    catalogId: entry.id,
+    thinking: { format: entry.format }
   }
+}
+
+export function providerFromTemplate(template: ProviderTemplate, id: string): Provider {
+  return { id, name: template.name, kind: template.kind, baseURL: template.baseURL }
 }
 
 /** `api.openai.com`, or the raw text when it is not yet a URL. */

@@ -126,6 +126,20 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 一个预设 = 供应商 + 模型 + 温度 + 上下文上限 + 思考档位。供应商是连接信息（协议、地址、key、思考声明）。
 
+### 供应商目录
+
+新增供应商从一份内置目录里选，不再手填地址。`src/shared/providerCatalogData.ts` 是数据，`src/shared/providerCatalog.ts` 只做查表。数据照抄 `@earendil-works/pi-ai` 1.6.0（MIT）的 `providers/<id>.js`（端点、认证、协议）和 `providers/data/<id>.json`（模型、上下文窗口、输出上限、思考档位）；运行时不 import 它，也不读它用的环境变量。
+
+- 一条目录项 = `id`、显示名、分组（国内 / 国际 / 聚合与网关 / 本地）、`kind`、`baseURL`、认证方式、思考格式，以及模型清单。`baseURL` 只写到应用自己接路径的那一层：OpenAI 兼容接 `chat/completions`，Anthropic 接 `messages`，所以 Anthropic 的地址一定以 `/v1` 结尾。
+- 供应商记住自己来自哪一条（`Provider.catalogId`）。查表时再核对一次 `kind`：读者把协议改掉之后，目录对它不再发言，全部回落到手填字段。`catalogId` 只允许 `[a-z0-9-]`，坏值读取时丢弃而不是报错；没有这个字段的旧设置读回来也不会多出字段。
+- 模型清单和思考档位一次到位。`modelCatalog()` 直接返回目录里的模型（Ollama 除外，它自己发 `/api/tags`）；`modelMeta()` 先查目录，命中就返回上下文窗口与档位，不发请求、不探测、不写能力缓存，也不需要 key。目录里没有的模型照旧走「声明 → 探测 → 服务端」。
+- 请求方言也按模型取（`requestThinkingFormat()`）。pi 的模型数据里，同一家供应商下的模型可以写不同字段：moonshotai 的 Kimi K2.6 发 `thinking:{type}`，Kimi K3 发 `reasoning_effort`。自定义供应商仍然只认自己声明的 `thinking.format`。
+- 目录记下三处会直接 400 的差异：模型拒绝 `temperature`（`noTemperature`，Claude 5.x 等）；输出上限比 `ANSWER_TOKENS` 小的模型（Anthropic 协议因此 `max_tokens = min(8192, 上限)`）；助手工具调用必须带回本轮思考的模型（`reasoningEcho`，Moonshot 的 Kimi K3 以及 Fireworks / OpenRouter 上的部分模型），这一条和 DeepSeek 方言一样走 `reasoning_content`。
+- 认证方式默认按协议（Anthropic 用 `x-api-key`，其余 Bearer），目录可以覆盖：MiniMax 与 Vercel AI Gateway 说 Anthropic 协议，但要 Bearer。
+- 「自定义」是唯一的例外：手填表单和以前一样，`catalogId` 为空。
+
+加一条目录项：在 `providerCatalogData.ts` 里加一个对象，`format` 取 `ThinkingFormat` 里的值；模型至少要有 `id`、`context`、`maxOutput`。能思考的模型写 `levels`（原样写进请求的字符串，`[]` 表示不能思考，省略表示这个方言没有开关），和供应商方言不同的模型写 `format`，拒绝温度的写 `noTemperature`，要求回传思考的写 `reasoningEcho`。`tests/providerCatalog.test.mjs` 检查 id 唯一、地址规范、窗口和输出上限为正。
+
 ### 三种协议
 
 | kind | 端点 | 流格式 | 思考 |
@@ -155,7 +169,8 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 ### 能力从哪来
 
-- **声明**：设置里每个 OpenAI 兼容供应商有一行「思考格式 + 可选档位」，写进 `provider.thinking`。
+- **目录**：内置目录里的供应商按模型给档位，见上一节。
+- **声明**：设置里每个 OpenAI 兼容供应商有一行「思考格式 + 可选档位」，写进 `provider.thinking`。目录里的供应商没有这一行：方言由目录决定，档位来自模型数据。
 - **Ollama**：`POST {baseURL}/api/show` 带 `{model}`，取 `thinking.values`、`thinking.default`，同时取 `model_info["<arch>.context_length"]`（arch 前缀因模型而异，按后缀匹配）。只返回 `context_length` 时，更新上下文窗口但保留之前确认过的思考档位。
 - **OpenAI 兼容**：`/models` 不公布思考能力；用一次 `reasoning_effort: "__probe__"` 的短请求读取服务端拒绝信息里给出的合法值。只有写法是 `reasoning_effort` 或 `deepseek` 才探测——别的写法下服务端拒绝的是另一个字段名，探出来的「不支持」是错的。
 - **Anthropic**：不探测，也不显示档位。
@@ -166,14 +181,14 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 拿到了明确档位（非空 `values`）后，按 `供应商 id + 协议 + 规范化地址 + 模型 + key 摘要` 的 SHA-256 作用域写入 `model-capabilities.json`，下次启动直接读取，不再重复探测。文件里只有作用域哈希和 metadata，不含接口地址、模型名或 key。
 
-- 只有非空 `values` 会跨启动保存；临时失败、无法解析的响应、明确「无思考能力」和只在本次进程有效的 `null` 都不落盘。Ollama 只返回 `contextLength` 时是部分成功：合并新的窗口信息并保留旧档位；没有旧档位时只把窗口用于本次进程。
+- 只有非空 `values` 会跨启动保存；临时失败、无法解析的响应、明确「无思考能力」和只在本次进程有效的 `null` 都不落盘。目录命中的结果也不进缓存：它不花请求，也不该占磁盘。Ollama 只返回 `contextLength` 时是部分成功：合并新的窗口信息并保留旧档位；没有旧档位时只把窗口用于本次进程。
 - 服务端明确表示完全不支持 `reasoning_effort` 时返回「无思考档位」，只在本次运行内缓存这个确定结果；错误提到该参数但没有列出可解析的档位时视为不确定，不缓存。手动刷新成功并返回明确的「无档位」时，才删掉磁盘上的旧记录。
 - HTTP 200、网络错误、认证错误和无法解析的校验错误都属于不确定结果；刷新失败不会删除上次成功档位，只显示可重试错误。设置里的思考控件旁有「重新读取」按钮，会绕过内存和磁盘缓存重新探测。
 - 同一请求在途时去重。改供应商名字或预设名不会让缓存失效；`id` / `kind` / `baseURL` 变化或 key 更新才清对应供应商的能力、模型列表和额度缓存。
 - 预设里切换供应商会清空 `model` 和 `thinking`；切换模型会清空 `thinking`；新预设的 `thinking` 为空。线程切换预设时清掉该线程的显式思考覆盖，让新预设自己的默认值生效。
 - 模型列表取不到时，字段下面会出现一行「取不到模型列表 · 重试」，而不是悄悄退化成输入框让人猜；还没保存 key 时提示的是「先在供应商里保存 Key」。缓存是可选数据，损坏或不可写时退化为本次重新探测，不影响设置和对话。
 
-模型目录与上下文窗口不内置，只认服务端或用户声明的值；OpenAI / Anthropic 的 `/models` 不公布窗口，只能靠预设手填。
+模型目录与上下文窗口不内置（目录里的供应商除外），其余只认服务端或用户声明的值；OpenAI / Anthropic 的 `/models` 不公布窗口，只能靠预设手填。目录里的供应商自带清单和窗口，不探测也不需要 key。
 
 ### 地址、凭据与流错误
 
@@ -183,7 +198,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 旧版本保存的裸 `safeStorage` 密文会在第一次实际请求时兼容读取：密文保持不变，只补充当前绑定并原子写回。旧版没有历史地址信息，所以第一次只能绑定读取时的当前地址；迁移完成后若再修改协议或地址，仍需重新保存。旧版 `plain:` 回退格式会在系统安全存储可用时重新加密；安全存储不可用时保持原记录并明确提示。`null`、空字符串、缺字段、version 不匹配或无法解密的记录也会原样保留，但不会发送。
 
-Anthropic 使用 `x-api-key`，OpenAI 兼容与 Ollama 使用 `Authorization: Bearer`；没有 key 时请求不带认证头，由自托管服务决定是否允许，云服务通常会返回 401。模型能力、模型列表和 Ollama Cloud 额度请求都有 12 秒超时。
+Anthropic 使用 `x-api-key`，OpenAI 兼容与 Ollama 使用 `Authorization: Bearer`（目录里的 MiniMax 与 Vercel AI Gateway 说 Anthropic 协议，但要 Bearer）；没有 key 时请求不带认证头，由自托管服务决定是否允许，云服务通常会返回 401。模型能力、模型列表和 Ollama Cloud 额度请求都有 12 秒超时。
 
 网页打开请求只在协议为 `http:` 或 `https:` 时交给系统浏览器，其他协议直接拒绝。
 
@@ -259,7 +274,7 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 | 页 | 内容 |
 |---|---|
 | 模型预设 | 预设（模型、温度、上下文预算、思考档位）、默认主对话 / 分支预设 |
-| 供应商 | 地址、key、协议、思考格式与可选档位、key 状态、Ollama Cloud 额度 |
+| 供应商 | 从目录新增或手填、地址、key、协议、自填供应商的思考格式与档位、key 状态、Ollama Cloud 额度 |
 | 指令 | 三段可改写的提示词：主对话、分支、图示 |
 | 阅读 | 字体、字号、行距、栏宽，下方是同一套排版管道的实时预览 |
 | 用量 | 按范围的总输入 / 输出、缓存命中、回答次数与每日图表、本对话的缓存命中率、按模型统计、能力缓存与会话文件 |
