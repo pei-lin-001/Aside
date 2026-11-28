@@ -122,7 +122,12 @@ export function Margin() {
             <nav className="crumbs" aria-label="分支层级">
               {chain.map((link, index) =>
                 index === chain.length - 1 ? (
-                  <span key={link.id} className="crumb crumb-here" aria-current="true">
+                  <span
+                    key={link.id}
+                    className="crumb crumb-here"
+                    aria-current="true"
+                    title={index === 0 ? '主对话' : labels[index]}
+                  >
                     {index === 0 ? '主对话' : labels[index]}
                   </span>
                 ) : (
@@ -131,6 +136,7 @@ export function Margin() {
                       type="button"
                       className="crumb"
                       onClick={() => focus(index === 0 ? null : link.id)}
+                      title={index === 0 ? '主对话' : labels[index]}
                     >
                       {index === 0 ? '主对话' : labels[index]}
                     </button>

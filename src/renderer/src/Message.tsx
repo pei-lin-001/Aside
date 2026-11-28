@@ -376,6 +376,9 @@ export const Message = memo(function Message({
     (part) => !(part.kind === 'tool' && part.call.status === 'pending')
   )
   const isUser = node.role === 'user'
+  const canCopy = !streaming && Boolean(partition.answerText.trim())
+  const canRetry = !streaming && !isUser && Boolean(tail) && !forked
+  const canFork = !isUser && !forked
   const article = useRef<HTMLElement>(null)
   const [picked, setPicked] = useState<PickedPassage | null>(null)
   const [copied, setCopied] = useState(false)
@@ -464,34 +467,46 @@ export const Message = memo(function Message({
             />
           </div>
         )}
-        {/* Nothing to copy or regenerate until the answer has finished arriving. */}
-        {!streaming &&
-          (partition.answerText.trim() || (!isUser && tail && !forked)) && (
-            <div className="msg-acts">
-              {partition.answerText.trim() && (
-                <button
-                  type="button"
-                  className="msg-act"
-                  onClick={copy}
-                  aria-label={copied ? '已复制' : '复制'}
-                  data-name={copied ? '已复制' : '复制'}
-                >
-                  <Icon name={copied ? 'check' : 'copy'} />
-                </button>
-              )}
-              {!isUser && tail && !forked && (
-                <button
-                  type="button"
-                  className="msg-act"
-                  onClick={() => void retry(threadId)}
-                  aria-label="重试"
-                  data-name="重试"
-                >
-                  <Icon name="retry" />
-                </button>
-              )}
-            </div>
-          )}
+        {/* One row for every action on an answer; the fork is an action like
+            copy and retry, so it shares their box and still appears when an
+            empty answer leaves nothing to copy. */}
+        {(canCopy || canRetry || canFork) && (
+          <div className="msg-acts">
+            {canCopy && (
+              <button
+                type="button"
+                className="msg-act"
+                onClick={copy}
+                aria-label={copied ? '已复制' : '复制'}
+                data-name={copied ? '已复制' : '复制'}
+              >
+                <Icon name={copied ? 'check' : 'copy'} />
+              </button>
+            )}
+            {canRetry && (
+              <button
+                type="button"
+                className="msg-act"
+                onClick={() => void retry(threadId)}
+                aria-label="重试"
+                data-name="重试"
+              >
+                <Icon name="retry" />
+              </button>
+            )}
+            {canFork && (
+              <button
+                type="button"
+                className="msg-act fork-glyph"
+                onClick={() => fork(threadId, node.id)}
+                aria-label="从这条回答开一条分支"
+                data-name="开分支"
+              >
+                <Icon name="fork" />
+              </button>
+            )}
+          </div>
+        )}
         {forked && <ForkChips nodeId={node.id} threadId={threadId} />}
       </div>
       {picked &&
@@ -511,19 +526,6 @@ export const Message = memo(function Message({
           </button>,
           document.body
         )}
-      {!isUser && (
-        <div className="msg-gutter">
-          <button
-            type="button"
-            className="fork-glyph"
-            onClick={() => fork(threadId, node.id)}
-            aria-label="从这条回答开一条分支"
-            data-name="开分支"
-          >
-            <Icon name="fork" />
-          </button>
-        </div>
-      )}
     </article>
   )
 })

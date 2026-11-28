@@ -41,7 +41,11 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       key={session.id}
       className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
     >
-      <button className="rail-open" onClick={() => void openSession(session.id)}>
+      <button
+        className="rail-open"
+        onClick={() => void openSession(session.id)}
+        title={session.title || '未命名的钻研'}
+      >
         <span className="rail-title">{session.title || '未命名的钻研'}</span>
         <span className="rail-date">{dateLabel(session.updatedAt)}</span>
       </button>

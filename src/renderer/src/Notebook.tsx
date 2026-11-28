@@ -32,8 +32,6 @@ import { selectedPassage } from './selection'
 import { uid } from './session'
 import { useChat } from './store'
 
-/** How far the launcher sits above the composer. */
-const DOCK_GAP = 10
 /** Autosave waits for a pause in typing, not for a save button. */
 const SAVE_DELAY = 400
 const GEOMETRY_KEY = 'study-note-panel'
@@ -936,7 +934,11 @@ export function Notebook() {
 
   return (
     <>
-      <div className="note-dock" ref={dockRef} style={{ bottom: composerHeight + DOCK_GAP }}>
+      <div
+        className="note-dock"
+        ref={dockRef}
+        style={{ bottom: `calc(${composerHeight}px + var(--note-dock-gap))` }}
+      >
         <button
           type="button"
           ref={launchRef}

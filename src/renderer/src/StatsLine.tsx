@@ -30,21 +30,21 @@ const LIVE_TICK_MS = 250
 
 /** A ring that fills clockwise from the top; overflow reads as a full ring. */
 function ProgressRing({ fraction }: { fraction: number }) {
-  const radius = 5
+  const radius = 6
   const circumference = 2 * Math.PI * radius
   const filled = Math.min(1, Math.max(0, fraction))
   return (
-    <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true" focusable="false">
-      <circle cx="6.5" cy="6.5" r={radius} stroke="currentColor" strokeWidth="1.4" opacity="0.28" />
+    <svg className="stats-ring" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
+      <circle cx="8" cy="8" r={radius} stroke="currentColor" strokeWidth="1.4" opacity="0.28" />
       <circle
-        cx="6.5"
-        cy="6.5"
+        cx="8"
+        cy="8"
         r={radius}
         stroke="currentColor"
         strokeWidth="1.4"
         strokeLinecap="round"
         strokeDasharray={`${circumference * filled} ${circumference}`}
-        transform="rotate(-90 6.5 6.5)"
+        transform="rotate(-90 8 8)"
       />
     </svg>
   )
@@ -180,7 +180,7 @@ export function StatsLine({ threadId }: { threadId: string }) {
         </span>
       ) : null}
       {usage.total > 0 ? (
-        <span className="stats-group">
+        <span className="stats-group stats-tokens">
           <Icon name="database" size="sm" />
           <span className="stats-item">{fmtTokens(usage.total)} tok</span>
           {usage.cacheRate !== undefined && (

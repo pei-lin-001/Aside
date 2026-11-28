@@ -102,16 +102,25 @@
   --slow: 0.24s;
 
   /* control metrics — every form control sizes itself from this scale */
-  --ctl: 28px;
-  --ctl-sm: 24px;
-  --ctl-xs: 18px;
+  --ctl: 30px;
+  --ctl-sm: 26px;
+  --ctl-xs: 20px;
   /* the icon set: one drawing grid, three rendered sizes, one gap to text */
-  --icon-sm: 14px;
-  --icon-md: 16px;
-  --icon-lg: 20px;
+  --icon-sm: 16px;
+  --icon-md: 18px;
+  --icon-lg: 22px;
   --icon-gap: 6px;
   /* attachment thumbnail: a file the reader can see before sending */
   --thumb: 56px;
+  /* The note launcher sits above the composer; the thread's last row keeps
+     clear of it by the same size and gap, plus one 4px step of air. */
+  --note-dock-gap: 10px;
+  --note-dock-size: calc(var(--ctl) + 2px);
+  --note-dock-clear: calc(var(--note-dock-size) + var(--note-dock-gap) + 4px);
+  /* The unfold button in the page corner, and the room the folded head keeps
+     for it when the title would otherwise run under it. */
+  --rail-unfold-left: clamp(20px, 5vw, 52px);
+  --rail-unfold-clear: calc(var(--rail-unfold-left) + var(--ctl) + 12px);
 
   /* Type has three roles. --ui is the interface and never changes; --read is the
      page proper and follows the reader's font choice (App sets it from the
@@ -137,11 +146,11 @@
 
   /* One size per rank. Prose multiplies the reader's scale; the branch pane keeps
      its slightly smaller setting off the same multiplier. */
-  --fs-2xs: 11px; /* meta, labels, tool detail */
-  --fs-xs: 12px; /* secondary text, hints */
-  --fs-sm: 13px; /* UI body, lists, settings rows */
-  --fs-md: 14px; /* branch composer, a question in the margin */
-  --fs-lg: 15px; /* composer, a question on the page, rail glyphs */
+  --fs-2xs: 12px; /* meta, labels, tool detail */
+  --fs-xs: 13px; /* secondary text, hints */
+  --fs-sm: 14px; /* UI body, lists, settings rows */
+  --fs-md: 15px; /* branch composer, a question in the margin */
+  --fs-lg: 16px; /* composer, a question on the page, rail glyphs */
   --fs-read: calc(15.4px * var(--reader-scale));
   --fs-read-sm: calc(14.7px * var(--reader-scale));
   --fs-title-sm: 16px; /* rail mark, confirm title */
@@ -380,11 +389,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  transform: translate(-50%, -100%);
   animation: name-tip-in var(--fast) var(--ease);
-}
-.name-tip.is-below {
-  transform: translate(-50%, 0);
 }
 
 @keyframes name-tip-in {
@@ -483,7 +488,7 @@
   animation: unfold var(--slow) var(--ease);
   position: absolute;
   top: 38px;
-  left: clamp(20px, 5vw, 52px);
+  left: var(--rail-unfold-left);
   /* It is the only way back to the list, so it sits a shade darker than idle. */
   color: var(--ink-2);
 }
@@ -792,6 +797,14 @@
   pointer-events: none;
 }
 
+/* With the rail folded, the unfold button sits in the head's top-left corner.
+   Reserve its column on both sides so a centred title keeps its centre while
+   there is room, and only starts after the button when the pane is narrow. */
+.shell.rail-folded .page-head {
+  padding-left: max(clamp(24px, 5vw, 56px), var(--rail-unfold-clear));
+  padding-right: max(clamp(24px, 5vw, 56px), var(--rail-unfold-clear));
+}
+
 .page-title {
   max-width: var(--col);
   margin: 0 auto;
@@ -807,6 +820,9 @@
   min-height: 0;
   overflow-y: auto;
   padding: 24px clamp(24px, 5vw, 56px);
+  /* Scrolled to the end, the last action row clears the floating note button
+     above the composer instead of landing underneath it. */
+  padding-bottom: var(--note-dock-clear);
 }
 
 /* --- threads & messages --------------------------------------------------- */
@@ -838,7 +854,7 @@
 
 .msg {
   display: flex;
-  /* The fork mark sits at the end of the answer, where you stop reading. */
+  /* The answer's action row sits at its end, where you stop reading. */
   align-items: flex-end;
 }
 
@@ -866,10 +882,6 @@
 .msg-ask .msg-body {
   flex: 0 1 auto;
   max-width: 78%;
-}
-
-.msg-ask .msg-gutter {
-  display: none;
 }
 
 .msg-ask .ask-text {
@@ -1045,7 +1057,7 @@
 }
 
 .tool-btn {
-  height: 21px;
+  height: var(--ctl-xs);
   padding: 0 9px;
   border-radius: var(--r-xs);
   font-size: var(--fs-xs);
@@ -1112,8 +1124,8 @@
 }
 
 .msg-act {
-  width: 22px;
-  height: 22px;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
   display: grid;
   place-items: center;
   border-radius: var(--r-xs);
@@ -1186,12 +1198,6 @@
   font-size: var(--fs-2xs);
 }
 
-.msg-gutter {
-  display: flex;
-  justify-content: flex-end;
-  padding-bottom: 2px;
-}
-
 /* The fork button that appears under a selected passage: the one moment the
    page offers a single action, so it is the one solid vermilion mark. It takes
    --aside-ink rather than --aside because its 11px label has to stay legible. */
@@ -1250,12 +1256,8 @@
 }
 
 .fork-glyph {
-  width: var(--ctl-sm);
-  height: var(--ctl-sm);
-  display: grid;
-  place-items: center;
-  border-radius: var(--r-sm);
-  /* The branch entry at the end of an answer: vermilion, dimmed until wanted. */
+  /* Size and box come from .msg-act; only the mark's colour and quietness are
+     its own. Vermilion, dimmed until wanted. */
   color: var(--aside);
   opacity: 0.45;
   transition: opacity var(--fast) var(--ease), color var(--fast) var(--ease),
@@ -1642,7 +1644,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--icon-gap);
-  height: 22px;
+  height: var(--ctl-sm);
   margin-left: -5px;
   padding: 0 7px 0 5px;
   border-radius: var(--r-sm);
@@ -1694,7 +1696,7 @@
   align-items: center;
   gap: var(--icon-gap);
   max-width: 100%;
-  min-height: 22px;
+  min-height: var(--ctl-sm);
   margin-left: -5px;
   padding: 0 7px 0 5px;
   border-radius: var(--r-sm);
@@ -2223,9 +2225,9 @@
 }
 
 .think-refresh {
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
+  flex: 0 0 var(--ctl-sm);
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
   display: grid;
   place-items: center;
   border-radius: var(--r-sm);
@@ -2337,6 +2339,13 @@
   opacity: 0.85;
 }
 
+/* The context ring is a chrome icon like the two beside it, so it takes the
+   same small size rather than a size of its own. */
+.stats-ring {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
 .stats-sep {
   opacity: 0.55;
 }
@@ -2351,6 +2360,14 @@
 @container (max-width: 320px) {
   .stats-rounds,
   .stats-sep-rounds {
+    display: none;
+  }
+}
+
+/* The page beside an open branch can be only 250px wide. Below this the token
+   total is the first whole group to go; speed and the context ring remain. */
+@container (max-width: 300px) {
+  .stats-tokens {
     display: none;
   }
 }
@@ -2443,7 +2460,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 28px;
+  height: var(--ctl);
   padding: 0 8px;
   border-radius: var(--r-sm);
   font-size: var(--fs-sm);
@@ -2618,9 +2635,9 @@ button.crumb:hover {
 }
 
 .close {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
+  flex: 0 0 var(--ctl-sm);
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
   display: grid;
   place-items: center;
   border-radius: var(--r-sm);
@@ -3046,7 +3063,7 @@ button.crumb:hover {
   align-items: center;
   gap: var(--icon-gap);
   width: 100%;
-  height: 32px;
+  height: var(--ctl);
   padding: 0 10px;
   font-size: var(--fs-sm);
   color: var(--ink-2);
@@ -4420,7 +4437,7 @@ button.crumb:hover {
 }
 
 .slot-head .btn {
-  height: 24px;
+  height: var(--ctl-sm);
   margin-right: -8px;
 }
 
@@ -4440,7 +4457,7 @@ button.crumb:hover {
 }
 
 .range-btn {
-  height: 26px;
+  height: var(--ctl-sm);
   padding: 0 12px;
   border-radius: var(--r-sm);
   font-size: var(--fs-sm);
@@ -4790,8 +4807,8 @@ button.crumb:hover {
 
 .note-launch {
   position: relative;
-  width: calc(var(--ctl) + 2px);
-  height: calc(var(--ctl) + 2px);
+  width: var(--note-dock-size);
+  height: var(--note-dock-size);
   display: grid;
   place-items: center;
   border-radius: 50%;
