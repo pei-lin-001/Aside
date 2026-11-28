@@ -189,7 +189,6 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                   aria-expanded={open}
                   title={project.root}
                 >
-                  <Icon name="chevron" size="sm" className="rail-chevron" />
                   <Icon name="folder" size="sm" />
                   <span className="rail-project-name">{project.name}</span>
                 </button>
@@ -209,6 +208,15 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                 >
                   <Icon name="trash" size="sm" />
                 </button>
+                {/* The same place as the section heads' chevrons: the row's own
+                    button above carries the state for assistive tech. */}
+                <span
+                  className="rail-chevron-end"
+                  aria-hidden="true"
+                  onClick={() => toggleProject(project)}
+                >
+                  <Icon name="chevron" size="sm" className={`rail-chevron${open ? ' is-open' : ''}`} />
+                </span>
               </div>
               {open && chatsIn(project).map((session) => row(session, true))}
             </div>

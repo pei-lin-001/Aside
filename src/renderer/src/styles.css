@@ -569,7 +569,7 @@
   transition: transform var(--fast) var(--ease);
 }
 [aria-expanded='true'] > .rail-chevron,
-[aria-expanded='true'] .rail-project-open > .rail-chevron {
+.rail-chevron.is-open {
   transform: rotate(180deg);
 }
 .rail-label-toggle:hover {
@@ -615,6 +615,16 @@
 .rail-project-open svg {
   flex: 0 0 auto;
   color: var(--ink-3);
+}
+
+.rail-chevron-end {
+  flex: 0 0 var(--ctl-sm);
+  height: var(--ctl-sm);
+  margin-right: 4px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+  cursor: pointer;
 }
 
 .rail-project-name {
