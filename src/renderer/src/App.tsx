@@ -7,6 +7,8 @@ import { PanelIcon } from './Icons'
 import { Rail } from './Rail'
 import { Settings } from './Settings'
 import { normalizeReading } from '../../shared/reading'
+import { normalizeTheme } from '../../shared/theme'
+import { useTheme } from './theme'
 import { useChat } from './store'
 
 export function App() {
@@ -34,6 +36,10 @@ export function App() {
   // panes at once and needs no re-render of the prose. The font is a stack name:
   // the stacks themselves live in styles.css next to the rest of the type.
   const reading = normalizeReading(settings?.preferences?.reading)
+  // 外观 is one attribute on <html>: the dark block in styles.css swaps the
+  // colour tokens, and every component rule above already reads them. While
+  // the settings are loading, main's launch stamp is left alone.
+  useTheme(settings ? normalizeTheme(settings.preferences?.theme) : null)
   useEffect(() => {
     const style = document.documentElement.style
     style.setProperty('--reader-scale', String(reading.fontScale))

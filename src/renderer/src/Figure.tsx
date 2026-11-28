@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { usePaintedTheme } from './theme'
 
 /**
  * The escape hatch: a real script, a canvas, anything that needs state.
@@ -48,6 +49,10 @@ const TOKEN_NAMES = [
 
 /** Palette plus the type the surrounding prose actually uses (the reading font). */
 function readTokens(element: Element): string {
+  // A frame is an opaque-origin document: it inherits nothing from the page, so
+  // the palette and the colour-scheme are copied into its own :root. Reading the
+  // computed style at mount, and again when the theme flips, is what keeps it
+  // from carrying a stale palette.
   const style = getComputedStyle(element)
   const vars = TOKEN_NAMES.map((name) => [name, style.getPropertyValue(name).trim()])
     .filter(([, value]) => value)
@@ -62,7 +67,7 @@ function readTokens(element: Element): string {
   // requests in subframes on file://, and CORS blocks them in dev). Figures fall
   // back to the system CJK face; carrying the face over would need a custom
   // app:// scheme, or the main process handing the frame the font bytes.
-  return `:root { ${vars} }
+  return `:root { ${vars} color-scheme: ${style.colorScheme}; }
 body { font-family: ${style.fontFamily}; font-size: ${size}px; line-height: ${line}; color: var(--ink); }`
 }
 
@@ -80,15 +85,24 @@ const WIDGET_REPORTER = `
 
 export function WidgetFigure({ html }: { html: string }) {
   const frame = useRef<HTMLIFrameElement>(null)
+  const theme = usePaintedTheme()
   const [tokens, setTokens] = useState<string | null>(null)
   // Hidden until the frame has said how tall it is: before that it is the
   // default 150px box, which would flash as a blank gap and then jump.
   const [ready, setReady] = useState(false)
 
   // The iframe element sits in the prose, so its computed style is the prose's.
+  // Re-read it when the theme flips: the frame has to be rebuilt with the new
+  // token values, since a sandboxed document cannot observe the page's.
   useLayoutEffect(() => {
     if (frame.current) setTokens(readTokens(frame.current))
-  }, [])
+  }, [theme])
+
+  // A rebuilt document reports a new height; until it does, the old one would
+  // be a stale box around different content.
+  useEffect(() => {
+    if (tokens !== null) setReady(false)
+  }, [tokens])
 
   const doc = useMemo(
     () =>

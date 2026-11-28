@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell } from 'electron'
 import { realpath, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type {
@@ -28,6 +28,7 @@ import {
 import { readJSONFile } from './atomicJson'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
+import { LAUNCH_BACKGROUND, normalizeTheme } from '../shared/theme'
 import {
   deleteNote,
   deleteSession,
@@ -99,12 +100,17 @@ async function trustedProjectRoot(raw?: string): Promise<string | undefined> {
 }
 
 function createWindow() {
+  // The window paints its own background before the renderer has read the
+  // settings file. Ask the native theme — already set from the preference — so
+  // a dark launch never flashes a light sheet (and the light value is the
+  // current --paper, which the old hard-coded colour no longer was).
+  const theme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
     minWidth: 900,
     minHeight: 560,
-    backgroundColor: '#eef0e9',
+    backgroundColor: LAUNCH_BACKGROUND[theme],
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 16, y: 18 },
     webPreferences: {
@@ -129,13 +135,25 @@ function createWindow() {
   // and abort rights, so a remote origin must never be able to claim the window.
   const devURL = process.env.ELECTRON_RENDERER_URL ?? ''
   const local = devURL.startsWith('http://localhost:') || devURL.startsWith('http://127.0.0.1:')
-  if (devURL && local) win.loadURL(devURL)
-  else win.loadFile(join(__dirname, '../renderer/index.html'))
+  // The first paint happens before the app has read the settings, so the theme
+  // rides along in the URL and index.html stamps `<html data-theme>` at once.
+  if (devURL && local) win.loadURL(`${devURL}${devURL.includes('?') ? '&' : '?'}theme=${theme}`)
+  else win.loadFile(join(__dirname, '../renderer/index.html'), { query: { theme } })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // The preference decides the window's first colour and the native menus, so
+  // it is read before anything is shown. A broken settings file falls back to
+  // the system theme; the renderer reports the real error on boot.
+  const saved = await getSettings().catch(() => null)
+  nativeTheme.themeSource = normalizeTheme(saved?.preferences?.theme)
+
   ipcMain.handle('settings:get', () => getSettings())
-  ipcMain.handle('settings:save', (_e, settings: Settings) => saveSettings(settings))
+  ipcMain.handle('settings:save', async (_e, settings: Settings) => {
+    await saveSettings(settings)
+    // Native menus, dialogs and context menus follow the reader's choice too.
+    nativeTheme.themeSource = normalizeTheme(settings.preferences?.theme)
+  })
   ipcMain.handle('key:status', (_e, providers: Provider[]) => keyStatus(providers))
   ipcMain.handle('key:set', (_e, provider: Provider, key: string) => setKey(provider, key))
   ipcMain.handle('secret:available', () => safeStorage.isEncryptionAvailable())

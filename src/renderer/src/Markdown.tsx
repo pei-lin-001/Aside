@@ -79,7 +79,14 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live?: bo
     // re-highlight on every frame, so hold the plain text until the stream ends.
     if (live) return
     let alive = true
-    codeToHtml(code, { lang: LANGS[lang] ?? (lang || 'text'), theme: 'github-light' })
+    codeToHtml(code, {
+      lang: LANGS[lang] ?? (lang || 'text'),
+      // Both themes ship in the markup as CSS variables; styles.css picks one
+      // from <html data-theme>. Shiki's own backgrounds are not used: the block
+      // keeps the page's surface, so a theme flip can never paint a box.
+      themes: { light: 'github-light', dark: 'github-dark-default' },
+      defaultColor: false
+    })
       .then((value) => alive && setHtml(value))
       .catch(() => alive && setHtml(null))
     return () => {

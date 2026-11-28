@@ -1,4 +1,5 @@
 import type { PromptOverrides } from './prompts'
+import type { ThemePreference } from './theme'
 
 export type ProviderKind = 'openai' | 'openai-responses' | 'anthropic' | 'google' | 'ollama'
 
@@ -98,6 +99,8 @@ export interface Preset {
  * migration: it simply reads as defaults until something is changed.
  */
 export interface Preferences {
+  /** Absent in profiles saved before 外观 existed; reads as 跟随系统. */
+  theme?: ThemePreference
   prompt?: PromptOverrides
   reading?: {
     /** Multiplier on the prose size; 1 is the designed value. */

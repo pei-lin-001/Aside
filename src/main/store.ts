@@ -15,6 +15,7 @@ import type {
 import { normalizeNote, sessionNotes, sortNotes } from '../shared/notes'
 import { collectUsageRecords } from '../shared/usageRecords'
 import { normalizeReading } from '../shared/reading'
+import { normalizeTheme } from '../shared/theme'
 import {
   isLoopbackBaseURL,
   normalizeProvider,
@@ -133,6 +134,9 @@ export async function getSettings(): Promise<Settings> {
       ? {
           preferences: {
             ...stored.preferences,
+            // Absent means 跟随系统; written explicitly so the main process can
+            // set nativeTheme from the file without guessing.
+            theme: normalizeTheme(stored.preferences.theme),
             ...(stored.preferences.reading
               ? { reading: normalizeReading(stored.preferences.reading) }
               : {})

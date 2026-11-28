@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>旁问 · Aside</title>
+    <script>
+      // The window is already painted in the right paper (main sets its
+      // backgroundColor from the saved preference). Stamp the theme before the
+      // stylesheet applies so the first frame is the same colour, not a flash
+      // of the other theme while the settings file is being read.
+      ;(function () {
+        var theme = new URLSearchParams(location.search).get('theme')
+        if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
