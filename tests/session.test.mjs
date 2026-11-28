@@ -28,13 +28,14 @@ import {
   withQuote
 } from '../src/renderer/src/session.ts'
 import { referencedAttachmentIds } from '../src/shared/attachments.ts'
-import { branchNote } from '../src/shared/prompts.ts'
+import { branchNote, docAsideNote, systemPromptFor } from '../src/shared/prompts.ts'
+import { planDocumentContext } from '../src/renderer/src/documentContext.ts'
 
 /** The built-in note every branch's first question opens with. */
 const NOTE = branchNote()
 
-/** Stands in for the document-aside note that its own step will add. */
-const DOC_NOTE = '（这是一条正文旁问。）'
+/** The note a document aside opens with. */
+const DOC_NOTE = docAsideNote()
 
 function message(id, role, content, extra = {}) {
   return { id, role, content, createdAt: id.length, ...extra }
@@ -806,8 +807,8 @@ test('文档会话：根线程零消息，旁问只带自己的消息，首问�
     locator: { kind: 'whole' }
   })
   assert.deepEqual(inheritedNodes(session, aside.threadId), [])
-  // No document prompt exists yet: a document anchor gets no note at all, and
-  // the branch's note is never used for it.
+  // Without a caller-supplied document note the first question is just the
+  // question; the branch's note is never used for a document anchor.
   assert.deepEqual(contextMessages(session, aside.threadId).map(({ content }) => content), [
     '整篇讲什么',
     '讲的是……'
@@ -867,4 +868,100 @@ test('正文锚点的线程继承父线程全部，旁问里再开的分支仍�
   )
   // A document anchor forks from the text, not from a message.
   assert.deepEqual(threadsForkedAt(session, 'd1'), [])
+})
+
+/** A long markdown document: the outline fits where the whole text does not. */
+function docText() {
+  const lines = ['# 第一章 起点']
+  for (let i = 1; i <= 120; i += 1)
+    lines.push(`第一章第 ${i} 行：这一段写得很长，目的是让整篇正文放不进系统提示词。`)
+  lines.push('## 1.1 梯度下降')
+  for (let i = 1; i <= 120; i += 1)
+    lines.push(`梯度下降第 ${i} 行：沿着负梯度方向走一步，步长由学习率决定。`)
+  lines.push('## 1.2 学习率')
+  for (let i = 1; i <= 120; i += 1)
+    lines.push(`学习率第 ${i} 行：太大就震荡，太小就走得慢。`)
+  return lines.join('\n')
+}
+
+/** A text locator only plans the window here; resolving it is another module. */
+function docLocator(lineStart, lineEnd, text) {
+  return {
+    kind: 'text',
+    start: 0,
+    end: 1,
+    lineStart,
+    lineEnd,
+    text,
+    before: '',
+    after: '',
+    docHash: 'hash'
+  }
+}
+
+test('同一篇文档上的两条旁问拿到逐字节相同的系统提示词', () => {
+  const text = docText()
+  const first = planDocumentContext({
+    title: '优化笔记',
+    text,
+    anchor: docLocator(160, 161, '沿着负梯度方向走一步'),
+    base: 1000,
+    limit: 4000
+  })
+  const second = planDocumentContext({
+    title: '优化笔记',
+    text,
+    anchor: docLocator(260, 261, '太大就震荡'),
+    base: 1000,
+    limit: 4000
+  })
+
+  // The document is the shared prefix of every aside on it: the anchor moves,
+  // the prompt does not.
+  assert.equal(
+    systemPromptFor({ document: first.section }),
+    systemPromptFor({ document: second.section })
+  )
+  assert.match(systemPromptFor({ document: first.section }), /优化笔记/)
+  assert.notDeepEqual(first.window, second.window)
+})
+
+test('文档旁问的首问带旁注、窗口和引文，后续轮次逐字节重放', () => {
+  const text = docText()
+  const quote = '沿着负梯度方向走一步'
+  const anchor = docLocator(160, 161, quote)
+  const plan = planDocumentContext({ title: '优化笔记', text, anchor, base: 1000, limit: 4000 })
+  assert.equal(plan.section.mode, 'outline')
+  assert.ok(plan.window)
+
+  let session = { ...createSession(), doc: { kind: 'file', projectId: 'p1', path: 'notes/优化.md' } }
+  const main = session.mainThreadId
+  const aside = forkDocThread(session, main, anchor, 'quick', quote)
+  session = aside.session
+  session = append(session, aside.threadId, message('d1', 'user', '这句话什么意思'))
+  const options = { note: NOTE, documentNote: DOC_NOTE, documentWindow: plan.window }
+  const firstTurn = contextMessages(session, aside.threadId, 0, undefined, 0, options)
+
+  // Three things ride on the first question and nowhere else: the note, the
+  // nearby text, then the quote.
+  assert.equal(firstTurn.length, 1)
+  assert.equal(
+    firstTurn[0].content,
+    [
+      DOC_NOTE,
+      `正文第 ${plan.window.fromLine}–${plan.window.toLine} 行：\n${plan.window.text}`,
+      `针对这段：\n> ${quote}`,
+      '这句话什么意思'
+    ].join('\n\n')
+  )
+  // A document aside speaks with its own note, never the branch's.
+  assert.ok(!firstTurn[0].content.includes(NOTE))
+
+  session = append(session, aside.threadId, message('d2', 'assistant', '意思是……'))
+  session = append(session, aside.threadId, message('d3', 'user', '为什么'))
+  const secondTurn = contextMessages(session, aside.threadId, 0, undefined, 0, options)
+  // The window is planned from the same text and anchor every turn, so the old
+  // request is a byte-identical prefix of the new one.
+  assert.deepEqual(secondTurn.slice(0, firstTurn.length), firstTurn)
+  assert.equal(secondTurn[1].content, '意思是……')
 })

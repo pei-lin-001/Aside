@@ -274,10 +274,10 @@ messages = [旁问首问（旁注 + [附近正文] + 引文 + 读者的问题）
 ```ts
 export interface DocumentSection {
   title: string
-  /** 全文，或只有大纲；见下面的预算。 */
+  /** 全文、大纲，或 title 模式下为 ''。 */
   text: string
-  /** text 是大纲而不是全文。 */
-  outline?: boolean
+  /** 三种写法：整篇、提纲、只有标题一行。 */
+  mode: 'whole' | 'outline' | 'title'
 }
 
 export function systemPromptFor(input: {
@@ -287,14 +287,14 @@ export function systemPromptFor(input: {
 }): string
 ```
 
-正文段排在 `PLAIN_RULES` 之后、项目沙箱之前：先说材料，再说在哪儿动手，最后是图示契约（图示契约留在末尾，因为它是任务相关度最高的那段）。三种写法只差开头那句：
+正文段排在 `PLAIN_RULES` 之后、项目沙箱之前：先说材料，再说在哪儿动手，最后是图示契约（图示契约留在末尾，因为它是任务相关度最高的那段）。三种写法只差开头那句（第三种只有这一句，没有正文）：
 
 ```
 （以下是读者正在读的正文：{title}）
 {text}
 
-（……正文太长，这里只有提纲；与问题相关的那一段会随问题附上。）
-（……这个模型的窗口放不下，只有引文会随问题附上。）
+（正文太长，这里只有提纲；与问题相关的那一段会随问题附上。）
+（读者正在读的正文：{title}。这个模型的窗口放不下全文，只有引文会随问题附上。）
 ```
 
 `ChatRequest` 加同名字段 `document?: DocumentSection`，由渲染层拼好后交给主进程；`runTurn()` 把它转给 `systemPromptFor()`。正文不在主进程读：第三、四阶段的正文不是文件，而且渲染层本来就得有这份文本才能显示和定位。
@@ -307,15 +307,15 @@ export function systemPromptFor(input: {
 - 附近的正文：只有大纲模式才有，形如 `正文第 412–448 行：` 加一段原文。
 - 引文：复用今天的 `withQuote()`，`针对这段：> …`。
 
-旁注按**线程自己**的锚点选，不再按请求选：`walk()` 里每条祖先线程的首问都用它自己那一种旁注。同一条线程重放时字节不变（这一点今天也成立），而且文档旁问 → 里面再开的分支这种混合链不会再给文档旁问套上一句分支旁注。`ContextOptions` 因此从一个 `note` 变成 `{ note?, documentNote? }`，现有 `{ note: '…' }` 的测试调用不受影响。
+旁注按**线程自己**的锚点选，不再按请求选：`walk()` 里每条祖先线程的首问都用它自己那一种旁注。同一条线程重放时字节不变（这一点今天也成立），而且文档旁问 → 里面再开的分支这种混合链不会再给文档旁问套上一句分支旁注。`ContextOptions` 因此从一个 `note` 变成 `{ note?, documentNote?, documentWindow? }`，现有 `{ note: '…' }` 的测试调用不受影响。
 
 ### 预算：整篇还是提纲
 
 ```ts
 // src/renderer/src/documentContext.ts
 export interface DocumentPlan {
-  /** 进系统提示词的那一段；null 表示这个窗口连正文段都放不下，只发引文。 */
-  section: DocumentSection | null
+  /** 进系统提示词的那一段；不会缺席，窗口再小也有一行标题。 */
+  section: DocumentSection
   /** 只有大纲模式：锚点附近的一段正文，随首问发出。 */
   window?: { text: string; fromLine: number; toLine: number }
   /** section 会占的 token，用来 reserve，不用再估一次。 */
@@ -342,22 +342,22 @@ export function planDocumentContext(input: {
 | `OUTLINE_MAX_LINES` | 200 | markdown 标题行数；再长的提纲没人看，也白占前缀 |
 | `WINDOW_LINES` | 120 | 大纲模式下锚点上下各 60 行 |
 | `WINDOW_TOKENS` | 2000 | 和行数取小，长行不会把窗口撑爆 |
-| `DOC_MIN_TOKENS` | 200 | 连这个都放不下就不给正文段，只留引文 |
+| `DOC_MIN_TOKENS` | 200 | 连这个都放不下就只留一行标题，正文段为空 |
 
-判断很简单：`available = limit > 0 ? limit - base : DOC_WHOLE_MAX`，`docAllow = available * DOC_SHARE`；整篇放得下就整篇，放不下就提纲 + 窗口。提纲取 markdown 标题（`^#{1,6} `），没有标题的文本取每 100 行的第一行非空内容，形如 `L412 # 3.2 梯度下降`。窗口从锚点所在行往两边扩到 `WINDOW_LINES` 或 `WINDOW_TOKENS`，再对齐到最近的标题边界（有的话）。问整篇的旁问没有锚点，就只有提纲。
+判断很简单：`available = limit > 0 ? limit - base : DOC_WHOLE_MAX`，`docAllow = available * DOC_SHARE`；整篇放得下就整篇，放不下就提纲 + 窗口；连 `DOC_MIN_TOKENS` 都放不下时就只有一行标题（`mode: 'title'`），引文照发。提纲取 markdown 标题（`^#{1,6} `），没有标题的文本取每 100 行的第一行非空内容，形如 `L412 # 3.2 梯度下降`。窗口从锚点所在行往两边扩到 `WINDOW_LINES` 或 `WINDOW_TOKENS`，再对齐到最近的标题边界（有的话）。问整篇的旁问没有锚点，就只有提纲。
 
 ### 前缀稳定性的三条规矩
 
 1. 系统提示词里**只有**与文档、项目、读者改写有关的东西；引文、窗口、线程 id、时间一概不进。
-2. `DocumentSection` 只由（正文文本、标题、是否大纲）决定，不由锚点决定。同一篇文档上的两个旁问，系统提示词逐字节相同；两个阶段切换（整篇 ↔ 大纲）只发生在窗口或预设变化时，那是换了一条缓存，不是每条都换。
+2. `DocumentSection` 只由（正文文本、标题、mode）决定，不由锚点决定。同一篇文档上的两个旁问，系统提示词逐字节相同；两个阶段切换（整篇 ↔ 大纲）只发生在窗口或预设变化时，那是换了一条缓存，不是每条都换。
 3. 每条线程自己的旁注、窗口、引文只出现在首问里，后续轮次原样重放。
 
 ### 与现有机制的交互
 
 - **裁剪**：`promptReserve()` 把正文段算进固定成本，`keptEntries()` 照旧按 `limit - reserve` 裁消息。也就是说正文先占，旁问让路：一篇 30k token 的论文放进 32k 窗口，旁问只剩两三千 token，旧的会被裁掉。这是有意的——正文才是这场会话的主角。
 - **没有窗口**（`limit === 0`）：按 `DOC_WHOLE_MAX` 封顶，不触发裁剪，`contextSize()` 没有分母，圆环照旧不显示。
-- **附件**：不动。附件挂在用户消息上，`attachmentsTokens()` 早已计进 `nodeCost()`；第三阶段的框选截图就是首问上的一个图片附件，现有的 `attachmentGate()` / `attachmentRefusal()` 原样判断。但 `store.ts` 里还有一处会重新走一遍上下文：`requestAttachments()`（send / retry 的附件闸门）自己算 `promptReserve()` + `contextMessages()`，只为了知道「哪些附件真的会被发出去」。加了正文段之后这两个参数必须和 `streamInto()` 逐字一致（同样的 `root` / `prompts` / `document` / `documentNote`），否则「被裁掉的附件不拦」这个判断会漂。
-- **工具沙箱**：`sessionProjectId(session)` 给出根目录，文件正文仍在项目里，`ls` / `read` / `grep` / `find` / `write` / `edit` 全部照旧可用。注意正文是**请求时**的快照：模型在一轮里 `write` 了这份文件，这一轮的正文不会变，下一次旁问才读到新内容。
+- **附件**：不动。附件挂在用户消息上，`attachmentsTokens()` 早已计进 `nodeCost()`；第三阶段的框选截图就是首问上的一个图片附件，现有的 `attachmentGate()` / `attachmentRefusal()` 原样判断。但 `store.ts` 里还有一处会重新走一遍上下文：`requestAttachments()`（send / retry 的附件闸门）自己算 `promptReserve()` + `contextMessages()`，只为了知道「哪些附件真的会被发出去」。加了正文段之后这两个参数必须和 `streamInto()` 逐字一致（同样的 `root` / `prompts` / `document` / `documentNote` / `documentWindow`），否则「被裁掉的附件不拦」这个判断会漂。
+- **工具沙箱**：`sessionProjectId(session)` 给出根目录，文件正文仍在项目里。按已定 4，文档会话只发读工具（`ls` / `read` / `grep` / `find`），`write` / `edit` 不进 schema，模型点名要写也会被拒。注意正文是**请求时**的快照：模型在一轮里 `write` 了这份文件，这一轮的正文不会变，下一次旁问才读到新内容。
 - **统计行**：`StatsLine` 的 `promptReserve()` 也加上 `document`，`contextSize()` 因此把正文算进去，圆环从一开始就显示六七成。这是实话：供应商就是这么算的。
 - **提示词函数**：`promptReserve(input: { root?, prompts? })` 跟着多一个 `document?`（它的 `base` 就是 `estimateTokens(systemPromptFor(...)) + TOOL_SCHEMA_TOKENS`）；主进程 `runTurn()` 拼 system 时直接用 `req.document`，不再多传一层。
 

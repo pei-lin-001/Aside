@@ -1,11 +1,13 @@
 /**
  * What the model is told before it answers.
  *
- * One system prompt, byte-identical for every request. Providers cache by exact
- * prefix starting at the system prompt, and a branch inherits the main column's
- * messages: only a shared system prompt lets that long history be a cache hit.
- * What makes a branch a branch therefore travels in its first question
- * (`branchNote`), after the inherited history and stable from turn to turn.
+ * One system prompt per document, and the same bytes for every request inside
+ * it. Providers cache by exact prefix starting at the system prompt, and a
+ * branch inherits the main column's messages: only a shared system prompt lets
+ * that long history be a cache hit. A document is the shared prefix of every
+ * aside on it, and what makes one aside an aside travels in its first question
+ * (`branchNote`, `DOC_ASIDE_PROMPT`), after the inherited history and stable
+ * from turn to turn.
  *
  * Both audiences still share the same contracts. The main system prompt opens
  * with the role (a tutor beside the reader); both must make the explanation land
@@ -197,6 +199,21 @@ export const BRANCH_PROMPT = [
   '- 这一栏比正文窄：图更小，SVG 的 viewBox 宽不超过 360。'
 ].join('\n')
 
+/**
+ * The same kind of aside note, for a passage of a document the reader is
+ * reading. There is no main answer to explain from, so it names the passage
+ * and leaves the rest of the branch rules alone. Not a rewriteable slot yet:
+ * the settings page lists three, and a fourth is a later decision.
+ */
+export const DOC_ASIDE_PROMPT = [
+  '（这是一条正文旁问：读者正在读上面给出的正文，划出其中一段来问你；没有划出段落时，他问的是整篇。）',
+  '- 他多半是这一段没看懂。先找出卡住他的那一两个点：一个没解释的词，一步跳过的推理，或者一个太抽象、抓不住的说法。只补这几处，补到他能回去把这一段读懂。',
+  '- 不要用同样的术语再说一遍。从最具体的东西讲起：一个小到能手算的例子，再回到原文。',
+  '- 从这一段直接接着讲：不要重新介绍整篇文档，不要复述他刚读过的内容，也不顺势展开新的话题。',
+  '- 问的是一段，范围就收在这一段上，讲透；问的是整篇，先给全篇的主线，细节留给他追问。讲清了就停。',
+  '- 这一栏比正文窄：图更小，SVG 的 viewBox 宽不超过 360。'
+].join('\n')
+
 /** Lifted from the tool loop: the model needs to know the sandbox before it acts. */
 function projectSection(root: string) {
   return [
@@ -224,8 +241,52 @@ export function branchNote(prompts?: PromptOverrides): string {
   return slot(prompts?.branch, BRANCH_PROMPT)
 }
 
-export function systemPromptFor(input: { root?: string; prompts?: PromptOverrides }): string {
+/**
+ * The document aside's built-in note. No slot replaces it: `DEFAULT_PROMPTS`
+ * has exactly the three slots the settings page offers.
+ */
+export function docAsideNote(): string {
+  return DOC_ASIDE_PROMPT
+}
+
+/**
+ * What the system prompt says about the text the reader is in. The three modes
+ * differ in how much of it the model can see, so the model never has to guess
+ * whether the quote in front of it is the whole document or a passage.
+ */
+export interface DocumentSection {
+  title: string
+  /** The whole text, the outline, or '' in `title` mode. */
+  text: string
+  /** Which of the three openings below applies. */
+  mode: 'whole' | 'outline' | 'title'
+}
+
+/**
+ * The document block as it lands in the system prompt. `title` mode is one
+ * merged line with no body: the plan only chooses it when the window cannot
+ * hold any of the text, and even then the model has to know which document the
+ * quote belongs to.
+ */
+export function documentSectionText(document: DocumentSection): string {
+  if (document.mode === 'title') {
+    return `（读者正在读的正文：${document.title}。这个模型的窗口放不下全文，只有引文会随问题附上。）`
+  }
+  const head = `（以下是读者正在读的正文：${document.title}）\n${document.text}`
+  return document.mode === 'outline'
+    ? `${head}\n\n（正文太长，这里只有提纲；与问题相关的那一段会随问题附上。）`
+    : head
+}
+
+export function systemPromptFor(input: {
+  root?: string
+  prompts?: PromptOverrides
+  document?: DocumentSection
+}): string {
   const parts = [slot(input.prompts?.main, MAIN_PROMPT), PLAIN_RULES]
+  // The material comes before where to work in it, and the figure contract stays
+  // last because it is the most task-specific block.
+  if (input.document) parts.push(documentSectionText(input.document))
   if (input.root) parts.push(projectSection(input.root))
   parts.push(slot(input.prompts?.figure, FIGURE_RULES))
   return parts.join('\n\n')

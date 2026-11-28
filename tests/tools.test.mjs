@@ -38,6 +38,29 @@ test('工具清单与写操作标记一致', () => {
   assert.equal(mutates('unknown'), false)
 })
 
+test('正文旁问的 schema 只留读工具', async () => {
+  const { toolSchemas } = await import('../src/shared/toolSchemas.ts')
+  assert.deepEqual(
+    toolSchemas().map((tool) => tool.name),
+    ['ls', 'read', 'grep', 'find', 'write', 'edit']
+  )
+  // A reading desk may look things up and changes nothing.
+  assert.deepEqual(toolSchemas({ readOnly: true }).map((tool) => tool.name), [
+    'ls',
+    'read',
+    'grep',
+    'find'
+  ])
+  assert.deepEqual(toolSchemas({ readOnly: false }).map((tool) => tool.name), [
+    'ls',
+    'read',
+    'grep',
+    'find',
+    'write',
+    'edit'
+  ])
+})
+
 test('词法路径解析允许项目内规范路径并拒绝越界和绝对路径', async (t) => {
   const { root } = await workspace(t)
 

@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { FIGURE_RULES, branchNote, systemPromptFor } from '../src/shared/prompts.ts'
+import {
+  DOC_ASIDE_PROMPT,
+  FIGURE_RULES,
+  branchNote,
+  docAsideNote,
+  documentSectionText,
+  systemPromptFor
+} from '../src/shared/prompts.ts'
 
 test('主对话与分支拿到同一份系统提示词，分支的说明另放', () => {
   const prompts = { main: '正文怎么讲。', branch: '这是分支的说明。', figure: '图示怎么画。' }
@@ -137,6 +144,73 @@ test('图示不限张数，能交互就做成交互的，并给出 widget 的写
 test('篇幅跟着主线走；分支不要求比主回答短', () => {
   assert.doesNotMatch(branchNote(), /比主回答短/)
   assert.match(systemPromptFor({}), /篇幅跟着主线走/)
+})
+
+test('正文段有三种写法，位置在讲解规则之后、项目沙箱之前', async () => {
+  const { DEFAULT_PROMPTS, PLAIN_RULES } = await import('../src/shared/prompts.ts')
+  const whole = { title: '优化笔记', text: '# 梯度下降\n\n往低处走。', mode: 'whole' }
+  const outline = { title: '优化笔记', text: 'L120 # 梯度下降', mode: 'outline' }
+  const title = { title: '优化笔记', text: '', mode: 'title' }
+
+  assert.equal(
+    documentSectionText(whole),
+    '（以下是读者正在读的正文：优化笔记）\n# 梯度下降\n\n往低处走。'
+  )
+  assert.equal(
+    documentSectionText(outline),
+    '（以下是读者正在读的正文：优化笔记）\nL120 # 梯度下降\n\n（正文太长，这里只有提纲；与问题相关的那一段会随问题附上。）'
+  )
+  // One merged line with no body: only the quote will arrive with the question.
+  assert.equal(
+    documentSectionText(title),
+    '（读者正在读的正文：优化笔记。这个模型的窗口放不下全文，只有引文会随问题附上。）'
+  )
+  assert.equal(documentSectionText(title).split('\n').length, 1)
+
+  // Material first, then where to work in it, then the figure contract.
+  for (const document of [whole, outline, title]) {
+    const prompt = systemPromptFor({ document, root: '/tmp/demo' })
+    const at = prompt.indexOf(documentSectionText(document))
+    assert.ok(at > prompt.indexOf(PLAIN_RULES), '正文段应在讲解规则之后')
+    assert.ok(at < prompt.indexOf('/tmp/demo'), '正文段应在项目沙箱之前')
+    assert.ok(at < prompt.indexOf(DEFAULT_PROMPTS.figure), '图示契约留在末尾')
+  }
+})
+
+test('没有正文时系统提示词逐字节不变', async () => {
+  const { DEFAULT_PROMPTS, PLAIN_RULES } = await import('../src/shared/prompts.ts')
+  // Pinned against the pre-document concatenation: a caller that predates the
+  // document section must send exactly the bytes providers have cached.
+  const expected = [DEFAULT_PROMPTS.main, PLAIN_RULES, DEFAULT_PROMPTS.figure].join('\n\n')
+  assert.equal(systemPromptFor({}), expected)
+  assert.equal(systemPromptFor({ document: undefined }), expected)
+
+  const rooted = systemPromptFor({ root: '/tmp/demo' })
+  assert.ok(rooted.startsWith(`${DEFAULT_PROMPTS.main}\n\n${PLAIN_RULES}\n\n`))
+  assert.ok(rooted.endsWith(`\n\n${DEFAULT_PROMPTS.figure}`))
+  assert.equal(rooted, systemPromptFor({ root: '/tmp/demo', document: undefined }))
+})
+
+test('正文旁注不进默认槽位，也不是第二个系统提示词', async () => {
+  const { DEFAULT_PROMPTS } = await import('../src/shared/prompts.ts')
+  assert.equal(docAsideNote(), DOC_ASIDE_PROMPT)
+  // The settings page offers exactly these three slots; the document note is
+  // written into the code until a fourth slot is a deliberate decision.
+  assert.deepEqual(Object.keys(DEFAULT_PROMPTS).sort(), ['branch', 'figure', 'main'])
+  assert.ok(!Object.values(DEFAULT_PROMPTS).includes(DOC_ASIDE_PROMPT))
+  assert.ok(!systemPromptFor({}).includes(DOC_ASIDE_PROMPT))
+
+  // The same shape as the branch note: one parenthesised aside, not a voice.
+  assert.ok(DOC_ASIDE_PROMPT.startsWith('（'))
+  assert.match(DOC_ASIDE_PROMPT.split('\n')[0], /）$/)
+  assert.doesNotMatch(DOC_ASIDE_PROMPT, /你是坐在读者身边的一位导师/)
+  assert.doesNotMatch(DOC_ASIDE_PROMPT, /主回答/)
+  // The four habits it keeps from the branch note.
+  assert.match(DOC_ASIDE_PROMPT, /划出/)
+  assert.match(DOC_ASIDE_PROMPT, /卡住/)
+  assert.match(DOC_ASIDE_PROMPT, /从最具体的东西讲起/)
+  assert.match(DOC_ASIDE_PROMPT, /这一段/)
+  assert.match(DOC_ASIDE_PROMPT, /讲清了就停/)
 })
 
 test('独立公式要求 $$ 各自单独成行', () => {

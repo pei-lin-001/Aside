@@ -114,9 +114,14 @@ export const TOOL_SPECS: ToolSpec[] = [
   }
 ]
 
-/** The schema list as the provider receives it. */
-export function toolSchemas(): ToolSchema[] {
-  return TOOL_SPECS.map(({ name, description, parameters }) => ({ name, description, parameters }))
+/**
+ * The schema list as the provider receives it. `readOnly` leaves out the tools
+ * that write: a document aside reads the project it sits in and changes nothing.
+ */
+export function toolSchemas(options?: { readOnly?: boolean }): ToolSchema[] {
+  return TOOL_SPECS.filter((spec) => !options?.readOnly || !spec.mutates).map(
+    ({ name, description, parameters }) => ({ name, description, parameters })
+  )
 }
 
 export const mutates = (name: string) =>

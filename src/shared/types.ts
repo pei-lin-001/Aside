@@ -1,4 +1,4 @@
-import type { PromptOverrides } from './prompts'
+import type { DocumentSection, PromptOverrides } from './prompts'
 import type { ThemePreference } from './theme'
 
 export type ProviderKind = 'openai' | 'openai-responses' | 'anthropic' | 'google' | 'ollama'
@@ -457,6 +457,11 @@ export interface ChatRequest {
   root?: string
   /** The reader's replacements for the built-in prompts; blank means built-in. */
   prompts?: PromptOverrides
+  /**
+   * The document this conversation is an aside about, already planned by the
+   * renderer: it owns the text, so the main process never reads it.
+   */
+  document?: DocumentSection
   /**
    * The context window to ask the server for. Only Ollama needs it (its default
    * is a few thousand tokens). It must stay constant across requests: a changed

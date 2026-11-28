@@ -1,4 +1,10 @@
-import { branchNote, systemPromptFor, type PromptOverrides } from '../../shared/prompts.ts'
+import {
+  branchNote,
+  systemPromptFor,
+  type DocumentSection,
+  type PromptOverrides
+} from '../../shared/prompts.ts'
+import type { DocumentWindow } from './documentContext'
 import {
   isLocalEndpoint,
   requestKind
@@ -60,14 +66,18 @@ interface Entry {
   quote?: string
   /** Set on a branch's first question: the note that says what kind of thread it is. */
   note?: string
+  /** Set on a document aside's first question in outline mode: the text around its anchor. */
+  window?: DocumentWindow
 }
 
 /** The notes a thread's first question may open with, chosen by its own anchor. */
 interface ThreadNotes {
   /** A branch forked from a message. */
   note?: string
-  /** An aside anchored in the document; absent until its own prompt exists. */
+  /** An aside anchored in the document. */
   documentNote?: string
+  /** The nearby text an outline-mode document aside carries with its first question. */
+  documentWindow?: DocumentWindow
 }
 
 /**
@@ -89,6 +99,13 @@ function walk(
   notes?: ThreadNotes
 ): Entry[] {
   const chain = threadChain(session, threadId)
+  // The window belongs to the aside the request is for. In a chain with more
+  // than one document anchor (none is created today), the last one is the
+  // aside this request descends from; an older one keeps its own first turn.
+  const windowAt = chain.reduce(
+    (last, thread, index) => (thread.anchor?.kind === 'doc' ? index : last),
+    -1
+  )
   const out: Entry[] = []
   chain.forEach((thread, index) => {
     if (index === chain.length - 1 && !includeOwn) return
@@ -106,6 +123,7 @@ function walk(
         : undefined
     const threadNote =
       index > 0 ? (thread.anchor?.kind === 'doc' ? notes?.documentNote : notes?.note) : undefined
+    const threadWindow = index > 0 && index === windowAt ? notes?.documentWindow : undefined
     for (const id of ids) {
       const node = session.nodes[id]
       // An interrupted or failed answer is not worth replaying to the model, but
@@ -116,7 +134,8 @@ function walk(
             ? {
                 node,
                 ...(thread.quote ? { quote: thread.quote } : {}),
-                ...(threadNote?.trim() ? { note: threadNote } : {})
+                ...(threadNote?.trim() ? { note: threadNote } : {}),
+                ...(threadWindow ? { window: threadWindow } : {})
               }
             : { node }
         )
@@ -136,10 +155,17 @@ function walk(
   return spaced
 }
 
-/** What a branch's first question opens with: its note, then the passage. */
-export function withQuote(content: string, quote?: string, note?: string): string {
+/** What a branch's first question opens with: its note, the nearby text, then the passage. */
+export function withQuote(
+  content: string,
+  quote?: string,
+  note?: string,
+  window?: DocumentWindow
+): string {
   const head: string[] = []
   if (note?.trim()) head.push(note.trim())
+  if (window?.text.trim())
+    head.push(`正文第 ${window.fromLine}–${window.toLine} 行：\n${window.text}`)
   if (quote?.trim()) {
     const quoted = quote
       .trim()
@@ -204,7 +230,7 @@ function nodeMessages(entry: Entry): ChatMessage[] {
     return [
       {
         role: 'user',
-        content: withQuote(node.content, entry.quote, entry.note),
+        content: withQuote(node.content, entry.quote, entry.note, entry.window),
         // Refs only: the main process reads the bytes and the protocol expands
         // them. A text file's blocks are added there in a fixed order.
         ...(node.attachments?.length ? { attachments: node.attachments } : {})
@@ -273,8 +299,8 @@ export function nodeCost(node: MessageNode): number {
 
 function entryCost(entry: Entry): number {
   const base = nodeCost(entry.node)
-  if (!entry.quote && !entry.note) return base
-  return base + estimateTokens(withQuote('', entry.quote, entry.note))
+  if (!entry.quote && !entry.note && !entry.window) return base
+  return base + estimateTokens(withQuote('', entry.quote, entry.note, entry.window))
 }
 
 /** What `contextMessages`/`contextSize` add before a branch's first question. */
@@ -290,6 +316,11 @@ export interface ContextOptions {
    * caller that predates the document prompt sends exactly what it did before.
    */
   documentNote?: string
+  /**
+   * The lines around a document aside's anchor, when the system prompt only
+   * carries the outline. Sent with the aside's first question, never stored.
+   */
+  documentWindow?: DocumentWindow
 }
 
 /** Where trimming settles once the budget is crossed, as a share of the budget. */
@@ -343,11 +374,22 @@ function keptEntries(
 /**
  * Tokens every request spends before its first message. Without this the budget
  * is a promise the request cannot keep: the system prompt alone is over a
- * thousand tokens.
+ * thousand tokens. A document section is part of that fixed cost, so trimming
+ * makes room for it instead of overshooting the window.
  */
-export function promptReserve(input: { root?: string; prompts?: PromptOverrides }): number {
-  const system = systemPromptFor({ root: input.root, prompts: input.prompts })
-  // `TOOL_SCHEMA_TOKENS` is measured from the same schemas the agent sends.
+export function promptReserve(input: {
+  root?: string
+  prompts?: PromptOverrides
+  document?: DocumentSection
+}): number {
+  const system = systemPromptFor({
+    root: input.root,
+    prompts: input.prompts,
+    ...(input.document ? { document: input.document } : {})
+  })
+  // `TOOL_SCHEMA_TOKENS` is measured from the same schemas the agent sends. A
+  // document aside sends fewer (read-only) tools, so its reserve is a little
+  // high; over-reserving trims a little more rather than overshooting.
   return estimateTokens(system) + (input.root ? TOOL_SCHEMA_TOKENS : 0)
 }
 
@@ -367,7 +409,11 @@ export function contextMessages(
 
 /** The notes the walk may put on a first question; a custom note wins even when ''. */
 function contextNotes(options?: ContextOptions): ThreadNotes {
-  return { note: options?.note ?? branchNote(), documentNote: options?.documentNote }
+  return {
+    note: options?.note ?? branchNote(),
+    documentNote: options?.documentNote,
+    ...(options?.documentWindow ? { documentWindow: options.documentWindow } : {})
+  }
 }
 
 /** Tokens the next request would actually send, system prompt included. */

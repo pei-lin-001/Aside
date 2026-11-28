@@ -1,7 +1,13 @@
 import { attachmentGate, attachmentRefusal } from '../../../shared/attachments'
-import { branchNote } from '../../../shared/prompts'
+import {
+  branchNote,
+  docAsideNote,
+  type DocumentSection,
+  type PromptOverrides
+} from '../../../shared/prompts'
 import type {
   AttachmentRef,
+  DocLocator,
   ModelMeta,
   Part,
   Preset,
@@ -11,6 +17,7 @@ import type {
   Settings
 } from '../../../shared/types'
 import { processDuration } from '../answerParts'
+import { planDocumentContext } from '../documentContext'
 import { resolvePreset, resolveThinking, sendBlocker } from '../presets'
 import * as tree from '../session'
 import { uid } from '../session'
@@ -132,9 +139,12 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
     const selectedThinking = resolveThinking(live.session, live.settings ?? settings, threadId)
     const think = meta?.values?.includes(selectedThinking) ? selectedThinking : ''
     const prompts = live.settings?.preferences?.prompt
-    const reserve = tree.promptReserve({
+    const built = requestContext({
+      session: live.session,
+      ...(prompts ? { prompts } : {}),
+      threadId,
       ...(root ? { root } : {}),
-      ...(prompts ? { prompts } : {})
+      limit
     })
     const contextLimit = tree.requestContextLimit(
       preset.contextLimit,
@@ -152,11 +162,19 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
         ...(root ? { root } : {}),
         ...(contextLimit ? { contextLimit } : {}),
         ...(prompts ? { prompts } : {}),
+        // The document is the shared system prefix of every aside on it; the
+        // renderer owns its text, so the main process receives the section.
+        ...(built.document ? { document: built.document } : {}),
         // A branch says what it is inside its first question, not in the system
         // prompt, so the inherited prefix stays a cache hit.
-        messages: tree.contextMessages(live.session, threadId, limit, nodeId, reserve, {
-          note: branchNote(prompts)
-        })
+        messages: tree.contextMessages(
+          live.session,
+          threadId,
+          limit,
+          nodeId,
+          built.reserve,
+          built.options
+        )
       })
     } catch (error) {
       const live = get()
@@ -358,6 +376,64 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
 }
 
 /**
+ * Everything a request from this thread is built from. The attachment gate and
+ * the request itself must ask with these same values: the gate's job is to know
+ * which files survive trimming, and a reserve or note computed differently
+ * would let a file through that the request then drops.
+ */
+function requestContext(input: {
+  session: Session
+  prompts?: PromptOverrides
+  threadId: string
+  root?: string
+  limit: number
+}): { reserve: number; options: tree.ContextOptions; document?: DocumentSection } {
+  const system = {
+    ...(input.root ? { root: input.root } : {}),
+    ...(input.prompts ? { prompts: input.prompts } : {})
+  }
+  const base = tree.promptReserve(system)
+  const source = documentSource(input.session, input.threadId)
+  const plan = source
+    ? planDocumentContext({
+        title: source.title,
+        text: source.text,
+        ...(source.anchor ? { anchor: source.anchor } : {}),
+        base,
+        limit: input.limit
+      })
+    : undefined
+  return {
+    reserve: plan ? tree.promptReserve({ ...system, document: plan.section }) : base,
+    options: {
+      note: branchNote(input.prompts),
+      documentNote: docAsideNote(),
+      ...(plan?.window ? { documentWindow: plan.window } : {})
+    },
+    ...(plan ? { document: plan.section } : {})
+  }
+}
+
+/** One open document, as a request needs it. */
+interface OpenDocument {
+  title: string
+  /** The snapshot read when the document was opened, never a fresh read. */
+  text: string
+  /** The locator of the aside this thread belongs to, when it has one. */
+  anchor?: DocLocator
+}
+
+/**
+ * STAGE-2 SEAM. No session can carry a document until `DocumentView` exists, so
+ * this answers undefined and every request is built exactly as it was before.
+ * Stage 2 returns the open document's snapshot and this thread's document
+ * anchor from the store here; nothing else in this file changes.
+ */
+function documentSource(session: Session, threadId: string): OpenDocument | undefined {
+  return undefined
+}
+
+/**
  * Every attachment the next request will actually replay. It uses the same
  * trim as `streamInto`: a file in a message the context window drops is not
  * sent and must not block the send. The tray's new refs are added by the caller.
@@ -381,9 +457,12 @@ function requestAttachments(input: {
     input.meta?.contextLength,
     tree.capEndpoint(input.provider, input.preset.model)
   )
-  const reserve = tree.promptReserve({
+  const built = requestContext({
+    session: input.session,
+    ...(prompts ? { prompts } : {}),
+    threadId: input.threadId,
     ...(root ? { root } : {}),
-    ...(prompts ? { prompts } : {})
+    limit
   })
   const refs: AttachmentRef[] = []
   for (const message of tree.contextMessages(
@@ -391,8 +470,8 @@ function requestAttachments(input: {
     input.threadId,
     limit,
     input.excludeNodeId,
-    reserve,
-    { note: branchNote(prompts) }
+    built.reserve,
+    built.options
   ))
     if (message.role === 'user') refs.push(...(message.attachments ?? []))
   return refs
