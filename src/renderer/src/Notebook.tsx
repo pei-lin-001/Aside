@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import type { Note } from '../../shared/types'
+import type { Note, NoteSummary } from '../../shared/types'
 import {
   insertQuote,
   isEmptyNote,
   noteFromDraft,
-  noteHeading,
-  notePreview,
+  noteSummary,
   relativeStamp,
-  sortNotes,
+  sortSummaries,
   UNTITLED,
-  visibleNotes,
+  visibleNoteRows,
   type NoteScope
 } from '../../shared/notes'
 import { describeError } from '../../shared/errors'
@@ -118,11 +117,16 @@ export function Notebook() {
   const sessions = useChat((state) => state.sessions)
 
   const [open, setOpen] = useState(false)
-  const [notes, setNotes] = useState<Note[]>([])
+  // The list shows rows, not bodies: a note's text is read when it is opened.
+  const [summaries, setSummaries] = useState<NoteSummary[]>([])
+  const [draft, setDraft] = useState<Note | null>(null)
+  const [hits, setHits] = useState<NoteSummary[] | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [scope, setScope] = useState<NoteScope>(() => storedView().scope)
-  const [openId, setOpenId] = useState<string | null>(() => storedView().id)
+  // Read once: the sheet and the list both remember where the reader was.
+  const [restored] = useState(storedView)
+  const [scope, setScope] = useState<NoteScope>(restored.scope)
+  const [openId, setOpenId] = useState<string | null>(restored.id)
   const [preview, setPreview] = useState(false)
   const [query, setQuery] = useState('')
   const [saved, setSaved] = useState<{ id: string; ok: boolean } | null>(null)
@@ -134,7 +138,13 @@ export function Notebook() {
     return stored ? clampPanel(stored, viewport()) : null
   })
 
-  const notesRef = useRef<Note[]>(notes)
+  const summariesRef = useRef<NoteSummary[]>(summaries)
+  const draftRef = useRef<Note | null>(null)
+  /** Bodies read this run: a queued save always has the note it must write. */
+  const bodies = useRef(new Map<string, Note>())
+  /** Only the latest row click may open its note; earlier reads are dropped. */
+  const opening = useRef(0)
+  const searchSeq = useRef(0)
   const rectRef = useRef<PanelRect | null>(rect)
   const panelRef = useRef<HTMLElement>(null)
   const dockRef = useRef<HTMLDivElement>(null)
@@ -171,7 +181,7 @@ export function Notebook() {
       while (pendingId.current) {
         const id = pendingId.current
         pendingId.current = null
-        const note = notesRef.current.find((item) => item.id === id)
+        const note = bodies.current.get(id)
         if (!note || gone.current.has(id)) continue
         try {
           await writeNote(note)
@@ -201,13 +211,19 @@ export function Notebook() {
 
   const apply = useCallback(
     (id: string, patch: Partial<Pick<Note, 'title' | 'text'>>): Note | null => {
-      const current = notesRef.current
-      const existing = current.find((note) => note.id === id)
+      const existing = bodies.current.get(id)
       if (!existing) return null
       const next: Note = { ...existing, ...patch, updatedAt: Date.now() }
-      const list = sortNotes(current.map((note) => (note.id === id ? next : note)))
-      notesRef.current = list
-      setNotes(list)
+      bodies.current.set(id, next)
+      draftRef.current = next
+      setDraft(next)
+      // The row follows the words as they are typed, without another read.
+      const summary = noteSummary(next)
+      const list = sortSummaries(
+        summariesRef.current.map((row) => (row.id === id ? summary : row))
+      )
+      summariesRef.current = list
+      setSummaries(list)
       setSaved((state) => (state?.id === id ? null : state))
       schedule(next)
       return next
@@ -216,8 +232,13 @@ export function Notebook() {
   )
 
   const forget = useCallback((id: string) => {
-    notesRef.current = notesRef.current.filter((note) => note.id !== id)
-    setNotes(notesRef.current)
+    summariesRef.current = summariesRef.current.filter((row) => row.id !== id)
+    setSummaries(summariesRef.current)
+    bodies.current.delete(id)
+    if (draftRef.current?.id === id) {
+      draftRef.current = null
+      setDraft(null)
+    }
     if (pendingId.current === id) {
       pendingId.current = null
       if (timer.current !== null) {
@@ -250,8 +271,11 @@ export function Notebook() {
         createdAt: now,
         updatedAt: now
       }
-      notesRef.current = sortNotes([note, ...notesRef.current])
-      setNotes(notesRef.current)
+      bodies.current.set(note.id, note)
+      draftRef.current = note
+      summariesRef.current = sortSummaries([noteSummary(note), ...summariesRef.current])
+      setSummaries(summariesRef.current)
+      setDraft(note)
       setOpenId(note.id)
       caretRef.current = null
       setPreview(false)
@@ -287,17 +311,30 @@ export function Notebook() {
             // Keep the draft; the next start tries again.
           }
         }
-        const list = sortNotes(await window.api.listNotes())
+        const list = await window.api.listNotes()
         if (!alive) return
         // A note made while the notebook was still reading (a quote carried in
         // at launch) is not in a list read before it was written; keep it.
-        const merged = sortNotes([
+        const merged = sortSummaries([
           ...list,
-          ...notesRef.current.filter((note) => !list.some((item) => item.id === note.id))
+          ...summariesRef.current.filter((row) => !list.some((item) => item.id === row.id))
         ])
-        notesRef.current = merged
-        setNotes(merged)
-        setOpenId((id) => (id && merged.some((note) => note.id === id) ? id : null))
+        summariesRef.current = merged
+        setSummaries(merged)
+        setOpenId((id) => (id && merged.some((row) => row.id === id) ? id : null))
+        // The sheet remembers the note it was showing: read its body now so
+        // unfolding it never waits on the disk.
+        if (restored.id && merged.some((row) => row.id === restored.id)) {
+          const id = restored.id
+          try {
+            const stored = await window.api.getNote(id)
+            if (!alive || !stored) return
+            bodies.current.set(stored.id, stored)
+            setDraft((current) => current ?? (stored.id === id ? stored : current))
+          } catch {
+            // Opening the row reads it again and reports what failed.
+          }
+        }
       } catch (failure) {
         if (!alive) return
         setOpenId(null)
@@ -310,6 +347,33 @@ export function Notebook() {
       alive = false
     }
   }, [])
+
+  // Search reads bodies in main, so the list never has to carry them. It runs
+  // only for the list view: the editor is not showing results.
+  useEffect(() => {
+    const needle = query.trim()
+    if (!needle || openId) return
+    let alive = true
+    const seq = ++searchSeq.current
+    const timer = window.setTimeout(() => {
+      void window.api
+        .searchNotes(needle)
+        .then((result) => {
+          if (alive && seq === searchSeq.current) setHits(result)
+        })
+        .catch((failure) => {
+          if (!alive || seq !== searchSeq.current) return
+          setHits([])
+          setError(reason(failure, '搜索笔记'))
+        })
+    }, 120)
+    return () => {
+      alive = false
+      window.clearTimeout(timer)
+    }
+    // `saved` is in the list so a note whose autosave lands after the reader
+    // came back finds its way into the results.
+  }, [query, openId, summaries, saved])
 
   // The launcher rides above the composer, which grows with the draft.
   useLayoutEffect(() => {
@@ -360,7 +424,7 @@ export function Notebook() {
   }, [focusAt, open, openId, preview])
 
   const fold = () => {
-    const note = openId ? (notesRef.current.find((item) => item.id === openId) ?? null) : null
+    const note = draftRef.current?.id === openId ? draftRef.current : null
     void flush()
     if (discardIfEmpty(note)) setOpenId(null)
     // Move the caret out before the sheet becomes inert, or focus is left on
@@ -396,7 +460,7 @@ export function Notebook() {
     setOpen(true)
 
     if (passage) {
-      const note = openId ? (notesRef.current.find((item) => item.id === openId) ?? null) : null
+      const note = draftRef.current?.id === openId ? draftRef.current : null
       if (note) {
         const caret = caretRef.current ?? note.text.length
         const inserted = insertQuote(note.text, passage, caret)
@@ -461,21 +525,43 @@ export function Notebook() {
   // A reload mid-sentence still leaves the words on disk.
   useEffect(() => () => void flush(), [flush])
 
-  const openEditor = (note: Note) => {
-    if (note.id === openId) return
-    const current = openId ? (notesRef.current.find((item) => item.id === openId) ?? null) : null
-    void flush()
-    discardIfEmpty(current)
-    setOpenId(note.id)
+  const openEditor = async (row: NoteSummary) => {
+    if (row.id === openId) return
+    const current = draftRef.current
+    if (current) {
+      void flush()
+      discardIfEmpty(current)
+    }
+    setOpenId(row.id)
     caretRef.current = null
     setPreview(false)
-    setSaved((state) => (state?.id === note.id ? state : null))
+    setSaved((state) => (state?.id === row.id ? state : null))
     setError(null)
-    requestAnimationFrame(() => panelRef.current?.focus())
+    // A slow read for a row the reader has already left must not open it.
+    const seq = ++opening.current
+    try {
+      const stored = bodies.current.get(row.id) ?? (await window.api.getNote(row.id))
+      if (seq !== opening.current) return
+      if (!stored) {
+        // The file went away behind the list; drop the row rather than show a
+        // note that cannot be written back.
+        forget(row.id)
+        setOpenId(null)
+        setError('这条笔记已不在磁盘上')
+        return
+      }
+      bodies.current.set(stored.id, stored)
+      setDraft(stored)
+      requestAnimationFrame(() => panelRef.current?.focus())
+    } catch (failure) {
+      if (seq !== opening.current) return
+      setOpenId(null)
+      setError(reason(failure, '读取笔记'))
+    }
   }
 
   const backToList = () => {
-    const note = openId ? (notesRef.current.find((item) => item.id === openId) ?? null) : null
+    const note = draftRef.current?.id === openId ? draftRef.current : null
     void flush()
     discardIfEmpty(note)
     setOpenId(null)
@@ -485,7 +571,7 @@ export function Notebook() {
   }
 
   const newNote = () => {
-    const current = openId ? (notesRef.current.find((item) => item.id === openId) ?? null) : null
+    const current = draftRef.current?.id === openId ? draftRef.current : null
     void flush()
     discardIfEmpty(current)
     setError(null)
@@ -494,7 +580,7 @@ export function Notebook() {
   }
 
   const confirmRemove = async (note: Note) => {
-    const heading = noteHeading(note)
+    const heading = noteSummary(note).heading
     const yes = await askConfirm({
       title: '删掉这条笔记？',
       ...(heading === UNTITLED ? {} : { detail: heading })
@@ -619,16 +705,21 @@ export function Notebook() {
     onLostPointerCapture: endDrag
   }
 
-  const note = openId ? (notes.find((item) => item.id === openId) ?? null) : null
+  const note = draft && draft.id === openId ? draft : null
   const sources = new Map(sessions.map((meta) => [meta.id, meta.title || '未命名的钻研']))
-  const rows = visibleNotes(notes, scope, sessionId, query)
+  // With a query, the rows come from main's full-text search over the bodies;
+  // without one, the list already in memory is enough. Both are filtered to the
+  // page shown. An empty list while the first search runs beats showing notes
+  // that do not match.
+  const searching = query.trim().length > 0
+  const rows = visibleNoteRows(searching ? (hits ?? []) : summaries, scope, sessionId)
 
   // Coming back from a note lands where the reader left the list.
   useLayoutEffect(() => {
     if (!open || note) return
     const list = listRef.current
     if (list && list.scrollTop !== listScroll.current) list.scrollTop = listScroll.current
-  }, [open, openId, notes])
+  }, [open, openId, summaries])
 
   const listHeader = (
     <header className="note-head" {...headerHandlers}>
@@ -687,7 +778,7 @@ export function Notebook() {
     <>
       {listHeader}
       {error && <p className="note-error">{error}</p>}
-      {scope === 'all' && notes.length > 0 && (
+      {scope === 'all' && summaries.length > 0 && (
         <div className="note-search">
           <span className="search-field">
             <Icon name="search" size="sm" />
@@ -719,8 +810,8 @@ export function Notebook() {
         }}
       >
         {rows.map((item) => {
-          const heading = noteHeading(item)
-          const previewText = notePreview(item)
+          const heading = item.heading
+          const previewText = item.preview
           const source = scope === 'all' && item.sessionId ? sources.get(item.sessionId) : undefined
           return (
             <button

@@ -24,6 +24,8 @@ const api: Api = {
   saveSession: (session: Session) => ipcRenderer.invoke('session:save', session),
   deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
   listNotes: () => ipcRenderer.invoke('notes:list'),
+  getNote: (id: string) => ipcRenderer.invoke('notes:get', id),
+  searchNotes: (query: string) => ipcRenderer.invoke('notes:search', query),
   saveNote: (note: Note) => ipcRenderer.invoke('notes:save', note),
   deleteNote: (id: string) => ipcRenderer.invoke('notes:delete', id),
   modelMeta: (provider: Provider, model: string, refresh = false) =>

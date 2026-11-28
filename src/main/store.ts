@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type {
   KeyStatus,
   Note,
+  NoteSummary,
   Preset,
   Project,
   Provider,
@@ -12,8 +13,15 @@ import type {
   Settings,
   UsageRecord
 } from '../shared/types'
-import { normalizeNote, sessionNotes, sortNotes } from '../shared/notes'
-import { collectUsageRecords } from '../shared/usageRecords'
+import { sessionNotes } from '../shared/notes'
+import {
+  deleteNote as deleteNoteFile,
+  getNote as getNoteFile,
+  listNoteSummaries as listNoteSummariesIn,
+  listNotes as listNotesIn,
+  saveNote as saveNoteFile,
+  searchNotes as searchNotesIn
+} from './notesStore'
 import { normalizeReading } from '../shared/reading'
 import { normalizeTheme } from '../shared/theme'
 import {
@@ -22,8 +30,8 @@ import {
   providerBinding
 } from '../shared/providerConfig'
 import { deleteJSONFile, readJSONFile, writeJSONFile } from './atomicJson'
-import { mapLimit } from './limited'
 import { finishNotesSweep, readNotesSweepDone } from './migrationMarker'
+import { SessionIndexer, entryUsage, sessionMeta } from './sessionIndex'
 import {
   isBoundSecret,
   openSecretRecord,
@@ -37,6 +45,10 @@ const sessionsDir = () => join(app.getPath('userData'), 'sessions')
 const settingsPath = () => join(app.getPath('userData'), 'settings.json')
 const secretsPath = () => join(app.getPath('userData'), 'secrets.json')
 const projectsPath = () => join(app.getPath('userData'), 'projects.json')
+
+/** One index per folder per run; the folder is only known after app.setName. */
+let sessionIndexer: SessionIndexer | null = null
+const sessionIndex = () => (sessionIndexer ??= new SessionIndexer(sessionsDir()))
 
 export const defaultSettings = (): Settings => ({
   providers: [
@@ -97,9 +109,6 @@ export const defaultSettings = (): Settings => ({
 })
 
 const SCHEMA = 4
-
-/** Session files held in memory at once; enough to keep the disk busy, not the heap. */
-const READ_CONCURRENCY = 8
 
 export async function getSettings(): Promise<Settings> {
   const stored = await readJSONFile<Partial<Settings> | null>(settingsPath(), null)
@@ -217,96 +226,60 @@ export function updateProjects(
   return operation
 }
 
+/**
+ * The rail's list, from the index. Reading the index checks every file's size
+ * and mtime first, so a session written (or restored) behind its back is
+ * re-parsed before this returns; a file this process saved is already right.
+ */
 export async function listSessions(): Promise<SessionMeta[]> {
-  let files: string[] = []
-  try {
-    files = await readdir(sessionsDir())
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw error
-  }
-  const metas = await mapLimit(
-    files.filter((f) => f.endsWith('.json')),
-    READ_CONCURRENCY,
-    async (f) => {
-      const s = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
-      if (!s) return null
-      // A renamed or restored copy is not a session for this id. Skipping it
-      // keeps the other fifty readable instead of failing the whole list.
-      if (s.id !== f.slice(0, -5)) return null
-      return {
-        id: s.id,
-        title: s.title,
-        updatedAt: s.updatedAt,
-        ...(s.projectId ? { projectId: s.projectId } : {}),
-        ...(s.usage ? { usage: s.usage } : {})
-      }
-    }
-  )
-  return metas.filter((m): m is SessionMeta => m !== null).sort((a, b) => b.updatedAt - a.updatedAt)
+  const { entries } = await sessionIndex().load()
+  return [...entries.values()]
+    .map(sessionMeta)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 /**
- * Every answer on disk that reported usage. A file that will not read or parse
- * is skipped: one damaged session must not blank the whole chart.
+ * Every answer on disk that reported usage, from the index. A file that could
+ * not be read keeps whatever entry it had: one damaged session must not blank
+ * the whole chart.
  */
 export async function usageHistory(): Promise<UsageRecord[]> {
-  let files: string[]
-  try {
-    files = await readdir(sessionsDir())
-  } catch {
-    return []
-  }
-  const perFile = await mapLimit(
-    files.filter((f) => f.endsWith('.json')),
-    READ_CONCURRENCY,
-    async (f) => {
-      try {
-        const session = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
-        // Same rule as listSessions: a copy under another name is not this session.
-        return session && session.id === f.slice(0, -5) ? collectUsageRecords(session) : []
-      } catch {
-        return []
-      }
-    }
+  const { entries } = await sessionIndex().load()
+  const records: UsageRecord[] = []
+  for (const entry of entries.values()) records.push(...entryUsage(entry))
+  // Ties are ordered by session so a stable page does not shuffle two answers
+  // that share a millisecond.
+  return records.sort(
+    (a, b) =>
+      a.at - b.at ||
+      (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0)
   )
-  return perFile.flat().sort((a, b) => a.at - b.at)
 }
 
 /**
- * Every stored session, read once and handed to `visit` (in no particular
- * order), for a caller that needs more than a meta (the attachment GC).
- * Resolves false when a file could not be read or parsed: a caller that deletes
- * things must stop rather than treat a damaged conversation as empty.
+ * The attachments every remaining session references, for the GC pass. Null
+ * when a session file could not be read: a caller that deletes files must stop
+ * rather than treat that conversation as empty.
  */
-export async function forEachSession(visit: (session: Session) => void): Promise<boolean> {
-  let files: string[]
-  try {
-    files = await readdir(sessionsDir())
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
-    throw error
-  }
-  const results = await mapLimit(
-    files.filter((f) => f.endsWith('.json')),
-    READ_CONCURRENCY,
-    async (f) => {
-      try {
-        const session = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
-        // Same rule as listSessions: a copy under another name is not this session.
-        if (!session || session.id !== f.slice(0, -5)) return true
-        visit(session)
-        return true
-      } catch {
-        return false
-      }
-    }
-  )
-  return results.every((read) => read)
+export async function sessionAttachmentIds(): Promise<Set<string> | null> {
+  const { entries, complete } = await sessionIndex().load()
+  if (!complete) return null
+  const ids = new Set<string>()
+  for (const entry of entries.values()) for (const id of entry.attachmentIds) ids.add(id)
+  return ids
+}
+
+/** Count and bytes of the session files, for the data page, without a stat pass. */
+export async function sessionStorage(): Promise<{ count: number; bytes: number }> {
+  const { entries } = await sessionIndex().load()
+  let bytes = 0
+  for (const entry of entries.values()) bytes += entry.size
+  return { count: entries.size, bytes }
 }
 
 function sessionPath(id: string): string {
-  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id))
+  // `index` would collide with the index file in the same folder.
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id) || id === 'index')
     throw new Error('会话 id 格式无效')
   return join(sessionsDir(), `${id}.json`)
 }
@@ -326,57 +299,38 @@ export async function loadSession(id: string): Promise<Session | null> {
 export async function saveSession(session: Session): Promise<void> {
   if (!session || !session.nodes || !session.threads) throw new Error('会话格式无效')
   await writeJSONFile(sessionPath(session.id), session)
+  // The entry is built from the session already in hand, so a save costs one
+  // stat, not a re-parse of the file it just wrote.
+  await sessionIndex().saved(session)
 }
 
 export async function deleteSession(id: string): Promise<void> {
   await deleteJSONFile(sessionPath(id))
+  await sessionIndex().deleted(id)
+}
+
+/** A bulk delete updates the index once, not once per file. */
+export async function deleteSessions(ids: string[]): Promise<void> {
+  if (!ids.length) return
+  for (const id of ids) await deleteJSONFile(sessionPath(id))
+  await sessionIndex().deletedMany(ids)
 }
 
 // --- notes: a notebook of their own ---------------------------------------
 
 const notesDir = () => join(app.getPath('userData'), 'notes')
 
-function notePath(id: string): string {
-  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id))
-    throw new Error('笔记 id 格式无效')
-  return join(notesDir(), `${id}.json`)
-}
-
 /**
- * One file per note, like the conversations: autosave rewrites only the note
- * being written. A file that will not parse is skipped, not allowed to blank
- * the whole notebook.
+ * The notebook. Files and shapes live in `notesStore` (no Electron, so a test
+ * can read a temp folder); these are the same calls against the app's folder.
  */
-export async function listNotes(): Promise<Note[]> {
-  let files: string[]
-  try {
-    files = await readdir(notesDir())
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw error
-  }
-  const notes = await Promise.all(
-    files
-      .filter((file) => file.endsWith('.json'))
-      .map(async (file) => {
-        const stored = await readJSONFile<unknown>(join(notesDir(), file), null).catch(() => null)
-        const note = normalizeNote(stored)
-        // A renamed or restored copy is not a note for this id.
-        return note && note.id === file.slice(0, -5) ? note : null
-      })
-  )
-  return sortNotes(notes.filter((note): note is Note => note !== null))
-}
-
-export async function saveNote(note: Note): Promise<void> {
-  const clean = normalizeNote(note)
-  if (!clean) throw new Error('笔记格式无效')
-  await writeJSONFile(notePath(clean.id), clean)
-}
-
-export async function deleteNote(id: string): Promise<void> {
-  await deleteJSONFile(notePath(id))
-}
+export const listNotes = (): Promise<Note[]> => listNotesIn(notesDir())
+export const listNoteSummaries = (): Promise<NoteSummary[]> => listNoteSummariesIn(notesDir())
+export const getNote = (id: string): Promise<Note | null> => getNoteFile(notesDir(), id)
+export const searchNotes = (query: string): Promise<NoteSummary[]> =>
+  searchNotesIn(notesDir(), query)
+export const saveNote = (note: Note): Promise<void> => saveNoteFile(notesDir(), note)
+export const deleteNote = (id: string): Promise<void> => deleteNoteFile(notesDir(), id)
 
 type StoredSession = Session & { notes?: unknown }
 
@@ -423,15 +377,17 @@ async function sweepSessionNotes(): Promise<boolean> {
       const sessionId = typeof stored.id === 'string' && stored.id ? stored.id : file.slice(0, -5)
       for (const note of sessionNotes(stored.notes, sessionId)) {
         if (known.has(note.id)) continue
-        await writeJSONFile(notePath(note.id), note)
+        await saveNoteFile(notesDir(), note)
         known.add(note.id)
       }
       // Re-read right before the strip, so a conversation saved while the
       // sweep was working keeps every message it had; only the old field goes.
-      const fresh = await readJSONFile<Record<string, unknown> | null>(path, null)
+      const fresh = await readJSONFile<StoredSession | null>(path, null)
       if (!fresh || !('notes' in fresh)) continue
       delete fresh.notes
       await writeJSONFile(path, fresh)
+      // The file changed under the index; record it from the object we have.
+      await sessionIndex().saved(fresh)
     } catch {
       // One unreadable file must not keep the other notes out of the notebook,
       // but it does keep the marker away: the next launch tries again.

@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell } from 'electron'
-import { open, realpath, rm, stat } from 'node:fs/promises'
+import { open, realpath, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type {
   AttachmentRef,
@@ -32,10 +32,12 @@ import { LAUNCH_BACKGROUND, normalizeTheme } from '../shared/theme'
 import {
   deleteNote,
   deleteSession,
+  deleteSessions,
+  getNote,
   getSettings,
   keyForProvider,
   keyStatus,
-  listNotes,
+  listNoteSummaries,
   listProjects,
   listSessions,
   loadSession,
@@ -43,6 +45,8 @@ import {
   saveNote,
   saveSession,
   saveSettings,
+  searchNotes,
+  sessionStorage,
   setKey,
   updateProjects,
   usageHistory
@@ -190,9 +194,17 @@ app.whenReady().then(async () => {
   // Notes are their own files, so reading the notebook is also when the notes
   // the first version left in session files join it. A conversation folder that
   // cannot be swept must not keep the notebook itself shut.
+  // The list carries rows, not bodies: the body is read with notes:get when the
+  // reader opens a note, and a search reads bodies here rather than shipping
+  // them to the window.
   ipcMain.handle('notes:list', async () => {
     await migrateNotes().catch(() => undefined)
-    return listNotes()
+    return listNoteSummaries()
+  })
+  ipcMain.handle('notes:get', (_e, id: string) => getNote(id))
+  ipcMain.handle('notes:search', async (_e, query: string) => {
+    await migrateNotes().catch(() => undefined)
+    return searchNotes(query)
   })
   ipcMain.handle('notes:save', (_e, note: Note) => saveNote(note))
   ipcMain.handle('notes:delete', (_e, id: string) => deleteNote(id))
@@ -290,9 +302,10 @@ app.whenReady().then(async () => {
     // Removing a project removes its conversations: they only exist inside it,
     // and leaving them behind would keep chats whose folder is gone. The folder
     // on disk is never touched.
-    for (const meta of await listSessions()) {
-      if (meta.projectId === id) await deleteSession(meta.id)
-    }
+    const doomed = (await listSessions())
+      .filter((meta) => meta.projectId === id)
+      .map((meta) => meta.id)
+    await deleteSessions(doomed)
     await updateProjects((projects) => projects.filter((project) => project.id !== id))
     await gcAttachments().catch(() => undefined)
   })
@@ -301,12 +314,8 @@ app.whenReady().then(async () => {
   // many files, how big, and how much the capability cache remembers.
   ipcMain.handle('app:info', async () => {
     const dir = app.getPath('userData')
-    const sessions = await listSessions()
-    let sessionsBytes = 0
-    for (const meta of sessions)
-      sessionsBytes += await stat(join(dir, 'sessions', `${meta.id}.json`))
-        .then((info) => info.size)
-        .catch(() => 0)
+    // Count and bytes come from the index, which already stats every file.
+    const sessions = await sessionStorage()
     const capabilityPath = join(dir, 'model-capabilities.json')
     const [capabilityBytes, capabilityEntries] = await readJSONFile<{ entries?: object } | null>(
       capabilityPath,
@@ -322,8 +331,8 @@ app.whenReady().then(async () => {
       version: app.getVersion(),
       electron: process.versions.electron,
       dataDir: dir,
-      sessionCount: sessions.length,
-      sessionsBytes,
+      sessionCount: sessions.count,
+      sessionsBytes: sessions.bytes,
       capabilityEntries,
       capabilityBytes,
       attachmentCount: attachments.count,
@@ -377,7 +386,7 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('session:clear', async () => {
-    for (const meta of await listSessions()) await deleteSession(meta.id)
+    await deleteSessions((await listSessions()).map((meta) => meta.id))
     const settings = await getSettings()
     await saveSettings({ ...settings, activeSessionId: null })
     await gcAttachments().catch(() => undefined)

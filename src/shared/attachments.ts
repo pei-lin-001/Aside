@@ -1,6 +1,6 @@
 import type { AttachmentData, AttachmentRef, Provider, ProviderKind } from './types.ts'
 import { requestKind } from './providerConfig.ts'
-import { catalogEntry } from './providerCatalog.ts'
+import { catalogEntryFacts } from './providerCatalogIndex.ts'
 
 /**
  * Attachments are the reader's own material: a screenshot, a paper, a source
@@ -250,7 +250,7 @@ export function attachmentGate(
 ): AttachmentGate {
   // A reader can change the provider's protocol after it was created from the
   // catalog; the entry then no longer speaks for this endpoint.
-  const entry = catalogEntry(provider)
+  const entry = catalogEntryFacts(provider)
   return {
     kind: requestKind(provider, model),
     ...(entry ? { catalogId: entry.id } : {}),

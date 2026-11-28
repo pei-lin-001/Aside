@@ -6,7 +6,9 @@ import {
   isEmptyNote,
   noteFromDraft,
   noteHeading,
+  noteMatches,
   notePreview,
+  noteSummary,
   normalizeNote,
   normalizeNotes,
   parseDraftKey,
@@ -14,7 +16,9 @@ import {
   relativeStamp,
   sessionNotes,
   sortNotes,
+  sortSummaries,
   UNTITLED,
+  visibleNoteRows,
   visibleNotes
 } from '../src/shared/notes.ts'
 import { appendNode, contextMessages, createSession } from '../src/renderer/src/session.ts'
@@ -255,4 +259,49 @@ test('笔记：不进入模型上下文，会话里也不再留笔记字段', ()
     { role: 'user', content: '问题' }
   ])
   assert.equal('notes' in createSession(), false)
+})
+
+test('笔记列表行只带标题行、预览和时间，不带正文', () => {
+  const full = note({ title: '标题', text: '正文第一段\n正文第二段' })
+  const row = noteSummary(full)
+  assert.deepEqual(row, {
+    id: 'n1',
+    heading: '标题',
+    preview: '正文第一段 正文第二段',
+    createdAt: 1,
+    updatedAt: 2
+  })
+  assert.equal('text' in row, false)
+  assert.equal('title' in row, false)
+  // The row's two lines are the ones the old list computed from the body.
+  assert.equal(row.heading, noteHeading(full))
+  assert.equal(row.preview, notePreview(full))
+  // A note without a title shows its first line, and the preview moves on.
+  const untitled = note({ title: '', text: '第一行\n第二行' })
+  assert.equal(noteSummary(untitled).heading, '第一行')
+  assert.equal(noteSummary(untitled).preview, '第二行')
+})
+
+test('列表行的排序、范围和搜索与整篇笔记的规则一致', () => {
+  const notes = [
+    note({ id: 'a', title: '甲', text: '苹果', createdAt: 1, updatedAt: 30 }),
+    note({ id: 'b', title: '', text: '香蕉 与 苹果', createdAt: 2, updatedAt: 20, sessionId: 's1' }),
+    note({ id: 'c', title: '丙', text: '橘子', createdAt: 3, updatedAt: 10, sessionId: 's1' })
+  ]
+  const rows = notes.map(noteSummary)
+  assert.deepEqual(sortSummaries(rows).map((row) => row.id), sortNotes(notes).map((item) => item.id))
+  assert.deepEqual(
+    visibleNoteRows(rows, 'session', 's1').map((row) => row.id),
+    visibleNotes(notes, 'session', 's1').map((item) => item.id)
+  )
+  assert.deepEqual(
+    visibleNoteRows(rows, 'all', undefined).map((row) => row.id),
+    visibleNotes(notes, 'all', undefined).map((item) => item.id)
+  )
+  // The old in-memory search and the main-process one share one rule.
+  assert.equal(noteMatches(notes[1], '苹果'), true)
+  assert.equal(noteMatches(notes[1], 'APPLE'), false)
+  assert.equal(noteMatches(notes[1], '  苹果 '), true)
+  assert.equal(noteMatches(notes[0], ''), true)
+  assert.equal(noteMatches(note({ title: 'Mixed Case' }), 'mixed'), true)
 })

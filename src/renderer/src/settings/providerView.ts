@@ -1,5 +1,5 @@
 import { isLocalEndpoint } from '../../../shared/providerConfig.ts'
-import { catalogEntry } from '../../../shared/providerCatalog.ts'
+import { catalogEntryFacts } from '../../../shared/providerCatalogIndex.ts'
 import type { CatalogProvider } from '../../../shared/providerCatalog.ts'
 import type { KeyStatus, Provider, ProviderKind, ThinkingFormat } from '../../../shared/types'
 
@@ -36,7 +36,7 @@ export function thinkingLevelsEditable(
 ): boolean {
   return (
     !!provider &&
-    !catalogEntry(provider) &&
+    !catalogEntryFacts(provider) &&
     provider.kind !== 'anthropic' &&
     provider.kind !== 'ollama'
   )

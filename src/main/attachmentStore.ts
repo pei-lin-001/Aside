@@ -28,7 +28,7 @@ import {
 import { estimateTokens } from '../shared/tokens.ts'
 import { sha256Hex } from './hashing.ts'
 import { decodeBytes } from './textEncoding.ts'
-import { forEachSession } from './store.ts'
+import { sessionAttachmentIds } from './store.ts'
 
 /**
  * Attachment bytes live in their own folder, named by the SHA-256 of the file.
@@ -273,13 +273,10 @@ export function gcAttachments(): Promise<void> {
   const operation = gcQueue.catch(() => undefined).then(async () => {
     const names = await readdir(attachmentsDir()).catch(() => [] as string[])
     if (!names.length) return
-    const referenced = new Set<string>()
-    // One pass over the folder: listing and then loading every session parsed
-    // each file twice, only to read its attachment ids.
-    const complete = await forEachSession((session) => {
-      for (const id of referencedAttachmentIds(session)) referenced.add(id)
-    })
-    if (!complete) return
+    // From the session index: no conversation is parsed just to list its ids.
+    const referenced = await sessionAttachmentIds()
+    // A file the index could not read might reference anything; keep it all.
+    if (!referenced) return
     const files = await Promise.all(
       names.map(async (name) => ({
         name,

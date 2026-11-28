@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { Select } from './Select'
 import { describeError } from '../../shared/errors'
-import { catalogEntry } from '../../shared/providerCatalog'
+import { catalogEntryFacts } from '../../shared/providerCatalogIndex'
 import { fmtTokens } from './settings/charts/scale'
 import { failureIsMissingKey } from './settings/providerView'
 import { useChat } from './store'
@@ -30,7 +30,7 @@ export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
   const known = catalog ?? []
   // An endpoint whose model id is the reader's own (Azure's deployment name)
   // keeps the list as suggestions, but always takes typed text.
-  const free = catalogEntry(provider)?.freeModel === true
+  const free = catalogEntryFacts(provider)?.freeModel === true
   if (known.length === 0 || free) {
     const listId = `model-list-${providerId}`
     return (

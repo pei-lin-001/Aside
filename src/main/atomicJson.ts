@@ -41,14 +41,14 @@ export async function readJSONFile<T>(path: string, fallback: T): Promise<T> {
  * Serialises writes per destination and gives every attempt its own temporary
  * file. Concurrent saves therefore cannot clobber one another's `.tmp` file.
  */
-export function writeJSONFile(path: string, value: unknown, mode?: number): Promise<void> {
+function queueWrite(path: string, write: (temp: string) => Promise<void>): Promise<void> {
   const previous = writeQueues.get(path) ?? Promise.resolve()
   const operation = previous.catch(() => undefined).then(async () => {
     await mkdir(dirname(path), { recursive: true })
     tempCounter += 1
     const temp = `${path}.${process.pid}.${tempCounter}.tmp`
     try {
-      await writeFile(temp, JSON.stringify(value, null, 2), mode === undefined ? undefined : { mode })
+      await write(temp)
       await rename(temp, path)
     } finally {
       await rm(temp, { force: true }).catch(() => undefined)
@@ -60,6 +60,32 @@ export function writeJSONFile(path: string, value: unknown, mode?: number): Prom
   }
   void operation.then(cleanup, cleanup)
   return operation
+}
+
+/**
+ * `space` is the JSON indentation: 2 by default (files a person may open), 0
+ * for machine-read derived data such as the session index.
+ */
+export function writeJSONFile(
+  path: string,
+  value: unknown,
+  mode?: number,
+  space = 2
+): Promise<void> {
+  return queueWrite(path, (temp) =>
+    writeFile(temp, JSON.stringify(value, null, space), mode === undefined ? undefined : { mode })
+  )
+}
+
+/**
+ * Writes JSON that is already a string, through the same queue and temp file.
+ * The index assembles its text from cached entry strings, so it must not be
+ * stringified a second time here.
+ */
+export function writeJSONText(path: string, text: string, mode?: number): Promise<void> {
+  return queueWrite(path, (temp) =>
+    writeFile(temp, text, mode === undefined ? undefined : { mode })
+  )
 }
 
 /** Deletes after any write still queued for that path, so a pending save cannot bring it back. */

@@ -214,6 +214,11 @@ const classList = (value: unknown): string[] =>
 export interface SanitizeOptions {
   /** False while a message streams: a half-parsed figure only flickers. */
   figures?: boolean
+  /**
+   * Distinguishes this text block's ids from another block's. A streamed answer
+   * renders in pieces, and `fig-1` in two pieces would be one id twice.
+   */
+  idPrefix?: string
 }
 
 const isElement = (node: HNode) => node.type === 'element'
@@ -255,7 +260,8 @@ export function sanitizeFigures(options: SanitizeOptions = {}) {
     // address an element of the app by name.
     let counter = 0
     const ids = new Map<string, string>()
-    collectIds(tree, ids, () => `fig-${++counter}`)
+    const prefix = options.idPrefix ? `${options.idPrefix.replace(/[^\w-]/g, '_')}-` : ''
+    collectIds(tree, ids, () => `fig-${prefix}${++counter}`)
 
     const rewrite = (value: string) => {
       let next = value

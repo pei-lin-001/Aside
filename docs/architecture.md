@@ -174,6 +174,8 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 加一条目录项：在 `providerCatalogData.ts` 里加一个对象，`format` 取 `ThinkingFormat` 里的值；模型至少要有 `id`、`context`、`maxOutput`。能思考的模型写 `levels`（原样写进请求的字符串，`[]` 表示不能思考，省略表示这个方言没有开关），和供应商方言不同的模型写 `format`，拒绝温度的写 `noTemperature`，要求回传思考的写 `reasoningEcho`，只在另一种协议上回答的写 `kind`，地址要读者填的写 `needsAddress`，模型 id 是读者自己的写 `freeModel`。`tests/providerCatalog.test.mjs` 检查 id 唯一、地址规范、窗口和输出上限为正；条目级的 `kindByPrefix` / `liveModels` / `zdr` 见上。
 
+渲染层首屏不加载整份目录：输入框只需要判断协议和思考方言的几个事实（条目的 `kind` / `format` / `kindByPrefix` / `auth` / `freeModel`，以及每个模型有没有 `levels`、有没有模型级的 `kind` / `format` 覆盖）。这些事实由 `scripts/gen-catalog-index.mjs` 从 `providerCatalogData.ts` 投影成两份生成文件：`providerCatalogIndexData.ts` 给 `providerCatalogIndex.ts` 用（`providerConfig.ts` 也读它，所以主进程只多这一小份），`providerCatalogModelData.ts` 给 `providerCatalogBorrow.ts` 用（只有 `ThinkSelect` 需要「这个 id 能不能借档位」的同步答案）。名字、地址、窗口、档位本身和完整模型清单仍留在 `providerCatalog.ts` / `providerCatalogData.ts`，跟设置弹层一起按需加载。改完目录数据要运行 `node scripts/gen-catalog-index.mjs`；`tests/providerCatalogIndex.test.mjs` 会按目录重算两份投影，过期就失败，并逐个条目、模型和协议核对投影上的查表结果与完整目录一致。
+
 ### 五种协议
 
 | kind | 端点 | 流格式 | 思考 |
@@ -331,7 +333,7 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 
 ## 设置与偏好
 
-设置不是一张长列表，是六页（`Settings.tsx` 只负责外壳，右侧独立滚动）：
+设置不是一张长列表，是六页（`Settings.tsx` 只负责外壳和当前页，右侧独立滚动）。六页在 `settings/Sheet.tsx`，单独一个 chunk，外壳挂载后空闲时预取，第一次打开通常已经就绪：
 
 | 页 | 内容 |
 |---|---|

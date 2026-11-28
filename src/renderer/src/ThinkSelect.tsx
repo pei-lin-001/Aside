@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import { Icon } from './icons/Icon'
 import { Select } from './Select'
 import { describeError } from '../../shared/errors'
-import { catalogEntry, catalogModelMetaById } from '../../shared/providerCatalog'
+import { catalogEntryFacts } from '../../shared/providerCatalogIndex'
+import { catalogBorrowsLevels } from '../../shared/providerCatalogBorrow'
 import { failureIsMissingKey, thinkingLevelsEditable } from './settings/providerView'
 import { useChat } from './store'
 
@@ -56,12 +57,12 @@ export function ThinkSelect({
   // there is nothing for the re-read button to ask the server about. That
   // includes a custom provider whose model id resolves in the catalog.
   const fromCatalog =
-    !!catalogEntry(provider) ||
+    !!catalogEntryFacts(provider) ||
     (!!provider &&
       (provider.kind === 'openai' ||
         provider.kind === 'openai-responses' ||
         provider.kind === 'google') &&
-      !!catalogModelMetaById(model, provider.kind))
+      catalogBorrowsLevels(model, provider.kind))
 
   useEffect(() => {
     void ensure(providerId, model)

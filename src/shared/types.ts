@@ -249,6 +249,21 @@ export interface Note {
   updatedAt: number
 }
 
+/**
+ * One row of the notebook list: the two lines it shows and its stamp, never the
+ * body. The body is read with `getNote` when the reader opens the note.
+ */
+export interface NoteSummary {
+  id: string
+  /** The row's title: the reader's own, or the first line they wrote. */
+  heading: string
+  /** The quiet line under it; empty when there is nothing to show. */
+  preview: string
+  sessionId?: string
+  createdAt: number
+  updatedAt: number
+}
+
 export interface Session {
   id: string
   title: string
@@ -427,10 +442,15 @@ export interface Api {
   saveSession(session: Session): Promise<void>
   deleteSession(id: string): Promise<void>
   /**
-   * The notebook, newest writing first. Reading it also moves notes left in
-   * session files by the first version into it.
+   * The notebook's rows, newest writing first: two lines and a stamp each, not
+   * the body. Reading it also moves notes left in session files by the first
+   * version into it.
    */
-  listNotes(): Promise<Note[]>
+  listNotes(): Promise<NoteSummary[]>
+  /** One note with its body, for the editor; null when its file is gone. */
+  getNote(id: string): Promise<Note | null>
+  /** Rows whose title or body contains `query`, case-insensitively. */
+  searchNotes(query: string): Promise<NoteSummary[]>
   saveNote(note: Note): Promise<void>
   deleteNote(id: string): Promise<void>
   chat(request: ChatRequest): Promise<void>

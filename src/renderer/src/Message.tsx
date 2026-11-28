@@ -5,7 +5,7 @@ import { Icon } from './icons/Icon'
 import type { IconName } from './icons/icons'
 import { ErrorNote } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
-import { MarkdownView } from './Markdown'
+import { LiveMarkdown, MarkdownView } from './Markdown'
 import { partitionAnswer, TOOL_NAME, type LiveStatus, type ProcessSummary } from './answerParts'
 import { watchSelection, type PickedPassage } from './selection'
 import { threadLabel, threadsForkedAt } from './session'
@@ -434,7 +434,7 @@ export const Message = memo(function Message({
               <ToolRow key={call.id} call={call} open={false} toggle={() => {}} approve={approveTool} />
             ))}
             {partition.answer.map((part, index) => (
-              <MarkdownView
+              <LiveMarkdown
                 key={index}
                 content={part.text}
                 live={streaming}

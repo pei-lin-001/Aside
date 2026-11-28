@@ -1,5 +1,9 @@
 import type { Provider, ProviderKind, ThinkingFormat } from './types'
-import { catalogAuthStyle, catalogEntry, catalogModel } from './providerCatalog.ts'
+import {
+  catalogAuthStyle,
+  catalogEntryFacts,
+  catalogModelOverrides
+} from './providerCatalogIndex.ts'
 
 const THINKING_FORMATS: ThinkingFormat[] = [
   'reasoning_effort',
@@ -139,9 +143,9 @@ export function requestKind(
   provider: Pick<Provider, 'kind' | 'catalogId'>,
   model?: string
 ): ProviderKind {
-  const entry = catalogEntry(provider)
+  const entry = catalogEntryFacts(provider)
   if (!entry || !model) return provider.kind
-  const known = catalogModel(entry, model)?.kind
+  const known = catalogModelOverrides(entry, model)?.kind
   if (known) return known
   return entry.kindByPrefix?.find((rule) => model.startsWith(rule.prefix))?.kind ?? provider.kind
 }
@@ -160,9 +164,9 @@ export function requestThinkingFormat(
   // when the provider itself is an OpenAI-compatible entry.
   const kind = requestKind(provider, model)
   if (kind === 'anthropic') return 'none'
-  const entry = catalogEntry(provider)
+  const entry = catalogEntryFacts(provider)
   if (!entry) return thinkingFormatOf(provider)
-  const known = model ? catalogModel(entry, model)?.format : undefined
+  const known = model ? catalogModelOverrides(entry, model)?.format : undefined
   if (known) return known
   // A model routed to another protocol uses that protocol's thinking shape, not
   // the entry's chat/completions dialect.

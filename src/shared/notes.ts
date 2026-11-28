@@ -1,4 +1,4 @@
-import type { Note } from './types'
+import type { Note, NoteSummary } from './types'
 
 /**
  * The reader's notebook: notes of their own, kept beside the conversations
@@ -68,13 +68,20 @@ export function normalizeNotes(raw: unknown): Note[] {
 }
 
 /** Newest writing first; the tie-breaks only matter for equal timestamps. */
-export function sortNotes(notes: Note[]): Note[] {
-  return [...notes].sort(
-    (a, b) =>
-      b.updatedAt - a.updatedAt ||
-      b.createdAt - a.createdAt ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+function newerFirst(a: { updatedAt: number; createdAt: number; id: string }, b: typeof a): number {
+  return (
+    b.updatedAt - a.updatedAt ||
+    b.createdAt - a.createdAt ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   )
+}
+
+export function sortNotes(notes: Note[]): Note[] {
+  return [...notes].sort(newerFirst)
+}
+
+export function sortSummaries(rows: NoteSummary[]): NoteSummary[] {
+  return [...rows].sort(newerFirst)
 }
 
 /** A note has nothing worth keeping yet: no title and no body. */
@@ -91,13 +98,34 @@ export function visibleNotes(
   sessionId: string | null | undefined,
   query = ''
 ): Note[] {
-  const needle = query.trim().toLowerCase()
   return sortNotes(
     notes.filter((note) => {
       if (scope === 'session' && (!sessionId || note.sessionId !== sessionId)) return false
-      if (!needle) return true
-      return `${note.title}\n${note.text}`.toLowerCase().includes(needle)
+      return noteMatches(note, query)
     })
+  )
+}
+
+/** Whether a note's title or body contains the query, case-insensitively. */
+export function noteMatches(note: Pick<Note, 'title' | 'text'>, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return true
+  return `${note.title}\n${note.text}`.toLowerCase().includes(needle)
+}
+
+/**
+ * The same page filter for a list that carries no bodies: a note without a
+ * source conversation only ever appears under 「全部」, where every note lives.
+ */
+export function visibleNoteRows(
+  rows: NoteSummary[],
+  scope: NoteScope,
+  sessionId: string | null | undefined
+): NoteSummary[] {
+  return sortSummaries(
+    rows.filter(
+      (row) => scope !== 'session' || (Boolean(sessionId) && row.sessionId === sessionId)
+    )
   )
 }
 
@@ -140,6 +168,22 @@ export function notePreview(note: Note): string {
   if (!lines.length) return ''
   const titled = Boolean(note.title.replace(/\s+/g, ' ').trim())
   return clipped((titled ? lines : lines.slice(1)).join(' '), PREVIEW_MAX)
+}
+
+/**
+ * One list row's two lines, computed wherever the note was read: the main
+ * process sends this instead of the body, and the open editor updates its own
+ * row from the note it already has.
+ */
+export function noteSummary(note: Note): NoteSummary {
+  return {
+    id: note.id,
+    heading: noteHeading(note),
+    preview: notePreview(note),
+    ...(note.sessionId ? { sessionId: note.sessionId } : {}),
+    createdAt: note.createdAt,
+    updatedAt: note.updatedAt
+  }
 }
 
 /**

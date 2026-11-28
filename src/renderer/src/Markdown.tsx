@@ -1,57 +1,21 @@
-import { isValidElement, memo, useEffect, useMemo, useState } from 'react'
+import { createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
-import rehypeKatex from 'rehype-katex'
-import rehypeRaw from 'rehype-raw'
-import remarkGfm from 'remark-gfm'
-import remarkMath from 'remark-math'
 import katex from 'katex'
 import { codeToHtml } from 'shiki'
 import { WidgetFigure } from './Figure'
 import { Icon } from './icons/Icon'
-import { scopeCss } from './figureCss'
-import { displayMath } from './displayMath'
-import { figureFence } from './figureFence'
-import { sanitizeFigures } from './richText'
-
-/**
- * Models write math as `\[...\]` / `\(...\)` as often as `$$`; remark-math only
- * knows the dollar forms. Code spans keep their backslashes.
- */
-const SEGMENT = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/
-
-function normalizeMath(source: string) {
-  return source
-    .split(SEGMENT)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part
-            .replace(/\\\[([\s\S]*?)\\\]/g, (_, body: string) => `\n$$\n${body.trim()}\n$$\n`)
-            .replace(/\\\(([\s\S]*?)\\\)/g, (_, body: string) => `$${body.trim()}$`)
-    )
-    .join('')
-}
+import { advanceSplit, emptySplit, hasDefinitions, type SplitState } from './markdownBlocks'
+import { REMARK_PLUGINS, rehypePlugins } from './markdownPlugins'
+import { katexTrust, mathSource, normalizeMath, renderMath } from './mathRender'
 
 const LANGS: Record<string, string> = { tsx: 'tsx', jsx: 'jsx', sh: 'bash', zsh: 'bash', py: 'python' }
 
 /** Models fence formulas as often as they inline them; a fence is still a formula. */
 const MATH_LANGS = new Set(['latex', 'tex', 'math', 'katex', 'amsmath'])
 
-/** Strips the `$$`/`$` a model may add around an already-fenced expression. */
-function mathSource(code: string) {
-  return code
-    .replace(/^\s*\$\$?/, '')
-    .replace(/\$\$?\s*$/, '')
-    .trim()
-}
-
-/**
- * Lets a formula carry `\htmlData{link=x}{…}` and `\htmlClass{t1}{…}`, which is
- * how a term in an equation joins a `data-link` or takes a tone. Nothing else
- * KaTeX marks as untrusted (`\href`, `\url`, `\includegraphics`) is allowed.
- */
-export const katexTrust = (context: { command: string }) =>
-  context.command === '\\htmlData' || context.command === '\\htmlClass'
+// The policy lives with the renderer; re-exported because this is where a rule
+// about a formula is expected to be found.
+export { katexTrust }
 
 function MathBlock({ tex }: { tex: string }) {
   const html = useMemo(() => {
@@ -159,38 +123,91 @@ const Link: Components['a'] = ({ href, children }) => (
 )
 
 /**
- * Built once per `live` value, at module level. react-markdown treats a new
- * component function as a new element type, so components created inside render
- * would unmount and remount every block on every streamed frame.
+ * A formula, rendered once. The plugin leaves a `math-node` carrying the source;
+ * this turns it into KaTeX's markup, lazily and cached by the formula's text. The
+ * comparison ignores `node` — react-markdown hands over a fresh one every frame,
+ * and including it would defeat the memo and re-render every formula per frame.
  */
-function makeComponents(live: boolean): Components {
-  return {
-    pre: ({ children }) => {
-      const child = Array.isArray(children) ? children[0] : children
-      // A bare `<pre>` written inside a figure has no `<code>` child; it is
-      // markup, not a fenced block, so it keeps its own contents.
-      if (!isValidElement(child) || child.type !== 'code') return <pre>{children}</pre>
-      const props = (child.props ?? {}) as { className?: string; children?: unknown }
-      const lang = /language-([\w+-]+)/.exec(props.className ?? '')?.[1] ?? ''
-      const code = String(props.children ?? '').replace(/\n$/, '')
-      // A widget runs script and owns a frame; it only exists once it has fully
-      // arrived, since re-mounting it per frame would restart it. `html`/`svg`
-      // fences never reach here: `figureFence` already turned them into DOM.
-      if (lang === 'widget') return live ? null : <WidgetFigure html={code} />
-      if (MATH_LANGS.has(lang)) return <MathBlock tex={code} />
-      return <CodeBlock code={code} lang={lang} live={live} />
-    },
-    table: Table,
-    a: Link
-  }
-}
+const MathNode = memo(
+  function MathNode({ 'data-tex': tex, 'data-display': display }: { 'data-tex'?: string; 'data-display'?: string }) {
+    return (
+      <span
+        dangerouslySetInnerHTML={{
+          __html: renderMath(tex ?? '', display === 'true')
+        }}
+      />
+    )
+  },
+  (a, b) => a['data-tex'] === b['data-tex'] && a['data-display'] === b['data-display']
+)
 
-const LIVE_COMPONENTS = makeComponents(true)
-const SETTLED_COMPONENTS = makeComponents(false)
+/** `math-node` is not an intrinsic element, so Components cannot name it. */
+type ComponentsWithMath = Components & { 'math-node'?: typeof MathNode }
 
 /**
- * Settled messages keep the same two props, so memo is what stops every frame of
- * a stream from re-parsing the entire history.
+ * Whether the message is still arriving. It is a context, not a prop: a code
+ * block has to learn that highlighting may start when the stream settles, but
+ * the markdown around it does not, so the answer is not parsed again for it.
+ */
+const LiveContext = createContext(false)
+
+/**
+ * One set for both modes, at module level. react-markdown treats a new component
+ * function as a new element type, so components created inside render would
+ * unmount and remount every block on every streamed frame.
+ */
+const COMPONENTS: ComponentsWithMath = {
+  pre: ({ children }) => {
+    const live = useContext(LiveContext)
+    const child = Array.isArray(children) ? children[0] : children
+    // A bare `<pre>` written inside a figure has no `<code>` child; it is
+    // markup, not a fenced block, so it keeps its own contents.
+    if (!isValidElement(child) || child.type !== 'code') return <pre>{children}</pre>
+    const props = (child.props ?? {}) as { className?: string; children?: unknown }
+    const lang = /language-([\w+-]+)/.exec(props.className ?? '')?.[1] ?? ''
+    const code = String(props.children ?? '').replace(/\n$/, '')
+    // A widget runs script and owns a frame; it only exists once it has fully
+    // arrived, since re-mounting it per frame would restart it. `html`/`svg`
+    // fences never reach here: `figureFence` already turned them into DOM.
+    if (lang === 'widget') return live ? null : <WidgetFigure html={code} />
+    if (MATH_LANGS.has(lang)) return <MathBlock tex={code} />
+    return <CodeBlock code={code} lang={lang} live={live} />
+  },
+  table: Table,
+  a: Link,
+  'math-node': MathNode
+}
+
+/**
+ * The markdown itself, with no wrapper element: a whole message and each block
+ * of a streaming one are siblings inside the same `.prose`, so paragraph
+ * margins, `:first-child` and `container-type` behave as they did when the
+ * answer was parsed in one piece.
+ */
+const MarkdownBody = memo(function MarkdownBody({
+  content,
+  scope,
+  figures
+}: {
+  content: string
+  scope: string
+  /** False only for the block still arriving: a half-parsed figure flickers. */
+  figures: boolean
+}) {
+  return (
+    <Markdown
+      remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={rehypePlugins({ figures, scope })}
+      components={COMPONENTS}
+    >
+      {normalizeMath(content)}
+    </Markdown>
+  )
+})
+
+/**
+ * Settled messages keep the same props, so memo is what stops every frame of a
+ * stream from re-parsing the entire history.
  */
 export const MarkdownView = memo(function MarkdownView({
   content,
@@ -204,26 +221,71 @@ export const MarkdownView = memo(function MarkdownView({
 }) {
   return (
     <div className="prose">
-      <Markdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        // Order matters: raw first so model markup exists as nodes, then our
-        // filter, then the figure fences, then KaTeX. The fence step must follow
-        // the filter (which strips `style`, `class` and `data-*`) and precede
-        // KaTeX (which has to see the math nodes the fence step creates).
-        // Cleaning after KaTeX would mean whitelisting the hundreds of classes
-        // it emits, which is no cleaning at all.
-        rehypePlugins={[
-          rehypeRaw,
-          [sanitizeFigures, { figures: !live }],
-          [figureFence, { scope, scopeCss }],
-          // A formula standing alone, or written with `$$` mid-sentence, is centred.
-          displayMath,
-          [rehypeKatex, { trust: katexTrust }]
-        ]}
-        components={live ? LIVE_COMPONENTS : SETTLED_COMPONENTS}
-      >
-        {normalizeMath(content)}
-      </Markdown>
+      <LiveContext.Provider value={live === true}>
+        <MarkdownBody content={content} scope={scope} figures={live !== true} />
+      </LiveContext.Provider>
     </div>
   )
 })
+
+/**
+ * The blocks a streaming answer has already finished, plus the live tail. Only
+ * an answer that has actually streamed is split: a settled one is parsed as one
+ * body, so opening a long conversation does not pay a parser per block.
+ */
+function useAnswerSplit(content: string, streaming: boolean): SplitState {
+  const ref = useRef<SplitState>(emptySplit())
+  if (!streaming) return { source: content, blocks: [], tail: content, tailAt: 0 }
+  const next = advanceSplit(ref.current, content)
+  if (next !== ref.current) ref.current = next
+  return next
+}
+
+/**
+ * A streaming answer is parsed as the blocks that have finished plus the block
+ * that is still growing, so a frame costs the tail instead of the whole answer.
+ *
+ * The tail is just the last entry of the same indexed list, so when a block
+ * completes its component — and the DOM of any figure inside it — stays in
+ * place: only its text stops changing. Every finished block parses as settled
+ * (a finished figure needs no half-arrival guard), so settling the message
+ * re-renders the tail alone instead of the whole answer.
+ *
+ * A reference definition can change how an *earlier* block parses, so an answer
+ * that has any (rare) is rendered in one piece on settle, exactly as before.
+ */
+export function LiveMarkdown({
+  content,
+  live,
+  scope = 'md'
+}: {
+  content: string
+  live?: boolean
+  scope?: string
+}) {
+  // A message that has streamed keeps its blocks after settling (nothing is
+  // parsed again); one that is already settled renders as a single body.
+  const streamed = useRef(live === true)
+  if (live === true) streamed.current = true
+  const split = useAnswerSplit(content, streamed.current)
+  const settled = live !== true
+  if (!streamed.current || (settled && hasDefinitions(content))) {
+    return <MarkdownView content={content} scope={scope} />
+  }
+  const complete = split.blocks.length
+  const pieces = [...split.blocks, split.tail]
+  return (
+    <div className="prose">
+      <LiveContext.Provider value={!settled}>
+        {pieces.map((piece, index) => (
+          <MarkdownBody
+            key={index}
+            content={piece}
+            scope={`${scope}-b${index}`}
+            figures={index < complete || settled}
+          />
+        ))}
+      </LiveContext.Provider>
+    </div>
+  )
+}

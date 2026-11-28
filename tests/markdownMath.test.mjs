@@ -1,18 +1,12 @@
-// The math stage of the renderer pipeline: react-markdown hands rehype-katex a
-// hast tree, rehype-katex calls katex.renderToString with its own options.
+// The math stage of the renderer pipeline. The rehype step marks a formula with
+// its source; `MathNode` in Markdown.tsx turns that into KaTeX's markup once.
 // Importing Markdown.tsx in node would need a JSX transform, so this drives the
-// real rehype-katex plugin with the same options the app passes ({trust}).
+// two halves the component sits between: the plugin and `renderMath`.
 
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import test from 'node:test'
 
-import katex from 'katex'
-import rehypeKatex from 'rehype-katex'
-
-/** Same rule Markdown.tsx gives rehype-katex. */
-const katexTrust = (context) =>
-  context.command === '\\htmlData' || context.command === '\\htmlClass'
+import { clearMathCache, katexTrust, rehypeMath, renderMath } from '../src/renderer/src/mathRender.ts'
 
 const text = (value) => ({ type: 'text', value })
 const el = (tagName, properties = {}, children = []) => ({
@@ -25,13 +19,10 @@ const root = (...children) => ({ type: 'root', children })
 /** remark-math marks inline math on `code`, display math on `code` or `pre > code`. */
 const inlineMath = (tex) =>
   el('code', { className: ['language-math', 'math-inline'] }, [text(tex)])
-const displayMath = (tex) =>
-  el('code', { className: ['language-math', 'math-display'] }, [text(tex)])
 
-function run(tree, options = { trust: katexTrust }) {
-  const messages = []
-  rehypeKatex(options)(tree, { message: (...args) => messages.push(args), value: '' })
-  return { tree, messages }
+function run(tree) {
+  rehypeMath()(tree)
+  return tree
 }
 
 const walk = (node, visit) => {
@@ -45,99 +36,99 @@ const findAll = (node, predicate) => {
   return hits
 }
 
-const classesOf = (node) => node.properties?.className ?? []
-const hasClass = (tree, name) => findAll(tree, (n) => classesOf(n).includes(name)).length > 0
+const tags = (tree, name) => findAll(tree, (n) => n.tagName === name)
 
-test('rehype-katex 和直接渲染用的是同一个 katex 版本', () => {
-  const requireFromPlugin = createRequire(import.meta.resolve('rehype-katex'))
-  const pluginKatex = requireFromPlugin('katex/package.json')
-  assert.equal(pluginKatex.version, katex.version)
+test('rehype 步骤只标记公式，不再解析 HTML', () => {
+  const tree = run(root(el('p', {}, [text('前'), inlineMath('E=mc^2'), text('后')])))
+  const nodes = tags(tree, 'math-node')
+  assert.equal(nodes.length, 1)
+  assert.equal(nodes[0].properties.dataTex, 'E=mc^2')
+  assert.equal(nodes[0].properties.dataDisplay, undefined)
+  // Nothing of KaTeX is in the tree at this stage: no round-trip through HTML.
+  assert.equal(tags(tree, 'span').length, 0)
+  assert.deepEqual(
+    findAll(tree, (n) => n.type === 'text').map((n) => n.value),
+    ['前', '后']
+  )
 })
 
-test('行内公式渲染成 KaTeX 标记，MathML 里保留 TeX 原文', () => {
-  const { tree, messages } = run(root(el('p', {}, [inlineMath('E=mc^2')])))
-  assert.equal(messages.length, 0)
-  assert.ok(hasClass(tree, 'katex'))
-  assert.ok(hasClass(tree, 'katex-html'))
-  assert.ok(hasClass(tree, 'katex-mathml'))
-  assert.equal(hasClass(tree, 'katex-display'), false)
-  const annotation = findAll(tree, (n) => n.tagName === 'annotation')
-  assert.equal(annotation[0].children[0].value, 'E=mc^2')
-})
-
-test('独立公式两种写法都得到 katex-display', () => {
-  const direct = run(root(el('p', {}, [displayMath('a^2+b^2')]))).tree
-  assert.ok(hasClass(direct, 'katex-display'))
-  // ```math fences arrive as pre > code.language-math.
-  const fenced = run(
+test('fenced 公式连同 pre 一起换成块级公式', () => {
+  const tree = run(
     root(el('pre', {}, [el('code', { className: ['language-math'] }, [text('\\frac{a}{b}')])]))
-  ).tree
-  assert.ok(hasClass(fenced, 'katex-display'))
-  assert.equal(findAll(fenced, (n) => n.tagName === 'pre').length, 0)
+  )
+  assert.equal(tags(tree, 'pre').length, 0)
+  const nodes = tags(tree, 'math-node')
+  assert.equal(nodes.length, 1)
+  assert.equal(nodes[0].properties.dataDisplay, 'true')
+  assert.equal(nodes[0].properties.dataTex, '\\frac{a}{b}')
+})
+
+test('displayMath 加上的 math-display 也是块级', () => {
+  const code = el('code', { className: ['language-math', 'math-display'] }, [text('a^2')])
+  const tree = run(root(el('p', {}, [code])))
+  assert.equal(tags(tree, 'math-node')[0].properties.dataDisplay, 'true')
+})
+
+test('普通代码块不受影响', () => {
+  const tree = run(root(el('pre', {}, [el('code', { className: ['language-ts'] }, [text('x')])])))
+  assert.equal(tags(tree, 'math-node').length, 0)
+  assert.equal(tags(tree, 'code').length, 1)
+})
+
+test('行内公式得到与 rehype-katex 相同的标记，MathML 里保留 TeX 原文', () => {
+  const html = renderMath('E=mc^2', false)
+  assert.match(html, /class="katex"/)
+  assert.match(html, /class="katex-html"/)
+  assert.match(html, /class="katex-mathml"/)
+  assert.doesNotMatch(html, /katex-display/)
+  const annotation = /<annotation encoding="application\/x-tex">([^<]*)<\/annotation>/.exec(html)
+  assert.equal(annotation?.[1], 'E=mc^2')
+})
+
+test('块级公式得到 katex-display', () => {
+  assert.match(renderMath('a^2+b^2', true), /class="katex-display"/)
+  assert.doesNotMatch(renderMath('a^2+b^2', false), /katex-display/)
 })
 
 test('trust 只放行 htmlData 和 htmlClass', () => {
-  const { tree, messages } = run(
-    root(
-      el('p', {}, [
-        inlineMath('\\htmlData{link=n1}{x}'),
-        inlineMath('\\htmlClass{t1}{y}'),
-        inlineMath('\\href{https://example.com}{z}'),
-        inlineMath('\\includegraphics{x.png}')
-      ])
-    )
-  )
-  assert.equal(messages.length, 0)
-  const linked = findAll(tree, (n) => n.properties?.dataLink === 'n1')
-  assert.equal(linked.length, 1)
-  assert.ok(hasClass(tree, 't1'))
-  assert.equal(hasClass(tree, 'katex-error'), false)
-  // The two untrusted commands keep their source as text, never as a target.
-  assert.equal(findAll(tree, (n) => n.tagName === 'a' || n.tagName === 'img').length, 0)
+  assert.equal(katexTrust({ command: '\\htmlData' }), true)
+  assert.equal(katexTrust({ command: '\\htmlClass' }), true)
+  assert.equal(katexTrust({ command: '\\href' }), false)
+  assert.equal(katexTrust({ command: '\\includegraphics' }), false)
+
+  clearMathCache()
+  assert.match(renderMath('\\htmlData{link=n1}{x}', false), /data-link="n1"/)
+  assert.match(renderMath('\\htmlClass{t1}{y}', false), /\bt1\b/)
+  const href = renderMath('\\href{https://example.com}{z}', false)
+  assert.doesNotMatch(href, /<a[\s>]/)
+  assert.doesNotMatch(renderMath('\\includegraphics{x.png}', false), /<img[\s>]/)
 })
 
-test('写坏的公式不会抛出，rehype-katex 记录一条消息并渲染错误标记', () => {
-  const { tree, messages } = run(root(el('p', {}, [inlineMath('\\frac{')])))
-  assert.equal(messages.length, 1)
-  assert.equal(messages[0][1].source, 'rehype-katex')
-  assert.ok(hasClass(tree, 'katex-error'))
+test('写坏的公式渲染成 katex-error，不抛出', () => {
+  clearMathCache()
+  const html = renderMath('\\frac{', false)
+  assert.match(html, /class="katex-error"/)
+  assert.match(html, /title="ParseError/)
 })
 
-test('rehype-katex 传的选项在 0.19 都还存在', () => {
-  // rehype-katex renders with throwOnError:true, then falls back to
-  // strict:'ignore', throwOnError:false for a formula it could not parse.
-  const render = () =>
-    katex.renderToString('\\frac{1}{2}', {
-      trust: katexTrust,
-      displayMode: false,
-      throwOnError: true
-    })
-  assert.match(render(), /class="katex/)
-  assert.match(
-    katex.renderToString('\\frac{', { displayMode: false, strict: 'ignore', throwOnError: false }),
-    /class="katex-error/
-  )
-  // rehype-katex reads `error.name` to build the message rule id.
-  let thrown
+test('strict 不再为 html 扩展告警', () => {
+  clearMathCache()
+  const warned = []
+  const original = console.warn
+  console.warn = (...args) => warned.push(args.join(' '))
   try {
-    katex.renderToString('\\frac{', { throwOnError: true })
-  } catch (error) {
-    thrown = error
+    renderMath('\\htmlData{link=n1}{x}', false)
+  } finally {
+    console.warn = original
   }
-  assert.equal(thrown?.name, 'ParseError')
-  // A macros option is forwarded untouched if the app ever sets one.
-  assert.match(
-    katex.renderToString('\\R', { macros: { '\\R': '\\mathbb{R}' }, throwOnError: true }),
-    /mathbb/
-  )
-  // What MathBlock uses directly: display math, never throwing, strict off.
-  assert.match(
-    katex.renderToString('\\htmlData{link=n1}{x}', {
-      displayMode: true,
-      throwOnError: false,
-      trust: katexTrust,
-      strict: false
-    }),
-    /data-link="n1"/
-  )
+  assert.deepEqual(warned, [])
+})
+
+test('缓存按公式与 display 区分，清空后结果不变', () => {
+  clearMathCache()
+  const first = renderMath('x^2', false)
+  assert.equal(renderMath('x^2', false), first)
+  assert.notEqual(renderMath('x^2', true), first)
+  clearMathCache()
+  assert.equal(renderMath('x^2', false), first)
 })
