@@ -235,5 +235,25 @@ export const docSlice: SliceCreator<DocSlice> = (set, get) => ({
     // A note names the conversation it was written in, so that conversation
     // must exist on disk first — even a document session with nothing asked.
     await persist(session, true, { force: true })
+  },
+
+  forkDoc(locator, quote) {
+    const { session, settings } = get()
+    if (!session || !settings) return
+    const { session: next, threadId } = tree.forkDocThread(
+      session,
+      session.mainThreadId,
+      locator,
+      settings.branchPresetId,
+      quote
+    )
+    // The margin follows the reader to the new aside; the wash in the text comes
+    // with it, because the marks are recomputed from the same thread table.
+    set({ session: next, focusThreadId: threadId, asidesOpen: true })
+    persist(next)
+  },
+
+  setAsidesOpen(open) {
+    set({ asidesOpen: open })
   }
 })

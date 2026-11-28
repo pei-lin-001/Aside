@@ -8,8 +8,8 @@ const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer
 const read = (name) => readFile(join(src, name), 'utf8')
 
 // Both panes are the same shell, so a fix cannot land in one and miss the other.
-test('主对话与分支面板都通过 Conversation 渲染', async () => {
-  for (const pane of ['ConversationView.tsx', 'Margin.tsx']) {
+test('主对话、分支面板与文档视图都通过 Conversation 渲染', async () => {
+  for (const pane of ['ConversationView.tsx', 'Margin.tsx', 'DocumentView.tsx']) {
     const source = await read(pane)
     assert.match(source, /from '\.\/Conversation'/, `${pane} 没有 import Conversation`)
     assert.match(source, /<Conversation\b/, `${pane} 没有用 <Conversation>`)
@@ -35,6 +35,13 @@ test('App 对 project 视图渲染 ProjectView', async () => {
     /view\.kind === 'project'[\s\S]{0,200}<ProjectView/,
     'App 没有把 project 视图交给 ProjectView'
   )
+})
+
+// A document is its own pane, rendered through the same shell as a conversation.
+test('App 对 document 视图渲染 DocumentView', async () => {
+  const app = await read('App.tsx')
+  assert.match(app, /from '\.\/DocumentView'/, 'App 没有 import DocumentView')
+  assert.match(app, /<DocumentView\s+doc=\{view\.doc\}/, 'App 没有把 document 视图交给 DocumentView')
 })
 
 // 2.7: a file session reads like any conversation row, with a glyph before the

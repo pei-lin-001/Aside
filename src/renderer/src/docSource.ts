@@ -50,6 +50,85 @@ export interface SourceLine extends SourceRange {
 }
 
 /**
+ * One rendered run of text and the file range it stands for.
+ *
+ * For an exact span the range covers exactly `value`; a construct rendered
+ * from syntax the reader does not see (inline code, a formula, a fence) carries
+ * its whole construct instead, so its value is shorter than its range.
+ */
+export interface SourceSpan {
+  value: string
+  start: number
+  end: number
+}
+
+/** One end of a selection: which span it is in, and how far into its text. */
+export interface Boundary {
+  index: number
+  offset: number
+}
+
+/** A span whose range is its own text, so an offset inside it is a file offset. */
+const exact = (span: SourceSpan): boolean => span.end - span.start === span.value.length
+
+/** Where one end of a selection lands in the file; undefined when it is nowhere. */
+function edgeOffset(
+  spans: readonly SourceSpan[],
+  boundary: Boundary,
+  edge: 'start' | 'end'
+): number | undefined {
+  const index = Math.floor(boundary.index)
+  const span = Number.isFinite(index) ? spans[index] : undefined
+  if (!span) return undefined
+  // A construct the reader pointed at is quoted whole: its syntax is what makes
+  // the passage findable again (`resolveAnchor` searches the file's own text).
+  if (!exact(span)) return edge === 'start' ? span.start : span.end
+  const offset = Number.isFinite(boundary.offset) ? Math.floor(boundary.offset) : 0
+  return span.start + Math.max(0, Math.min(offset, span.value.length))
+}
+
+/**
+ * A selection in rendered text, as offsets in the file.
+ *
+ * Both ends move through their own span: inside an exact span the character
+ * offset is kept, inside a snapshot one it snaps to the whole construct. The
+ * two ends are ordered here, so a backwards drag resolves like a forwards one;
+ * an empty selection has no range at all, exactly as `buildTextLocator` treats
+ * one.
+ */
+export function resolveSelection(
+  spans: readonly SourceSpan[],
+  from: Boundary,
+  to: Boundary
+): SourceRange | null {
+  const start = edgeOffset(spans, from, 'start')
+  const end = edgeOffset(spans, to, 'end')
+  if (start === undefined || end === undefined) return null
+  const low = Math.max(0, Math.min(start, end))
+  const high = Math.max(start, end)
+  return high > low ? { start: low, end: high } : null
+}
+
+/**
+ * The 1-based lines a range covers, for the margin's `L42` / `L42–45`.
+ *
+ * The last selected code unit decides the last line, the same rule
+ * `buildTextLocator` uses: a selection that ends just past a newline covers no
+ * character of the next line.
+ */
+export function linesOf(text: string, range: SourceRange): { start: number; end: number } {
+  const line = (offset: number): number => {
+    let at = 1
+    const stop = Math.max(0, Math.min(offset, text.length))
+    for (let index = 0; index < stop; index++) if (text.charCodeAt(index) === 10) at += 1
+    return at
+  }
+  const start = line(range.start)
+  const end = Math.max(start, line(Math.max(range.start, range.end - 1)))
+  return { start, end }
+}
+
+/**
  * Splits a file into lines, keeping each line's offsets.
  *
  * `split('\n')` would lose them, and they are the whole point: a line span in

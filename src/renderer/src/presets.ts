@@ -23,7 +23,27 @@ export function resolvePreset(
   settings: Settings,
   threadId: string
 ): Preset | undefined {
-  return presetFor(session.threads[threadId], threadId === session.mainThreadId, settings)
+  return presetFor(
+    session.threads[threadId],
+    usesMainPreset(threadId, session.mainThreadId, Boolean(session.doc)),
+    settings
+  )
+}
+
+/**
+ * Whether this thread is the conversation's own main thread.
+ *
+ * A document has no main conversation: its root thread carries the preset and
+ * thinking level chosen for the whole-file aside until that aside exists, and
+ * after that the aside owns them. So a document's root follows the branch
+ * preset, and only a plain conversation's main thread takes the main one.
+ */
+export function usesMainPreset(
+  threadId: string,
+  mainThreadId: string,
+  hasDoc: boolean
+): boolean {
+  return threadId === mainThreadId && !hasDoc
 }
 
 export function resolveThinking(

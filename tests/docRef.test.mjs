@@ -13,6 +13,7 @@ import {
 import {
   asidesForDoc,
   createSession,
+  docAsideRows,
   forkDocThread,
   forkThread
 } from '../src/renderer/src/session.ts'
@@ -211,4 +212,23 @@ test('asidesForDoc：正文里的位置排序，整篇的排最后，嵌套分�
   // The root is the text itself, never an aside.
   assert.equal(asidesForDoc(session).some((thread) => thread.id === main), false)
   assert.deepEqual(asidesForDoc(createSession()), [])
+})
+
+test('docAsideRows：只列正文本身的旁问，旁问里的分支留给分支树', () => {
+  const doc = file('notes/a.md')
+  let session = { ...createSession(), doc }
+  const main = session.mainThreadId
+
+  const aside = forkDocThread(session, main, locator(10, '开头'), 'quick', '开头')
+  session = aside.session
+  const whole = forkDocThread(session, main, { kind: 'whole' }, 'quick', '整篇')
+  session = whole.session
+  const nested = forkThread(session, aside.threadId, 'answer-1', 'quick')
+  session = nested.session
+
+  assert.deepEqual(
+    docAsideRows(session).map((thread) => thread.id),
+    [aside.threadId, whole.threadId]
+  )
+  assert.deepEqual(docAsideRows(createSession()), [])
 })

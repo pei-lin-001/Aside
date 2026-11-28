@@ -1,0 +1,241 @@
+import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { docKey, docLabel } from '../../shared/docRef'
+import { ENCODING_LABEL } from '../../shared/textEncoding'
+import type { DocLocator, DocRef } from '../../shared/types'
+import { buildTextLocator } from './anchor'
+import { Conversation } from './Conversation'
+import { DocMarkdown } from './DocMarkdown'
+import { boundaryOf, sourceElements, spansFromDom } from './docSelection'
+import { docMarkers, mergeRanges, resolveSelection, type DocMark } from './docSource'
+import { Icon } from './icons/Icon'
+import { markdownFile } from './projectFiles'
+import { docAsideRows, docComposerThreadId, wholeAside } from './session'
+import { watchSelection, type PickedPassage } from './selection'
+import { SourceCode } from './SourceCode'
+import { useChat } from './store'
+
+/** No snapshot to resolve against: every aside reads as moved away from its text. */
+const NO_TEXT = { text: '', hash: '' }
+const NO_MARKS: DocMark[] = []
+
+/** A selection already measured against the file, waiting for the chip's click. */
+interface DocPick {
+  start: number
+  end: number
+  x: number
+  y: number
+}
+
+/**
+ * A file of the reader's project, read-only.
+ *
+ * The column is the same shell as a conversation: head, one scroller, the
+ * composer. What replaces the thread is the file's own text — markdown through
+ * the answer pipeline with the offsets written in, anything else line by line.
+ * The composer writes into the document's single whole-file aside, so asking
+ * about the file and asking about a passage are the same kind of question.
+ *
+ * A selection inside the text floats the 旁问 chip the same way an answer does;
+ * the only difference is that its two ends are resolved to file offsets at
+ * mouseup, while the range still exists.
+ */
+export function DocumentView({
+  doc,
+  rail,
+  onToggleRail
+}: {
+  doc: DocRef
+  rail: boolean
+  onToggleRail: () => void
+}) {
+  const session = useChat((s) => s.session)
+  const openDoc = useChat((s) => s.openDoc)
+  const ensureDoc = useChat((s) => s.ensureDoc)
+  const back = useChat((s) => s.back)
+  const focus = useChat((s) => s.focus)
+  const setAsidesOpen = useChat((s) => s.setAsidesOpen)
+  const forkDoc = useChat((s) => s.forkDoc)
+  const askAside = useChat((s) => s.askAside)
+  const [body, setBody] = useState<HTMLDivElement | null>(null)
+  const [pick, setPick] = useState<DocPick | null>(null)
+
+  const key = docKey(doc)
+  // The snapshot can be cleared without the file changing: opening the same
+  // session from the rail is a fresh destination. Keyed on whether there is one
+  // for this file, so loading and a failure do not start a read loop.
+  const hasSnapshot = openDoc?.key === key
+  useEffect(() => {
+    void ensureDoc(doc)
+  }, [key, hasSnapshot, ensureDoc])
+
+  // A chip measured against another file would fork the wrong passage.
+  useEffect(() => {
+    setPick(null)
+  }, [key])
+
+  const file = openDoc?.key === key && openDoc.status === 'ready' ? openDoc.file : undefined
+  const missing = openDoc?.key === key && openDoc.status === 'missing'
+  const failure = openDoc?.key === key && openDoc.status === 'error' ? openDoc.error : undefined
+  const docText = file ? { text: file.text, hash: file.hash } : NO_TEXT
+
+  // Both the marks in the text and the list in the margin resolve against the
+  // same answer; a streamed delta replaces the session but not its threads, so
+  // neither is recomputed while an answer arrives.
+  const marks = useMemo(
+    () => (session ? docMarkers(session, docText) : NO_MARKS),
+    [session?.threads, docText.text, docText.hash]
+  )
+  const ranges = useMemo(() => mergeRanges(marks), [marks])
+  const listed = useMemo(() => (session ? docAsideRows(session) : []), [session?.threads])
+
+  // Read the selection while the DOM range is still the reader's: a chip click
+  // comes later, and by then only its clone would be left.
+  useEffect(() => {
+    if (!body) return
+    return watchSelection(body, (picked: PickedPassage | null) => {
+      if (!picked) {
+        setPick(null)
+        return
+      }
+      const elements = sourceElements(body)
+      const from = boundaryOf(elements, picked.range.startContainer, picked.range.startOffset)
+      const to = boundaryOf(elements, picked.range.endContainer, picked.range.endOffset)
+      const resolved = from && to ? resolveSelection(spansFromDom(body, elements), from, to) : null
+      if (!resolved) {
+        setPick(null)
+        return
+      }
+      setPick({ start: resolved.start, end: resolved.end, x: picked.x, y: picked.y })
+    })
+  }, [body])
+
+  if (!session) return null
+
+  const composerThread = docComposerThreadId(session)
+  const path = doc.kind === 'file' ? doc.path : ''
+  const encoding = file && file.encoding !== 'utf-8' ? ENCODING_LABEL[file.encoding] : undefined
+
+  /** A marked passage opens the newest aside that covers it. */
+  const onBodyClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    const target = event.target as Element
+    const mark = target.closest('[data-aside]')
+    if (!mark || (body && !body.contains(mark))) return
+    // A copy button or a link inside a marked fence keeps its own action.
+    const control = target.closest('a, button')
+    if (control && mark.contains(control)) return
+    const ids = (mark.getAttribute('data-aside') ?? '').split(/\s+/).filter(Boolean)
+    const newest = ids[ids.length - 1]
+    if (!newest || !session.threads[newest]) return
+    focus(newest)
+    setAsidesOpen(true)
+  }
+
+  const fork = (at: DocPick) => {
+    if (!file) return
+    const locator: DocLocator = buildTextLocator({
+      text: file.text,
+      start: at.start,
+      end: at.end,
+      docHash: file.hash
+    })
+    // The quote is the file's own text for that span, not the rendered text: a
+    // passage over a formula, inline code or a fence keeps the markers, so the
+    // margin typesets the same thing the reader selected (2.4).
+    forkDoc(locator, locator.kind === 'text' ? locator.text : undefined)
+    setPick(null)
+    window.getSelection()?.removeAllRanges()
+  }
+
+  // Focusing the text is a sign the reader wants to keep asking about the file:
+  // once that one aside exists, the margin goes to it so its history is there.
+  const focusWhole = () => {
+    const whole = wholeAside(session)
+    if (!whole) return
+    focus(whole.id)
+    setAsidesOpen(true)
+  }
+
+  const content = (
+    <div className="doc-body" ref={setBody} onClick={onBodyClick}>
+      {failure ? (
+        <p className="doc-error">{failure}</p>
+      ) : file ? (
+        markdownFile(path) ? (
+          <DocMarkdown source={file.text} ranges={ranges} scope={key} />
+        ) : (
+          <SourceCode text={file.text} path={path} />
+        )
+      ) : null}
+    </div>
+  )
+
+  return (
+    <>
+      <Conversation
+        threadId={composerThread}
+        voice="page"
+        placeholder="问点什么…"
+        head={
+          <header className="page-head">
+            {!rail && (
+              <button
+                type="button"
+                className="rail-unfold"
+                onClick={onToggleRail}
+                aria-label="展开对话列表"
+                aria-expanded={rail}
+                data-name="展开对话列表"
+              >
+                <Icon name="panel" />
+              </button>
+            )}
+            <div className="doc-head">
+              <span className="doc-head-path" title={path || docLabel(doc)}>
+                {path || docLabel(doc)}
+              </span>
+              <div className="doc-meta">
+                <button type="button" className="doc-back" onClick={() => void back()}>
+                  返回
+                </button>
+                {listed.length > 0 && (
+                  <button
+                    type="button"
+                    className="doc-asides"
+                    onClick={() => {
+                      focus(null)
+                      setAsidesOpen(true)
+                    }}
+                  >
+                    <Icon name="fork" size="sm" />
+                    旁问 {listed.length}
+                  </button>
+                )}
+                {encoding && <span>{encoding}</span>}
+                {file?.truncated && <span>已截断</span>}
+                {missing && <span className="doc-missing">文件不在了</span>}
+              </div>
+            </div>
+          </header>
+        }
+        body={content}
+        onSend={askAside}
+        onFocus={focusWhole}
+      />
+      {pick &&
+        file &&
+        createPortal(
+          <button
+            type="button"
+            className="fork-pick"
+            style={{ left: pick.x, top: pick.y }}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => fork(pick)}
+          >
+            <Icon name="fork" size="sm" /> 旁问
+          </button>,
+          document.body
+        )}
+    </>
+  )
+}

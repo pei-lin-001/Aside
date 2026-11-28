@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ConfirmHost } from './Confirm'
 import { ConversationView } from './ConversationView'
+import { DocumentView } from './DocumentView'
 import { Margin } from './Margin'
 import { Notebook } from './Notebook'
 import { HoverNames } from './HoverNames'
@@ -90,9 +91,7 @@ export function App() {
             onToggleRail={toggleRail}
           />
         ) : (
-          // A document session is stage-two work; its column stays empty until
-          // <DocumentView doc={view.doc} /> exists.
-          null
+          <DocumentView doc={view.doc} rail={rail} onToggleRail={toggleRail} />
         )}
         <Notebook />
       </main>

@@ -6,6 +6,7 @@ import type {
   CloudAccount,
   DocEntry,
   DocFile,
+  DocLocator,
   DocRef,
   KeyStatus,
   ModelInfo,
@@ -107,6 +108,11 @@ interface Store {
   removeSession(id: string): Promise<void>
   /** Resolves false when nothing was sent, so the composer keeps the draft. */
   send(threadId: string, text: string, attachments?: AttachmentRef[]): Promise<boolean>
+  /**
+   * Asks the open document's whole-text aside, creating it on the first ask.
+   * Resolves false when nothing was sent, so the composer keeps the draft.
+   */
+  askAside(text: string, attachments?: AttachmentRef[]): Promise<boolean>
   nameSession(id: string): Promise<void>
   retry(threadId: string): Promise<void>
   stop(): void
@@ -127,6 +133,10 @@ interface Store {
   ensureDir(projectId: string, path: string): Promise<void>
   /** Saves the open session even if it is a document session with nothing asked. */
   pinSession(): Promise<void>
+  /** Opens an aside on a passage of the open document, and shows it in the margin. */
+  forkDoc(locator: DocLocator, quote?: string): void
+  /** Shows or hides the document's aside list in the margin. */
+  setAsidesOpen(open: boolean): void
   setPreset(threadId: string, presetId: string): void
   setThinking(threadId: string, thinking: string): void
   ensureModelMeta(
@@ -175,7 +185,7 @@ export type SessionsSlice = Pick<
 
 export type ViewSlice = Pick<Store, 'setView'>
 
-export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool'>
+export type StreamSlice = Pick<Store, 'send' | 'askAside' | 'retry' | 'stop' | 'approveTool'>
 
 export type ThreadsSlice = Pick<Store, 'fork' | 'setPreset' | 'setThinking'>
 
@@ -188,6 +198,8 @@ export type DocSlice = Pick<
   | 'ensureDoc'
   | 'ensureDir'
   | 'pinSession'
+  | 'forkDoc'
+  | 'setAsidesOpen'
 >
 
 export type SettingsSlice = Pick<

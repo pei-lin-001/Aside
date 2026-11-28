@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import type { AttachmentRef } from '../../shared/types'
 import { prepareFiles, type PendingAttachment } from './attachmentView'
 import { Composer } from './Composer'
 import { JumpRail } from './JumpRail'
@@ -22,7 +23,10 @@ export function Conversation({
   voice,
   placeholder,
   head,
-  prefix
+  prefix,
+  body,
+  onSend,
+  onFocus
 }: {
   threadId: string
   voice: 'page' | 'margin'
@@ -30,6 +34,15 @@ export function Conversation({
   head: ReactNode
   /** Quote and inherited context, above the thread. Margin only. */
   prefix?: ReactNode
+  /**
+   * A document's text in place of a thread. A document has no rounds to jump
+   * between, so the jump rail stays out of this pane.
+   */
+  body?: ReactNode
+  /** Sends through another action; a document asks its whole-file aside. */
+  onSend?: (text: string, attachments: AttachmentRef[]) => Promise<boolean>
+  /** The text input was focused. */
+  onFocus?: () => void
 }) {
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [dropping, setDropping] = useState(false)
@@ -103,9 +116,9 @@ export function Conversation({
       >
         <div className={`pane-scroll ${voice}-scroll`}>
           {prefix}
-          <Thread threadId={threadId} voice={voice} />
+          {body ?? <Thread threadId={threadId} voice={voice} />}
         </div>
-        <JumpRail threadId={threadId} voice={voice} />
+        {!body && <JumpRail threadId={threadId} voice={voice} />}
       </div>
       <Composer
         threadId={threadId}
@@ -114,6 +127,8 @@ export function Conversation({
         attachments={attachments}
         setAttachments={setAttachments}
         onFiles={takeFiles}
+        {...(onSend ? { onSend } : {})}
+        {...(onFocus ? { onFocus } : {})}
       />
     </>
   )

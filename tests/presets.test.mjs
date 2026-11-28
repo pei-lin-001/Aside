@@ -5,7 +5,8 @@ import {
   presetFor,
   resolvePreset,
   resolveThinking,
-  sendBlocker
+  sendBlocker,
+  usesMainPreset
 } from '../src/renderer/src/presets.ts'
 
 const preset = (id, extra = {}) => ({
@@ -68,6 +69,34 @@ test('resolvePreset 对未知线程按主线/分支的默认取值', () => {
   const session = { mainThreadId: 'main', threads: {} }
   assert.equal(resolvePreset(session, settings, 'main').id, 'main')
   assert.equal(resolvePreset(session, settings, 'other').id, 'branch')
+})
+
+test('usesMainPreset：只有普通对话的主线程用主预设', () => {
+  // A plain conversation's main thread is the main conversation.
+  assert.equal(usesMainPreset('main', 'main', false), true)
+  // A document's root is the whole-file aside's stand-in: it takes the branch preset.
+  assert.equal(usesMainPreset('main', 'main', true), false)
+  // Any other thread is a branch, with or without a document.
+  assert.equal(usesMainPreset('aside', 'main', true), false)
+  assert.equal(usesMainPreset('branch', 'main', false), false)
+})
+
+test('resolvePreset：文档会话的根线程走分支预设，整篇旁问自己选', () => {
+  const document = {
+    mainThreadId: 'main',
+    doc: { kind: 'file', projectId: 'p1', path: 'a.md' },
+    threads: {
+      main: { id: 'main' },
+      whole: { id: 'whole', presetId: 'custom' },
+      aside: { id: 'aside' }
+    }
+  }
+  assert.equal(resolvePreset(document, settings, 'main').id, 'branch')
+  assert.equal(resolvePreset(document, settings, 'whole').id, 'custom')
+  assert.equal(resolvePreset(document, settings, 'aside').id, 'branch')
+  // The same table without a document keeps its main thread on the main preset.
+  const plain = { ...document, doc: undefined }
+  assert.equal(resolvePreset(plain, settings, 'main').id, 'main')
 })
 
 const provider = { id: 'p1', name: 'P1', kind: 'openai', baseURL: 'http://localhost:11434/v1' }

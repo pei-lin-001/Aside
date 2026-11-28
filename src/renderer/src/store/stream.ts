@@ -1,4 +1,6 @@
 import { attachmentGate, attachmentRefusal } from '../../../shared/attachments'
+import { docKey } from '../../../shared/docRef'
+import type { Notice } from '../../../shared/notice'
 import {
   branchNote,
   docAsideNote,
@@ -21,7 +23,7 @@ import { planDocumentContext } from '../documentContext'
 import { resolvePreset, resolveThinking, sendBlocker } from '../presets'
 import * as tree from '../session'
 import { uid } from '../session'
-import { rawErrorText, textNotice } from './notice'
+import { rawErrorText, reportError, textNotice } from './notice'
 import { persist } from './persist'
 import type { SliceCreator, StoreGet, StoreSet, StreamSlice } from './types'
 
@@ -187,88 +189,177 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
     }
   }
 
+  /** What a send must pass before any node exists; a refusal names why. */
+  async function admit(
+    threadId: string,
+    text: string,
+    attachments: AttachmentRef[] | undefined
+  ): Promise<{ ok: true } | { ok: false; notice?: Notice }> {
+    const { session, settings, stream, openDoc } = get()
+    if (!session || !settings || stream) return { ok: false }
+    if (!text.trim() && !attachments?.length) return { ok: false }
+
+    // A document's question is about a text the request has to carry. Refusing
+    // here keeps a send from leaving an aside behind that says nothing about
+    // anything, and each sentence says what to do about it.
+    if (session.doc) {
+      if (!openDoc || openDoc.key !== docKey(session.doc) || openDoc.status === 'loading')
+        return { ok: false, notice: textNotice('文件还在读') }
+      if (openDoc.status === 'missing')
+        return { ok: false, notice: textNotice('文件不在了，换个文件再问') }
+      if (openDoc.status === 'error')
+        return {
+          ok: false,
+          notice: textNotice(openDoc.error ?? '文件读不出来，换个文件再问')
+        }
+    }
+
+    const blocked = sendBlocker(session, settings, threadId)
+    if (blocked) return { ok: false, notice: blocked }
+    // The blocker just proved this thread has a preset behind a live provider.
+    const preset = resolvePreset(session, settings, threadId)!
+    const provider = settings.providers.find((item) => item.id === preset.providerId)!
+
+    // Capability is read before anything is written: a known text-only model
+    // must refuse an image here, not after a node and a request exist. Unknown
+    // models (and custom endpoints) pass and let the server answer. The check
+    // covers inherited and earlier questions too: they are replayed in this
+    // request just like the files in the tray.
+    const hasContextRefs = tree
+      .contextMessages(session, threadId)
+      .some((message) => message.role === 'user' && message.attachments?.length)
+    if (attachments?.length || hasContextRefs) {
+      const meta = await get().ensureModelMeta(preset.providerId, preset.model)
+      const live = get()
+      if (!live.session || live.session.id !== session.id || live.stream) return { ok: false }
+      const allRefs = [
+        ...requestAttachments({
+          session,
+          settings,
+          projects: live.projects,
+          threadId,
+          preset,
+          provider,
+          meta
+        }),
+        ...(attachments ?? [])
+      ]
+      if (allRefs.length) {
+        const refusal = attachmentRefusal(
+          allRefs,
+          attachmentGate(provider, preset.model, meta?.vision)
+        )
+        if (refusal) return { ok: false, notice: textNotice(refusal) }
+      }
+    }
+    return { ok: true }
+  }
+
+  /**
+   * The turn itself: the question, the empty answer, the save, the request.
+   *
+   * Split from `admit` so a refused send leaves no node behind — asking about a
+   * passage that cannot be sent must not leave an empty aside first.
+   */
+  async function writeTurn(
+    threadId: string,
+    text: string,
+    attachments: AttachmentRef[] | undefined
+  ): Promise<boolean> {
+    // The capability probe can take seconds; a preset picked meanwhile belongs
+    // to the question that is about to be written, not to the snapshot the
+    // gate began with.
+    const live = get()
+    if (!live.session || !live.settings || live.stream) return false
+    const base = live.session
+    const active = resolvePreset(base, live.settings, threadId)
+    if (!active) return false
+
+    const userId = uid()
+    const nodeId = uid()
+    let next = tree.appendNode(base, threadId, {
+      id: userId,
+      role: 'user',
+      content: text.trim(),
+      ...(attachments?.length ? { attachments } : {}),
+      createdAt: Date.now()
+    })
+    next = tree.appendNode(next, threadId, {
+      id: nodeId,
+      role: 'assistant',
+      content: '',
+      reasoning: '',
+      presetId: active.id,
+      model: active.model,
+      providerId: active.providerId,
+      createdAt: Date.now()
+    })
+
+    set({ session: next, notice: null })
+    // A document session is already `named`, so no title request refreshes the
+    // rail for it: the first save that puts it on disk is what lists it there
+    // and on the project page.
+    const listIfNew = async (): Promise<void> => {
+      if (get().sessions.some((meta) => meta.id === next.id)) return
+      try {
+        set({ sessions: await window.api.listSessions() })
+      } catch (error) {
+        reportError(error, { what: '读取对话列表' })
+      }
+    }
+    void persist(next).then((saved) => (saved ? listIfNew() : undefined))
+    await streamInto(threadId, nodeId)
+    // A later save can clear the debounce this first one was waiting on, and
+    // its promise would never settle; the turn's own saves have landed by now.
+    void listIfNew()
+    return true
+  }
+
   return {
     async send(threadId, text, attachments) {
-      const { session, settings, stream } = get()
-      if (!session || !settings || stream || (!text.trim() && !attachments?.length)) return false
-
-      const blocked = sendBlocker(session, settings, threadId)
-      if (blocked) {
-        set({ notice: blocked })
+      const gate = await admit(threadId, text, attachments)
+      if (!gate.ok) {
+        if (gate.notice) set({ notice: gate.notice })
         return false
       }
-      // The blocker just proved this thread has a preset behind a live provider.
-      const preset = resolvePreset(session, settings, threadId)!
-      const provider = settings.providers.find((item) => item.id === preset.providerId)!
+      return writeTurn(threadId, text, attachments)
+    },
 
-      // Capability is read before anything is written: a known text-only model
-      // must refuse an image here, not after a node and a request exist. Unknown
-      // models (and custom endpoints) pass and let the server answer. The check
-      // covers inherited and earlier questions too: they are replayed in this
-      // request just like the files in the tray.
-      const hasContextRefs = tree
-        .contextMessages(session, threadId)
-        .some((message) => message.role === 'user' && message.attachments?.length)
-      if (attachments?.length || hasContextRefs) {
-        const meta = await get().ensureModelMeta(preset.providerId, preset.model)
-        const live = get()
-        if (!live.session || live.session.id !== session.id || live.stream) return false
-        const allRefs = [
-          ...requestAttachments({
-            session,
-            settings,
-            projects: live.projects,
-            threadId,
-            preset,
-            provider,
-            meta
-          }),
-          ...(attachments ?? [])
-        ]
-        if (allRefs.length) {
-          const refusal = attachmentRefusal(
-            allRefs,
-            attachmentGate(provider, preset.model, meta?.vision)
-          )
-          if (refusal) {
-            set({ notice: textNotice(refusal) })
-            return false
-          }
-        }
+    async askAside(text, attachments) {
+      const session = get().session
+      if (!session?.doc) return false
+      const gate = await admit(tree.docComposerThreadId(session), text, attachments)
+      if (!gate.ok) {
+        if (gate.notice) set({ notice: gate.notice })
+        return false
       }
-
-      // The capability probe can take seconds; a preset picked meanwhile belongs to
-      // the question that is about to be written, not to the snapshot send() began with.
+      // The probe above can take seconds; the whole aside is looked for after
+      // it, so a first question asked during the wait still lands in the one
+      // thread this document keeps.
       const live = get()
-      if (!live.session || !live.settings || live.session.id !== session.id || live.stream)
-        return false
-      const base = live.session
-      const active = resolvePreset(base, live.settings, threadId)!
-
-      const userId = uid()
-      const nodeId = uid()
-      let next = tree.appendNode(base, threadId, {
-        id: userId,
-        role: 'user',
-        content: text.trim(),
-        ...(attachments?.length ? { attachments } : {}),
-        createdAt: Date.now()
-      })
-      next = tree.appendNode(next, threadId, {
-        id: nodeId,
-        role: 'assistant',
-        content: '',
-        reasoning: '',
-        presetId: active.id,
-        model: active.model,
-        providerId: active.providerId,
-        createdAt: Date.now()
-      })
-
-      set({ session: next, notice: null })
-      persist(next)
-      await streamInto(threadId, nodeId)
-      return true
+      if (!live.session || live.session.id !== session.id || live.stream) return false
+      let base = live.session
+      let threadId = tree.docComposerThreadId(base)
+      if (!tree.wholeAside(base)) {
+        // The composer was talking to the root, where the preset and thinking
+        // level picked before this first question are waiting: they move onto
+        // the aside so the reader's choice is not lost.
+        const root = base.threads[base.mainThreadId]
+        const created = tree.forkDocThread(
+          base,
+          base.mainThreadId,
+          { kind: 'whole' },
+          root?.presetId
+        )
+        base =
+          root?.thinking === undefined
+            ? created.session
+            : tree.setThreadThinking(created.session, created.threadId, root.thinking)
+        threadId = created.threadId
+        set({ session: base, focusThreadId: threadId, asidesOpen: true })
+        void persist(base)
+      }
+      return writeTurn(threadId, text, attachments)
     },
 
     async retry(threadId) {

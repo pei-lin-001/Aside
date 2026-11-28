@@ -14,7 +14,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown from 'react-markdown'
 
-import { mergeRanges } from '../src/renderer/src/docSource.ts'
+import { mergeRanges, resolveSelection } from '../src/renderer/src/docSource.ts'
 import { REMARK_PLUGINS, documentRehypePlugins, rehypePlugins } from '../src/renderer/src/markdownPlugins.ts'
 import { normalizeMath, normalizeMathMapped } from '../src/renderer/src/mathRender.ts'
 
@@ -280,6 +280,39 @@ test('一条旁问跨粗体与行内代码时，标记停在快照元素外', ()
   const code = elementsOf(tree, 'code')[0]
   assert.equal(code.properties.dataAside, 't1')
   assert.equal(code.children[0].type, 'text')
+})
+
+test('渲染出的 data-src 直接能反解成源文本里的那一段', () => {
+  const tree = documentTree(DOC)
+  // The reading-order list the DOM side builds: every element carrying a range,
+  // with what it renders and the offsets it stands for.
+  const elements = []
+  walk(tree, (node) => {
+    if (node.type === 'element' && typeof node.properties?.dataSrc === 'string') elements.push(node)
+  })
+  const spans = elements.map((node) => ({ value: textOf(node), ...rangeOf(node) }))
+  const at = (node) => elements.indexOf(node)
+
+  // An exact span: an offset inside the link's text is an offset in the file.
+  const linkText = elements.find((node) => hasClass(node, 'src') && textOf(node) === '链接')
+  assert.deepEqual(
+    resolveSelection(spans, { index: at(linkText), offset: 0 }, { index: at(linkText), offset: 2 }),
+    { start: DOC.indexOf('链接'), end: DOC.indexOf('链接') + 2 }
+  )
+
+  // A snapshot: inline code quotes its backticks, a formula its dollars, so the
+  // passage `resolveAnchor` searches for is in the file's own spelling.
+  const code = elements.find((node) => node.tagName === 'code')
+  const inline = resolveSelection(spans, { index: at(code), offset: 1 }, { index: at(code), offset: 3 })
+  assert.equal(DOC.slice(inline.start, inline.end), '`code`')
+  const math = elements.find((node) => node.tagName === 'math-node')
+  const formula = resolveSelection(spans, { index: at(math), offset: 0 }, { index: at(math), offset: 1 })
+  assert.equal(DOC.slice(formula.start, formula.end), '$a+b$')
+
+  // Two ends in different spans: the left keeps its offset, the right snaps.
+  const before = elements.find((node) => hasClass(node, 'src') && textOf(node) === '一段 ')
+  const mixed = resolveSelection(spans, { index: at(before), offset: 3 }, { index: at(code), offset: 2 })
+  assert.equal(DOC.slice(mixed.start, mixed.end), '**粗** 文字 [链接](docs/a.md) 和 `code`')
 })
 
 test('normalizeMathMapped 与 normalizeMath 输出一致，偏移能回到源文本', () => {

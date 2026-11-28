@@ -117,7 +117,8 @@ export function ProjectView({
                   </ul>
                 </div>
               )}
-              {levels.length > 0 && (
+              {/* At the root the only crumb would repeat the title above it. */}
+              {path !== '' && levels.length > 0 && (
                 <nav className="crumbs doc-crumbs" aria-label="项目路径">
                   {levels.map((level, index) =>
                     index === levels.length - 1 ? (

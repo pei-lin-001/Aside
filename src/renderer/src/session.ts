@@ -775,6 +775,15 @@ export function asidesForDoc(session: Session): Thread[] {
 }
 
 /**
+ * The asides a document view lists: one row per aside opened from the text.
+ * A branch opened inside an aside points into an answer beside the passage, so
+ * it belongs to the branch tree instead of doubling the list.
+ */
+export function docAsideRows(session: Session): Thread[] {
+  return asidesForDoc(session).filter((thread) => thread.parentThreadId === session.mainThreadId)
+}
+
+/**
  * The document anchor a thread inherits: the last one on its chain, root first.
  * A branch opened inside an aside keeps pointing at the aside's passage, so the
  * request knows which text the whole chain is about. The root has none.

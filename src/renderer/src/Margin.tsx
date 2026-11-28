@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/shallow'
+import { docKey, docLabel } from '../../shared/docRef'
 import type { MessageNode, Thread } from '../../shared/types'
 import { Conversation } from './Conversation'
+import { docMarkers, linesOf, type DocMark } from './docSource'
 import { Icon } from './icons/Icon'
 import { MarkdownView } from './Markdown'
-import { inheritedNodes, threadChain, threadLabel, threadOutline } from './session'
+import {
+  docAsideRows,
+  inheritedNodes,
+  threadChain,
+  threadLabel,
+  threadOutline
+} from './session'
 import { useChat } from './store'
 
 const MIN = 330
@@ -14,6 +22,9 @@ const MAX = 800
 const NO_THREADS: Thread[] = []
 const NO_LABELS: string[] = []
 const NO_NODES: MessageNode[] = []
+const NO_MARKS: DocMark[] = []
+/** No snapshot to resolve against: every aside reads as moved away from its text. */
+const NO_TEXT = { text: '', hash: '' }
 
 /** Inherited text is shown as prose, so strip markup that would read as noise. */
 function excerpt(content: string): string {
@@ -65,6 +76,12 @@ export function Margin() {
   const [treeOpen, setTreeOpen] = useState(false)
   const dragging = useRef(false)
   const closeTree = useCallback(() => setTreeOpen(false), [])
+  const isDocView = useChat((s) => s.view.kind === 'document')
+  const asidesOpen = useChat((s) => s.asidesOpen)
+  const setAsidesOpen = useChat((s) => s.setAsidesOpen)
+  // A document's margin names its root after the file, never 主对话: the root
+  // thread there is the text itself and holds no messages.
+  const docName = useChat((s) => (s.session?.doc ? docLabel(s.session.doc) : undefined))
 
   useEffect(() => {
     setOpenInherited(false)
@@ -86,30 +103,48 @@ export function Margin() {
     [openInherited, inherited]
   )
 
-  if (!focusId || !known) return null
+  // The width handle is the same in both margins — the branch pane and the
+  // document's aside list.
+  const grip = (
+    <div
+      className="margin-grip"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="调整分支面板宽度"
+      onPointerDown={(event) => {
+        dragging.current = true
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove={(event) => {
+        if (!dragging.current) return
+        setWidth(clampWidth(window.innerWidth - event.clientX))
+      }}
+      onPointerUp={(event) => {
+        dragging.current = false
+        // Persist once, not on every pointermove.
+        localStorage.setItem('marginWidth', String(width))
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      }}
+    />
+  )
+
+  // Closing the last aside does not close the document's list with it: the
+  // margin falls back to what this file has asked so far, and the head's
+  // `旁问 n` opens it again once it is shut.
+  if (!focusId || !known) {
+    if (isDocView && asidesOpen)
+      return (
+        <aside className="margin" style={{ width }}>
+          {grip}
+          <DocAsideList onClose={() => setAsidesOpen(false)} />
+        </aside>
+      )
+    return null
+  }
 
   return (
     <aside className="margin" style={{ width }}>
-      <div
-        className="margin-grip"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="调整分支面板宽度"
-        onPointerDown={(event) => {
-          dragging.current = true
-          event.currentTarget.setPointerCapture(event.pointerId)
-        }}
-        onPointerMove={(event) => {
-          if (!dragging.current) return
-          setWidth(clampWidth(window.innerWidth - event.clientX))
-        }}
-        onPointerUp={(event) => {
-          dragging.current = false
-          // Persist once, not on every pointermove.
-          localStorage.setItem('marginWidth', String(width))
-          event.currentTarget.releasePointerCapture(event.pointerId)
-        }}
-      />
+      {grip}
 
       {treeOpen && <ThreadTree focusId={focusId} onFocus={focus} onClose={closeTree} />}
 
@@ -126,9 +161,9 @@ export function Margin() {
                     key={link.id}
                     className="crumb crumb-here"
                     aria-current="true"
-                    title={index === 0 ? '主对话' : labels[index]}
+                    title={index === 0 ? (docName ?? '主对话') : labels[index]}
                   >
-                    {index === 0 ? '主对话' : labels[index]}
+                    {index === 0 ? (docName ?? '主对话') : labels[index]}
                   </span>
                 ) : (
                   <span key={link.id} className="crumb-wrap">
@@ -136,9 +171,9 @@ export function Margin() {
                       type="button"
                       className="crumb"
                       onClick={() => focus(index === 0 ? null : link.id)}
-                      title={index === 0 ? '主对话' : labels[index]}
+                      title={index === 0 ? (docName ?? '主对话') : labels[index]}
                     >
-                      {index === 0 ? '主对话' : labels[index]}
+                      {index === 0 ? (docName ?? '主对话') : labels[index]}
                     </button>
                     <span className="crumb-sep" aria-hidden="true">
                       ›
@@ -196,6 +231,95 @@ export function Margin() {
         }
       />
     </aside>
+  )
+}
+
+/**
+ * 「本文的旁问」: the asides opened straight from the file, in reading order.
+ *
+ * One resolution feeds this list and the wash in the text, so a line number
+ * here and the mark there cannot disagree about where an aside sits. A row is
+ * a label, the lines it covers and — only when the passage is gone —
+ * `原文已改动`; a whole-file aside has no position and writes no line.
+ */
+function DocAsideList({ onClose }: { onClose: () => void }) {
+  const session = useChat((s) => s.session)
+  const openDoc = useChat((s) => s.openDoc)
+  const focus = useChat((s) => s.focus)
+
+  // A snapshot of another file belongs to the view the reader is leaving; the
+  // list must not resolve this file's asides against that text.
+  const wanted = openDoc && session?.doc ? docKey(session.doc) : undefined
+  const file = openDoc?.status === 'ready' && openDoc.key === wanted ? openDoc.file : undefined
+  // Only a file that was read (or is gone) can say a passage moved away from
+  // it; while the read is still in flight every aside would look lost for a
+  // frame, which is not a state the reader should see.
+  const snapshot =
+    file !== undefined || (!!openDoc && openDoc.key === wanted && openDoc.status === 'missing')
+  const text = file?.text ?? ''
+  const marks = useMemo(
+    () =>
+      session
+        ? docMarkers(session, file ? { text: file.text, hash: file.hash } : NO_TEXT)
+        : NO_MARKS,
+    [session?.threads, file?.text, file?.hash]
+  )
+  const listed = useMemo(() => {
+    if (!session) return NO_MARKS
+    const rows = new Set(docAsideRows(session).map((thread) => thread.id))
+    return marks.filter((mark) => rows.has(mark.thread.id))
+  }, [marks, session?.threads])
+
+  const open = (mark: DocMark) => {
+    focus(mark.thread.id)
+    if (!mark.range) return
+    // A merged passage carries every aside that covers it; any of them lands
+    // the reader on the same wash.
+    document
+      .querySelector(`.doc-body [data-aside~="${mark.thread.id}"]`)
+      ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+
+  return (
+    <>
+      <header className="margin-head aside-list-head">
+        <h2 className="aside-list-title">本文的旁问</h2>
+        <button
+          type="button"
+          className="close"
+          onClick={onClose}
+          aria-label="收起旁问列表"
+          data-name="收起旁问列表"
+        >
+          <Icon name="close" />
+        </button>
+      </header>
+      <div className="aside-list-scroll">
+        <ul className="aside-list">
+          {session &&
+            listed.map((mark) => {
+              const lines = mark.range ? linesOf(text, mark.range) : null
+              return (
+                <li key={mark.thread.id}>
+                  <button type="button" className="aside-row" onClick={() => open(mark)}>
+                    <span className="aside-label">{threadLabel(session, mark.thread)}</span>
+                    {lines && (
+                      <span className="aside-lines">
+                        {lines.start === lines.end
+                          ? `L${lines.start}`
+                          : `L${lines.start}–${lines.end}`}
+                      </span>
+                    )}
+                    {mark.state === 'lost' && snapshot && (
+                      <span className="aside-state">原文已改动</span>
+                    )}
+                  </button>
+                </li>
+              )
+            })}
+        </ul>
+      </div>
+    </>
   )
 }
 

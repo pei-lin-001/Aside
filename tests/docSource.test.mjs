@@ -1,12 +1,20 @@
 // Where a rendered document's pieces sit in the file: line offsets for the code
-// view, merged aside ranges for the marks, and the resolution of every aside
-// against the text as it is now. Pure functions, no DOM.
+// view, merged aside ranges for the marks, the resolution of every aside
+// against the text as it is now, and a selection's two ends as offsets. Pure
+// functions, no DOM.
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { buildTextLocator } from '../src/renderer/src/anchor.ts'
-import { docMarkers, mergeRanges, sourceLines, splitByRanges } from '../src/renderer/src/docSource.ts'
+import {
+  docMarkers,
+  linesOf,
+  mergeRanges,
+  resolveSelection,
+  sourceLines,
+  splitByRanges
+} from '../src/renderer/src/docSource.ts'
 import { appendNode, createDocumentSession, forkDocThread, forkThread } from '../src/renderer/src/session.ts'
 
 /** A mark as `docMarkers` hands one over. */
@@ -75,6 +83,75 @@ test('splitByRanges 在区间起止处切开，跨多个区间也按阅读顺序
   ])
   assert.deepEqual(splitByRanges('abc', 100, ranges), [{ text: 'abc', start: 100, end: 103 }])
   assert.deepEqual(splitByRanges('', 5, ranges), [])
+})
+
+// A rendered paragraph: two text runs that map one-to-one, then a construct
+// whose range spans syntax the reader never sees (`x = 1` inside `$…$`).
+const SPANS = [
+  { value: '第一段', start: 6, end: 9 },
+  { value: ' 和', start: 9, end: 11 },
+  { value: 'x = 1', start: 12, end: 19 }
+]
+
+test('resolveSelection：精确 span 里的偏移直接相加', () => {
+  assert.deepEqual(
+    resolveSelection(SPANS, { index: 0, offset: 1 }, { index: 1, offset: 1 }),
+    { start: 7, end: 10 }
+  )
+  // The span's own bounds: start of the first, end of the second.
+  assert.deepEqual(
+    resolveSelection(SPANS, { index: 0, offset: 0 }, { index: 0, offset: 3 }),
+    { start: 6, end: 9 }
+  )
+})
+
+test('resolveSelection：快照 span 的起点取整段起点，终点取整段终点', () => {
+  assert.deepEqual(
+    resolveSelection(SPANS, { index: 2, offset: 2 }, { index: 2, offset: 4 }),
+    // 12..19 is `$x = 1$` in the file: the quote keeps the syntax that finds it.
+    { start: 12, end: 19 }
+  )
+  // Two ends inside one snapshot still quote the whole construct.
+  assert.deepEqual(
+    resolveSelection(SPANS, { index: 2, offset: 0 }, { index: 2, offset: 5 }),
+    { start: 12, end: 19 }
+  )
+})
+
+test('resolveSelection：两端各在一个精确 span 与一个快照 span', () => {
+  assert.deepEqual(
+    resolveSelection(SPANS, { index: 0, offset: 2 }, { index: 2, offset: 1 }),
+    { start: 8, end: 19 }
+  )
+  // Two ends in the wrong order still resolve to one ordered range; the DOM
+  // range itself is always ordered, this only keeps the resolver honest.
+  assert.deepEqual(
+    resolveSelection(SPANS, { index: 1, offset: 1 }, { index: 0, offset: 1 }),
+    { start: 7, end: 10 }
+  )
+})
+
+test('resolveSelection：空选区、无效的端点返回 null', () => {
+  assert.equal(resolveSelection(SPANS, { index: 1, offset: 1 }, { index: 1, offset: 1 }), null)
+  assert.equal(resolveSelection(SPANS, { index: 9, offset: 0 }, { index: 9, offset: 2 }), null)
+  assert.equal(resolveSelection([], { index: 0, offset: 0 }, { index: 0, offset: 1 }), null)
+  // Out-of-range offsets clamp to the span instead of running into the next one.
+  assert.deepEqual(
+    resolveSelection(SPANS, { index: 0, offset: -4 }, { index: 0, offset: 99 }),
+    { start: 6, end: 9 }
+  )
+})
+
+test('linesOf：区间覆盖的行号，最后一个单元决定末行', () => {
+  const text = 'a\nbc\ndef\nghi'
+  assert.deepEqual(linesOf(text, { start: 0, end: 1 }), { start: 1, end: 1 })
+  assert.deepEqual(linesOf(text, { start: 2, end: 7 }), { start: 2, end: 3 })
+  // A selection ending just past a newline covers no character of that line.
+  assert.deepEqual(linesOf(text, { start: 2, end: 5 }), { start: 2, end: 2 })
+  assert.deepEqual(linesOf(text, { start: 9, end: 12 }), { start: 4, end: 4 })
+  // Clamped to the text it is given; an empty text is still line 1.
+  assert.deepEqual(linesOf(text, { start: 40, end: 99 }), { start: 4, end: 4 })
+  assert.deepEqual(linesOf('', { start: 0, end: 1 }), { start: 1, end: 1 })
 })
 
 const TEXT = '# 标题\n\n第一段文字\n\n第二段文字\n'
