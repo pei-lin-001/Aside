@@ -107,6 +107,21 @@ export function roundCalls(turn: string, round: number, calls: WireToolCall[]): 
 }
 
 /**
+ * The wire as it is stored and reported: everything this turn added, minus the
+ * protocol-local blobs. A Responses reasoning item is encrypted for the one
+ * provider and model that issued it, so it may live in this turn's history —
+ * where the tool loop hands it back — but must never be replayed to whatever
+ * provider the reader picks next.
+ */
+export function storedWire(messages: ChatMessage[]): ChatMessage[] {
+  return messages.map((message) => {
+    if (message.role !== 'assistant' || !message.reasoningItem) return message
+    const { reasoningItem: _dropped, ...rest } = message
+    return rest
+  })
+}
+
+/**
  * The wire a stopped round may still contribute. A write that already ran must
  * stay in the conversation so the model knows the file changed; a call that
  * never produced a result is dropped rather than left without one — every

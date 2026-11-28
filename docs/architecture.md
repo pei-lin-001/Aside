@@ -8,8 +8,8 @@ src/main/       Electron 主进程
   agent.ts      ReAct 工具循环、写前审批、轮次上限（24）
   turn.ts       纯工具循环辅助：结果预算、工具调用 id、停止时的一轮
   approvals.ts  写前审批的等待与停止（从 index.ts 拆出，可脱离 Electron 测试）
-  providers.ts  三种协议的请求与流、用量映射、断线重试
-  protocol.ts   请求体拼装：三种协议与五种思考写法
+  providers.ts  五种协议的请求与流、用量映射、断线重试
+  protocol.ts   请求体拼装：五种协议与六种思考写法
   streamParsers.ts  NDJSON / SSE 增量解析
   store.ts      设置、项目、会话、笔记和 key 的持久化
   atomicJson.ts 原子 JSON 写入、排队删除与损坏文件报错
@@ -118,7 +118,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 主对话和分支共用同一份 `PLAIN_RULES` 与图示契约，分开写一定会漂。`systemPromptFor({ root, prompts })` 是唯一拼装点；`promptReserve()` 和主进程的 `runTurn` 用它，渲染层估预算、主进程拼真正发出的 system 消息。
 
-注入点在 `runTurn`：`history = [system, ...req.messages]`，之后每一轮工具调用都往同一个 `history` 里 push，所以 system 始终是第一条，位置稳定。OpenAI 兼容和 Ollama 放在 `messages[0]`；Anthropic 不接受 `role=system` 的消息，由 `anthropicMessages()` 过滤掉，放在顶层 `system`。
+注入点在 `runTurn`：`history = [system, ...req.messages]`，之后每一轮工具调用都往同一个 `history` 里 push，所以 system 始终是第一条，位置稳定。OpenAI 兼容和 Ollama 放在 `messages[0]`；Anthropic 不接受 `role=system` 的消息，由 `anthropicMessages()` 过滤掉，放在顶层 `system`；OpenAI Responses 放在顶层 `instructions`；Gemini 放在 `systemInstruction`。
 
 设置 → 指令里可以改写三段：主对话、分支、图示。改写只替换那一段，`PLAIN_RULES`、项目沙箱这些共享规矩不开放改写——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩；编辑框显示的是此刻真正发给模型的文本，点「恢复内置」是把这个键删掉。
 
@@ -128,27 +128,46 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 ### 供应商目录
 
-新增供应商从一份内置目录里选，不再手填地址。`src/shared/providerCatalogData.ts` 是数据，`src/shared/providerCatalog.ts` 只做查表。数据照抄 `@earendil-works/pi-ai` 1.6.0（MIT）的 `providers/<id>.js`（端点、认证、协议）和 `providers/data/<id>.json`（模型、上下文窗口、输出上限、思考档位）；运行时不 import 它，也不读它用的环境变量。
+新增供应商从一份内置目录里选，不再手填地址。`src/shared/providerCatalogData.ts` 是数据，`src/shared/providerCatalog.ts` 只做查表。数据照抄 `@earendil-works/pi-ai` 1.6.0（MIT）的 `providers/<id>.js`（端点、认证、协议）和 `providers/data/<id>.json`（模型、上下文窗口、输出上限、思考档位）；Command Code 一条除外，它有自己的快照（`providerCatalogCommandCode.ts`）。运行时不 import pi，也不读它用的环境变量。
 
-- 一条目录项 = `id`、显示名、分组（国内 / 国际 / 聚合与网关 / 本地）、`kind`、`baseURL`、认证方式、思考格式，以及模型清单。`baseURL` 只写到应用自己接路径的那一层：OpenAI 兼容接 `chat/completions`，Anthropic 接 `messages`，所以 Anthropic 的地址一定以 `/v1` 结尾。
+- 一条目录项 = `id`、显示名、分组（国内 / 国际 / 聚合与网关 / 本地）、`kind`、`baseURL`、认证方式、思考格式，以及模型清单。`baseURL` 只写到应用自己接路径的那一层：OpenAI 兼容接 `chat/completions`，Anthropic 接 `messages`，Responses 接 `responses`，Gemini 接 `models/<id>:streamGenerateContent`，所以 Anthropic 的地址一定以 `/v1` 结尾。
+- 地址可以是模板：Azure 的 `https://<resource>.openai.azure.com/openai/v1` 带一个只有读者知道的占位符（`needsAddress`）。新增流程把它原样填进地址框，`normalizeProviderBaseURL()` 见到 `<…>` 就拒绝保存，换掉之后才写盘。Azure 的模型 id 就是部署名，所以那一条还带 `freeModel`：模型清单只是建议，输入框始终可以自己填。地址形状照 pi 的 azure-openai-config.js：Azure 域名下只写了主机、`/openai` 甚至 `/openai/v1/responses` 时，请求前都补成 `/openai/v1`（`azureV1Base()`），其他域名不动。
 - 供应商记住自己来自哪一条（`Provider.catalogId`）。查表时再核对一次 `kind`：读者把协议改掉之后，目录对它不再发言，全部回落到手填字段。`catalogId` 只允许 `[a-z0-9-]`，坏值读取时丢弃而不是报错；没有这个字段的旧设置读回来也不会多出字段。
-- 模型清单和思考档位一次到位。`modelCatalog()` 直接返回目录里的模型（Ollama 除外，它自己发 `/api/tags`）；`modelMeta()` 先查目录，命中就返回上下文窗口与档位，不发请求、不探测、不写能力缓存，也不需要 key。目录里没有的模型照旧走「声明 → 探测 → 服务端」。
-- 请求方言也按模型取（`requestThinkingFormat()`）。pi 的模型数据里，同一家供应商下的模型可以写不同字段：moonshotai 的 Kimi K2.6 发 `thinking:{type}`，Kimi K3 发 `reasoning_effort`。自定义供应商仍然只认自己声明的 `thinking.format`。
+- 模型清单和思考档位一次到位。`modelCatalog()` 直接返回目录里的模型（Ollama 自己发 `/api/tags`；Command Code 还会合并线上列表，见下）；`modelMeta()` 先查目录，命中就返回上下文窗口与档位，不发请求、不探测、不写能力缓存，也不需要 key。目录里没有的模型照旧走「声明 → 探测 → 服务端」。
+- 请求方言也按模型取（`requestThinkingFormat()`）。pi 的模型数据里，同一家供应商下的模型可以写不同字段：moonshotai 的 Kimi K2.6 发 `thinking:{type}`，Kimi K3 发 `reasoning_effort`。自定义供应商仍然只认自己声明的 `thinking.format`。模型级的协议覆盖会改变这条判断：覆盖到 Anthropic 时没有档位，覆盖到 Gemini / Ollama 时用那一种方言的默认写法，不再沿用条目的 `format`。
 - 目录记下三处会直接 400 的差异：模型拒绝 `temperature`（`noTemperature`，Claude 5.x 等）；输出上限比 `ANSWER_TOKENS` 小的模型（Anthropic 协议因此 `max_tokens = min(8192, 上限)`）；助手工具调用必须带回本轮思考的模型（`reasoningEcho`，Moonshot 的 Kimi K3 以及 Fireworks / OpenRouter 上的部分模型），这一条和 DeepSeek 方言一样走 `reasoning_content`。
-- 认证方式默认按协议（Anthropic 用 `x-api-key`，其余 Bearer），目录可以覆盖：MiniMax 与 Vercel AI Gateway 说 Anthropic 协议，但要 Bearer。
+- 认证方式默认按协议（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余 Bearer），目录可以覆盖：MiniMax 与 Vercel AI Gateway 说 Anthropic 协议，但要 Bearer；Azure 用 `api-key`。头按供应商自己的 `kind` 选，不按模型级覆盖后的协议：一把 key 只有一种送法，Command Code 的 Claude 模型虽然走 `/messages`，key 仍然是 Bearer。
 - 「自定义」是唯一的例外：手填表单和以前一样，`catalogId` 为空。
 
-加一条目录项：在 `providerCatalogData.ts` 里加一个对象，`format` 取 `ThinkingFormat` 里的值；模型至少要有 `id`、`context`、`maxOutput`。能思考的模型写 `levels`（原样写进请求的字符串，`[]` 表示不能思考，省略表示这个方言没有开关），和供应商方言不同的模型写 `format`，拒绝温度的写 `noTemperature`，要求回传思考的写 `reasoningEcho`。`tests/providerCatalog.test.mjs` 检查 id 唯一、地址规范、窗口和输出上限为正。
+模型可以自己声明协议（`CatalogModel.kind`）：一个地址后面可以挂两种方言，key 只有一把。Command Code 就是这样，Claude 只在 `/messages` 上回答，其余走 `/chat/completions`。`requestKind(provider, model)` 是唯一的解析点，请求地址、温度钳制、`max_tokens`、思考格式、上下文封顶和能力探测都读它；认证头不读它，仍按供应商自己的 `kind` 与条目决定。供应商自己的 `kind` 不变，所以 key 仍然只绑在 `kind + 地址` 上，切换模型不会要求重新保存。读者改了供应商的协议后，`catalogEntry()` 不再命中，模型级的覆盖也一起失效，回落到手填字段。数据在 `providerCatalogCommandCode.ts`，`providerCatalogData.ts` 只引入这一条。
 
-### 三种协议
+快照会和线上列表合并（`CatalogProvider.liveModels`）：Command Code 的 `/models` 公开且会加新模型，设置页第一次打开时取一次（4 秒超时，比其余列表请求短，因为快照已经够渲染），快照里已有的 id 保留目录记下的怪癖，新 id 只补名字和窗口；取不到、超时或格式不对都静默退回快照，不显示「取不到模型列表」。快照之后才出现的 `claude-*` 按 `kindByPrefix` 仍走 `/messages`。
+
+两个请求细节也跟着条目走：`zdr` 表示端点接受 `x-cmd-zdr: 1`，设置里才出现「零数据保留」开关，打开后每个请求都带上它；`errorText` 把端点自己的状态码说成中文（Command Code 的 400 `unsupported_model`、403 `upgrade_required`、422 `cmd_zdr_no_providers`），未列出的状态码仍显示供应商原文。
+
+加一条目录项：在 `providerCatalogData.ts` 里加一个对象，`format` 取 `ThinkingFormat` 里的值；模型至少要有 `id`、`context`、`maxOutput`。能思考的模型写 `levels`（原样写进请求的字符串，`[]` 表示不能思考，省略表示这个方言没有开关），和供应商方言不同的模型写 `format`，拒绝温度的写 `noTemperature`，要求回传思考的写 `reasoningEcho`，只在另一种协议上回答的写 `kind`，地址要读者填的写 `needsAddress`，模型 id 是读者自己的写 `freeModel`。`tests/providerCatalog.test.mjs` 检查 id 唯一、地址规范、窗口和输出上限为正；条目级的 `kindByPrefix` / `liveModels` / `zdr` / `errorText` 见上。
+
+### 五种协议
 
 | kind | 端点 | 流格式 | 思考 |
 |---|---|---|---|
-| `openai` | `{base}/chat/completions` | SSE | 按 `provider.thinking.format` 发，见下 |
+| `openai` | `{base}/chat/completions` | SSE | 按 `requestThinkingFormat()` 发，见下 |
+| `openai-responses` | `{base}/responses`（Azure 先补成 `/openai/v1`） | SSE | `reasoning: {effort, summary:"auto"}` + `include:["reasoning.encrypted_content"]` |
 | `anthropic` | `{base}/messages` | SSE | 不发（要 `{type, budget_tokens}`，暂不支持） |
+| `google` | `{base}/models/{model}:streamGenerateContent?alt=sse` | SSE | `generationConfig.thinkingConfig`：2.5 发 `thinkingBudget`，3 以上发 `thinkingLevel` |
 | `ollama` | `{base}/api/chat` | NDJSON | `think` 字段；`message.thinking` / `message.content` 分流 |
 
-`buildProtocolBody` 只认 `format`，不用 `kind` 决定思考写法——DeepSeek / Qwen / OpenRouter / 中转各家的差异都在这里。温度对 Anthropic 钳到 1，其余钳到 2；回答上限 `ANSWER_TOKENS = 8192`。
+`buildProtocolBody` 只在 OpenAI 兼容分支按 `format` 选择字段形状；Responses / Gemini / Anthropic / Ollama 的字段由协议本身决定，但 `format: 'none'` 对每一种协议都表示「不发思考」。（DeepSeek / Qwen / OpenRouter 这些差异都落在 OpenAI 兼容里。）请求用哪一套协议由 `requestKind(provider, model)` 决定（模型级覆盖见上）；目录里的怪癖仍按供应商自己的 `kind`（`providerKind`）查，所以覆盖到另一套协议的模型照样拿得到「拒绝温度」「输出上限」这些记录。温度对 Anthropic 钳到 1，其余钳到 2；回答上限 `ANSWER_TOKENS = 8192`。
+
+Responses 没有 `messages`：历史展开成 `input` item。`system` 进顶层 `instructions`；用户消息是 `input_text`，助手正文是 `output_text`；助手工具调用是 `function_call`（参数是 JSON 字符串），结果是 `function_call_output`，两者靠 `call_id` 配对；工具声明是扁平的 `{type:"function", name, description, parameters}`。`store:false`，每轮整段重放。`''` 表示交给模型默认，不发 `reasoning`；`false` 发 `effort:"none"`。pi 把系统提示词放进一条 `developer` item，这里改用 `instructions`：本应用只有一条开头就固定的 system，而 `developer` 角色不是所有非推理模型都接受。
+
+Responses 的推理默认不落地：`reasoningItem`（带 `encrypted_content` 的 item 原文）只放在这一轮的工具循环里，下一轮请求原样重放，`storedWire()` 在写进 `node.wire` 之前把它去掉。它加密给某一个供应商和模型，而 wire 会被回放到读者之后选的任何协议；工具循环之外本来也不需要它。
+
+Gemini 没有工具调用 id：解析时合成 `call_<位置>_<名字>`。Gemini 3 及以上要求 `functionCall.id` 与 `functionResponse.id` 都带上这个 id（`geminiNeedsCallIds()`），2.5 及更早则完全不发，避免多一个服务端不认的字段。平行工具结果合并进同一条 `user` 消息。
+
+Gemini 3 的 `functionCall` 带 `thoughtSignature`，下一次请求必须原样带回，否则 400。签名存在 `WireToolCall.signature` 上（连同发它的 `signatureModel`），回放时只有同一个模型才带回去——签名和 Responses 的加密推理一样，只对产生它的模型有效。文字部分的签名没有保存：它影响的是推理链的连续性，不是请求能否成立。
+
+Mistral 走它自己的 OpenAI 兼容端点（`https://api.mistral.ai/v1`），不移植 conversations 协议。会 400 的差异只有一条，但在 chat/completions 上同样成立：工具调用 id 必须是 9 位字母数字，所以在拼请求时按确定性哈希重写调用与结果（`mistralCallId()`），同一场对话里重放得到同一个 id。它的思考走 `reasoning_effort`；pi 对没有档位表的推理模型发 `prompt_mode:"reasoning"`，目录里的 Mistral 模型都有档位表，所以没有移植这一条。
 
 ### 思考档位
 
@@ -156,23 +175,27 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 | format | 写进请求的样子 |
 |---|---|
-| `reasoning_effort` | `reasoning_effort: "high"` |
+| `reasoning_effort` | `reasoning_effort: "high"`（Responses 协议写成 `reasoning:{effort}`） |
 | `deepseek` | `thinking: {type:"enabled"}` + `reasoning_effort` |
 | `qwen` | `enable_thinking: true` + `reasoning_effort` |
 | `openrouter` | `reasoning: {effort:"high"}` |
 | `think` | `think: "high"`（Ollama 方言） |
+| `google` | `generationConfig.thinkingConfig`，不是 chat/completions 的字段 |
 | `none` | 什么都不发 |
 
-`thinkingFormatOf()` 在 `shared/providerConfig.ts`，缺省按 kind 推：ollama → think、anthropic → none、openai → reasoning_effort。Anthropic 协议里没有可查询的档位，`thinkingFormatOf()` 永远返回 `none`，不显示控件也不发字段。
+`thinkingFormatOf()` 在 `shared/providerConfig.ts`，缺省按 kind 推：ollama → think、anthropic → none、google → google、openai 与 openai-responses → reasoning_effort。Anthropic 协议里没有可查询的档位，`thinkingFormatOf()` 永远返回 `none`，不显示控件也不发字段。
+
+Google 的档位是唯一的例外：目录里存的是语义名（`minimal` / `low` / `medium` / `high`，以及表示关的 `false`），请求时按模型转换成 `thinkingLevel`（大写等级）或 `thinkingBudget`（pi 的预算表：2.5-pro 128/2048/8192/32768，2.5-flash 与 flash-lite 另有一套；表里没有的模型发 `-1`，即让模型自己决定）。档位模型关不掉思考时 `false` 落到 MINIMAL，和 pi 一样。`maxOutputTokens` 在答案的 8192 之上再加思考预算（也按模型自己的上限封顶），否则思考会把回答挤掉。
 
 档位原样使用声明或探测到的值（`"true"` / `"false"` 转成布尔，其余转字符串）；留空表示交给模型默认。`false` 一律表示关闭：`deepseek` 发 `thinking:{type:"disabled"}`，`qwen` / `openrouter` 什么都不发——不会被翻译成「开启」。
 
 ### 能力从哪来
 
 - **目录**：内置目录里的供应商按模型给档位，见上一节。
-- **声明**：设置里每个 OpenAI 兼容供应商有一行「思考格式 + 可选档位」，写进 `provider.thinking`。目录里的供应商没有这一行：方言由目录决定，档位来自模型数据。
+- **声明**：设置里每个自定义供应商有一行思考声明，写进 `provider.thinking`。OpenAI 兼容那一行是「思考格式 + 档位」；Responses 与 Gemini 的写法由协议固定，所以只有档位。目录里的供应商没有这一行：方言由目录决定，档位来自模型数据。
 - **Ollama**：`POST {baseURL}/api/show` 带 `{model}`，取 `thinking.values`、`thinking.default`，同时取 `model_info["<arch>.context_length"]`（arch 前缀因模型而异，按后缀匹配）。只返回 `context_length` 时，更新上下文窗口但保留之前确认过的思考档位。
 - **OpenAI 兼容**：`/models` 不公布思考能力；用一次 `reasoning_effort: "__probe__"` 的短请求读取服务端拒绝信息里给出的合法值。只有写法是 `reasoning_effort` 或 `deepseek` 才探测——别的写法下服务端拒绝的是另一个字段名，探出来的「不支持」是错的。
+- **Responses / Gemini**：也不探测。Responses 的探测请求得打到 `chat/completions`，Gemini 的档位在 `thinkingConfig` 里，都没有可读的拒绝文案；档位只来自目录或读者声明。
 - **Anthropic**：不探测，也不显示档位。
 
 `values: [false]` 表示该模型不能思考：主进程把它整理成空档位列表，界面不会出现具体等级（只剩「默认」）；没有 metadata 时才完全不显示档位，也不发 `think`。探测返回 HTTP 200 只说明请求被接受，不能证明服务应用或支持了 `reasoning_effort`，这种情况报告「无法确认」；手动刷新时保留已有成功档位。
@@ -188,17 +211,17 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 - 预设里切换供应商会清空 `model` 和 `thinking`；切换模型会清空 `thinking`；新预设的 `thinking` 为空。线程切换预设时清掉该线程的显式思考覆盖，让新预设自己的默认值生效。
 - 模型列表取不到时，字段下面会出现一行「取不到模型列表 · 重试」，而不是悄悄退化成输入框让人猜；还没保存 key 时提示的是「先在供应商里保存 Key」。缓存是可选数据，损坏或不可写时退化为本次重新探测，不影响设置和对话。
 
-模型目录与上下文窗口不内置（目录里的供应商除外），其余只认服务端或用户声明的值；OpenAI / Anthropic 的 `/models` 不公布窗口，只能靠预设手填。目录里的供应商自带清单和窗口，不探测也不需要 key。
+模型目录与上下文窗口不内置（目录里的供应商除外），其余只认服务端或用户声明的值；OpenAI / Anthropic 的 `/models` 不公布窗口，只能靠预设手填。目录里的供应商自带清单和窗口，不探测也不需要 key；Command Code 的清单还会和线上列表合并一次（见上）。Gemini 的 `/models` 回的是 `models/<id>` 加 `displayName`，列清单时去掉前缀；Azure 的模型 id 是部署名，目录里的清单只是建议。
 
 ### 地址、凭据与流错误
 
-接口地址先 trim，并去掉路径末尾的 `/`；只接受 `http://` 和 `https://`，不允许用户名 / 密码、query 或 hash。应用不强制非 loopback 地址使用 HTTPS：RFC1918、link-local、局域网 hostname 和公网 hostname 的 HTTP 地址都合法，设置界面对非规范 loopback 的 HTTP 显示「API key 与对话内容会明文经过网络」的警告。`localhost`、`127.0.0.1`、`[::1]` 是三个明确的 loopback host；`localhost.` 等其他写法不会自动视为本机。
+接口地址先 trim，并去掉路径末尾的 `/`；只接受 `http://` 和 `https://`，不允许用户名 / 密码、query 或 hash，也不允许没替换的 `<…>` 模板（Azure 的资源名）。应用不强制非 loopback 地址使用 HTTPS：RFC1918、link-local、局域网 hostname 和公网 hostname 的 HTTP 地址都合法，设置界面对非规范 loopback 的 HTTP 显示「API key 与对话内容会明文经过网络」的警告。`localhost`、`127.0.0.1`、`[::1]` 是三个明确的 loopback host；`localhost.` 等其他写法不会自动视为本机。
 
 新保存的 API key 只经系统 `safeStorage` 加密后写入 `secrets.json`，明文不落盘；在支持文件权限的平台以 `0600` 创建。记录绑定 `kind + 规范化 baseURL`；改协议或地址后旧 key 会被标为不可用，必须重新保存。读取 key 状态是纯读取，不会清理或迁移记录；只有用户显式移除 key 或删除供应商时才删除对应记录。
 
 旧版本保存的裸 `safeStorage` 密文会在第一次实际请求时兼容读取：密文保持不变，只补充当前绑定并原子写回。旧版没有历史地址信息，所以第一次只能绑定读取时的当前地址；迁移完成后若再修改协议或地址，仍需重新保存。旧版 `plain:` 回退格式会在系统安全存储可用时重新加密；安全存储不可用时保持原记录并明确提示。`null`、空字符串、缺字段、version 不匹配或无法解密的记录也会原样保留，但不会发送。
 
-Anthropic 使用 `x-api-key`，OpenAI 兼容与 Ollama 使用 `Authorization: Bearer`（目录里的 MiniMax 与 Vercel AI Gateway 说 Anthropic 协议，但要 Bearer）；没有 key 时请求不带认证头，由自托管服务决定是否允许，云服务通常会返回 401。模型能力、模型列表和 Ollama Cloud 额度请求都有 12 秒超时。
+Anthropic 使用 `x-api-key`，Gemini 使用 `x-goog-api-key`，Azure OpenAI 使用 `api-key`，OpenAI 兼容、Responses 与 Ollama 使用 `Authorization: Bearer`（目录里的 MiniMax 与 Vercel AI Gateway 说 Anthropic 协议，但要 Bearer）；没有 key 时请求不带认证头，由自托管服务决定是否允许，云服务通常会返回 401。模型能力、模型列表和 Ollama Cloud 额度请求都有 12 秒超时；目录里公开列表的那一次合并用 4 秒，因为快照已经够填满下拉。
 
 网页打开请求只在协议为 `http:` 或 `https:` 时交给系统浏览器，其他协议直接拒绝。
 
@@ -207,9 +230,12 @@ Anthropic 使用 `x-api-key`，OpenAI 兼容与 Ollama 使用 `Authorization: Be
 SSE 支持 CRLF、一个事件内多行 `data:`、跨 chunk 的 UTF-8 和最后一个没有尾随空行的事件。NDJSON 按行增量解析，损坏行会带上行号报错，非对象 JSON 也会拒绝。解析器不会吞掉回调里抛出的协议错误。
 
 - 连接在尚未收到任何字节时遇到 `UND_ERR_SOCKET`，换新连接重试一次；已经输出内容后断流直接报错，避免重复回答。错误框会带上原因（`terminated（UND_ERR_SOCKET）`）。
-- 400 且报错点名 `reasoning_effort` / `reasoning` / `enable_thinking` / `thinking` / `stream_options` 任一字段时，删掉这些字段重试一次；Anthropic 的请求若被拒 `cache_control`，退回纯文本、去掉断点再试一次。
+- 400 且报错点名 `reasoning_effort` / `reasoning` / `enable_thinking` / `thinking` / `stream_options` 任一字段时，删掉这些字段重试一次（删 `reasoning` 时连同 `include` 一起去掉）；Anthropic 的请求若被拒 `cache_control`，退回纯文本、去掉断点再试一次；Gemini 的请求若被拒 `thinkingConfig` / `thinkingBudget` / `thinkingLevel` / `includeThoughts`，从 `generationConfig` 里去掉 `thinkingConfig` 再试。
 - OpenAI 兼容请求带 `stream_options.include_usage`，没有它流里不会报告 token；服务端不认识这个字段时按上面那条重试。
-- 并行工具调用按槽位累积；带新 id 的调用另起一槽，缺 id / index 的续片接回上一槽，不会并成非法 JSON，也不会把一段参数拆成两个调用。工具调用 id 会加上请求、轮次和位置，整场对话内唯一：Ollama 每轮每次请求都用同一个 id，换预设重放到 Anthropic 时不会出现重复的 `tool_use` id。
+- Responses 的流必须以 `response.completed` / `response.incomplete` / `response.failed` 收尾；没等到就报「结束事件之前中断」，`failed` 带错误码与原因，`incomplete` 除 `max_output_tokens` 外都当错误。工具参数在 `output_item.done` 之后必须是合法 JSON，断流切半的参数不会被当成空参数执行。
+- 端点自己写明的状态码先翻译成中文（Command Code 的 400 `unsupported_model`、403 `upgrade_required`、422 `cmd_zdr_no_providers`），没写明的仍显示供应商原文。
+- Gemini 的 `finishReason` 只认 `STOP` / `MAX_TOKENS` / `CONTINUATION`，安全拦截、参数错误等直接报出原因；流结束时没有 `finishReason` 按正常结束处理（中转可能省略）。
+- 并行工具调用按槽位累积；带新 id 的调用另起一槽，缺 id / index 的续片接回上一槽，不会并成非法 JSON，也不会把一段参数拆成两个调用。工具调用 id 会加上请求、轮次和位置，整场对话内唯一：Ollama 每轮每次请求都用同一个 id，换预设重放到 Anthropic 时不会出现重复的 `tool_use` id。Mistral 和 Responses 各自在拼请求时再改写一次（9 位字母数字 / 64 位安全字符），调用与结果始终成对。
 
 ### Ollama 接口
 
@@ -234,7 +260,9 @@ Ollama Cloud 就是 `kind: 'ollama'` + `baseURL: https://ollama.com` + Bearer ke
 | 协议 | 输入 / 输出从哪来 | 缓存命中 / 写入 |
 |---|---|---|
 | OpenAI 兼容 | 请求带 `stream_options.include_usage`，最后一个 chunk 的 `usage` | `prompt_tokens_details.cached_tokens` |
+| OpenAI Responses | `response.completed.response.usage` 的 `input_tokens` / `output_tokens`（`input_tokens` 本来就含缓存） | `input_tokens_details.cached_tokens` / `cache_write_tokens` |
 | Anthropic | `message_start.usage.input_tokens`、`message_delta.usage.output_tokens`；输入把 fresh + read + write 合起来 | `cache_read_input_tokens` / `cache_creation_input_tokens` |
+| Gemini | `usageMetadata` 的 `promptTokenCount` / `candidatesTokenCount` + `thoughtsTokenCount`（思考也算输出） | `cachedContentTokenCount` |
 | Ollama | 终止对象的 `prompt_eval_count` / `eval_count` | `prompt_eval_cached_count`（服务端报告时） |
 
 `streamChat` 返回 `{calls, usage}`；每一轮结束就发一条 `usage` 事件（调用了工具的轮次也算钱），渲染层把它加到当前节点上。**会话总额是推导出来的**（遍历节点求和），不是累加的——重试会替换节点的 usage，累加会把上一轮永久算进去。

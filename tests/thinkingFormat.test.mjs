@@ -46,6 +46,9 @@ test('协议体按 format 而不是 kind 决定字段', () => {
   assert.equal(body('qwen', 'high').enable_thinking, true)
   assert.equal(body('openrouter', 'high').reasoning.effort, 'high')
   assert.equal(body('none', 'high').reasoning_effort, undefined)
+  // Google's dialect is not a chat/completions field at all; it sends nothing
+  // through `thinkingField` and is handled by its own body builder.
+  assert.deepEqual(thinkingField('google', 'high'), {})
   // Anthropic never carries a level, whatever the declared format says.
   assert.equal(body('reasoning_effort', 'high', 'anthropic').reasoning_effort, undefined)
   // Ollama keeps its own dialect and options.temperature.
@@ -58,7 +61,10 @@ test('缺省格式按 kind 推断', () => {
   assert.equal(defaultThinkingFormat('ollama'), 'think')
   assert.equal(defaultThinkingFormat('anthropic'), 'none')
   assert.equal(defaultThinkingFormat('openai'), 'reasoning_effort')
+  assert.equal(defaultThinkingFormat('openai-responses'), 'reasoning_effort')
+  assert.equal(defaultThinkingFormat('google'), 'google')
   assert.equal(thinkingFormatOf({ kind: 'openai' }), 'reasoning_effort')
+  assert.equal(thinkingFormatOf({ kind: 'google' }), 'google')
   assert.equal(
     thinkingFormatOf({ kind: 'openai', thinking: { format: 'qwen', levels: ['low'] } }),
     'qwen'

@@ -7,13 +7,26 @@ const THINKING_FORMATS: ThinkingFormat[] = [
   'deepseek',
   'qwen',
   'openrouter',
+  'google',
   'none'
 ]
+
+const KINDS: ProviderKind[] = ['openai', 'openai-responses', 'anthropic', 'google', 'ollama']
 
 /** Catalog ids are ours; anything else is a hand-edited value, dropped on read. */
 const CATALOG_ID = /^[a-z0-9-]{1,40}$/
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
+
+/**
+ * A catalog address can carry a part only the reader knows (Azure's resource
+ * name). It is not a URL until that part is replaced, so saving is refused.
+ */
+export const ADDRESS_PLACEHOLDER = /<[^<>]+>/
+
+export function hasAddressPlaceholder(raw: string): boolean {
+  return ADDRESS_PLACEHOLDER.test(String(raw ?? ''))
+}
 
 export class ProviderConfigError extends Error {}
 
@@ -21,6 +34,8 @@ export class ProviderConfigError extends Error {}
 export function normalizeProviderBaseURL(raw: string): string {
   const value = String(raw ?? '').trim()
   if (!value) throw new ProviderConfigError('接口地址不能为空。')
+  if (hasAddressPlaceholder(value))
+    throw new ProviderConfigError('接口地址里的 <…> 要换成你自己的值。')
 
   let url: URL
   try {
@@ -83,10 +98,24 @@ export function isDeepSeekEndpoint(raw: string): boolean {
   }
 }
 
-/** Ollama and Anthropic have one dialect each; OpenAI-compatible servers vary. */
+/** Mistral's tool-call id rule applies to its own host, not only its catalog entry. */
+export function isMistralEndpoint(raw: string): boolean {
+  try {
+    const host = new URL(normalizeProviderBaseURL(raw)).hostname.toLowerCase()
+    return host === 'api.mistral.ai' || host.endsWith('.mistral.ai')
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Ollama, Anthropic and Gemini have one dialect each; OpenAI-compatible servers
+ * vary, and Responses follows its own field names.
+ */
 export function defaultThinkingFormat(kind: ProviderKind): ThinkingFormat {
   if (kind === 'ollama') return 'think'
   if (kind === 'anthropic') return 'none'
+  if (kind === 'google') return 'google'
   return 'reasoning_effort'
 }
 
@@ -95,6 +124,26 @@ export function thinkingFormatOf(provider: Pick<Provider, 'kind' | 'thinking'>):
   // so a leftover declaration from another kind must not reach the wire or the UI.
   if (provider.kind === 'anthropic') return 'none'
   return provider.thinking?.format ?? defaultThinkingFormat(provider.kind)
+}
+
+/**
+ * The protocol a request actually speaks. A catalog entry may route one model to
+ * a different endpoint than its neighbours behind one address and one key
+ * (Command Code sends Claude to `/messages`, everything else to
+ * `/chat/completions`). The provider keeps its single `kind`, so the key stays
+ * bound to it and the reader is never asked again. A reader who switched the
+ * provider's protocol gets no say from the catalog. A model the snapshot predates
+ * follows its entry's prefix rule.
+ */
+export function requestKind(
+  provider: Pick<Provider, 'kind' | 'catalogId'>,
+  model?: string
+): ProviderKind {
+  const entry = catalogEntry(provider)
+  if (!entry || !model) return provider.kind
+  const known = catalogModel(entry, model)?.kind
+  if (known) return known
+  return entry.kindByPrefix?.find((rule) => model.startsWith(rule.prefix))?.kind ?? provider.kind
 }
 
 /**
@@ -107,10 +156,17 @@ export function requestThinkingFormat(
   provider: Pick<Provider, 'kind' | 'catalogId' | 'thinking'>,
   model?: string
 ): ThinkingFormat {
-  if (provider.kind === 'anthropic') return 'none'
+  // A model the catalog routes to Anthropic gets no level from this app, even
+  // when the provider itself is an OpenAI-compatible entry.
+  const kind = requestKind(provider, model)
+  if (kind === 'anthropic') return 'none'
   const entry = catalogEntry(provider)
   if (!entry) return thinkingFormatOf(provider)
-  return (model ? catalogModel(entry, model)?.format : undefined) ?? entry.format
+  const known = model ? catalogModel(entry, model)?.format : undefined
+  if (known) return known
+  // A model routed to another protocol uses that protocol's thinking shape, not
+  // the entry's chat/completions dialect.
+  return kind === entry.kind ? entry.format : defaultThinkingFormat(kind)
 }
 
 function normalizeThinking(raw: Provider['thinking']): Provider['thinking'] {
@@ -129,7 +185,7 @@ export function normalizeProvider(provider: Provider): Provider {
     throw new ProviderConfigError('供应商 id 只能包含字母、数字、下划线或连字符。')
   if (typeof provider.name !== 'string' || !provider.name.trim())
     throw new ProviderConfigError('供应商名不能为空。')
-  if (!['openai', 'anthropic', 'ollama'].includes(provider.kind))
+  if (!KINDS.includes(provider.kind))
     throw new ProviderConfigError('供应商协议无效。')
 
   const thinking = normalizeThinking(provider.thinking)
@@ -145,6 +201,8 @@ export function normalizeProvider(provider: Provider): Provider {
     kind: provider.kind,
     baseURL: normalizeProviderBaseURL(provider.baseURL),
     ...(catalogId ? { catalogId } : {}),
+    // Off is the absence, so an entry that never offered the switch reads the same.
+    ...(provider.zdr === true ? { zdr: true } : {}),
     ...(thinking ? { thinking } : {})
   }
 }
@@ -164,11 +222,19 @@ export function providerAuthHeaders(
   if (!key) return {}
   // A few Anthropic-dialect endpoints (MiniMax, Vercel AI Gateway) take a bearer
   // token, not `x-api-key`; the catalog is the only place that knows which.
-  if (catalogAuthStyle(provider) === 'x-api-key') return { 'x-api-key': key }
-  return { authorization: `Bearer ${key}` }
+  switch (catalogAuthStyle(provider)) {
+    case 'x-api-key':
+      return { 'x-api-key': key }
+    case 'api-key':
+      return { 'api-key': key }
+    case 'x-goog-api-key':
+      return { 'x-goog-api-key': key }
+    default:
+      return { authorization: `Bearer ${key}` }
+  }
 }
 
 export function validateProviderKind(kind: string): ProviderKind {
-  if (kind === 'openai' || kind === 'anthropic' || kind === 'ollama') return kind
+  if (KINDS.includes(kind as ProviderKind)) return kind as ProviderKind
   throw new ProviderConfigError('供应商协议无效。')
 }

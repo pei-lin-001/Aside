@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { Select } from './Select'
+import { catalogEntry } from '../../shared/providerCatalog'
 import { fmtTokens } from './settings/charts/scale'
 import { failureIsMissingKey } from './settings/providerView'
 import { useChat } from './store'
@@ -26,16 +27,30 @@ export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
   }, [providerId, cacheVersion, ensure])
 
   const known = catalog ?? []
-  if (known.length === 0)
+  // An endpoint whose model id is the reader's own (Azure's deployment name)
+  // keeps the list as suggestions, but always takes typed text.
+  const free = catalogEntry(provider)?.freeModel === true
+  if (known.length === 0 || free) {
+    const listId = `model-list-${providerId}`
     return (
       <div className="model-fallback">
         <input
           className="in"
           value={value}
-          placeholder="model-id"
+          placeholder={free ? '部署名' : 'model-id'}
           aria-label={ariaLabel}
+          list={free && known.length ? listId : undefined}
           onChange={(event) => onChange(event.target.value)}
         />
+        {free && known.length > 0 && (
+          <datalist id={listId}>
+            {known.map((model) => (
+              <option key={model.id} value={model.id}>
+                {`${model.name ?? model.id}${model.contextWindow ? ` · ${fmtTokens(model.contextWindow)}` : ''}`}
+              </option>
+            ))}
+          </datalist>
+        )}
         {/* No key yet is the expected reason a list is missing: say what to do, not "failed". */}
         {error && failureIsMissingKey(provider, keyStatus) && (
           <span className="model-hint">先在供应商里保存 Key</span>
@@ -52,6 +67,7 @@ export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
         )}
       </div>
     )
+  }
 
   // The window is known up front for a catalog model, so the picker can show it
   // and the context ring has its budget before the first send.

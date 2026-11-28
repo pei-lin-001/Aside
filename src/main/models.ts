@@ -6,9 +6,15 @@ import {
   joinProviderURL,
   normalizeProvider,
   providerAuthHeaders,
+  requestKind,
   requestThinkingFormat
 } from '../shared/providerConfig'
-import { catalogModelMeta, catalogModels } from '../shared/providerCatalog'
+import {
+  catalogEntry,
+  catalogModelMeta,
+  catalogModels,
+  mergeModelLists
+} from '../shared/providerCatalog'
 import {
   JSONModelCapabilityStorage,
   ModelCapabilityCache
@@ -68,7 +74,12 @@ export async function modelMeta(
   // A declared list is the answer: no request, no guessing, no dependence on
   // a server that may be down or may phrase its error differently.
   const declared = provider.thinking?.levels
+  const kind = requestKind(provider, model)
   const format = requestThinkingFormat(provider, model)
+
+  // The Anthropic path takes no level from this app, and a model the catalog
+  // routes there must not be probed on an endpoint it does not answer on.
+  if (kind === 'anthropic') return null
 
   // This dialect never puts a level on the wire, so offering one would be a lie.
   if (format === 'none') return null
@@ -76,7 +87,7 @@ export async function modelMeta(
   // OpenAI's API publishes no capability document at all. Ask the server to
   // reject a bogus level and read back the list it prints. An accepted probe
   // is inconclusive, so model-family guesses are deliberately avoided.
-  if (provider.kind === 'openai') {
+  if (kind === 'openai') {
     if (declared?.length) return { values: declared }
     // The probe speaks `reasoning_effort`. In another dialect the server would
     // reject a field every real turn sends differently, and that rejection is
@@ -103,7 +114,12 @@ export async function modelMeta(
     return probed
   }
 
-  if (provider.kind !== 'ollama') return null
+  // Responses and Gemini publish nothing worth probing: the catalog's model
+  // data, or what the reader declared, is the whole answer.
+  if (kind === 'openai-responses' || kind === 'google')
+    return declared?.length ? { values: declared } : null
+
+  if (kind !== 'ollama') return null
 
   const key = (await keyForProvider(provider)).trim()
   const headers: Record<string, string> = { 'content-type': 'application/json' }
@@ -166,6 +182,27 @@ export async function modelMeta(
   )
 }
 
+/**
+ * A catalog entry's live list, read by the entry itself. Never throws: the
+ * snapshot is already on screen, so an unreachable endpoint changes nothing.
+ */
+async function fetchModels(
+  baseURL: string,
+  read: (payload: unknown) => ModelInfo[]
+): Promise<ModelInfo[]> {
+  try {
+    const res = await fetch(joinProviderURL(baseURL, 'models'), {
+      // Shorter than the other list calls: the snapshot already fills the
+      // picker, so a slow network is not worth waiting on.
+      signal: AbortSignal.timeout(4000)
+    })
+    if (!res.ok) return []
+    return read(await res.json())
+  } catch {
+    return []
+  }
+}
+
 /** Every provider exposes a model list: Ollama /api/tags, the others /v1/models. */
 export async function modelCatalog(provider: Provider): Promise<ModelInfo[]> {
   provider = normalizeProvider(provider)
@@ -173,7 +210,12 @@ export async function modelCatalog(provider: Provider): Promise<ModelInfo[]> {
   // needed to see it. Ollama publishes its own list, and a custom provider has
   // only the server to ask.
   const known = catalogModels(provider)
-  if (known) return known
+  if (known) {
+    // A snapshot ages. An entry that publishes its list gets it merged in, and
+    // any failure — offline, slow, malformed — leaves the snapshot standing.
+    const live = catalogEntry(provider)?.liveModels
+    return live ? mergeModelLists(known, await fetchModels(provider.baseURL, live)) : known
+  }
   const anthropic = provider.kind === 'anthropic'
   const key = (await keyForProvider(provider)).trim()
   const headers: Record<string, string> = { ...providerAuthHeaders(provider, key) }
@@ -194,6 +236,12 @@ export async function modelCatalog(provider: Provider): Promise<ModelInfo[]> {
 
     }))
   }
+  // Gemini lists `models/<id>` with a display name beside it.
+  if (provider.kind === 'google')
+    return (json.models ?? []).map((model: any) => ({
+      id: String(model.name ?? '').replace(/^models\//, ''),
+      ...(model.displayName ? { name: String(model.displayName) } : {})
+    }))
   return (json.data ?? []).map((model: any) => ({ id: String(model.id) }))
 }
 

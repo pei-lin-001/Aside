@@ -10,8 +10,19 @@ import type { KeyStatus, Provider, ProviderKind, ThinkingFormat } from '../../..
 
 export const KIND_LABELS: Record<ProviderKind, string> = {
   openai: 'OpenAI 兼容',
+  'openai-responses': 'OpenAI Responses',
   anthropic: 'Anthropic',
+  google: 'Gemini',
   ollama: 'Ollama'
+}
+
+/**
+ * Only an OpenAI-compatible relay chooses its thinking dialect. Every other
+ * protocol writes thinking its own way, so a declaration there is just the
+ * levels.
+ */
+export function thinkingFormatEditable(kind: ProviderKind): boolean {
+  return kind === 'openai'
 }
 
 export const THINKING_FORMAT_LABELS: { value: ThinkingFormat; label: string }[] = [
@@ -25,7 +36,9 @@ export const THINKING_FORMAT_LABELS: { value: ThinkingFormat; label: string }[] 
 /** Stock address per protocol, used when the reader switches protocol on an untouched address. */
 export const STOCK_URLS: Record<ProviderKind, string> = {
   openai: 'https://api.openai.com/v1',
+  'openai-responses': 'https://api.openai.com/v1',
   anthropic: 'https://api.anthropic.com/v1',
+  google: 'https://generativelanguage.googleapis.com/v1beta',
   ollama: 'http://localhost:11434'
 }
 
@@ -47,7 +60,7 @@ export interface ProviderTemplate {
 export const CUSTOM_PROVIDER: ProviderTemplate = {
   id: 'custom',
   label: '自定义',
-  hint: '任意 OpenAI 兼容地址',
+  hint: '任意地址，协议可选',
   name: '自定义',
   kind: 'openai',
   baseURL: 'https://api.example.com/v1'
@@ -71,10 +84,14 @@ export function providerFromTemplate(template: ProviderTemplate, id: string): Pr
 
 /** `api.openai.com`, or the raw text when it is not yet a URL. */
 export function hostOf(baseURL: string): string {
+  const value = baseURL.trim()
+  if (!value) return '未填地址'
   try {
-    return new URL(baseURL.trim()).host || baseURL
+    return new URL(value).host || value
   } catch {
-    return baseURL.trim() || '未填地址'
+    // A catalog template (`https://<resource>.openai.azure.com/...`) is not a
+    // URL yet, but its host is still the most useful thing to show.
+    return value.replace(/^[a-z]+:\/\//i, '').split('/')[0] || value
   }
 }
 

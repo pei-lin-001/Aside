@@ -8,6 +8,7 @@ import type {
 import {
   defaultThinkingFormat,
   isDeepSeekEndpoint,
+  isMistralEndpoint,
   joinProviderURL,
   validateProviderKind
 } from '../shared/providerConfig.ts'
@@ -53,6 +54,64 @@ export function openAIMessages(messages: ChatMessage[], options: { echoReasoning
 }
 
 type AnthropicBlock = Record<string, unknown>
+
+/**
+ * One call id is carried by two messages that must agree: the assistant's tool
+ * call and its result. A protocol with its own id rules gets both rewritten in
+ * one pass, so a replayed history still pairs every call with its result.
+ */
+export function normalizeToolCallIds(
+  messages: ChatMessage[],
+  normalize: (id: string, attempt: number) => string
+): ChatMessage[] {
+  const mapped = new Map<string, string>()
+  const used = new Set<string>()
+  const rewrite = (id: string) => {
+    const hit = mapped.get(id)
+    if (hit) return hit
+    let attempt = 0
+    let candidate = normalize(id, attempt)
+    // Two long ids can land on the same short one; each rule salts its own
+    // output, so the retry cannot be truncated back to the same value.
+    while (used.has(candidate)) candidate = normalize(id, ++attempt)
+    mapped.set(id, candidate)
+    used.add(candidate)
+    return candidate
+  }
+  return messages.map((message) => {
+    if (message.role === 'assistant' && message.toolCalls?.length)
+      return {
+        ...message,
+        toolCalls: message.toolCalls.map((call) => ({ ...call, id: rewrite(call.id) }))
+      }
+    if (message.role === 'tool') return { ...message, toolCallId: rewrite(message.toolCallId) }
+    return message
+  })
+}
+
+/**
+ * Mistral accepts only nine alphanumerics as a tool-call id. The hash is
+ * deterministic, so the same call keeps its id across rounds and turns; the
+ * attempt only matters when two ids would collide.
+ */
+export function mistralCallId(id: string, attempt = 0): string {
+  const plain = id.replace(/[^a-zA-Z0-9]/g, '')
+  if (attempt === 0 && plain.length === 9) return plain
+  const seed = attempt === 0 ? id : `${id}#${attempt}`
+  let hash = 0x811c9dc5
+  for (const char of seed) {
+    hash ^= char.charCodeAt(0)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (plain.slice(0, 2).padEnd(2, '0') + (hash >>> 0).toString(36).padStart(7, '0')).slice(0, 9)
+}
+
+/** Responses pairs items by an id field of at most 64 safe characters. */
+export function responsesCallId(id: string, attempt = 0): string {
+  const clean = id.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+$/, '') || 'call'
+  if (attempt === 0) return clean.slice(0, 64) || 'call'
+  return `${clean.slice(0, 60)}_${attempt.toString(36)}`.slice(0, 64)
+}
 
 /**
  * Tool arguments must be a JSON object. Anything else — a syntax error, `null`,
@@ -182,6 +241,27 @@ export function toolField(kind: ProviderKind, tools?: ToolSchema[]) {
         input_schema: tool.parameters
       }))
     }
+  if (kind === 'openai-responses')
+    return {
+      tools: tools.map((tool) => ({
+        type: 'function',
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters
+      }))
+    }
+  if (kind === 'google')
+    return {
+      tools: [
+        {
+          functionDeclarations: tools.map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters
+          }))
+        }
+      ]
+    }
   return {
     tools: tools.map((tool) => ({
       type: 'function',
@@ -204,6 +284,9 @@ export function thinkingField(format: ThinkingFormat, level?: string): Record<st
   // possible answer, so every dialect has to say which way it means.
   const on = named || value === 'true'
   if (format === 'none') return {}
+  // Google's thinking is `generationConfig.thinkingConfig`, not a top-level
+  // field of a chat/completions body.
+  if (format === 'google') return {}
   if (format === 'think') return { think: named ? value : on }
   if (!named && !on)
     return format === 'deepseek' ? { thinking: { type: 'disabled' } } : {}
@@ -219,8 +302,258 @@ export function thinkingField(format: ThinkingFormat, level?: string): Record<st
   }
 }
 
+/** Tool arguments must parse on replay; a broken one becomes the same `{}` the loop ran. */
+function toolArguments(args: string): string {
+  return JSON.stringify(toolInput(args))
+}
+
+/**
+ * The Responses API takes a flat list of items instead of chat turns: a call and
+ * its result are separate items, paired by `call_id`, and a reasoning item has
+ * to come before the output it produced.
+ */
+export function responsesInput(messages: ChatMessage[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = []
+  for (const message of messages) {
+    if (message.role === 'system') continue
+    if (message.role === 'user') {
+      out.push({ role: 'user', content: [{ type: 'input_text', text: message.content }] })
+      continue
+    }
+    if (message.role === 'tool') {
+      out.push({ type: 'function_call_output', call_id: message.toolCallId, output: message.content })
+      continue
+    }
+    if (message.reasoningItem) {
+      try {
+        const item: unknown = JSON.parse(message.reasoningItem)
+        if (item && typeof item === 'object') out.push(item as Record<string, unknown>)
+      } catch {
+        // An item that will not parse is one the endpoint would reject anyway.
+      }
+    }
+    if (message.content.trim())
+      out.push({
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: message.content }]
+      })
+    for (const call of message.toolCalls ?? [])
+      out.push({
+        type: 'function_call',
+        call_id: call.id,
+        name: call.name,
+        arguments: toolArguments(call.args)
+      })
+  }
+  return out
+}
+
+/**
+ * Responses thinking is one effort with an optional summary. The empty level
+ * means "leave it to the model", as everywhere else here, so nothing is sent.
+ * `include` is what lets a stateless tool loop hand its reasoning back.
+ */
+export function responsesReasoning(level?: string): Record<string, unknown> {
+  const value = (level ?? '').trim()
+  if (!value) return {}
+  if (value === 'false') return { reasoning: { effort: 'none' } }
+  return {
+    reasoning: { effort: value === 'true' ? 'medium' : value, summary: 'auto' },
+    include: ['reasoning.encrypted_content']
+  }
+}
+
+export function responsesBody(input: {
+  model: string
+  temperature: number
+  messages: ChatMessage[]
+  think?: string
+  tools?: ToolSchema[]
+  omitTemperature: boolean
+}): Record<string, unknown> {
+  const messages = normalizeToolCallIds(input.messages, responsesCallId)
+  const system = messages
+    .filter((message) => message.role === 'system')
+    .map((message) => message.content)
+    .join('\n\n')
+  return {
+    model: input.model,
+    // `instructions` carries the system prompt for every turn; pi sends it as a
+    // developer item instead, which older non-reasoning models reject.
+    ...(system ? { instructions: system } : {}),
+    input: responsesInput(messages),
+    stream: true,
+    // Nothing is kept on the vendor's side: the conversation is replayed whole
+    // on every turn.
+    store: false,
+    ...(input.omitTemperature ? {} : { temperature: input.temperature }),
+    ...responsesReasoning(input.think),
+    ...toolField('openai-responses', input.tools)
+  }
+}
+
+interface GoogleContent {
+  role: 'user' | 'model'
+  parts: Record<string, unknown>[]
+}
+
+/** Gemini 3 and later expect the client to hand tool-call ids back. */
+export function geminiNeedsCallIds(model: string): boolean {
+  const id = String(model ?? '').toLowerCase()
+  if (id.startsWith('claude-') || id.startsWith('gpt-oss-')) return true
+  const major = /^gemini(?:-live)?-(\d+)/.exec(id)
+  return !!major && Number(major[1]) >= 3
+}
+
+/**
+ * Gemini has no tool-call ids of its own: one is made up here so a result can
+ * pair with its call, and the same id goes back on both for Gemini 3.
+ * Thought signatures are opaque and only valid for the model that issued them.
+ */
+export function googleContents(messages: ChatMessage[], model: string): GoogleContent[] {
+  const contents: GoogleContent[] = []
+  const needsId = geminiNeedsCallIds(model)
+  for (const message of messages) {
+    if (message.role === 'system') continue
+    if (message.role === 'user') {
+      if (!message.content.trim()) continue
+      contents.push({ role: 'user', parts: [{ text: message.content }] })
+      continue
+    }
+    if (message.role === 'assistant') {
+      const parts: Record<string, unknown>[] = []
+      if (message.content.trim()) parts.push({ text: message.content })
+      for (const call of message.toolCalls ?? []) {
+        const signature =
+          call.signature && (call.signatureModel ?? model) === model ? call.signature : undefined
+        parts.push({
+          functionCall: {
+            name: call.name,
+            args: toolInput(call.args),
+            ...(needsId ? { id: call.id } : {})
+          },
+          ...(signature ? { thoughtSignature: signature } : {})
+        })
+      }
+      if (parts.length) contents.push({ role: 'model', parts })
+      continue
+    }
+    // Parallel calls answer in one user turn, which is what Gemini expects.
+    const part: Record<string, unknown> = {
+      functionResponse: {
+        name: message.name,
+        response: { output: message.content },
+        ...(needsId ? { id: message.toolCallId } : {})
+      }
+    }
+    const last = contents[contents.length - 1]
+    if (last?.role === 'user' && last.parts.some((item) => 'functionResponse' in item))
+      last.parts.push(part)
+    else contents.push({ role: 'user', parts: [part] })
+  }
+  return contents
+}
+
+/** pi's model-id rule: Gemini 3 and later switch with a level, 2.5 with a budget. */
+export function googleUsesThinkingLevel(model: string): boolean {
+  const id = String(model ?? '').toLowerCase()
+  return (
+    /gemini-3(?:\.\d+)?-(?:pro|flash)/.test(id) ||
+    /gemini-(?:[4-9]|[1-9]\d)/.test(id) ||
+    id === 'gemini-flash-latest' ||
+    id === 'gemini-flash-lite-latest' ||
+    /gemma-?4/.test(id)
+  )
+}
+
+/** pi's per-model thinking budgets, in tokens. An unmatched model thinks dynamically. */
+const GOOGLE_BUDGETS: { match: RegExp; budgets: Record<string, number> }[] = [
+  { match: /2\.5-pro/, budgets: { minimal: 128, low: 2048, medium: 8192, high: 32768 } },
+  { match: /2\.5-flash-lite/, budgets: { minimal: 512, low: 2048, medium: 8192, high: 24576 } },
+  { match: /2\.5-flash/, budgets: { minimal: 128, low: 2048, medium: 8192, high: 24576 } }
+]
+
+const GOOGLE_LEVELS: Record<string, string> = {
+  minimal: 'MINIMAL',
+  low: 'LOW',
+  medium: 'MEDIUM',
+  high: 'HIGH'
+}
+
+/** Room a level-model's thinking may take, for sizing the output ceiling. */
+const GOOGLE_LEVEL_BUDGETS: Record<string, number> = {
+  minimal: 1024,
+  low: 2048,
+  medium: 8192,
+  high: 16384
+}
+
+export function googleThinkingConfig(
+  model: string,
+  level?: string
+): Record<string, unknown> | undefined {
+  const value = (level ?? '').trim()
+  if (!value) return undefined
+  if (googleUsesThinkingLevel(model)) {
+    // A level model cannot always be switched off; pi falls back to its lowest
+    // level rather than sending a field the model rejects.
+    const wire = GOOGLE_LEVELS[value === 'false' ? 'minimal' : value]
+    return { includeThoughts: true, ...(wire ? { thinkingLevel: wire } : {}) }
+  }
+  if (value === 'false') return { thinkingBudget: 0 }
+  const budgets = GOOGLE_BUDGETS.find((entry) => entry.match.test(model))?.budgets
+  const budget = budgets ? budgets[value] : -1
+  return { includeThoughts: true, ...(budget !== undefined ? { thinkingBudget: budget } : {}) }
+}
+
+export function googleBody(input: {
+  model: string
+  temperature: number
+  messages: ChatMessage[]
+  think?: string
+  tools?: ToolSchema[]
+  omitTemperature: boolean
+  /** The model's own output ceiling, when the catalog knows it. */
+  maxOutput?: number
+}): Record<string, unknown> {
+  const system = input.messages
+    .filter((message) => message.role === 'system')
+    .map((message) => message.content)
+    .join('\n\n')
+  const thinking = googleThinkingConfig(input.model, input.think)
+  // Thinking counts against the output ceiling, so the answer keeps ANSWER_TOKENS
+  // of room on top of it (pi's rule, with base = our answer cap).
+  const level = (input.think ?? '').trim()
+  const budget =
+    typeof thinking?.thinkingBudget === 'number'
+      ? Math.max(0, thinking.thinkingBudget)
+      : thinking && level && level !== 'false'
+        ? (GOOGLE_LEVEL_BUDGETS[level] ?? GOOGLE_LEVEL_BUDGETS.medium)
+        : 0
+  const wanted = ANSWER_TOKENS + budget
+  const maxOutputTokens =
+    input.maxOutput && input.maxOutput > 0 ? Math.min(wanted, input.maxOutput) : wanted
+  return {
+    ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+    contents: googleContents(input.messages, input.model),
+    generationConfig: {
+      ...(input.omitTemperature ? {} : { temperature: input.temperature }),
+      maxOutputTokens,
+      ...(thinking ? { thinkingConfig: thinking } : {})
+    },
+    ...toolField('google', input.tools)
+  }
+}
+
 export function buildProtocolBody(input: {
+  /** The protocol this request actually speaks (see `requestKind`). */
   kind: ProviderKind | string
+  /**
+   * The provider's own protocol, when one model overrides it: the catalog entry
+   * is keyed on the provider, so its quirks still have to be found there.
+   */
+  providerKind?: ProviderKind | string
   /** The catalog entry behind the provider; its quirks are keyed by model. */
   catalogId?: string
   thinkingFormat?: ThinkingFormat
@@ -235,14 +568,41 @@ export function buildProtocolBody(input: {
   baseURL?: string
 }): Record<string, unknown> {
   const kind = validateProviderKind(input.kind)
+  // The catalog entry is keyed on the provider's own protocol, which may differ
+  // from the one this model is sent on.
+  const providerKind = input.providerKind ? validateProviderKind(input.providerKind) : kind
   const temperature = clampTemperature(kind, input.temperature)
   const tools = toolField(kind, input.tools)
   const format = input.thinkingFormat ?? defaultThinkingFormat(kind)
   // Declared differences for this one model: some endpoints reject a
   // temperature next to thinking, and asking for more output than a model takes
   // is a 400 as well.
-  const quirks = catalogQuirks({ kind, catalogId: input.catalogId }, input.model)
+  const quirks = catalogQuirks({ kind: providerKind, catalogId: input.catalogId }, input.model)
   const temperatureField = quirks.omitTemperature ? {} : { temperature }
+  // A declared `none` means the dialect has no switch, whatever the protocol's
+  // own shape would otherwise be.
+  const think = format === 'none' ? undefined : input.think
+
+  if (kind === 'openai-responses')
+    return responsesBody({
+      model: input.model,
+      temperature,
+      messages: input.messages,
+      ...(think ? { think } : {}),
+      ...(input.tools ? { tools: input.tools } : {}),
+      omitTemperature: quirks.omitTemperature === true
+    })
+
+  if (kind === 'google')
+    return googleBody({
+      model: input.model,
+      temperature,
+      messages: input.messages,
+      ...(think ? { think } : {}),
+      ...(input.tools ? { tools: input.tools } : {}),
+      omitTemperature: quirks.omitTemperature === true,
+      ...(quirks.maxOutput ? { maxOutput: quirks.maxOutput } : {})
+    })
 
   if (kind === 'anthropic') {
     const system = input.messages
@@ -305,10 +665,15 @@ export function buildProtocolBody(input: {
     isDeepSeekEndpoint(input.baseURL ?? '') ||
     quirks.echoReasoning === true
 
+  // Mistral's tool-call ids are nine alphanumerics and nothing else, on every
+  // replayed call and its result.
+  const mistral = input.catalogId === 'mistral' || isMistralEndpoint(input.baseURL ?? '')
+  const wire = mistral ? normalizeToolCallIds(input.messages, mistralCallId) : input.messages
+
   return {
     model: input.model,
     ...temperatureField,
-    messages: openAIMessages(input.messages, { echoReasoning }),
+    messages: openAIMessages(wire, { echoReasoning }),
     stream: true,
     // Without this the stream never reports tokens. A server that does not know
     // the field is retried once without it (see providers.ts).
@@ -318,9 +683,39 @@ export function buildProtocolBody(input: {
   }
 }
 
-export function chatEndpoint(baseURL: string, kind: ProviderKind | string): string {
+/**
+ * Azure's v1 API lives under `/openai/v1` whatever part of it the reader
+ * typed, which is what pi's azure-openai-config.js normalises. Only Azure
+ * hosts are touched; any other Responses endpoint is used as given.
+ */
+export function azureV1Base(baseURL: string): string {
+  let url: URL
+  try {
+    url = new URL(baseURL)
+  } catch {
+    return baseURL
+  }
+  const host = url.hostname.toLowerCase()
+  const azure =
+    host.endsWith('.openai.azure.com') ||
+    host.endsWith('.cognitiveservices.azure.com') ||
+    host.endsWith('.ai.azure.com')
+  if (!azure) return baseURL
+  const path = url.pathname.replace(/\/+$/, '')
+  if (path === '' || path === '/openai' || path === '/openai/v1/responses')
+    return `${url.origin}/openai/v1`
+  return baseURL
+}
+
+export function chatEndpoint(baseURL: string, kind: ProviderKind | string, model = ''): string {
   const providerKind = validateProviderKind(kind)
   if (providerKind === 'ollama') return joinProviderURL(baseURL, 'api/chat')
   if (providerKind === 'anthropic') return joinProviderURL(baseURL, 'messages')
+  if (providerKind === 'openai-responses')
+    return joinProviderURL(azureV1Base(baseURL), 'responses')
+  if (providerKind === 'google') {
+    const id = String(model).trim().replace(/^models\//, '')
+    return `${joinProviderURL(baseURL, `models/${encodeURIComponent(id)}:streamGenerateContent`)}?alt=sse`
+  }
   return joinProviderURL(baseURL, 'chat/completions')
 }

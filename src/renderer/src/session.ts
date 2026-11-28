@@ -1,7 +1,18 @@
 import { branchNote, systemPromptFor, type PromptOverrides } from '../../shared/prompts.ts'
-import { isLocalEndpoint } from '../../shared/providerConfig.ts'
+import {
+  isLocalEndpoint,
+  requestKind
+} from '../../shared/providerConfig.ts'
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
-import type { ChatMessage, MessageNode, Session, Thread, ToolCall, Usage } from '../../shared/types'
+import type {
+  ChatMessage,
+  MessageNode,
+  Provider,
+  Session,
+  Thread,
+  ToolCall,
+  Usage
+} from '../../shared/types'
 
 export const uid = () =>
   Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4)
@@ -387,11 +398,16 @@ export function requestContextLimit(
 }
 
 /**
- * Only an Ollama server is told a window size (num_ctx), so only there does
+ * Only an Ollama endpoint is told a window size (num_ctx), so only there does
  * the local cap mean anything; other protocols get no cap whatever the address.
+ * The protocol is the request's, not the provider's: a catalog entry may route
+ * one model to another endpoint behind the same address.
  */
-export const capEndpoint = (provider: { kind: string; baseURL: string }): string | undefined =>
-  provider.kind === 'ollama' ? provider.baseURL : undefined
+export const capEndpoint = (
+  provider: Pick<Provider, 'kind' | 'baseURL' | 'catalogId'>,
+  model?: string
+): string | undefined =>
+  requestKind(provider, model) === 'ollama' ? provider.baseURL : undefined
 
 /**
  * Which stored conversations to try on start, in order. The remembered one

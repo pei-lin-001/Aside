@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { Provider, ProviderKind, ThinkingFormat } from '../../../shared/types'
 import { catalogEntry, catalogEntryById, catalogGroups } from '../../../shared/providerCatalog'
-import { isLoopbackBaseURL, thinkingFormatOf } from '../../../shared/providerConfig'
+import {
+  defaultThinkingFormat,
+  hasAddressPlaceholder,
+  isLoopbackBaseURL,
+  thinkingFormatOf
+} from '../../../shared/providerConfig'
 import { askConfirm } from '../Confirm'
 import { ProviderAccount } from '../ProviderAccount'
 import { Select } from '../Select'
@@ -18,7 +23,8 @@ import {
   keyState,
   needsKey,
   providerFromCatalog,
-  providerFromTemplate
+  providerFromTemplate,
+  thinkingFormatEditable
 } from './providerView'
 
 const KINDS = (Object.keys(KIND_LABELS) as ProviderKind[]).map((value) => ({
@@ -202,15 +208,33 @@ export function ProvidersPage() {
                       options={KINDS}
                       onChange={(value) => {
                         const kind = value as ProviderKind
+                        const levels = provider.thinking?.levels
                         // An address nobody edited follows the protocol; a typed one stays.
+                        // A protocol with a fixed thinking dialect cannot inherit another's.
                         setProvider(provider.id, {
                           kind,
-                          ...(isStockURL(provider.baseURL) ? { baseURL: STOCK_URLS[kind] } : {})
+                          ...(isStockURL(provider.baseURL) ? { baseURL: STOCK_URLS[kind] } : {}),
+                          ...(provider.thinking && !thinkingFormatEditable(kind)
+                            ? {
+                                thinking: {
+                                  format: defaultThinkingFormat(kind),
+                                  ...(levels?.length ? { levels } : {})
+                                }
+                              }
+                            : {})
                         })
                       }}
                     />
                   </Field>
-                  <Field label="地址" wide>
+                  <Field
+                    label="地址"
+                    wide
+                    hint={
+                      hasAddressPlaceholder(provider.baseURL)
+                        ? '把 <…> 换成你自己的值才能保存。'
+                        : undefined
+                    }
+                  >
                     <input
                       className="in"
                       aria-label={`${provider.name} 的地址`}
@@ -273,47 +297,65 @@ export function ProvidersPage() {
                       )}
                     </span>
                   </Field>
-                  {provider.kind === 'openai' && !catalogEntry(provider) && (
-                    <>
-                      <Field label="思考格式" plain hint="决定思考档位怎样写进请求">
-                        <Select
-                          ariaLabel={`${provider.name} 的思考格式`}
-                          value={thinkingFormatOf(provider)}
-                          options={THINKING_FORMAT_LABELS}
-                          onChange={(format) =>
-                            setProvider(provider.id, {
-                              thinking: {
-                                format: format as ThinkingFormat,
-                                ...(provider.thinking?.levels?.length
-                                  ? { levels: provider.thinking.levels }
-                                  : {})
-                              }
-                            })
-                          }
-                        />
-                      </Field>
-                      <Field label="可选档位" hint="逗号分隔；留空则不显示思考选项">
-                        <input
-                          className="in"
-                          aria-label={`${provider.name} 的可选档位`}
-                          value={(provider.thinking?.levels ?? []).join(', ')}
-                          placeholder="low, medium, high"
-                          spellCheck={false}
-                          onChange={(event) =>
-                            setProvider(provider.id, {
-                              thinking: {
-                                format: thinkingFormatOf(provider),
-                                levels: event.target.value
-                                  .split(',')
-                                  .map((level) => level.trim())
-                                  .filter(Boolean)
-                              }
-                            })
-                          }
-                        />
-                      </Field>
-                    </>
+                  {catalogEntry(provider)?.zdr && (
+                    <Field label="零数据保留" plain>
+                      <button
+                        type="button"
+                        role="switch"
+                        className="switch"
+                        aria-checked={provider.zdr === true}
+                        aria-label={`${provider.name} 的零数据保留`}
+                        onClick={() => setProvider(provider.id, { zdr: !provider.zdr })}
+                      />
+                    </Field>
                   )}
+                  {provider.kind !== 'anthropic' &&
+                    provider.kind !== 'ollama' &&
+                    !catalogEntry(provider) && (
+                      <>
+                        {thinkingFormatEditable(provider.kind) && (
+                          <Field label="思考格式" plain hint="决定思考档位怎样写进请求">
+                            <Select
+                              ariaLabel={`${provider.name} 的思考格式`}
+                              value={thinkingFormatOf(provider)}
+                              options={THINKING_FORMAT_LABELS}
+                              onChange={(format) =>
+                                setProvider(provider.id, {
+                                  thinking: {
+                                    format: format as ThinkingFormat,
+                                    ...(provider.thinking?.levels?.length
+                                      ? { levels: provider.thinking.levels }
+                                      : {})
+                                  }
+                                })
+                              }
+                            />
+                          </Field>
+                        )}
+                        <Field label="可选档位" hint="逗号分隔；留空则不显示思考选项">
+                          <input
+                            className="in"
+                            aria-label={`${provider.name} 的可选档位`}
+                            value={(provider.thinking?.levels ?? []).join(', ')}
+                            placeholder="low, medium, high"
+                            spellCheck={false}
+                            onChange={(event) =>
+                              setProvider(provider.id, {
+                                thinking: {
+                                  format: thinkingFormatEditable(provider.kind)
+                                    ? thinkingFormatOf(provider)
+                                    : defaultThinkingFormat(provider.kind),
+                                  levels: event.target.value
+                                    .split(',')
+                                    .map((level) => level.trim())
+                                    .filter(Boolean)
+                                }
+                              })
+                            }
+                          />
+                        </Field>
+                      </>
+                    )}
                 </div>
                 <ProviderAccount providerId={provider.id} />
                 <div className="fold-foot">

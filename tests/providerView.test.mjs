@@ -4,26 +4,60 @@ import test from 'node:test'
 import { normalizeProvider } from '../src/shared/providerConfig.ts'
 import {
   CUSTOM_PROVIDER,
+  KIND_LABELS,
+  STOCK_URLS,
   failureIsMissingKey,
   hostOf,
   keyState,
   needsKey,
   providerFromCatalog,
-  providerFromTemplate
+  providerFromTemplate,
+  thinkingFormatEditable
 } from '../src/renderer/src/settings/providerView.ts'
 import { catalogEntryById } from '../src/shared/providerCatalog.ts'
 
 test('目录里的每一条都能变成一个合法的供应商，且只是预填', () => {
-  for (const entry of ['deepseek', 'anthropic', 'openrouter', 'ollama', 'ollama-cloud', 'minimax']) {
+  for (const entry of [
+    'deepseek',
+    'anthropic',
+    'openrouter',
+    'ollama',
+    'ollama-cloud',
+    'minimax',
+    'openai',
+    'xai',
+    'meta',
+    'google',
+    'mistral'
+  ]) {
     const provider = providerFromCatalog(catalogEntryById(entry), `id-${entry}`)
     assert.doesNotThrow(() => normalizeProvider(provider), entry)
     assert.equal(provider.catalogId, entry)
     assert.equal(provider.baseURL, catalogEntryById(entry).baseURL)
     assert.equal(provider.name, catalogEntryById(entry).name)
   }
+  // Azure starts on a template, so its provider is only valid once the address
+  // is filled in: the add flow opens it for exactly that.
+  const azure = providerFromCatalog(catalogEntryById('azure'), 'id-azure')
+  assert.equal(azure.catalogId, 'azure')
+  assert.throws(() => normalizeProvider(azure), /<…> 要换成你自己的值/)
   const custom = providerFromTemplate(CUSTOM_PROVIDER, 'id-custom')
   assert.doesNotThrow(() => normalizeProvider(custom))
   assert.equal(custom.catalogId, undefined)
+})
+
+test('协议标签和默认地址覆盖每一种协议', () => {
+  for (const kind of Object.keys(KIND_LABELS)) {
+    assert.ok(KIND_LABELS[kind], kind)
+    assert.ok(STOCK_URLS[kind], kind)
+    assert.doesNotThrow(() => normalizeProvider({ id: 'p', name: 'P', kind, baseURL: STOCK_URLS[kind] }), kind)
+  }
+  assert.equal(KIND_LABELS['openai-responses'], 'OpenAI Responses')
+  assert.equal(KIND_LABELS.google, 'Gemini')
+  // Only an OpenAI-compatible relay picks its dialect; the rest are fixed.
+  assert.equal(thinkingFormatEditable('openai'), true)
+  assert.equal(thinkingFormatEditable('openai-responses'), false)
+  assert.equal(thinkingFormatEditable('google'), false)
 })
 
 test('预填带各自的思考格式：DeepSeek 的开关、OpenRouter 的 reasoning、Ollama 的 think', () => {
@@ -33,6 +67,8 @@ test('预填带各自的思考格式：DeepSeek 的开关、OpenRouter 的 reaso
   assert.equal(format('openrouter'), 'openrouter')
   assert.equal(format('ollama'), 'think')
   assert.equal(format('anthropic'), 'none')
+  assert.equal(format('google'), 'google')
+  assert.equal(format('openai'), 'reasoning_effort')
 })
 
 test('目录实例互不共享 thinking 对象', () => {
@@ -60,9 +96,10 @@ test('没保存 Key 时取不到列表是提示，不是报错；本机 Ollama �
   assert.equal(failureIsMissingKey(undefined, undefined), false)
 })
 
-test('hostOf：只留主机名，不是 URL 时原样返回', () => {
+test('hostOf：只留主机名，模板地址也留得下主机，不是 URL 时原样返回', () => {
   assert.equal(hostOf('https://api.openai.com/v1'), 'api.openai.com')
   assert.equal(hostOf('http://localhost:11434'), 'localhost:11434')
+  assert.equal(hostOf('https://<resource>.openai.azure.com/openai/v1'), '<resource>.openai.azure.com')
   assert.equal(hostOf('nonsense'), 'nonsense')
   assert.equal(hostOf('  '), '未填地址')
 })

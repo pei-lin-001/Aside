@@ -25,8 +25,11 @@ const THINKING_FORMATS = new Set([
   'deepseek',
   'qwen',
   'openrouter',
+  'google',
   'none'
 ])
+
+const KINDS = new Set(['openai', 'openai-responses', 'anthropic', 'google', 'ollama'])
 
 /** The provider a catalog entry would create, as the settings page makes it. */
 const fromCatalog = (id) => {
@@ -50,22 +53,30 @@ test('目录本身：id 唯一，地址规范，协议与分组都在已知取�
     ids.add(entry.id)
     assert.match(entry.id, /^[a-z0-9-]+$/)
     assert.ok(entry.name.trim(), `${entry.id} 没有名字`)
-    assert.ok(['openai', 'anthropic', 'ollama'].includes(entry.kind), entry.id)
+    assert.ok(KINDS.has(entry.kind), entry.id)
     assert.ok(groups.has(entry.group), `${entry.id} 的分组未知`)
     assert.ok(THINKING_FORMATS.has(entry.format), `${entry.id} 的思考格式未知`)
 
-    const url = new URL(entry.baseURL)
-    assert.ok(url.protocol === 'https:' || url.protocol === 'http:', entry.id)
-    assert.equal(url.search, '', entry.id)
-    assert.equal(url.hash, '', entry.id)
-    assert.equal(url.username, '', entry.id)
-    assert.equal(entry.baseURL.endsWith('/'), false, `${entry.id} 的地址不该有尾斜杠`)
+    // An entry whose address the reader has to finish is a template, not a URL:
+    // saving it unchanged is refused, so it must carry a placeholder.
+    if (entry.needsAddress) {
+      assert.match(entry.baseURL, /<[^<>]+>/, `${entry.id} 的地址模板没有占位符`)
+      assert.throws(() => new URL(entry.baseURL), entry.id)
+    } else {
+      const url = new URL(entry.baseURL)
+      assert.ok(url.protocol === 'https:' || url.protocol === 'http:', entry.id)
+      assert.equal(url.search, '', entry.id)
+      assert.equal(url.hash, '', entry.id)
+      assert.equal(url.username, '', entry.id)
+      assert.equal(entry.baseURL.endsWith('/'), false, `${entry.id} 的地址不该有尾斜杠`)
+    }
 
     // The app appends `/messages` to an Anthropic address, and the SDK pi uses
     // appends `/v1/messages`: the `/v1` has to be in the base URL.
-    if (entry.kind === 'anthropic') assert.ok(url.pathname.endsWith('/v1'), entry.id)
+    if (entry.kind === 'anthropic') assert.ok(new URL(entry.baseURL).pathname.endsWith('/v1'), entry.id)
     if (entry.envVar) assert.match(entry.envVar, /^[A-Z0-9_]+$/, entry.id)
-    if (entry.auth) assert.ok(['bearer', 'x-api-key'].includes(entry.auth), entry.id)
+    if (entry.auth)
+      assert.ok(['bearer', 'x-api-key', 'api-key', 'x-goog-api-key'].includes(entry.auth), entry.id)
   }
 })
 
@@ -90,9 +101,10 @@ test('目录模型：窗口和输出上限为正，同一个供应商里模型 i
 
 test('Anthropic 协议上没有思考档位：这个应用不发 budget_tokens', () => {
   for (const entry of PROVIDER_CATALOG) {
-    if (entry.kind !== 'anthropic') continue
-    assert.equal(entry.format, 'none', entry.id)
+    if (entry.kind === 'anthropic') assert.equal(entry.format, 'none', entry.id)
     for (const model of entry.models) {
+      // A catalog model may be routed to Anthropic on an otherwise OpenAI entry.
+      if ((model.kind ?? entry.kind) !== 'anthropic') continue
       assert.equal(model.levels, undefined, `${entry.id}/${model.id}`)
       assert.equal(model.format, undefined, `${entry.id}/${model.id}`)
     }
@@ -167,6 +179,78 @@ test('requestThinkingFormat：目录优先，自定义供应商仍按自己的�
   // Anthropic's thinking needs budget_tokens, which this app does not send.
   assert.equal(requestThinkingFormat(fromCatalog('anthropic'), 'claude-opus-5'), 'none')
   assert.equal(requestThinkingFormat(fromCatalog('ollama'), 'llama3'), 'think')
+  // Responses declares efforts; Gemini its own thinkingConfig dialect.
+  assert.equal(requestThinkingFormat(fromCatalog('openai'), 'gpt-5'), 'reasoning_effort')
+  assert.equal(requestThinkingFormat(fromCatalog('google'), 'gemini-3.1-pro-preview'), 'google')
+})
+
+test('新目录项：OpenAI / xAI / Meta 的 Responses，Gemini，Mistral', () => {
+  for (const id of ['openai', 'xai', 'meta']) {
+    const entry = catalogEntryById(id)
+    assert.equal(entry.kind, 'openai-responses', id)
+    assert.equal(entry.auth, undefined, id)
+    assert.ok(entry.models.length > 0, id)
+  }
+  assert.equal(catalogEntryById('openai').baseURL, 'https://api.openai.com/v1')
+  assert.equal(catalogEntryById('xai').baseURL, 'https://api.x.ai/v1')
+  assert.equal(catalogEntryById('meta').baseURL, 'https://api.meta.ai/v1')
+
+  // Azure: the address is the reader's resource name, and the model id is the
+  // deployment name, so the list is a hint rather than the closed set.
+  const azure = catalogEntryById('azure')
+  assert.equal(azure.needsAddress, true)
+  assert.equal(azure.freeModel, true)
+  assert.equal(azure.auth, 'api-key')
+  assert.match(azure.baseURL, /^https:\/\/<resource>\.openai\.azure\.com\/openai\/v1$/)
+  assert.ok(catalogModels(fromCatalog('azure')).length > 0)
+
+  // Gemini's levels are semantic names; the request decides budget or level.
+  assert.equal(catalogEntryById('google').auth, 'x-goog-api-key')
+  assert.deepEqual(catalogModelMeta(fromCatalog('google'), 'gemini-3.1-pro-preview'), {
+    contextLength: 1048576,
+    values: ['low', 'medium', 'high']
+  })
+  assert.deepEqual(catalogModelMeta(fromCatalog('google'), 'gemini-2.5-flash'), {
+    contextLength: 1048576,
+    values: ['minimal', 'low', 'medium', 'high', 'false']
+  })
+  // A model with no thinking switch says so with an empty list.
+  assert.deepEqual(catalogModelMeta(fromCatalog('openai'), 'gpt-4o'), {
+    contextLength: 128000,
+    values: []
+  })
+
+  // Mistral keeps its efforts; only the id rule is different.
+  assert.equal(catalogEntryById('mistral').kind, 'openai')
+  assert.deepEqual(catalogModelMeta(fromCatalog('mistral'), 'mistral-large-4'), {
+    contextLength: 1048576,
+    values: ['low', 'medium', 'high']
+  })
+})
+
+test('请求：Responses 落在 /responses，Gemini 落在 models/<id>:streamGenerateContent', async (t) => {
+  const done = 'data: {"type":"response.completed","response":{"status":"completed"}}\n\n'
+  const openai = await send(t, fromCatalog('openai'), 'gpt-5', {}, done)
+  assert.equal(openai.url, '/v1/responses')
+  assert.equal(openai.headers.authorization, 'Bearer sk-test')
+  assert.equal(openai.body.model, 'gpt-5')
+  assert.equal(openai.body.stream, true)
+  assert.equal(openai.body.store, false)
+
+  const azure = await send(t, fromCatalog('azure'), 'my-deployment', {}, done)
+  assert.equal(azure.url, '/openai/v1/responses')
+  assert.equal(azure.headers['api-key'], 'sk-test')
+  assert.equal(azure.headers.authorization, undefined)
+  assert.equal(azure.body.model, 'my-deployment')
+
+  const google = await send(t, fromCatalog('google'), 'gemini-3-flash-preview')
+  assert.equal(
+    google.url,
+    '/v1beta/models/gemini-3-flash-preview:streamGenerateContent?alt=sse'
+  )
+  assert.equal(google.headers['x-goog-api-key'], 'sk-test')
+  assert.equal(google.body.model, undefined)
+  assert.ok(Array.isArray(google.body.contents))
 })
 
 test('catalogAuthStyle：Anthropic 协议里 MiniMax 与 Vercel 要 Bearer', () => {
@@ -174,9 +258,14 @@ test('catalogAuthStyle：Anthropic 协议里 MiniMax 与 Vercel 要 Bearer', () 
   assert.equal(catalogAuthStyle({ kind: 'anthropic', catalogId: 'minimax-cn' }), 'bearer')
   assert.equal(catalogAuthStyle({ kind: 'anthropic', catalogId: 'vercel-ai-gateway' }), 'bearer')
   assert.equal(catalogAuthStyle({ kind: 'anthropic', catalogId: 'anthropic' }), 'x-api-key')
+  // Azure takes its key in an `api-key` header; Gemini in `x-goog-api-key`.
+  assert.equal(catalogAuthStyle({ kind: 'openai-responses', catalogId: 'azure' }), 'api-key')
+  assert.equal(catalogAuthStyle({ kind: 'google', catalogId: 'google' }), 'x-goog-api-key')
+  assert.equal(catalogAuthStyle({ kind: 'openai-responses', catalogId: 'openai' }), 'bearer')
   // No entry: the protocol's own header.
   assert.equal(catalogAuthStyle({ kind: 'anthropic' }), 'x-api-key')
   assert.equal(catalogAuthStyle({ kind: 'openai' }), 'bearer')
+  assert.equal(catalogAuthStyle({ kind: 'google' }), 'x-goog-api-key')
 })
 
 test('认证头：目录里的 Bearer 端点不用 x-api-key', () => {
@@ -188,6 +277,12 @@ test('认证头：目录里的 Bearer 端点不用 x-api-key', () => {
   })
   assert.deepEqual(providerAuthHeaders({ kind: 'openai', catalogId: 'deepseek' }, 'sk-3'), {
     authorization: 'Bearer sk-3'
+  })
+  assert.deepEqual(providerAuthHeaders({ kind: 'openai-responses', catalogId: 'azure' }, 'sk-4'), {
+    'api-key': 'sk-4'
+  })
+  assert.deepEqual(providerAuthHeaders({ kind: 'google', catalogId: 'google' }, 'sk-5'), {
+    'x-goog-api-key': 'sk-5'
   })
   assert.deepEqual(providerAuthHeaders({ kind: 'anthropic', catalogId: 'minimax' }, ''), {})
 })
@@ -228,7 +323,7 @@ test('catalogGroups：分组顺序固定，搜索匹配名字、id 和地址', (
 })
 
 /** Serves one POST per request and remembers what arrived. */
-async function mockEndpoint(t) {
+async function mockEndpoint(t, reply = 'data: [DONE]\n\n') {
   const requests = []
   const server = createServer((req, res) => {
     let raw = ''
@@ -236,7 +331,7 @@ async function mockEndpoint(t) {
     req.on('end', () => {
       requests.push({ url: req.url, headers: req.headers, body: JSON.parse(raw || '{}') })
       res.writeHead(200, { 'content-type': 'text/event-stream' })
-      res.write('data: [DONE]\n\n')
+      res.write(reply)
       res.end()
     })
   })
@@ -246,8 +341,8 @@ async function mockEndpoint(t) {
 }
 
 /** One real request through streamChat, pointed at the local fake. */
-async function send(t, provider, model, extra = {}) {
-  const { port, requests } = await mockEndpoint(t)
+async function send(t, provider, model, extra = {}, reply) {
+  const { port, requests } = await mockEndpoint(t, reply)
   const local = { ...provider, baseURL: `${provider.baseURL.replace(/^https?:\/\/[^/]+/, `http://127.0.0.1:${port}`)}` }
   await streamChat(
     {

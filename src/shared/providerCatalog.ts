@@ -89,8 +89,46 @@ export function catalogModelMeta(provider: ProviderRef, model: string): ModelMet
 }
 
 /** How the key goes on the wire for this provider. */
-export function catalogAuthStyle(provider: ProviderRef): 'bearer' | 'x-api-key' {
-  return catalogEntry(provider)?.auth ?? (provider.kind === 'anthropic' ? 'x-api-key' : 'bearer')
+export type CatalogAuthStyle = 'bearer' | 'x-api-key' | 'api-key' | 'x-goog-api-key'
+
+export function catalogAuthStyle(provider: ProviderRef): CatalogAuthStyle {
+  const entry = catalogEntry(provider)
+  if (entry?.auth) return entry.auth
+  if (provider.kind === 'anthropic') return 'x-api-key'
+  // Gemini wants its key in a header of its own; every other endpoint here takes
+  // a bearer token unless the catalog says otherwise.
+  return provider.kind === 'google' ? 'x-goog-api-key' : 'bearer'
+}
+
+/**
+ * A status code the entry documents, already in Chinese, or undefined to show
+ * the provider's own message. Only the endpoint knows what its codes mean.
+ */
+export function catalogErrorText(
+  provider: ProviderRef,
+  status: number,
+  body: string,
+  model: string
+): string | undefined {
+  return catalogEntry(provider)?.errorText?.(status, body, model)
+}
+
+/**
+ * The snapshot first, then whatever the live list adds: a known id keeps the
+ * quirks the snapshot records for it, a new one only needs to appear.
+ */
+export function mergeModelLists(
+  snapshot: readonly ModelInfo[],
+  live: readonly ModelInfo[]
+): ModelInfo[] {
+  const seen = new Set(snapshot.map((model) => model.id))
+  const merged = [...snapshot]
+  for (const model of live) {
+    if (!model.id || seen.has(model.id)) continue
+    seen.add(model.id)
+    merged.push(model)
+  }
+  return merged
 }
 
 export interface CatalogQuirks {

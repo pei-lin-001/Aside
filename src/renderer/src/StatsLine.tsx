@@ -112,7 +112,7 @@ export function StatsLine({ threadId }: { threadId: string }) {
     ? effectiveContextLimit(
         preset.contextLimit,
         meta?.contextLength,
-        provider ? capEndpoint(provider) : undefined
+        provider ? capEndpoint(provider, preset.model) : undefined
       )
     : 0
   const used = useMemo(

@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   ProviderConfigError,
+  hasAddressPlaceholder,
   isLocalEndpoint,
   isLoopbackBaseURL,
   joinProviderURL,
@@ -77,6 +78,27 @@ test('供应商地址拒绝协议、凭据、查询参数和片段', () => {
   )
 })
 
+test('目录里的地址模板还没填好时拒绝保存，填好后正常', () => {
+  const template = 'https://<resource>.openai.azure.com/openai/v1'
+  assert.equal(hasAddressPlaceholder(template), true)
+  assert.equal(hasAddressPlaceholder('https://mine.openai.azure.com/openai/v1'), false)
+  assert.throws(() => normalizeProviderBaseURL(template), /<…> 要换成你自己的值/)
+  assert.throws(
+    () =>
+      normalizeProvider({
+        id: 'azure',
+        name: 'Azure',
+        kind: 'openai-responses',
+        baseURL: template
+      }),
+    /<…> 要换成你自己的值/
+  )
+  assert.equal(
+    normalizeProviderBaseURL('https://mine.openai.azure.com/openai/v1/'),
+    'https://mine.openai.azure.com/openai/v1'
+  )
+})
+
 test('供应商配置校验 id、名称和协议，并返回规范化副本', () => {
   const normalized = normalizeProvider(provider)
 
@@ -142,6 +164,13 @@ test('Anthropic 使用 x-api-key，其他协议使用 Bearer，目录里的 Bear
   assert.deepEqual(providerAuthHeaders({ kind: 'ollama' }, 'sk-ollama'), {
     authorization: 'Bearer sk-ollama'
   })
+  assert.deepEqual(providerAuthHeaders({ kind: 'openai-responses' }, 'sk-r'), {
+    authorization: 'Bearer sk-r'
+  })
+  // Gemini's key has a header of its own, with no catalog entry needed.
+  assert.deepEqual(providerAuthHeaders({ kind: 'google' }, 'sk-g'), {
+    'x-goog-api-key': 'sk-g'
+  })
   assert.deepEqual(providerAuthHeaders({ kind: 'anthropic' }, ''), {})
   // MiniMax and Vercel speak the Anthropic protocol with a bearer token.
   assert.deepEqual(
@@ -154,11 +183,31 @@ test('Anthropic 使用 x-api-key，其他协议使用 Bearer，目录里的 Bear
   )
 })
 
-test('协议类型只接受三个明确值', () => {
-  assert.equal(validateProviderKind('openai'), 'openai')
-  assert.equal(validateProviderKind('anthropic'), 'anthropic')
-  assert.equal(validateProviderKind('ollama'), 'ollama')
+test('协议类型只接受五个明确值', () => {
+  for (const kind of ['openai', 'openai-responses', 'anthropic', 'google', 'ollama'])
+    assert.equal(validateProviderKind(kind), kind)
   assert.throws(() => validateProviderKind('OpenAI'), /供应商协议无效/)
+  assert.throws(() => validateProviderKind('gemini'), /供应商协议无效/)
+})
+
+test('旧设置里的三个协议照旧读得回来，新协议也合法', () => {
+  // No catalogId and no thinking: exactly what a settings file from before the
+  // catalog looks like, and it must load without gaining fields.
+  for (const kind of ['openai', 'anthropic', 'ollama']) {
+    const clean = normalizeProvider({ ...provider, kind })
+    assert.equal(clean.kind, kind)
+    assert.equal('catalogId' in clean, false)
+    assert.equal('thinking' in clean, false)
+  }
+  for (const kind of ['openai-responses', 'google']) {
+    const clean = normalizeProvider({
+      ...provider,
+      kind,
+      thinking: { format: kind === 'google' ? 'google' : 'reasoning_effort', levels: ['low'] }
+    })
+    assert.equal(clean.kind, kind)
+    assert.equal(clean.thinking.format, kind === 'google' ? 'google' : 'reasoning_effort')
+  }
 })
 
 test('isLocalEndpoint: 回环与私网地址是本地，云端与公网不是', () => {

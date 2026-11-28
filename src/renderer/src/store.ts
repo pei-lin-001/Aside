@@ -220,7 +220,7 @@ async function streamInto(threadId: string, nodeId: string) {
   const limit = tree.effectiveContextLimit(
     preset.contextLimit,
     meta?.contextLength,
-    tree.capEndpoint(provider)
+    tree.capEndpoint(provider, preset.model)
   )
   // The probe can take seconds. Everything the request is built from is read
   // after it, so a level picked during the wait is the one that gets sent.
@@ -236,7 +236,7 @@ async function streamInto(threadId: string, nodeId: string) {
   const contextLimit = tree.requestContextLimit(
     preset.contextLimit,
     meta?.contextLength,
-    tree.capEndpoint(provider)
+    tree.capEndpoint(provider, preset.model)
   )
   try {
     if (useChat.getState().stream?.requestId !== requestId) return

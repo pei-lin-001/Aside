@@ -334,3 +334,184 @@ test('Ollama 请求体带 num_ctx', async (t) => {
   )
   assert.equal(requests[0].body.options.num_ctx, 16384)
 })
+
+test('Responses：正文、思考、跨片的工具参数、用量与推理 item', async (t) => {
+  const reasoning = { type: 'reasoning', id: 'rs_1', encrypted_content: 'opaque', summary: [] }
+  const { port, requests } = await mockSSE(t, [
+    'data: {"type":"response.created","response":{"id":"resp_1"}}\n\n',
+    'data: {"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"想"}\n\n',
+    'data: {"type":"response.output_text.delta","output_index":1,"delta":"你"}\n\n',
+    'data: {"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","call_id":"call_a","name":"read","arguments":""}}\n\n',
+    'data: {"type":"response.function_call_arguments.delta","output_index":2,"delta":"{\\"path\\":"}\n\n',
+    'data: {"type":"response.function_call_arguments.delta","output_index":2,"delta":"\\"a.md\\"}"}\n\n',
+    `data: {"type":"response.output_item.done","output_index":0,"item":${JSON.stringify(reasoning)}}\n\n`,
+    'data: {"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","call_id":"call_a","name":"read","arguments":"{\\"path\\":\\"a.md\\"}"}}\n\n',
+    'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":900,"output_tokens":7,"input_tokens_details":{"cached_tokens":800,"cache_write_tokens":20}}}}\n\n'
+  ])
+
+  const events = []
+  const result = await streamChat(
+    request(port, 'openai-responses'),
+    'secret',
+    (channel, text) => events.push([channel, text]),
+    new AbortController().signal
+  )
+
+  assert.deepEqual(events, [
+    ['thinking', '想'],
+    ['answer', '你']
+  ])
+  assert.deepEqual(result.calls, [{ id: 'call_a', name: 'read', args: '{"path":"a.md"}' }])
+  // `input` is the whole prompt, cached part included.
+  assert.deepEqual(result.usage, { input: 900, output: 7, cached: 800, cacheWrite: 20 })
+  assert.deepEqual(JSON.parse(result.reasoningItem), reasoning)
+  assert.equal(requests[0].url, '/v1/responses')
+  assert.equal(requests[0].body.stream, true)
+  assert.equal(requests[0].body.store, false)
+})
+
+test('Responses：结束事件之前断流按错误报，失败事件带原因', async (t) => {
+  const cut = await mockSSE(t, [
+    'data: {"type":"response.output_text.delta","output_index":0,"delta":"半句"}\n\n'
+  ])
+  await assert.rejects(
+    streamChat(request(cut.port, 'openai-responses'), 'k', () => undefined, new AbortController().signal),
+    /结束事件之前中断/
+  )
+
+  const failed = await mockSSE(t, [
+    'data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"boom"}}}\n\n'
+  ])
+  await assert.rejects(
+    streamChat(request(failed.port, 'openai-responses'), 'k', () => undefined, new AbortController().signal),
+    /server_error: boom/
+  )
+})
+
+test('Responses：400 点名 reasoning 时丢掉 reasoning 与 include 重试一次', async (t) => {
+  let attempts = 0
+  const bodies = []
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (chunk) => (raw += chunk))
+    req.on('end', () => {
+      attempts += 1
+      bodies.push(JSON.parse(raw))
+      if (attempts === 1) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'Unsupported parameter: reasoning.effort' } }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end('data: {"type":"response.completed","response":{"status":"completed"}}\n\n')
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+
+  await streamChat(
+    { ...request(server.address().port, 'openai-responses'), think: 'high' },
+    'k',
+    () => undefined,
+    new AbortController().signal
+  )
+  assert.equal(attempts, 2)
+  assert.deepEqual(bodies[0].reasoning, { effort: 'high', summary: 'auto' })
+  assert.equal('reasoning' in bodies[1], false)
+  assert.equal('include' in bodies[1], false)
+})
+
+test('Gemini：思考与正文分流，函数调用带签名，用量含思考 token', async (t) => {
+  const { port, requests } = await mockSSE(t, [
+    'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"想","thought":true},{"text":"你"}]}}]}\n\n',
+    'data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"a.md"}},"thoughtSignature":"c2ln"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":200,"cachedContentTokenCount":150,"candidatesTokenCount":8,"thoughtsTokenCount":4}}\n\n'
+  ])
+
+  const events = []
+  const result = await streamChat(
+    request(port, 'google'),
+    'gemini-key',
+    (channel, text) => events.push([channel, text]),
+    new AbortController().signal
+  )
+
+  assert.deepEqual(events, [
+    ['thinking', '想'],
+    ['answer', '你']
+  ])
+  assert.deepEqual(result.calls, [
+    {
+      id: 'call_0_read',
+      name: 'read',
+      args: '{"path":"a.md"}',
+      signature: 'c2ln',
+      signatureModel: 'mock-model'
+    }
+  ])
+  assert.deepEqual(result.usage, { input: 200, output: 12, cached: 150 })
+  assert.equal(requests[0].url, '/v1/models/mock-model:streamGenerateContent?alt=sse')
+  assert.equal(requests[0].headers['x-goog-api-key'], 'gemini-key')
+  assert.equal(requests[0].body.generationConfig.temperature, 0.7)
+})
+
+test('Gemini：明确的失败原因报错，400 点名 thinkingConfig 时去掉思考重试', async (t) => {
+  const blocked = await mockSSE(t, [
+    'data: {"candidates":[{"content":{"parts":[{"text":"嗯"}]},"finishReason":"SAFETY"}]}\n\n'
+  ])
+  await assert.rejects(
+    streamChat(request(blocked.port, 'google'), 'k', () => undefined, new AbortController().signal),
+    /生成没有完成：SAFETY/
+  )
+
+  let attempts = 0
+  const bodies = []
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (chunk) => (raw += chunk))
+    req.on('end', () => {
+      attempts += 1
+      bodies.push(JSON.parse(raw))
+      if (attempts === 1) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'thinkingBudget is not supported' } }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end('data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}\n\n')
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+
+  const events = []
+  await streamChat(
+    { ...request(server.address().port, 'google'), think: 'high' },
+    'k',
+    (channel, text) => events.push([channel, text]),
+    new AbortController().signal
+  )
+  assert.equal(attempts, 2)
+  assert.ok(bodies[0].generationConfig.thinkingConfig)
+  assert.equal('thinkingConfig' in bodies[1].generationConfig, false)
+  assert.deepEqual(events, [['answer', 'ok']])
+})
+
+test('Responses：工具参数被切断时按错误报，不当成空参数执行', async (t) => {
+  const { port } = await mockSSE(t, [
+    'data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"c1","name":"write","arguments":""}}\n\n',
+    'data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\\"path\\":\\"a"}\n\n',
+    'data: {"type":"response.completed","response":{"status":"completed"}}\n\n'
+  ])
+  await assert.rejects(
+    streamChat(request(port, 'openai-responses'), 'k', () => undefined, new AbortController().signal),
+    /工具调用参数不完整/
+  )
+})
+
+test('Gemini：流里的 error 事件按错误报', async (t) => {
+  const { port } = await mockSSE(t, ['data: {"error":{"message":"quota exceeded"}}\n\n'])
+  await assert.rejects(
+    streamChat(request(port, 'google'), 'k', () => undefined, new AbortController().signal),
+    /quota exceeded/
+  )
+})

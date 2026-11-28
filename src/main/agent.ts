@@ -5,7 +5,7 @@ import { systemPromptFor } from '../shared/prompts'
 import { mutates, previewMutation, runTool } from './tools'
 import { toolSchemas } from '../shared/toolSchemas'
 import { messageTokens, toolSchemaTokens } from '../shared/tokens'
-import { ToolResultBudget, roundCalls, stoppedRound } from './turn'
+import { ToolResultBudget, roundCalls, stoppedRound, storedWire } from './turn'
 
 /** How many tool round-trips one answer may take before we stop it. */
 const MAX_ROUNDS = 24
@@ -59,7 +59,7 @@ export async function runTurn(
   // whole rounds at a time so the renderer can replay it verbatim next turn.
   const added: ChatMessage[] = []
   const reportWire = () =>
-    hooks.onEvent({ requestId, type: 'wire', messages: [...added] })
+    hooks.onEvent({ requestId, type: 'wire', messages: storedWire(added) })
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let text = ''
@@ -99,7 +99,8 @@ export async function runTurn(
       role: 'assistant',
       content: text,
       toolCalls: calls,
-      ...(thinking ? { reasoning: thinking } : {})
+      ...(thinking ? { reasoning: thinking } : {}),
+      ...(result.reasoningItem ? { reasoningItem: result.reasoningItem } : {})
     }
     history.push(assistant)
     // What every result of this round may spend, against the window and what

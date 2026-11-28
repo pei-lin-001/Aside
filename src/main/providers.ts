@@ -2,8 +2,10 @@ import type { ChatRequest, ToolSchema, Usage, WireToolCall } from '../shared/typ
 import {
   normalizeProvider,
   providerAuthHeaders,
+  requestKind,
   requestThinkingFormat
 } from '../shared/providerConfig.ts'
+import { catalogEntry, catalogErrorText } from '../shared/providerCatalog.ts'
 import { buildProtocolBody, chatEndpoint, hasCacheControl, stripCacheControl } from './protocol.ts'
 import { readNDJSON, readSSE } from './streamParsers.ts'
 
@@ -13,6 +15,11 @@ export type Channel = 'answer' | 'thinking'
 export interface StreamResult {
   calls: WireToolCall[]
   usage?: Usage
+  /**
+   * Responses: the reasoning item of this round, verbatim. It is encrypted for
+   * one provider and model, so it only ever travels inside this turn's history.
+   */
+  reasoningItem?: string
 }
 
 /** Sums of whatever fields both sides reported; a field nobody sent stays out. */
@@ -65,6 +72,234 @@ export function foldAnthropicUsage(counts: AnthropicCounts, reported: any): Usag
 }
 
 /**
+ * Responses reports `input_tokens` as the whole prompt, cached part included —
+ * the same convention `input` keeps here, so it is copied rather than summed.
+ */
+export function responsesUsage(reported: any): Usage | undefined {
+  const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+  const input = num(reported?.input_tokens)
+  const cached = num(reported?.input_tokens_details?.cached_tokens)
+  const written = num(reported?.input_tokens_details?.cache_write_tokens)
+  const output = num(reported?.output_tokens)
+  const out: Usage = {}
+  if (input !== undefined) out.input = input
+  if (output !== undefined) out.output = output
+  if (cached !== undefined) out.cached = cached
+  if (written !== undefined) out.cacheWrite = written
+  return Object.keys(out).length ? out : undefined
+}
+
+/** Gemini's prompt count includes the cached part, as `input` always does here. */
+export function googleUsage(reported: any): Usage | undefined {
+  const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+  const input = num(reported?.promptTokenCount)
+  const cached = num(reported?.cachedContentTokenCount)
+  const candidates = num(reported?.candidatesTokenCount)
+  const thoughts = num(reported?.thoughtsTokenCount)
+  const out: Usage = {}
+  if (input !== undefined) out.input = input
+  if (candidates !== undefined || thoughts !== undefined)
+    out.output = (candidates ?? 0) + (thoughts ?? 0)
+  if (cached !== undefined) out.cached = cached
+  return Object.keys(out).length ? out : undefined
+}
+
+function parseEvent(payload: string): any {
+  try {
+    return JSON.parse(payload)
+  } catch {
+    throw new Error(`流式响应不是有效 JSON：${payload.slice(0, 180)}`)
+  }
+}
+
+interface OpenCall {
+  id: string
+  name: string
+  args: string
+}
+
+/**
+ * Responses streams one item at a time. Text and reasoning arrive as deltas;
+ * a function call arrives as an added item, argument deltas and a done item
+ * carrying the complete arguments.
+ */
+async function readResponses(
+  body: ReadableStream<Uint8Array>,
+  emit: (channel: Channel, text: string) => void,
+  touch: () => void
+): Promise<StreamResult> {
+  const slots = new Map<number, OpenCall>()
+  let usage: Usage | undefined
+  let reasoningItem: string | undefined
+  let terminal = false
+
+  const slot = (index: number) => {
+    let hit = slots.get(index)
+    if (!hit) {
+      hit = { id: '', name: '', args: '' }
+      slots.set(index, hit)
+    }
+    return hit
+  }
+  const remember = (item: any) => {
+    if (item?.type === 'reasoning') reasoningItem = JSON.stringify(item)
+  }
+
+  await readSSE(body, (payload) => {
+    if (payload === '[DONE]') return
+    touch()
+    const json = parseEvent(payload)
+    // A relay may report an error in the chat/completions shape instead of a
+    // failed response event; either way it must not look like a quiet end.
+    if (json?.error && !json.type) throw new Error(String(json.error.message ?? JSON.stringify(json.error)))
+    const type = String(json?.type ?? '')
+
+    if (type === 'response.output_text.delta' || type === 'response.refusal.delta') {
+      if (typeof json.delta === 'string' && json.delta) emit('answer', json.delta)
+      return
+    }
+    if (
+      type === 'response.reasoning_summary_text.delta' ||
+      type === 'response.reasoning_text.delta'
+    ) {
+      if (typeof json.delta === 'string' && json.delta) emit('thinking', json.delta)
+      return
+    }
+    // Two summaries in a row read as one paragraph each.
+    if (type === 'response.reasoning_summary_part.done') {
+      emit('thinking', '\n\n')
+      return
+    }
+    if (type === 'response.output_item.added') {
+      const item = json.item
+      if (item?.type === 'function_call') {
+        const hit = slot(Number(json.output_index ?? slots.size))
+        hit.id = String(item.call_id ?? '')
+        hit.name = String(item.name ?? '')
+        if (typeof item.arguments === 'string') hit.args = item.arguments
+      }
+      return
+    }
+    if (type === 'response.function_call_arguments.delta') {
+      slot(Number(json.output_index ?? 0)).args += String(json.delta ?? '')
+      return
+    }
+    if (type === 'response.function_call_arguments.done') {
+      // The done event carries the complete arguments: replace, don't append.
+      slot(Number(json.output_index ?? 0)).args = String(json.arguments ?? '')
+      return
+    }
+    if (type === 'response.output_item.done') {
+      const item = json.item
+      if (item?.type === 'function_call') {
+        const hit = slot(Number(json.output_index ?? 0))
+        hit.id = String(item.call_id ?? hit.id)
+        hit.name = String(item.name ?? hit.name)
+        if (typeof item.arguments === 'string') hit.args = item.arguments
+      }
+      remember(item)
+      return
+    }
+    if (type === 'response.completed' || type === 'response.incomplete' || type === 'response.failed') {
+      terminal = true
+      const response = json.response ?? {}
+      // Azure can leave the encrypted reasoning out of output_item.done and
+      // only repeat the whole output on the terminal event.
+      for (const item of response.output ?? []) remember(item)
+      if (type === 'response.failed') {
+        const error = response.error
+        throw new Error(
+          error
+            ? `${error.code ?? 'error'}: ${error.message ?? '没有说明'}`
+            : `响应失败：${response.incomplete_details?.reason ?? response.status ?? '未知原因'}`
+        )
+      }
+      if (response.status === 'failed' || response.status === 'cancelled')
+        throw new Error(String(response.error?.message ?? `响应${response.status}。`))
+      const incomplete = response.incomplete_details?.reason
+      if (type === 'response.incomplete' && incomplete && incomplete !== 'max_output_tokens')
+        throw new Error(`响应未完成：${incomplete}`)
+      usage = responsesUsage(response.usage) ?? usage
+      return
+    }
+    if (type === 'error') {
+      throw new Error(
+        json.message ? `${json.code ?? 'error'}: ${json.message}` : 'Responses 返回了错误事件。'
+      )
+    }
+  })
+
+  if (!terminal) throw new Error('Responses 流在结束事件之前中断。')
+
+  const calls = [...slots.values()].flatMap((call, index) => {
+    if (!call.name) return []
+    // Arguments cut off by an aborted stream must not be executed as no-args.
+    try {
+      JSON.parse(call.args || '{}')
+    } catch {
+      throw new Error(`工具调用参数不完整：${call.name}`)
+    }
+    return [
+      {
+        id: call.id || `call_${index}_${call.name}`,
+        name: call.name,
+        args: call.args || '{}'
+      }
+    ]
+  })
+  return { calls, ...(usage ? { usage } : {}), ...(reasoningItem ? { reasoningItem } : {}) }
+}
+
+/**
+ * Gemini streams whole parts per event: text and thought arrive as parts of the
+ * candidate, a function call arrives complete with its arguments and, on Gemini
+ * 3, the thought signature the next request has to hand back.
+ */
+async function readGoogle(
+  body: ReadableStream<Uint8Array>,
+  emit: (channel: Channel, text: string) => void,
+  touch: () => void,
+  model: string
+): Promise<StreamResult> {
+  const calls: WireToolCall[] = []
+  let usage: Usage | undefined
+  let finishReason: string | undefined
+
+  await readSSE(body, (payload) => {
+    if (payload === '[DONE]') return
+    touch()
+    const json = parseEvent(payload)
+    if (json.error) throw new Error(String(json.error.message ?? JSON.stringify(json.error)))
+    const candidate = json.candidates?.[0]
+    for (const part of candidate?.content?.parts ?? []) {
+      if (typeof part.text === 'string' && part.text)
+        emit(part.thought === true ? 'thinking' : 'answer', part.text)
+      if (!part.functionCall) continue
+      const name = String(part.functionCall.name ?? '')
+      if (!name) continue
+      // Gemini 3 hands an id back; older models have none, so one is made up.
+      const provided = String(part.functionCall.id ?? '')
+      const id = provided && !calls.some((call) => call.id === provided)
+        ? provided
+        : `call_${calls.length}_${name}`
+      const signature = typeof part.thoughtSignature === 'string' ? part.thoughtSignature : ''
+      calls.push({
+        id,
+        name,
+        args: JSON.stringify(part.functionCall.args ?? {}),
+        ...(signature ? { signature, signatureModel: model } : {})
+      })
+    }
+    if (candidate?.finishReason) finishReason = String(candidate.finishReason)
+    if (json.usageMetadata) usage = googleUsage(json.usageMetadata) ?? usage
+  })
+
+  if (finishReason && !['STOP', 'MAX_TOKENS', 'CONTINUATION'].includes(finishReason))
+    throw new Error(`生成没有完成：${finishReason}`)
+  return { calls, ...(usage ? { usage } : {}) }
+}
+
+/**
  * The key comes in as an argument: the secret store needs Electron, and keeping
  * it off this import path is what lets the stream mapping be tested in plain Node.
  */
@@ -80,9 +315,14 @@ export async function streamChat(
   if (typeof model !== 'string' || !model.trim()) throw new Error('还没有填写模型 id。')
   const key = String(apiKey ?? '').trim()
 
-  const anthropic = provider.kind === 'anthropic'
-  const ollama = provider.kind === 'ollama'
-  const url = chatEndpoint(provider.baseURL, provider.kind)
+  // A catalog entry may route this one model to another protocol; the provider
+  // keeps its own kind, which is what the key is bound to.
+  const kind = requestKind(provider, model)
+  const anthropic = kind === 'anthropic'
+  const ollama = kind === 'ollama'
+  const responses = kind === 'openai-responses'
+  const google = kind === 'google'
+  const url = chatEndpoint(provider.baseURL, kind, model)
 
   const headers: Record<string, string> = {
     'content-type': 'application/json',
@@ -90,9 +330,13 @@ export async function streamChat(
     ...providerAuthHeaders(provider, key)
   }
   if (anthropic) headers['anthropic-version'] = '2023-06-01'
+  // Zero data retention: the endpoint refuses rather than falling back to an
+  // upstream that keeps prompts, so this is only offered where it is honoured.
+  if (provider.zdr === true && catalogEntry(provider)?.zdr) headers['x-cmd-zdr'] = '1'
 
   const body = buildProtocolBody({
-    kind: provider.kind,
+    kind,
+    providerKind: provider.kind,
     ...(provider.catalogId ? { catalogId: provider.catalogId } : {}),
     thinkingFormat: requestThinkingFormat(provider, model),
     model,
@@ -141,13 +385,33 @@ export async function streamChat(
       // failing the turn.
       const cacheRejected =
         detail.includes('cache_control') && hasCacheControl(body as Record<string, unknown>)
-      if (res.status === 400 && (rejected.length || cacheRejected)) {
+      // Gemini's thinking lives inside generationConfig, so it has to be cut
+      // out of there rather than deleted from the top level.
+      const generation = body.generationConfig as Record<string, unknown> | undefined
+      const thinkingRejected =
+        google &&
+        !!generation?.thinkingConfig &&
+        ['thinkingConfig', 'thinkingBudget', 'thinkingLevel', 'includeThoughts'].some((field) =>
+          detail.includes(field)
+        )
+      if (res.status === 400 && (rejected.length || cacheRejected || thinkingRejected)) {
         for (const field of rejected) delete (body as Record<string, unknown>)[field]
+        // The encrypted reasoning is only requested to replay what `reasoning`
+        // asked for; it goes with it.
+        if (rejected.includes('reasoning')) delete (body as Record<string, unknown>).include
         if (cacheRejected) stripCacheControl(body as Record<string, unknown>)
+        if (thinkingRejected && generation) delete generation.thinkingConfig
         return run()
       }
+      // A documented status reads as what happened and what to do, not as a
+      // vendor's field name. Unknown ones keep the provider's own message.
+      const friendly = catalogErrorText(provider, res.status, detail, model)
+      if (friendly) throw new Error(friendly)
       throw new Error(`${provider.name} ${res.status}: ${detail || res.statusText}`)
     }
+
+    if (responses) return await readResponses(res.body, emit, () => (delivered = true))
+    if (google) return await readGoogle(res.body, emit, () => (delivered = true), model)
 
     const calls = new Map<string, WireToolCall>()
 

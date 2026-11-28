@@ -9,6 +9,7 @@ import {
   prefixToTokens,
   roundCalls,
   stoppedRound,
+  storedWire,
   toolRowId,
   toolResultRoom
 } from '../src/main/turn.ts'
@@ -157,4 +158,23 @@ test('被停止的一轮只保留真正执行过的调用和它们的结果', ()
   assert.equal(full.length, 3)
   // A user message is not a round.
   assert.deepEqual(stoppedRound({ role: 'user', content: '问' }, [c1], [result]), [])
+})
+
+test('Responses 的推理 item 留在本轮历史里，不写进落盘的 wire', () => {
+  const assistant = {
+    role: 'assistant',
+    content: '答',
+    toolCalls: [roundCalls('t', 0, [{ id: 'c', name: 'read', args: '{}' }])[0]],
+    reasoningItem: '{"type":"reasoning","id":"rs_1"}'
+  }
+  const result = { role: 'tool', toolCallId: assistant.toolCalls[0].id, name: 'read', content: 'A' }
+  const stored = storedWire([assistant, result])
+  assert.equal(stored[0].reasoningItem, undefined)
+  assert.equal('reasoningItem' in stored[0], false)
+  // The call and its result survive untouched.
+  assert.equal(stored[0].toolCalls[0].id, assistant.toolCalls[0].id)
+  assert.deepEqual(stored[1], result)
+  // Messages without the item come back as the same objects.
+  const plain = { role: 'user', content: '问' }
+  assert.equal(storedWire([plain])[0], plain)
 })

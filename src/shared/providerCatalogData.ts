@@ -1,4 +1,5 @@
-import type { ProviderKind, ThinkingFormat } from './types'
+import type { ModelInfo, ProviderKind, ThinkingFormat } from './types'
+import { COMMAND_CODE_PROVIDER } from './providerCatalogCommandCode.ts'
 
 /**
  * The built-in provider catalog.
@@ -25,9 +26,19 @@ export interface CatalogModel {
   /** Largest output the model accepts. */
   maxOutput: number
   /**
+   * The protocol this model answers on, when it is not the provider's. One
+   * address can serve several dialects behind a single key (Command Code sends
+   * Claude to `/messages` and everything else to `/chat/completions`).
+   */
+  kind?: ProviderKind
+  /**
    * Thinking levels to offer, written exactly as they go on the wire. `[]`
    * means the model cannot think; absent means this dialect has no switch for
    * it, so the app shows no control.
+   *
+   * Google is the one exception: its levels are the semantic names
+   * (`minimal` … `high`, plus `false` for off) because the wire form depends on
+   * the model — a token budget on 2.5, a discrete level on 3 and later.
    */
   levels?: readonly string[]
   /** Overrides the provider's thinking dialect for this model. */
@@ -48,13 +59,42 @@ export interface CatalogProvider {
   kind: ProviderKind
   /** Endpoint the app appends its own path to (`/chat/completions`, `/messages`). */
   baseURL: string
+  /**
+   * `baseURL` carries a `<...>` placeholder only the reader can fill in (Azure's
+   * resource name). The add flow pre-fills the address field with it, and
+   * saving is refused until the placeholder is replaced.
+   */
+  needsAddress?: boolean
+  /**
+   * The model id is the reader's own (Azure's deployment name). The catalog
+   * models are the defaults worth trying, not the only ids accepted.
+   */
+  freeModel?: boolean
   /** The variable pi reads for this key. Listed for reference; never read here. */
   envVar?: string
   /** How the key travels. Absent means the protocol's own header. */
-  auth?: 'bearer' | 'x-api-key'
-  /** The thinking dialect this provider speaks, as `ThinkingFormat` names it. */
+  auth?: 'bearer' | 'x-api-key' | 'api-key' | 'x-goog-api-key'
+  /**
+   * The thinking dialect this provider speaks, as `ThinkingFormat` names it.
+   * `google` means `generationConfig.thinkingConfig`; it is not a
+   * chat/completions dialect, and Google's levels are semantic names.
+   */
   format: ThinkingFormat
   models: readonly CatalogModel[]
+  /**
+   * Protocol for a model this snapshot lists: the model list is live, so new ids
+   * arrive between releases, and a request still has to pick an endpoint.
+   */
+  kindByPrefix?: readonly { prefix: string; kind: ProviderKind }[]
+  /** The endpoint publishes its own `/models`; this reads it into the picker's shape. */
+  liveModels?: (payload: unknown) => ModelInfo[]
+  /** Accepts `x-cmd-zdr: 1`, so settings offers 「零数据保留」 for this entry. */
+  zdr?: boolean
+  /**
+   * Statuses this endpoint documents, said in the reader's language. `undefined`
+   * keeps the provider's own message.
+   */
+  errorText?: (status: number, body: string, model: string) => string | undefined
 }
 
 export const PROVIDER_CATALOG: readonly CatalogProvider[] = [
@@ -259,6 +299,241 @@ export const PROVIDER_CATALOG: readonly CatalogProvider[] = [
       { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', context: 1000000, maxOutput: 128000 },
       { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', context: 1000000, maxOutput: 128000, noTemperature: true },
       { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', context: 1000000, maxOutput: 128000, noTemperature: true },
+    ]
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    group: 'global',
+    kind: 'openai-responses',
+    baseURL: 'https://api.openai.com/v1',
+    envVar: 'OPENAI_API_KEY',
+    format: 'reasoning_effort',
+    models: [
+      { id: 'chat-latest', name: 'Chat Latest', context: 400000, maxOutput: 128000, levels: ['none','minimal','low','medium','high'] },
+      { id: 'gpt-4', name: 'GPT-4', context: 8192, maxOutput: 8192, levels: [] },
+      { id: 'gpt-4-turbo', name: 'GPT-4 Turbo', context: 128000, maxOutput: 4096, levels: [] },
+      { id: 'gpt-4.1', name: 'GPT-4.1', context: 1047576, maxOutput: 32768, levels: [] },
+      { id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', context: 1047576, maxOutput: 32768, levels: [] },
+      { id: 'gpt-4.1-nano', name: 'GPT-4.1 nano', context: 1047576, maxOutput: 32768, levels: [] },
+      { id: 'gpt-4o', name: 'GPT-4o', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'gpt-4o-2024-05-13', name: 'GPT-4o (2024-05-13)', context: 128000, maxOutput: 4096, levels: [] },
+      { id: 'gpt-4o-2024-08-06', name: 'GPT-4o (2024-08-06)', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'gpt-4o-2024-11-20', name: 'GPT-4o (2024-11-20)', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'gpt-4o-mini', name: 'GPT-4o mini', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'gpt-5', name: 'GPT-5', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high'] },
+      { id: 'gpt-5-chat-latest', name: 'GPT-5 Chat Latest', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'gpt-5-mini', name: 'GPT-5 Mini', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high'] },
+      { id: 'gpt-5-nano', name: 'GPT-5 Nano', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high'] },
+      { id: 'gpt-5-pro', name: 'GPT-5 Pro', context: 400000, maxOutput: 128000, levels: ['high'] },
+      { id: 'gpt-5.1', name: 'GPT-5.1', context: 400000, maxOutput: 128000, levels: ['none','low','medium','high'] },
+      { id: 'gpt-5.2', name: 'GPT-5.2', context: 400000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh'] },
+      { id: 'gpt-5.2-pro', name: 'GPT-5.2 Pro', context: 400000, maxOutput: 128000, levels: ['medium','high','xhigh'] },
+      { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex', context: 400000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh'] },
+      { id: 'gpt-5.3-codex-spark', name: 'GPT-5.3 Codex Spark', context: 128000, maxOutput: 32000, levels: ['low','medium','high','xhigh'] },
+      { id: 'gpt-5.4', name: 'GPT-5.4', context: 272000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh'] },
+      { id: 'gpt-5.4-mini', name: 'GPT-5.4 mini', context: 400000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh'] },
+      { id: 'gpt-5.4-nano', name: 'GPT-5.4 nano', context: 400000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh'] },
+      { id: 'gpt-5.4-pro', name: 'GPT-5.4 Pro', context: 1050000, maxOutput: 128000, levels: ['medium','high','xhigh'] },
+      { id: 'gpt-5.5', name: 'GPT-5.5', context: 272000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh'] },
+      { id: 'gpt-5.5-pro', name: 'GPT-5.5 Pro', context: 1050000, maxOutput: 128000, levels: ['medium','high','xhigh'] },
+      { id: 'gpt-5.6-cyber', name: 'GPT-5.6 Cyber', context: 400000, maxOutput: 128000, levels: ['low','medium','high','xhigh','max'] },
+      { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', context: 272000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', context: 272000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', context: 272000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'gpt-6-astra', name: 'GPT-6 Astra', context: 272000, maxOutput: 128000, levels: ['low','medium','high','xhigh','max'] },
+      { id: 'gpt-6-cyber', name: 'GPT-6 Cyber', context: 1050000, maxOutput: 128000, levels: ['low','medium','high','xhigh','max'] },
+      { id: 'gpt-6-luna', name: 'GPT-6 Luna', context: 272000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'gpt-6-sol', name: 'GPT-6 Sol', context: 272000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol', context: 272000, maxOutput: 128000, levels: ['low','medium','high','xhigh','max'] },
+      { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', context: 272000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', context: 272000, maxOutput: 128000, levels: ['low','medium','high','xhigh','max'] },
+      { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', context: 272000, maxOutput: 128000, levels: ['low','medium','high','xhigh','max'] },
+      { id: 'gpt-daybreak-blue-latest', name: 'Daybreak Blue', context: 1050000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'gpt-daybreak-red-latest', name: 'Daybreak Red', context: 400000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'o1', context: 200000, maxOutput: 100000, levels: ['low','medium','high'] },
+      { id: 'o1-pro', context: 200000, maxOutput: 100000, levels: ['low','medium','high'] },
+      { id: 'o3', context: 200000, maxOutput: 100000, levels: ['low','medium','high'] },
+      { id: 'o3-mini', context: 200000, maxOutput: 100000, levels: ['low','medium','high'] },
+      { id: 'o3-pro', context: 200000, maxOutput: 100000, levels: ['low','medium','high'] },
+      { id: 'o4-mini', context: 200000, maxOutput: 100000, levels: ['low','medium','high'] },
+    ]
+  },
+  {
+    id: 'google',
+    name: 'Google Gemini',
+    group: 'global',
+    kind: 'google',
+    baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+    envVar: 'GEMINI_API_KEY',
+    auth: 'x-goog-api-key',
+    format: 'google',
+    models: [
+      { id: 'deep-research-max-preview-04-2026', name: 'Deep Research Max Preview (Apr-21-2026)', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high','false'] },
+      { id: 'deep-research-preview-04-2026', name: 'Deep Research Preview (Apr-21-2026)', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high','false'] },
+      { id: 'gemini-2.5-computer-use-preview-10-2025', name: 'Gemini 2.5 Computer Use Preview 10-2025', context: 128000, maxOutput: 64000, levels: ['minimal','low','medium','high','false'] },
+      { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high','false'] },
+      { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash-Lite', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high','false'] },
+      { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high','false'] },
+      { id: 'gemini-3-flash-preview', name: 'Gemini 3 Flash Preview', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high'] },
+      { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high'] },
+      { id: 'gemini-3.1-flash-lite-preview', name: 'Gemini 3.1 Flash Lite Preview', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high'] },
+      { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro Preview', context: 1048576, maxOutput: 65536, levels: ['low','medium','high'] },
+      { id: 'gemini-3.1-pro-preview-customtools', name: 'Gemini 3.1 Pro Preview Custom Tools', context: 1048576, maxOutput: 65536, levels: ['low','medium','high'] },
+      { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high'] },
+      { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high'] },
+      { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high'] },
+      { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash', context: 1048576, maxOutput: 65536, levels: ['low','medium','high'] },
+      { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', context: 1048576, maxOutput: 65536, levels: ['low','medium','high'] },
+      { id: 'gemini-4-argon', name: 'Gemini 4 Argon', context: 1048576, maxOutput: 32768, levels: ['low','medium','high'] },
+      { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', context: 1048576, maxOutput: 32768, levels: ['low','medium','high'] },
+      { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', context: 1048576, maxOutput: 65536, levels: ['low','medium','high'] },
+      { id: 'gemini-4-neon', name: 'Gemini 4 Neon', context: 1048576, maxOutput: 65536, levels: ['low','medium','high'] },
+      { id: 'gemini-flash-latest', name: 'Gemini Flash Latest', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high'] },
+      { id: 'gemini-flash-lite-latest', name: 'Gemini Flash-Lite Latest', context: 1048576, maxOutput: 65536, levels: ['minimal','low','medium','high'] },
+      { id: 'gemini-pro-latest', name: 'Gemini Pro Latest', context: 1048576, maxOutput: 65536, levels: ['low','medium','high'] },
+      { id: 'gemini-robotics-er-2-preview', name: 'Gemini Robotics-ER 2 Preview', context: 131072, maxOutput: 65536, levels: ['minimal','low','medium','high'] },
+      { id: 'gemma-4-26b-a4b-it', name: 'Gemma 4 26B A4B IT', context: 262144, maxOutput: 32768, levels: ['minimal','high'] },
+      { id: 'gemma-4-31b-it', name: 'Gemma 4 31B IT', context: 262144, maxOutput: 32768, levels: ['minimal','high'] },
+    ]
+  },
+  {
+    id: 'xai',
+    name: 'xAI',
+    group: 'global',
+    kind: 'openai-responses',
+    baseURL: 'https://api.x.ai/v1',
+    envVar: 'XAI_API_KEY',
+    format: 'reasoning_effort',
+    models: [
+      { id: 'grok-4.3', name: 'Grok 4.3', context: 1000000, maxOutput: 30000, levels: ['none','low','medium','high','xhigh'] },
+      { id: 'grok-4.5', name: 'Grok 4.5', context: 500000, maxOutput: 500000, levels: ['low','medium','high','xhigh'] },
+      { id: 'grok-4.6', name: 'Grok 4.6', context: 500000, maxOutput: 500000, levels: ['low','medium','high','xhigh'] },
+      { id: 'grok-4.7', name: 'Grok 4.7', context: 500000, maxOutput: 500000, levels: ['low','medium','high','xhigh'] },
+    ]
+  },
+  {
+    id: 'meta',
+    name: 'Meta',
+    group: 'global',
+    kind: 'openai-responses',
+    baseURL: 'https://api.meta.ai/v1',
+    envVar: 'META_API_KEY',
+    format: 'reasoning_effort',
+    models: [
+      { id: 'muse-ember-1.0', name: 'Muse Ember', context: 1048576, maxOutput: 524288, levels: ['minimal','low','medium','high','xhigh','max'] },
+      { id: 'muse-spark-1.1', name: 'Muse Spark 1.1', context: 1048576, maxOutput: 131072, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'muse-spark-1.2', name: 'Muse Spark 1.2', context: 1048576, maxOutput: 131072, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'muse-spark-1.2-contributor', name: 'Muse Spark 1.2 Contributor', context: 1048576, maxOutput: 131072, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'muse-spark-1.3', name: 'Muse Spark 1.3', context: 1048576, maxOutput: 131072, levels: ['minimal','low','medium','high','xhigh','max'] },
+      { id: 'muse-spark-1.3-contributor', name: 'Muse Spark 1.3 Contributor', context: 1048576, maxOutput: 131072, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'muse-wonder-1.0', name: 'Muse Wonder', context: 1048576, maxOutput: 131072, levels: ['minimal','low','medium','high','xhigh','max'] },
+    ]
+  },
+  {
+    id: 'azure',
+    name: 'Azure OpenAI',
+    group: 'global',
+    kind: 'openai-responses',
+    baseURL: 'https://<resource>.openai.azure.com/openai/v1',
+    needsAddress: true,
+    freeModel: true,
+    envVar: 'AZURE_OPENAI_API_KEY',
+    auth: 'api-key',
+    format: 'reasoning_effort',
+    models: [
+      { id: 'chat-latest', name: 'Chat Latest', context: 400000, maxOutput: 128000, levels: ['none','minimal','low','medium','high'] },
+      { id: 'gpt-4', name: 'GPT-4', context: 8192, maxOutput: 8192, levels: [] },
+      { id: 'gpt-4-turbo', name: 'GPT-4 Turbo', context: 128000, maxOutput: 4096, levels: [] },
+      { id: 'gpt-4.1', name: 'GPT-4.1', context: 1047576, maxOutput: 32768, levels: [] },
+      { id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', context: 1047576, maxOutput: 32768, levels: [] },
+      { id: 'gpt-4.1-nano', name: 'GPT-4.1 nano', context: 1047576, maxOutput: 32768, levels: [] },
+      { id: 'gpt-4o', name: 'GPT-4o', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'gpt-4o-2024-05-13', name: 'GPT-4o (2024-05-13)', context: 128000, maxOutput: 4096, levels: [] },
+      { id: 'gpt-4o-2024-08-06', name: 'GPT-4o (2024-08-06)', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'gpt-4o-2024-11-20', name: 'GPT-4o (2024-11-20)', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'gpt-4o-mini', name: 'GPT-4o mini', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'gpt-5', name: 'GPT-5', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high'] },
+      { id: 'gpt-5-chat-latest', name: 'GPT-5 Chat Latest', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'gpt-5-mini', name: 'GPT-5 Mini', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high'] },
+      { id: 'gpt-5-nano', name: 'GPT-5 Nano', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high'] },
+      { id: 'gpt-5-pro', name: 'GPT-5 Pro', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high'] },
+      { id: 'gpt-5.1', name: 'GPT-5.1', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high'] },
+      { id: 'gpt-5.2', name: 'GPT-5.2', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'gpt-5.2-pro', name: 'GPT-5.2 Pro', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'gpt-5.3-codex-spark', name: 'GPT-5.3 Codex Spark', context: 128000, maxOutput: 32000, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'gpt-5.4', name: 'GPT-5.4', context: 1050000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'gpt-5.4-mini', name: 'GPT-5.4 mini', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'gpt-5.4-nano', name: 'GPT-5.4 nano', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'gpt-5.4-pro', name: 'GPT-5.4 Pro', context: 1050000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'gpt-5.5', name: 'GPT-5.5', context: 1050000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh'] },
+      { id: 'gpt-5.5-pro', name: 'GPT-5.5 Pro', context: 1050000, maxOutput: 128000, levels: ['medium','high','xhigh'] },
+      { id: 'gpt-5.6-cyber', name: 'GPT-5.6 Cyber', context: 400000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh','max'] },
+      { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', context: 1050000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh','max'] },
+      { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', context: 1050000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh','max'] },
+      { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', context: 1050000, maxOutput: 128000, levels: ['minimal','low','medium','high','xhigh','max'] },
+      { id: 'gpt-6-astra', name: 'GPT-6 Astra', context: 1050000, maxOutput: 128000, levels: ['low','medium','high','xhigh','max'] },
+      { id: 'gpt-6-cyber', name: 'GPT-6 Cyber', context: 1050000, maxOutput: 128000, levels: ['none','minimal','low','medium','high','xhigh','max'] },
+      { id: 'gpt-6-luna', name: 'GPT-6 Luna', context: 1050000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'gpt-6-sol', name: 'GPT-6 Sol', context: 1050000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol', context: 1050000, maxOutput: 128000, levels: ['low','medium','high','xhigh','max'] },
+      { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', context: 1050000, maxOutput: 128000, levels: ['none','low','medium','high','xhigh','max'] },
+      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', context: 1050000, maxOutput: 128000, levels: ['low','medium','high','xhigh','max'] },
+      { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', context: 1050000, maxOutput: 128000, levels: ['low','medium','high','xhigh','max'] },
+      { id: 'gpt-daybreak-blue-latest', name: 'Daybreak Blue', context: 1050000, maxOutput: 128000, levels: ['none','minimal','low','medium','high'] },
+      { id: 'gpt-daybreak-red-latest', name: 'Daybreak Red', context: 400000, maxOutput: 128000, levels: ['none','minimal','low','medium','high'] },
+      { id: 'o1', context: 200000, maxOutput: 100000, levels: ['none','minimal','low','medium','high'] },
+      { id: 'o1-pro', context: 200000, maxOutput: 100000, levels: ['none','minimal','low','medium','high'] },
+      { id: 'o3', context: 200000, maxOutput: 100000, levels: ['none','minimal','low','medium','high'] },
+      { id: 'o3-mini', context: 200000, maxOutput: 100000, levels: ['none','minimal','low','medium','high'] },
+      { id: 'o3-pro', context: 200000, maxOutput: 100000, levels: ['none','minimal','low','medium','high'] },
+      { id: 'o4-mini', context: 200000, maxOutput: 100000, levels: ['none','minimal','low','medium','high'] },
+    ]
+  },
+  {
+    id: 'mistral',
+    name: 'Mistral',
+    group: 'global',
+    kind: 'openai',
+    baseURL: 'https://api.mistral.ai/v1',
+    envVar: 'MISTRAL_API_KEY',
+    format: 'reasoning_effort',
+    models: [
+      { id: 'codestral-2508', name: 'Codestral 25.08', context: 256000, maxOutput: 8192, levels: [] },
+      { id: 'codestral-latest', name: 'Codestral (latest)', context: 256000, maxOutput: 4096, levels: [] },
+      { id: 'deepseek-v4-1-flash-1017', name: 'DeepSeek V4.1 Flash 1017', context: 1048576, maxOutput: 128000, levels: ['none','low','high','max'] },
+      { id: 'devstral-2512', name: 'Devstral 2', context: 262144, maxOutput: 262144, levels: [] },
+      { id: 'devstral-latest', name: 'Devstral 2', context: 262144, maxOutput: 262144, levels: [] },
+      { id: 'devstral-medium-latest', name: 'Devstral 2 (latest)', context: 262144, maxOutput: 262144, levels: [] },
+      { id: 'glm-5-2', name: 'GLM-5.2', context: 1048576, maxOutput: 131072, levels: ['none','high','max'] },
+      { id: 'labs-devstral-small-2512', name: 'Devstral Small 2', context: 256000, maxOutput: 256000, levels: [] },
+      { id: 'labs-leanstral-1-5-1', name: 'Leanstral 1.5', context: 262144, maxOutput: 128000, levels: ['none','high'] },
+      { id: 'magistral-medium-latest', name: 'Magistral Medium (latest)', context: 262144, maxOutput: 16384, levels: ['none','high'] },
+      { id: 'ministral-14b-2512', name: 'Ministral 3 14B', context: 262144, maxOutput: 262144, levels: [] },
+      { id: 'ministral-3b-2512', name: 'Ministral 3 3B', context: 131072, maxOutput: 131072, levels: [] },
+      { id: 'ministral-3b-latest', name: 'Ministral 3B (latest)', context: 131072, maxOutput: 128000, levels: [] },
+      { id: 'ministral-8b-2512', name: 'Ministral 3 8B', context: 262144, maxOutput: 262144, levels: [] },
+      { id: 'ministral-8b-latest', name: 'Ministral 8B (latest)', context: 262144, maxOutput: 128000, levels: [] },
+      { id: 'mistral-large-2512', name: 'Mistral Large 3', context: 262144, maxOutput: 262144, levels: [] },
+      { id: 'mistral-large-4', name: 'Mistral Large 4', context: 1048576, maxOutput: 262144, levels: ['low','medium','high'] },
+      { id: 'mistral-large-4-0-8', name: 'Mistral Large 4.0.8', context: 1048576, maxOutput: 262144, levels: ['low','medium','high'] },
+      { id: 'mistral-large-latest', name: 'Mistral Large (latest)', context: 1048576, maxOutput: 262144, levels: ['low','medium','high'] },
+      { id: 'mistral-medium-2505', name: 'Mistral Medium 3', context: 131072, maxOutput: 131072, levels: [] },
+      { id: 'mistral-medium-2508', name: 'Mistral Medium 3.1', context: 262144, maxOutput: 262144, levels: [] },
+      { id: 'mistral-medium-2604', name: 'Mistral Medium 3.5', context: 262144, maxOutput: 262144, levels: ['none','high'] },
+      { id: 'mistral-medium-3.5', name: 'Mistral Medium 3.5', context: 262144, maxOutput: 262144, levels: ['none','high'] },
+      { id: 'mistral-medium-latest', name: 'Mistral Medium (latest)', context: 262144, maxOutput: 262144, levels: ['none','high'] },
+      { id: 'mistral-small-2506', name: 'Mistral Small 3.2', context: 128000, maxOutput: 16384, levels: [] },
+      { id: 'mistral-small-2603', name: 'Mistral Small 4', context: 262144, maxOutput: 256000, levels: ['none','high'] },
+      { id: 'mistral-small-latest', name: 'Mistral Small (latest)', context: 262144, maxOutput: 256000, levels: ['none','high'] },
+      { id: 'open-mistral-nemo', name: 'Open Mistral Nemo', context: 128000, maxOutput: 128000, levels: [] },
+      { id: 'pixtral-12b', name: 'Pixtral 12B', context: 128000, maxOutput: 128000, levels: [] },
+      { id: 'voxtral-small-2507', name: 'Voxtral Small', context: 32768, maxOutput: 32000, levels: [] },
+      { id: 'voxtral-small-latest', name: 'Voxtral Small (latest)', context: 32768, maxOutput: 32000, levels: [] },
+      { id: 'zai-glm-5-2', name: 'GLM-5.2', context: 1048576, maxOutput: 131072, levels: ['none','high','max'] },
+      { id: 'zai-glm-5-3', name: 'GLM-5.3', context: 1048576, maxOutput: 131072, levels: ['low','high','max'] },
+      { id: 'zai-glm-5-3-flash', name: 'GLM-5.3-Flash', context: 1048576, maxOutput: 131072, levels: ['low','high','max'] },
     ]
   },
   {
@@ -1345,6 +1620,7 @@ export const PROVIDER_CATALOG: readonly CatalogProvider[] = [
       { id: 'zai-org/GLM-5.3-Flash', name: 'GLM-5.3-Flash', context: 1048576, maxOutput: 131072, levels: ['low','high','max'] },
     ]
   },
+  COMMAND_CODE_PROVIDER,
   {
     id: 'ollama',
     name: 'Ollama（本机）',

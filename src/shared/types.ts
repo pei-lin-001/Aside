@@ -1,6 +1,6 @@
 import type { PromptOverrides } from './prompts'
 
-export type ProviderKind = 'openai' | 'anthropic' | 'ollama'
+export type ProviderKind = 'openai' | 'openai-responses' | 'anthropic' | 'google' | 'ollama'
 
 /** The reader's choice of reading font; each names a stack in styles.css. */
 export type ReadingFont = 'wenkai' | 'serif' | 'sans' | 'system'
@@ -12,6 +12,7 @@ export type ThinkingFormat =
   | 'deepseek'
   | 'qwen'
   | 'openrouter'
+  | 'google'
   | 'none'
 
 /** What a model says about itself, from Ollama's /api/show. */
@@ -57,6 +58,11 @@ export interface Provider {
    * levels this endpoint accepts. Empty means "ask the server, or nothing".
    */
   thinking?: { format: ThinkingFormat; levels?: string[] }
+  /**
+   * Keep no prompt data at the upstream (`x-cmd-zdr: 1`). Only catalog entries
+   * that declare `zdr` show the switch; off is the absence of this field.
+   */
+  zdr?: boolean
 }
 
 export interface KeyStatus {
@@ -273,6 +279,13 @@ export interface WireToolCall {
   id: string
   name: string
   args: string
+  /**
+   * Gemini: the opaque thought signature that came with this call. Gemini 3
+   * rejects the next request unless the call carries it back unchanged.
+   */
+  signature?: string
+  /** The model that issued `signature`; another model cannot use it. */
+  signatureModel?: string
 }
 
 /** One entry of the conversation as it is replayed to the provider. */
@@ -285,6 +298,13 @@ export type ChatMessage =
       toolCalls?: WireToolCall[]
       /** Thinking from the same round; only DeepSeek wants it echoed back. */
       reasoning?: string
+      /**
+       * OpenAI Responses only: the reasoning item of this round, verbatim, so
+       * a stateless tool loop can hand its own reasoning back. It is encrypted
+       * for one provider and model, so it stays in this turn's history and is
+       * never written to the stored wire.
+       */
+      reasoningItem?: string
     }
   | { role: 'tool'; toolCallId: string; name: string; content: string }
 
