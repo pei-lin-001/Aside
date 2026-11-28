@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import type { AttachmentRef } from '../../shared/types'
 import { prepareFiles, type PendingAttachment } from './attachmentView'
 import { Composer } from './Composer'
 import { JumpRail } from './JumpRail'
@@ -9,11 +8,12 @@ import { useChat } from './store'
 /**
  * One pane of a conversation: a head, the scrollable thread, the composer.
  *
- * Both the main column and a margin branch render through this, so a change to
- * the scroll container, the composer or the empty state reaches both. The two
- * differ only in what they pass in: the head, the inherited-context prefix, and
- * the placeholder. Anything that needs `voice` asks the same question twice
- * (`.pane-scroll` carries it for CSS, `voice` for the component tree).
+ * Both the main column and the right column's conversation render through
+ * this, so a change to the scroll container, the composer or the empty state
+ * reaches both. The two differ only in what they pass in: the head, the
+ * inherited-context prefix, and the placeholder. Anything that needs `voice`
+ * asks the same question twice (`.pane-scroll` carries it for CSS, `voice` for
+ * the component tree).
  *
  * The scroller sits in a frame so the jump rail can be anchored to the pane
  * instead of scrolling away with the messages.
@@ -23,10 +23,7 @@ export function Conversation({
   voice,
   placeholder,
   head,
-  prefix,
-  body,
-  onSend,
-  onFocus
+  prefix
 }: {
   threadId: string
   voice: 'page' | 'margin'
@@ -34,15 +31,6 @@ export function Conversation({
   head: ReactNode
   /** Quote and inherited context, above the thread. Margin only. */
   prefix?: ReactNode
-  /**
-   * A document's text in place of a thread. A document has no rounds to jump
-   * between, so the jump rail stays out of this pane.
-   */
-  body?: ReactNode
-  /** Sends through another action; a document asks its whole-file aside. */
-  onSend?: (text: string, attachments: AttachmentRef[]) => Promise<boolean>
-  /** The text input was focused. */
-  onFocus?: () => void
 }) {
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [dropping, setDropping] = useState(false)
@@ -116,9 +104,9 @@ export function Conversation({
       >
         <div className={`pane-scroll ${voice}-scroll`}>
           {prefix}
-          {body ?? <Thread threadId={threadId} voice={voice} />}
+          <Thread threadId={threadId} voice={voice} />
         </div>
-        {!body && <JumpRail threadId={threadId} voice={voice} />}
+        <JumpRail threadId={threadId} voice={voice} />
       </div>
       <Composer
         threadId={threadId}
@@ -127,8 +115,6 @@ export function Conversation({
         attachments={attachments}
         setAttachments={setAttachments}
         onFiles={takeFiles}
-        {...(onSend ? { onSend } : {})}
-        {...(onFocus ? { onFocus } : {})}
       />
     </>
   )

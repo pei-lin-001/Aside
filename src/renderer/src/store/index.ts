@@ -25,7 +25,7 @@ const initialState = {
   browser: null,
   quickOpen: false,
   railOpen: initialRailOpen(),
-  asidesOpen: false,
+  convoOpen: false,
   stream: null,
   settingsOpen: false,
   settingsTarget: null,

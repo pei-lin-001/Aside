@@ -75,7 +75,9 @@ export function FileView({
   const reloadDoc = useChat((s) => s.reloadDoc)
   const closeFile = useChat((s) => s.closeFile)
   const focus = useChat((s) => s.focus)
-  const setAsidesOpen = useChat((s) => s.setAsidesOpen)
+  const convoOpen = useChat((s) => s.convoOpen)
+  const focusThreadId = useChat((s) => s.focusThreadId)
+  const setConvoOpen = useChat((s) => s.setConvoOpen)
   const forkDoc = useChat((s) => s.forkDoc)
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   const [pick, setPick] = useState<DocPick | null>(null)
@@ -235,8 +237,10 @@ export function FileView({
     const ids = (mark.getAttribute('data-aside') ?? '').split(/\s+/).filter(Boolean)
     const newest = ids[ids.length - 1]
     if (!newest || !session.threads[newest]) return
+    // A marked passage opens the newest aside that covers it, in the right
+    // column; the conversation layer makes room for it if it was shut.
     focus(newest)
-    setAsidesOpen(true)
+    setConvoOpen(true)
   }
 
   const fork = (at: DocPick) => {
@@ -296,6 +300,11 @@ export function FileView({
           <div className="file-meta">
             {encoding && <span>{encoding}</span>}
             {file?.truncated && <span>已截断</span>}
+            {!convoOpen && focusThreadId === null && (
+              <button type="button" className="file-act" onClick={() => setConvoOpen(true)}>
+                对话
+              </button>
+            )}
             {file && !asMarkdown && (
               <button type="button" className="file-act" onClick={copy} aria-live="polite">
                 {copied ? '已复制' : '复制'}

@@ -68,7 +68,7 @@ interface Store {
   sessions: SessionMeta[]
   projects: Project[]
   session: Session | null
-  /** Thread shown in the margin, null when the margin is closed. */
+  /** The aside the right column is showing; null when it shows the conversation. */
   focusThreadId: string | null
   view: View
   /** The open file's snapshot; null outside the file view. */
@@ -81,11 +81,8 @@ interface Store {
   quickOpen: boolean
   /** The rail is unfolded; the reader's choice, kept in localStorage. */
   railOpen: boolean
-  /**
-   * Transitional until step 4: whether the file's aside list is showing in the
-   * margin while nothing is focused. `Margin` still reads it.
-   */
-  asidesOpen: boolean
+  /** With a file open and nothing focused: the right column shows the conversation. */
+  convoOpen: boolean
   stream: ChatStream | null
   settingsOpen: boolean
   /** Provider the settings sheet was asked to open, from the composer's 设置档位. */
@@ -149,10 +146,10 @@ interface Store {
   setRailOpen(open: boolean): void
   /** Saves the open session even if nothing was asked in it yet. */
   pinSession(): Promise<void>
-  /** Opens an aside on a passage of `doc`, and shows it in the margin. */
+  /** Opens an aside on a passage of `doc` under the thread the right column shows. */
   forkDoc(doc: DocRef, locator: DocLocator, quote?: string): void
-  /** Shows or hides the file's aside list in the margin. */
-  setAsidesOpen(open: boolean): void
+  /** Shows or hides the conversation layer beside an open file. */
+  setConvoOpen(open: boolean): void
   setPreset(threadId: string, presetId: string): void
   setThinking(threadId: string, thinking: string): void
   ensureModelMeta(
@@ -213,7 +210,7 @@ export type FileSlice = Pick<
   | 'ensureDir'
   | 'pinSession'
   | 'forkDoc'
-  | 'setAsidesOpen'
+  | 'setConvoOpen'
 >
 
 export type BrowseSlice = Pick<

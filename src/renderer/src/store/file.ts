@@ -3,6 +3,7 @@ import { describeError } from '../../../shared/errors'
 import type { DocFile, DocProbe, DocRef } from '../../../shared/types'
 import { planExcerpt } from '../documentContext'
 import { rememberFile } from '../recentFiles'
+import { rightPane } from '../rightPane'
 import * as tree from '../session'
 import { persist } from './persist'
 import type { FileSlice, SliceCreator } from './types'
@@ -14,6 +15,9 @@ type FileRef = Extract<DocRef, { kind: 'file' }>
 function remember(target: DocRef): void {
   if (target.kind === 'file') rememberFile(localStorage, target.projectId, target.path)
 }
+
+/** A window this wide can hold the rail, a file and the conversation beside it. */
+const CONVO_MIN_WIDTH = 1040
 
 /** A file whose first read is in flight; a second ensureDoc for it waits. */
 let reading: string | null = null
@@ -94,9 +98,12 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // it still belongs in the project's recent list.
       if (file) remember(target)
       // Only the middle column changes. The session, its stream and the thread
-      // the margin is showing are the reader's, not the file's.
+      // the right column is showing are the reader's, not the file's. Narrow
+      // windows start with the conversation layer shut: the file is what the
+      // reader asked for, and the sheet must not be squeezed to nothing (Q6).
       set({
         view: { kind: 'file', doc: target },
+        convoOpen: window.innerWidth >= CONVO_MIN_WIDTH,
         openDoc: file
           ? { doc: target, key, status: 'ready', file }
           : { doc: target, key, status: 'loading' }
@@ -214,19 +221,24 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
     },
 
     forkDoc(doc, locator, quote) {
-      const { session, settings, openDoc, focusThreadId } = get()
+      const { session, settings, openDoc, view, focusThreadId, convoOpen } = get()
       if (!session || !settings) return
       // The selection was drawn on the rendered text, so a snapshot is there.
       // A read in flight or a file that just vanished has nothing to carry, and
       // the reader could not have selected anything in it anyway.
       if (!openDoc || openDoc.key !== docKey(doc) || openDoc.status !== 'ready' || !openDoc.file)
         return
-      // Transitional until step 4's `rightPane()`: the aside hangs off the
-      // thread the margin is showing — the focused aside, or the main
-      // conversation when nothing is shown. That is the rule the right column
-      // will make in one place, so the parent does not move when it lands.
+      // The new aside hangs off whatever the right column is showing: the
+      // conversation layer or the focused aside. Same rule as the column
+      // itself, so the parent cannot be one thing on screen and another in the
+      // request. Nothing shown falls back to the main conversation (已定 Q2).
       const shown =
-        focusThreadId && session.threads[focusThreadId] ? focusThreadId : session.mainThreadId
+        rightPane({
+          view,
+          focusThreadId,
+          mainThreadId: session.mainThreadId,
+          convoOpen
+        })?.threadId ?? session.mainThreadId
       const parent = session.threads[shown]
       const { session: next, threadId } = tree.forkDocThread(
         session,
@@ -246,14 +258,14 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
           locator
         })
       )
-      // The margin follows the reader to the new aside; the wash in the text
-      // comes with it, because the marks are recomputed from the same table.
-      set({ session: next, focusThreadId: threadId, asidesOpen: true })
+      // The right column follows the reader to the new aside; the wash in the
+      // text comes with it, because the marks are recomputed from the same table.
+      set({ session: next, focusThreadId: threadId, convoOpen: true })
       void persist(next)
     },
 
-    setAsidesOpen(open) {
-      set({ asidesOpen: open })
+    setConvoOpen(open) {
+      set({ convoOpen: open })
     }
   }
 }

@@ -8,7 +8,7 @@ import {
   requestKind
 } from '../../shared/providerConfig.ts'
 import { excerptText, type DocumentExcerpt } from '../../shared/docExcerpt.ts'
-import { docKey, docLabel } from '../../shared/docRef.ts'
+import { docKey } from '../../shared/docRef.ts'
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
 import { attachmentsTokens } from '../../shared/attachments.ts'
 import type {
@@ -699,13 +699,9 @@ export function threadOutline(session: Session): ThreadRow[] {
     if (!thread || seen.has(id)) return
     seen.add(id)
     const root = id === session.mainThreadId
-    // A document session's root is the text itself, so it is named after the
-    // file rather than after a conversation that never existed there.
-    const label = !root
-      ? threadLabel(session, thread)
-      : session.doc
-        ? docLabel(session.doc)
-        : '主对话'
+    // The root is the conversation, whatever file the session may have been
+    // opened from: a file is not a thread's name any more.
+    const label = root ? '主对话' : threadLabel(session, thread)
     rows.push({
       id,
       depth,

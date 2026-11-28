@@ -55,8 +55,7 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       view: { kind: 'conversation' },
       // A new conversation is a new destination, not somewhere the reader
       // arrived from: whatever file was open is left behind.
-      openDoc: null,
-      asidesOpen: false
+      openDoc: null
     })
     if (!(await persist(session, true))) return
     try {
@@ -85,8 +84,7 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
         session,
         focusThreadId: null,
         view: { kind: 'conversation' },
-        openDoc: null,
-        asidesOpen: false
+        openDoc: null
       })
       get().updateSettings({ activeSessionId: id })
       return true

@@ -38,6 +38,35 @@ test('中栏只有文件：FileView 不经过对话的壳', async () => {
   )
 })
 
+// Step 4: which thread the right column shows is one pure decision, so the
+// header's 对话, a mark click and a new aside cannot disagree about it.
+test('右栏通过 rightPane 决定显示哪一层', async () => {
+  const margin = await read('Margin.tsx')
+  assert.match(margin, /from '\.\/rightPane'/, 'Margin 没有 import rightPane')
+  assert.match(margin, /rightPane\(\{/, 'Margin 没有用 rightPane 决定内容')
+  assert.doesNotMatch(margin, /DocAsideList|asidesOpen/, '右栏还留着过渡的旁问列表')
+  // The focused aside names the file it was cut from, above its quote.
+  assert.match(margin, /branch-doc/, '旁问头部没有文件行')
+})
+
+// The file's header is the only way back to the conversation in a narrow
+// window, and a mark is the reader saying "this passage": both open the layer.
+test('FileView 的对话按钮与标记打开右栏', async () => {
+  const view = await read('FileView.tsx')
+  assert.match(view, /setConvoOpen\(true\)/, 'FileView 没有叫回右栏')
+  assert.doesNotMatch(view, /setAsidesOpen/, 'FileView 还在用过渡的 asidesOpen')
+  assert.match(view, />\s*对话\s*</, '页眉没有对话按钮')
+})
+
+// The file view no longer borrows the conversation's shell, so the shell keeps
+// no seam for it: one send path, one focus path.
+test('Composer 与 Conversation 不再为文件旁问留入口', async () => {
+  const composer = await read('Composer.tsx')
+  assert.doesNotMatch(composer, /onSend|docLoading/, 'Composer 还留着整篇旁问的入口')
+  const conversation = await read('Conversation.tsx')
+  assert.doesNotMatch(conversation, /onSend|onFocus|body\?/, 'Conversation 还留着文件的壳')
+})
+
 // The shell switches on `view`; the conversation column is one of the views.
 test('App 通过 ConversationView 渲染主栏', async () => {
   const app = await read('App.tsx')

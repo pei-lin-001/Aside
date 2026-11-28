@@ -71,19 +71,17 @@ test('resolvePreset 对未知线程按主线/分支的默认取值', () => {
   assert.equal(resolvePreset(session, settings, 'other').id, 'branch')
 })
 
-test('usesMainPreset：只有普通对话的主线程用主预设', () => {
-  // A plain conversation's main thread is the main conversation.
-  assert.equal(usesMainPreset('main', 'main', false), true)
-  // A document's root is the whole-file aside's stand-in: it takes the branch preset.
-  assert.equal(usesMainPreset('main', 'main', true), false)
-  // Any other thread is a branch, with or without a document.
-  assert.equal(usesMainPreset('aside', 'main', true), false)
-  assert.equal(usesMainPreset('branch', 'main', false), false)
+test('usesMainPreset：只有主线程用主预设', () => {
+  assert.equal(usesMainPreset('main', 'main'), true)
+  assert.equal(usesMainPreset('aside', 'main'), false)
+  assert.equal(usesMainPreset('branch', 'main'), false)
 })
 
-test('resolvePreset：文档会话的根线程走分支预设，整篇旁问自己选', () => {
-  const document = {
+test('resolvePreset：主线程走主预设，旁问走自己的或分支预设', () => {
+  const session = {
     mainThreadId: 'main',
+    // A legacy document session used to push its root onto the branch preset;
+    // the file is no longer part of the decision.
     doc: { kind: 'file', projectId: 'p1', path: 'a.md' },
     threads: {
       main: { id: 'main' },
@@ -91,12 +89,9 @@ test('resolvePreset：文档会话的根线程走分支预设，整篇旁问自�
       aside: { id: 'aside' }
     }
   }
-  assert.equal(resolvePreset(document, settings, 'main').id, 'branch')
-  assert.equal(resolvePreset(document, settings, 'whole').id, 'custom')
-  assert.equal(resolvePreset(document, settings, 'aside').id, 'branch')
-  // The same table without a document keeps its main thread on the main preset.
-  const plain = { ...document, doc: undefined }
-  assert.equal(resolvePreset(plain, settings, 'main').id, 'main')
+  assert.equal(resolvePreset(session, settings, 'main').id, 'main')
+  assert.equal(resolvePreset(session, settings, 'whole').id, 'custom')
+  assert.equal(resolvePreset(session, settings, 'aside').id, 'branch')
 })
 
 const provider = { id: 'p1', name: 'P1', kind: 'openai', baseURL: 'http://localhost:11434/v1' }

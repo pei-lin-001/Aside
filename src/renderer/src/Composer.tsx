@@ -32,13 +32,6 @@ interface Props {
   setAttachments: Dispatch<SetStateAction<PendingAttachment[]>>
   /** Dropped, pasted or picked files go through the pane's one intake. */
   onFiles: (files: File[]) => void
-  /**
-   * Sends somewhere other than this thread: a document binds its composer to
-   * the whole-file aside, which only exists after the first question.
-   */
-  onSend?: (text: string, attachments: AttachmentRef[]) => Promise<boolean>
-  /** The caret entered the text itself; preset, thinking and attachments do not count. */
-  onFocus?: () => void
 }
 
 /** Only a real file drag opens the surface; selecting text must not. */
@@ -52,9 +45,7 @@ export function Composer({
   placeholder,
   attachments,
   setAttachments,
-  onFiles,
-  onSend,
-  onFocus
+  onFiles
 }: Props) {
   // The composer needs one thread's preset row and the session's identity, not
   // the session: a streamed delta replaces it every frame.
@@ -76,10 +67,6 @@ export function Composer({
   const stop = useChat((s) => s.stop)
   const streaming = useChat((s) => s.stream !== null)
   const mainThreadId = useChat((s) => s.session?.mainThreadId)
-  // A document session's root is not a main conversation; only the presence of
-  // a document changes which preset a thread with no choice of its own takes.
-  const hasDoc = useChat((s) => Boolean(s.session?.doc))
-  const docLoading = useChat((s) => s.openDoc?.status === 'loading')
   const thread = useChat((s) => s.session?.threads[threadId])
   ownerRef.current = composerKey
   const settings = useChat((s) => s.settings)
@@ -91,7 +78,7 @@ export function Composer({
 
   const preset =
     settings && mainThreadId
-      ? presetFor(thread, usesMainPreset(threadId, mainThreadId, hasDoc), settings)
+      ? presetFor(thread, usesMainPreset(threadId, mainThreadId), settings)
       : undefined
   const thinking = thread?.thinking ?? preset?.thinking ?? ''
   const provider: Provider | undefined = settings?.providers.find(
@@ -209,14 +196,10 @@ export function Composer({
     const draft = text
     const draftAttachments = attachments
     const owner = ownerRef.current
-    // A document sends into its whole-file aside instead of the thread it is
-    // showing; either way the answer is a boolean.
-    const deliver =
-      onSend ?? ((body: string, files: AttachmentRef[]) => send(threadId, body, files))
     setText('')
     clearDraft(owner)
     setAttachments([])
-    void deliver(draft, refs).then((sent) => {
+    void send(threadId, draft, refs).then((sent) => {
       // Refused (no preset, model without vision, deleted provider): put both
       // the words and the files back, unless the reader has moved to another
       // conversation or thread, or newer ones have taken their place.
@@ -285,7 +268,6 @@ export function Composer({
             setText(event.target.value)
             writeDraft(composerKey, event.target.value)
           }}
-          onFocus={onFocus}
           onPaste={(event) => {
             const files = Array.from(event.clipboardData?.files ?? [])
             if (!files.length) return
@@ -357,9 +339,7 @@ export function Composer({
               type="button"
               className="send"
               onClick={submit}
-              // A document whose text is still arriving cannot be asked about
-              // yet; the refusal has a reason, so the disc waits for the read.
-              disabled={(!text.trim() && !attachments.length) || docLoading}
+              disabled={!text.trim() && !attachments.length}
               aria-label="发送"
               data-name="发送"
             >
