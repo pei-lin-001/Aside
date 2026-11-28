@@ -169,6 +169,12 @@ export interface MessageNode {
   error?: string
   /** Summed over the tool rounds that produced this answer. */
   usage?: Usage
+  /**
+   * How long the process took before the answer began, in milliseconds; written
+   * once so the folded summary can keep its 用时 after a reload. Old sessions
+   * (and answers with no process) simply lack it and show no field.
+   */
+  processMs?: number
   /** Present only on answers whose provider reported output tokens. */
   timing?: AnswerTiming
   createdAt: number

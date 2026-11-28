@@ -20,6 +20,7 @@ import { belongsToActiveStream } from '../../shared/streamEvent'
 import { branchNote } from '../../shared/prompts'
 import * as tree from './session'
 import { uid } from './session'
+import { processDuration } from './answerParts'
 import { resolvePreset, resolveThinking } from './presets'
 
 interface ChatStream {
@@ -211,11 +212,17 @@ function flushDelta() {
   if (chunk.answer) parts = appendPart(parts, 'text', chunk.answer)
   const joiner = chunk.answer ? tree.roundJoiner(node.content, chunk.answer, proseAfterTool) : ''
   if (chunk.answer) proseAfterTool = false
+  // The first prose after the process ends the clock the header was showing;
+  // write it once so a settled message keeps its 用时.
+  const processMs = chunk.answer
+    ? processDuration({ createdAt: node.createdAt, parts, processMs: node.processMs }, Date.now())
+    : undefined
   useChat.setState({
     session: tree.patchNode(session, stream.nodeId, {
       content: node.content + joiner + chunk.answer,
       reasoning: (node.reasoning ?? '') + chunk.thinking,
-      ...(parts ? { parts } : {})
+      ...(parts ? { parts } : {}),
+      ...(processMs !== undefined ? { processMs } : {})
     })
   })
 }
@@ -437,8 +444,13 @@ export const useChat = create<Store>((set, get) => ({
       const { session, stream } = get()
       if (!session || !stream || !belongsToActiveStream(stream, event)) return
       if (event.type === 'error') {
+        const node = session.nodes[stream.nodeId]
+        const processMs = node ? processDuration(node, Date.now()) : undefined
         set({
-          session: tree.patchNode(session, stream.nodeId, { error: event.message }),
+          session: tree.patchNode(session, stream.nodeId, {
+            error: event.message,
+            ...(processMs !== undefined ? { processMs } : {})
+          }),
           stream: null
         })
         persist(get().session!, true)
@@ -446,9 +458,13 @@ export const useChat = create<Store>((set, get) => ({
       }
       if (event.type === 'aborted' || event.type === 'done') {
         const node = session.nodes[stream.nodeId]
-        let next = session
+        const processMs = node ? processDuration(node, Date.now()) : undefined
+        let next =
+          processMs !== undefined
+            ? tree.patchNode(session, stream.nodeId, { processMs })
+            : session
         if (!node?.content.trim())
-          next = tree.patchNode(session, stream.nodeId, {
+          next = tree.patchNode(next, stream.nodeId, {
             error: event.type === 'aborted' ? '已停止生成' : '模型没有返回内容'
           })
         // The provider's output count is final by now, so this pair of stamps
@@ -777,10 +793,16 @@ export const useChat = create<Store>((set, get) => ({
     // leaving the row pending would keep two buttons that answer nothing.
     const settled = session ? tree.settleStoppedTools(session) : session
     const node = settled?.nodes[stream.nodeId]
-    const next =
-      settled && node && !node.content.trim()
-        ? tree.patchNode(settled, stream.nodeId, { error: '已停止生成' })
+    // A stop before the answer began still ends the process clock.
+    const processMs = node ? processDuration(node, Date.now()) : undefined
+    const timed =
+      settled && processMs !== undefined
+        ? tree.patchNode(settled, stream.nodeId, { processMs })
         : settled
+    const next =
+      timed && node && !node.content.trim()
+        ? tree.patchNode(timed, stream.nodeId, { error: '已停止生成' })
+        : timed
     set({ session: next, stream: null })
     if (next) persist(next, true)
   },

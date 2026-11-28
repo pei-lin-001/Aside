@@ -2,12 +2,21 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { MessageNode, Part, ToolCall, Thread } from '../../shared/types'
 import { Icon } from './icons/Icon'
-import type { IconName } from './icons/icons'
 import { ErrorNote } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
 import { estimateMessageHeight } from './contentVisibility'
 import { LiveMarkdown, MarkdownView } from './Markdown'
-import { partitionAnswer, TOOL_NAME, type LiveStatus, type ProcessSummary } from './answerParts'
+import {
+  elapsedSeconds,
+  liveSteps,
+  partitionAnswer,
+  processSeconds,
+  TOOL_ICON,
+  TOOL_NAME,
+  type LiveStatus,
+  type LiveStep,
+  type ProcessSummary
+} from './answerParts'
 import { watchSelection, type PickedPassage } from './selection'
 import { threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
@@ -76,16 +85,7 @@ const TOOL_STATE: Record<string, string> = {
   denied: '已拒绝'
 }
 
-/** One mark per tool, so a long transcript can be scanned by verb. */
-const TOOL_ICON: Record<string, IconName> = {
-  ls: 'folder',
-  read: 'file',
-  grep: 'search',
-  find: 'find',
-  write: 'file-plus',
-  edit: 'edit'
-}
-
+/** One tool call, as one row in the fold. */
 function ToolRow({
   call,
   open,
@@ -231,11 +231,61 @@ function ToolRun({
   )
 }
 
+/**
+ * The live clock. It keeps its own interval, so a tick repaints this line and
+ * nothing else in a reply that is still streaming.
+ */
+function Elapsed({ startedAt }: { startedAt: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
+  return <span className="process-meta">{`· ${elapsedSeconds(startedAt, now)} 秒`}</span>
+}
+
+/**
+ * The last few steps under a closed fold, newest at the bottom. It stays mounted
+ * while the fold is open or the message settles so its height can close; the
+ * grid row is what transitions, not the rows.
+ */
+function LivePreview({ steps, shown }: { steps: LiveStep[]; shown: boolean }) {
+  return (
+    <div className={`process-steps ${shown ? 'process-steps-open' : ''}`} aria-hidden={!shown}>
+      <div className="process-steps-inner">
+        {steps.map((step, index) => (
+          <div className={`process-step is-${step.state}`} key={index}>
+            <span className="process-step-mark">
+              {step.kind === 'tool' && step.icon ? <Icon name={step.icon} size="sm" /> : null}
+            </span>
+            <span className="process-step-text">{step.text}</span>
+            {step.kind === 'tool' && step.state === 'running' && (
+              <span className="process-dot process-step-dot" aria-hidden="true" />
+            )}
+            {step.kind === 'tool' && step.state === 'done' && step.detail && (
+              <span className="process-step-detail">
+                <Icon name="check" size="sm" />
+                <span>{step.detail}</span>
+              </span>
+            )}
+            {step.kind === 'tool' && step.state === 'failed' && (
+              <span className="process-step-detail">失败</span>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 /** Everything that led to the answer, folded into one quiet row. */
 function ProcessFold({
   parts,
   summary,
   live,
+  startedAt,
+  processMs,
   open,
   onToggle,
   openTools,
@@ -246,6 +296,8 @@ function ProcessFold({
   parts: Part[]
   summary: ProcessSummary
   live: LiveStatus | null
+  startedAt: number
+  processMs?: number
   open: boolean
   onToggle: () => void
   openTools: (id: string) => boolean
@@ -255,16 +307,25 @@ function ProcessFold({
 }) {
   const chunks = intoChunks(parts)
   const thinkingLive = live?.label === '思考中'
+  // Once the answer starts it is no longer process: the header becomes the
+  // summary, whose 用时 is the clock the reader was just watching.
+  const answering = live?.label === '回答中'
+  const elapsed = processSeconds(processMs)
+  const steps = liveSteps(parts)
   return (
     <div className={`process ${open ? 'process-open' : ''}`}>
       <button type="button" className="process-toggle" aria-expanded={open} onClick={onToggle}>
         <Icon name="process" size="sm" />
         <Icon name="chevron" size="sm" className="process-chevron" />
-        {live ? (
+        {live && !answering ? (
           <span className="process-live">
             <span className="process-dot" aria-hidden="true" />
-            <span>{live.label}</span>
+            <span className="process-live-label">{live.label}</span>
             {live.target && <span className="process-target">{live.target}</span>}
+            <Elapsed startedAt={startedAt} />
+            {summary.calls > 0 && (
+              <span className="process-meta">{`· 调用 ${summary.calls} 次`}</span>
+            )}
           </span>
         ) : (
           <span className="process-summary">
@@ -274,9 +335,11 @@ function ProcessFold({
             {summary.failed > 0 && (
               <span className="process-fail">{` · 失败 ${summary.failed}`}</span>
             )}
+            {elapsed !== undefined && ` · 用时 ${elapsed} 秒`}
           </span>
         )}
       </button>
+      <LivePreview steps={steps} shown={Boolean(live) && !answering && !open} />
       {open && (
         <div className="process-body">
           {chunks.map((part, index) =>
@@ -375,6 +438,11 @@ export const Message = memo(function Message({
   const folded = partition.process.filter(
     (part) => !(part.kind === 'tool' && part.call.status === 'pending')
   )
+  // A provider that hides its reasoning still makes the reader wait; the
+  // header is the whole progress report until the first step arrives.
+  const waiting =
+    streaming && !partition.liveStatus && !partition.answer.length && folded.length === 0
+  const foldLive = partition.liveStatus ?? (waiting ? { label: '思考中' } : null)
   const isUser = node.role === 'user'
   const canCopy = !streaming && Boolean(partition.answerText.trim())
   const canRetry = !streaming && !isUser && Boolean(tail) && !forked
@@ -421,11 +489,13 @@ export const Message = memo(function Message({
           </>
         ) : (
           <>
-            {folded.length > 0 && (
+            {(folded.length > 0 || waiting) && (
               <ProcessFold
                 parts={folded}
                 summary={partition.summary}
-                live={partition.liveStatus}
+                live={foldLive}
+                startedAt={node.createdAt}
+                processMs={node.processMs}
                 open={processOpen}
                 onToggle={() => setProcessOpen((value) => !value)}
                 openTools={(id) => openTools.includes(id)}

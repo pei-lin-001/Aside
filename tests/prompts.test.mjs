@@ -22,7 +22,7 @@ test('主对话与分支拿到同一份系统提示词，分支的说明另放',
   // The role opens the one system prompt; the main column never mentions branches.
   const builtin = systemPromptFor({})
   assert.ok(builtin.startsWith('你是坐在读者身边的一位导师。'))
-  assert.match(builtin, /卡在哪一块/)
+  assert.match(builtin, /卡在哪/)
   assert.doesNotMatch(builtin, /主回答/)
 })
 
@@ -106,24 +106,26 @@ test('提示词不带旧产品名，也不对模型谈这个应用', () => {
   }
 })
 
-test('系统提示词带「怎么讲才能让人懂」，分支说明另有换说法的要求', async () => {
+test('系统提示词带「怎么讲」：主线、从具体讲起、新词先解释、句子好读', async () => {
   const { PLAIN_RULES } = await import('../src/shared/prompts.ts')
   const prompt = systemPromptFor({})
   assert.ok(prompt.includes(PLAIN_RULES), '系统提示词缺讲解规则')
-  // The three ways readers get lost, each named with its cause.
-  assert.match(PLAIN_RULES, /逻辑跳步/)
-  assert.match(PLAIN_RULES, /信息不全/)
-  assert.match(PLAIN_RULES, /太抽象/)
+  // One line through the answer: breadth is what left readers lost.
+  assert.match(PLAIN_RULES, /先定主线/)
+  assert.match(PLAIN_RULES, /宁可讲少，讲透/)
+  // A broad question gets a map, with the how left for follow-ups.
+  assert.match(PLAIN_RULES, /一张地图/)
+  // Concrete first, then the general case, then formulas.
+  assert.match(PLAIN_RULES, /先给一个能看见、能算的具体东西/)
   assert.match(PLAIN_RULES, /"所以"/)
-  assert.match(PLAIN_RULES, /小到能手算的例子/)
-  // Goals, not a fixed order of moves: the recipe is what made answers read like forms.
-  assert.match(PLAIN_RULES, /是目标，不是套路/)
-  for (const recipe of [/先给直觉/, /先举一个具体的例子/, /每个符号一句/, /并说清楚它在哪里不成立/])
-    assert.doesNotMatch(systemPromptFor({}), recipe)
-  // No formula closings.
-  assert.match(PLAIN_RULES, /讲完就停/)
+  assert.match(PLAIN_RULES, /私有叫法/)
+  // The aphoristic register that made answers tiring.
+  assert.match(PLAIN_RULES, /翻转句式/)
   assert.match(PLAIN_RULES, /诚实地说/)
+  assert.match(PLAIN_RULES, /讲完就停/)
+  assert.match(PLAIN_RULES, /写完回头查一遍/)
   assert.match(branchNote(), /不要用同样的术语再说一遍/)
+  assert.match(branchNote(), /小到能手算的例子/)
 })
 
 test('图示不限张数，能交互就做成交互的，并给出 widget 的写法', () => {
@@ -132,12 +134,9 @@ test('图示不限张数，能交互就做成交互的，并给出 widget 的写
   assert.match(FIGURE_RULES, /```widget\n[\s\S]*?<script>[\s\S]*?```/)
 })
 
-test('讲解要直白、不压缩；分支不再要求比主回答短', async () => {
-  const { PLAIN_RULES } = await import('../src/shared/prompts.ts')
-  assert.match(PLAIN_RULES, /直白/)
-  assert.match(PLAIN_RULES, /不压缩/)
+test('篇幅跟着主线走；分支不要求比主回答短', () => {
   assert.doesNotMatch(branchNote(), /比主回答短/)
-  assert.match(systemPromptFor({}), /不由"简洁"决定/)
+  assert.match(systemPromptFor({}), /篇幅跟着主线走/)
 })
 
 test('独立公式要求 $$ 各自单独成行', () => {
@@ -153,7 +152,7 @@ test('读者改写的一段替换内置的一段，其余照旧', async () => {
   })
 
   assert.match(custom, /只说一句话。/)
-  assert.doesNotMatch(custom, /卡在哪一块/)
+  assert.doesNotMatch(custom, /卡在哪/)
   // The shared contract is not the personality: it stays.
   assert.ok(custom.includes(PLAIN_RULES))
   // The role belongs to the main slot: rewriting it rewrites who speaks.

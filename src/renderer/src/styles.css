@@ -79,6 +79,11 @@
   --fill-active: color-mix(in srgb, var(--ink) 10%, transparent);
   --ring: color-mix(in srgb, var(--accent) 30%, transparent);
 
+  /* Older rows under the live process header fade by opacity only; the newest
+     stays at --ink-3. */
+  --step-fade-2: 0.68;
+  --step-fade-3: 0.42;
+
   /* radius scale */
   --r-xs: 4px;
   --r-sm: 6px;
@@ -1762,6 +1767,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow: hidden;
 }
 .process-dot {
   flex: 0 0 auto;
@@ -1771,7 +1777,17 @@
   background: var(--accent);
   animation: process-pulse 1.4s var(--ease) infinite;
 }
+.process-live-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.process-meta {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .process-target {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -1784,6 +1800,61 @@
   50% {
     opacity: 0.25;
   }
+}
+
+/* The live preview under a closed fold. Only the grid row animates, so adding
+   or replacing a row never makes the three-line area jump. */
+.process-steps {
+  display: grid;
+  grid-template-rows: 0fr;
+  color: var(--ink-3);
+  transition: grid-template-rows var(--fast) var(--ease);
+}
+.process-steps-open {
+  grid-template-rows: 1fr;
+}
+.process-steps-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.process-step {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  height: var(--ctl-xs);
+  font-size: var(--fs-2xs);
+  line-height: var(--ctl-xs);
+  white-space: nowrap;
+}
+/* The newest row is the last child and keeps --ink-3; the older two step back. */
+.process-step:nth-last-child(2) {
+  opacity: var(--step-fade-2);
+}
+.process-step:nth-last-child(3) {
+  opacity: var(--step-fade-3);
+}
+.process-step-mark {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+.process-step-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.process-step-detail {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--icon-gap);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.process-step.is-failed {
+  color: var(--danger);
 }
 
 .process-body {

@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { partitionAnswer } from '../src/renderer/src/answerParts.ts'
+import {
+  elapsedSeconds,
+  lastSentence,
+  liveSteps,
+  partitionAnswer,
+  processDuration,
+  processSeconds,
+  stripMarkdown
+} from '../src/renderer/src/answerParts.ts'
 
 const text = (value) => ({ kind: 'text', text: value })
 const reasoning = (value) => ({ kind: 'reasoning', text: value })
-const call = (id, name, status, args = '') => ({ kind: 'tool', call: { id, name, args, status } })
+const call = (id, name, status, args = '', output) => ({
+  kind: 'tool',
+  call: { id, name, args, status, ...(output ? { output } : {}) }
+})
 
 test('纯文本：过程为空，整段文本是答案', () => {
   const result = partitionAnswer([text('你好')], false)
@@ -121,4 +132,97 @@ test('答案只拼接收尾的文本段', () => {
 
   assert.equal(result.answerText, '第一段\n\n第二段')
   assert.deepEqual(result.process, [call('t1', 'ls', 'ok', 'src'), reasoning('补一句')])
+})
+
+test('预览思考：去掉 Markdown 记号，只留最后一句，太短就带上上一句', () => {
+  assert.equal(stripMarkdown('## 标题\n**粗体** `code` $x$'), ' 标题\n粗体 code x')
+  assert.equal(
+    lastSentence('## 先看定义\n把 **$dS = dQ/T$** 写成路径积分，`T` 在分母上。最后核对单位'),
+    '把 dS = dQ/T 写成路径积分，T 在分母上。最后核对单位'
+  )
+  assert.equal(lastSentence('先读文件。再想想'), '先读文件。再想想')
+  assert.equal(lastSentence('First read the file. Then check the units.'), 'Then check the units.')
+  assert.equal(lastSentence('先读文件。再核对公式里的每一个符号是否都对'), '再核对公式里的每一个符号是否都对')
+})
+
+test('预览思考：过长时切掉开头，保留最新的话', () => {
+  const long = '这是一段很长的思考'.repeat(10)
+  const [step] = liveSteps([reasoning(long)])
+  assert.ok(step.text.startsWith('…'))
+  assert.equal([...step.text].length, 49)
+  assert.ok(step.text.endsWith(long.slice(-12)))
+})
+
+test('预览步骤：思考、叙述和工具按发生顺序排列，最多三步', () => {
+  const steps = liveSteps([
+    call('t1', 'read', 'ok', 'notes/ch02.md', '$ read notes/ch02.md\n  1│熵\n  2│自由能'),
+    reasoning('先核对符号'),
+    call('t2', 'grep', 'running', 'S = k_B')
+  ])
+  assert.deepEqual(steps.map((step) => step.kind), ['tool', 'reasoning', 'tool'])
+  assert.deepEqual(steps.map((step) => step.text), [
+    '读取 notes/ch02.md',
+    '先核对符号',
+    '搜索 S = k_B'
+  ])
+  assert.deepEqual(steps.map((step) => step.state), ['done', 'done', 'running'])
+
+  const capped = liveSteps([
+    reasoning('第一段'),
+    reasoning('第二段'),
+    call('t1', 'read', 'running', 'a.md'),
+    reasoning('第三段')
+  ])
+  assert.deepEqual(capped.map((step) => step.text), ['第二段', '读取 a.md', '第三段'])
+
+  const narrated = liveSteps([
+    reasoning('先核对符号'),
+    text('读到关键段落了。再搜一下墓碑出现的位置'),
+    call('t3', 'grep', 'running', 'S = k_B')
+  ])
+  assert.deepEqual(narrated.map((step) => step.kind), ['reasoning', 'text', 'tool'])
+  assert.equal(narrated[1].text, '再搜一下墓碑出现的位置')
+})
+
+test('预览工具：运行、完成时给计数、失败时给失败', () => {
+  const running = liveSteps([call('t1', 'read', 'running', 'a.md')])[0]
+  assert.equal(running.state, 'running')
+  assert.equal(running.icon, 'file')
+  assert.equal(running.detail, undefined)
+
+  const read = liveSteps([
+    call('t2', 'read', 'ok', 'a.md', '$ read a.md\n  1│a\n  2│b\n…（还有更多行）')
+  ])[0]
+  assert.equal(read.state, 'done')
+  assert.equal(read.detail, '2 行')
+
+  const grep = liveSteps([
+    call('t3', 'grep', 'ok', 'needle', '$ grep needle .\na.md:1:needle\nb.md:2:needle')
+  ])[0]
+  assert.equal(grep.detail, '2 处')
+
+  const none = liveSteps([call('t4', 'find', 'ok', '*.md', '$ find *.md .\n（没有命中）')])[0]
+  assert.equal(none.detail, '0 个')
+
+  const failed = liveSteps([call('t5', 'edit', 'error', 'a.md', '写不进去')])[0]
+  assert.equal(failed.state, 'failed')
+  assert.equal(failed.detail, undefined)
+})
+
+test('预览：等待批准不出现，隐藏的思考也不占行', () => {
+  assert.deepEqual(liveSteps([call('t1', 'write', 'pending', 'a.md')]), [])
+  assert.deepEqual(liveSteps([]), [])
+  assert.deepEqual(liveSteps([reasoning('')]), [])
+  assert.deepEqual(liveSteps([reasoning('   \n  ')]), [])
+})
+
+test('用时：从节点创建算到过程结束，旧消息没有这个字段', () => {
+  const node = { createdAt: 10_000, parts: [reasoning('想')] }
+  assert.equal(processDuration(node, 14_900), 4_900)
+  assert.equal(processSeconds(4_900), 4)
+  assert.equal(processSeconds(4_999), 4)
+  assert.equal(processSeconds(undefined), undefined)
+  assert.equal(processDuration({ ...node, processMs: 2_000 }, 20_000), undefined)
+  assert.equal(processDuration({ createdAt: 10_000, parts: [text('答案')] }, 14_900), undefined)
+  assert.equal(elapsedSeconds(10_000, 14_900), 4)
 })
