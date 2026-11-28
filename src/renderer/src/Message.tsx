@@ -312,6 +312,7 @@ function ProcessFold({
   const answering = live?.label === '回答中'
   const elapsed = processSeconds(processMs)
   const steps = liveSteps(parts)
+  const echoed = !open && steps.length > 0 && live?.label !== '等待批准'
   return (
     <div className={`process ${open ? 'process-open' : ''}`}>
       <button type="button" className="process-toggle" aria-expanded={open} onClick={onToggle}>
@@ -320,8 +321,10 @@ function ProcessFold({
         {live && !answering ? (
           <span className="process-live">
             <span className="process-dot" aria-hidden="true" />
-            <span className="process-live-label">{live.label}</span>
-            {live.target && <span className="process-target">{live.target}</span>}
+            {/* The newest preview row already says what is running; the head
+                then only keeps the clock and the count. */}
+            <span className="process-live-label">{echoed ? '过程' : live.label}</span>
+            {!echoed && live.target && <span className="process-target">{live.target}</span>}
             <Elapsed startedAt={startedAt} />
             {summary.calls > 0 && (
               <span className="process-meta">{`· 调用 ${summary.calls} 次`}</span>
