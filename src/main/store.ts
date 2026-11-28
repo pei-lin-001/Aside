@@ -32,6 +32,7 @@ import {
 import { deleteJSONFile, readJSONFile, writeJSONFile } from './atomicJson'
 import { finishNotesSweep, readNotesSweepDone } from './migrationMarker'
 import { SessionIndexer, entryUsage, sessionMeta } from './sessionIndex'
+import { normalizeSession, storedSession } from '../shared/sessionSchema'
 import {
   isBoundSecret,
   openSecretRecord,
@@ -288,17 +289,21 @@ export async function loadSession(id: string): Promise<Session | null> {
   // Reading a conversation is where the move of its old notes finishes; a
   // failure there must not keep the conversation itself from opening.
   await migrateNotes().catch(() => undefined)
-  const stored = await readJSONFile<StoredSession | null>(sessionPath(id), null)
+  const stored = await readJSONFile<SessionFile | null>(sessionPath(id), null)
   if (!stored) return null
   // Even when the sweep could not run, the conversation must not carry the old
   // field back into later saves.
   delete stored.notes
-  return stored
+  // Anchors are mapped here, once, so nothing downstream has to know the file
+  // format; a bad anchor or doc is dropped per thread, not per session.
+  return normalizeSession(stored)
 }
 
 export async function saveSession(session: Session): Promise<void> {
   if (!session || !session.nodes || !session.threads) throw new Error('会话格式无效')
-  await writeJSONFile(sessionPath(session.id), session)
+  // `storedSession()` throws on a doc that is not a DocRef: a silent drop would
+  // leave a document session looking like a plain conversation.
+  await writeJSONFile(sessionPath(session.id), storedSession(session))
   // The entry is built from the session already in hand, so a save costs one
   // stat, not a re-parse of the file it just wrote.
   await sessionIndex().saved(session)
@@ -332,7 +337,7 @@ export const searchNotes = (query: string): Promise<NoteSummary[]> =>
 export const saveNote = (note: Note): Promise<void> => saveNoteFile(notesDir(), note)
 export const deleteNote = (id: string): Promise<void> => deleteNoteFile(notesDir(), id)
 
-type StoredSession = Session & { notes?: unknown }
+type SessionFile = Session & { notes?: unknown }
 
 let notesMigration: Promise<void> | null = null
 
@@ -372,7 +377,7 @@ async function sweepSessionNotes(): Promise<boolean> {
     try {
       // A damaged session is left alone: rewriting it would lose more than the
       // old notes field is worth.
-      const stored = await readJSONFile<StoredSession | null>(path, null)
+      const stored = await readJSONFile<SessionFile | null>(path, null)
       if (!stored || typeof stored !== 'object' || !('notes' in stored)) continue
       const sessionId = typeof stored.id === 'string' && stored.id ? stored.id : file.slice(0, -5)
       for (const note of sessionNotes(stored.notes, sessionId)) {
@@ -382,7 +387,7 @@ async function sweepSessionNotes(): Promise<boolean> {
       }
       // Re-read right before the strip, so a conversation saved while the
       // sweep was working keeps every message it had; only the old field goes.
-      const fresh = await readJSONFile<StoredSession | null>(path, null)
+      const fresh = await readJSONFile<SessionFile | null>(path, null)
       if (!fresh || !('notes' in fresh)) continue
       delete fresh.notes
       await writeJSONFile(path, fresh)

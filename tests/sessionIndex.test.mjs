@@ -64,7 +64,7 @@ function session(id, options = {}) {
     createdAt: 1_600_000_000_000,
     updatedAt,
     nodes: builtNodes,
-    threads: { t: { id: 't', parentThreadId: null, forkFromNodeId: null, presetId: 'main', nodeIds: Object.keys(builtNodes), createdAt: 1 } },
+    threads: { t: { id: 't', parentThreadId: null, presetId: 'main', nodeIds: Object.keys(builtNodes), createdAt: 1 } },
     mainThreadId: 't',
     ...(projectId ? { projectId } : {}),
     ...(usage ? { usage } : {})

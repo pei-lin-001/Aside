@@ -6,7 +6,9 @@ import {
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
 import { attachmentsTokens } from '../../shared/attachments.ts'
 import type {
+  Anchor,
   ChatMessage,
+  DocLocator,
   MessageNode,
   Provider,
   Session,
@@ -31,7 +33,6 @@ export function createSession(projectId?: string): Session {
       [mainThreadId]: {
         id: mainThreadId,
         parentThreadId: null,
-        forkFromNodeId: null,
         nodeIds: [],
         createdAt: now
       }
@@ -57,30 +58,42 @@ interface Entry {
   node: MessageNode
   /** Set on a branch's first question: the passage that question is about. */
   quote?: string
-  /** Set on a branch's first question: the note that says it is a branch. */
+  /** Set on a branch's first question: the note that says what kind of thread it is. */
   note?: string
+}
+
+/** The notes a thread's first question may open with, chosen by its own anchor. */
+interface ThreadNotes {
+  /** A branch forked from a message. */
+  note?: string
+  /** An aside anchored in the document; absent until its own prompt exists. */
+  documentNote?: string
 }
 
 /**
  * Walks every ancestor thread, taking the messages up to and including the
- * node the next thread forked from, then the thread's own messages.
+ * node the next thread forked from, then the thread's own messages. A document
+ * anchor names no node, so its parent comes whole — the anchor is not a message.
  *
- * `note` rides on the first question of every branch and never on the main
- * thread: the branch's own voice has to sit after the inherited history, or the
- * request diverges from the main column's cache prefix at its first token.
+ * The note rides on the first question of every branch and never on the main
+ * thread: the thread's own voice has to sit after the inherited history, or the
+ * request diverges from the main column's cache prefix at its first token. Each
+ * thread picks its note by its own anchor, so a document aside is not given a
+ * branch's voice and a branch inside one still is.
  */
 function walk(
   session: Session,
   threadId: string,
   includeOwn: boolean,
   excludeNodeId?: string,
-  note?: string
+  notes?: ThreadNotes
 ): Entry[] {
   const chain = threadChain(session, threadId)
   const out: Entry[] = []
   chain.forEach((thread, index) => {
     if (index === chain.length - 1 && !includeOwn) return
-    const forkPoint = chain[index + 1]?.forkFromNodeId
+    const anchor = chain[index + 1]?.anchor
+    const forkPoint = anchor?.kind === 'node' ? anchor.nodeId : undefined
     const stopAt = forkPoint ? thread.nodeIds.indexOf(forkPoint) : -1
     let ids = stopAt >= 0 ? thread.nodeIds.slice(0, stopAt + 1) : thread.nodeIds
     const excludedAt = excludeNodeId ? ids.indexOf(excludeNodeId) : -1
@@ -91,6 +104,8 @@ function walk(
       index > 0
         ? thread.nodeIds.find((id) => session.nodes[id]?.role === 'user')
         : undefined
+    const threadNote =
+      index > 0 ? (thread.anchor?.kind === 'doc' ? notes?.documentNote : notes?.note) : undefined
     for (const id of ids) {
       const node = session.nodes[id]
       // An interrupted or failed answer is not worth replaying to the model, but
@@ -101,7 +116,7 @@ function walk(
             ? {
                 node,
                 ...(thread.quote ? { quote: thread.quote } : {}),
-                ...(note?.trim() ? { note } : {})
+                ...(threadNote?.trim() ? { note: threadNote } : {})
               }
             : { node }
         )
@@ -265,10 +280,16 @@ function entryCost(entry: Entry): number {
 /** What `contextMessages`/`contextSize` add before a branch's first question. */
 export interface ContextOptions {
   /**
-   * A branch's note, as the reader's branch slot now reads. Defaults to the
-   * built-in text so a caller that forgets it still sends a branch its voice.
+   * The note a message-anchored branch's first question opens with, as the
+   * reader's branch slot now reads. Defaults to the built-in text so a caller
+   * that forgets it still sends a branch its voice.
    */
   note?: string
+  /**
+   * The note a document-anchored aside opens with. Absent means none, so a
+   * caller that predates the document prompt sends exactly what it did before.
+   */
+  documentNote?: string
 }
 
 /** Where trimming settles once the budget is crossed, as a share of the budget. */
@@ -294,9 +315,9 @@ function keptEntries(
   limitTokens: number,
   excludeNodeId?: string,
   reserveTokens = 0,
-  note?: string
+  notes?: ThreadNotes
 ): Entry[] {
-  const all = walk(session, threadId, true, excludeNodeId, note)
+  const all = walk(session, threadId, true, excludeNodeId, notes)
   // The prompt is charged to the same budget as the messages: trimming that
   // ignores it overshoots the window by whatever the prompt costs.
   const budget = limitTokens > 0 ? Math.max(1, limitTokens - reserveTokens) : 0
@@ -338,10 +359,15 @@ export function contextMessages(
   reserveTokens = 0,
   options?: ContextOptions
 ): ChatMessage[] {
-  const note = options?.note ?? branchNote()
-  return keptEntries(session, threadId, limitTokens, excludeNodeId, reserveTokens, note).flatMap(
+  const notes = contextNotes(options)
+  return keptEntries(session, threadId, limitTokens, excludeNodeId, reserveTokens, notes).flatMap(
     nodeMessages
   )
+}
+
+/** The notes the walk may put on a first question; a custom note wins even when ''. */
+function contextNotes(options?: ContextOptions): ThreadNotes {
+  return { note: options?.note ?? branchNote(), documentNote: options?.documentNote }
 }
 
 /** Tokens the next request would actually send, system prompt included. */
@@ -353,10 +379,10 @@ export function contextSize(
   reserveTokens = 0,
   options?: ContextOptions
 ): number {
-  const note = options?.note ?? branchNote()
+  const notes = contextNotes(options)
   return (
     reserveTokens +
-    keptEntries(session, threadId, limitTokens, excludeNodeId, reserveTokens, note).reduce(
+    keptEntries(session, threadId, limitTokens, excludeNodeId, reserveTokens, notes).reduce(
       (total, entry) => total + entryCost(entry),
       0
     )
@@ -556,10 +582,11 @@ export function threadsForkedAt(session: Session, nodeId: string): Thread[] {
   if (!index) {
     index = new Map()
     for (const thread of Object.values(session.threads)) {
-      if (!thread.forkFromNodeId) continue
-      const list = index.get(thread.forkFromNodeId)
+      // A document anchor forks from the text, not from any message.
+      if (thread.anchor?.kind !== 'node') continue
+      const list = index.get(thread.anchor.nodeId)
       if (list) list.push(thread)
-      else index.set(thread.forkFromNodeId, [thread])
+      else index.set(thread.anchor.nodeId, [thread])
     }
     for (const list of index.values()) list.sort((a, b) => a.createdAt - b.createdAt)
     forksByThreads.set(session.threads, index)
@@ -650,17 +677,18 @@ export function patchNode(session: Session, nodeId: string, patch: Partial<Messa
   return next
 }
 
-export function forkThread(
+/** One new thread on the tree; the anchor says where it grew from. */
+function addFork(
   session: Session,
   parentThreadId: string,
-  forkFromNodeId: string,
+  anchor: Anchor,
   presetId: string | undefined,
   quote?: string
 ): { session: Session; threadId: string } {
   const thread: Thread = {
     id: uid(),
     parentThreadId,
-    forkFromNodeId,
+    anchor,
     ...(quote ? { quote } : {}),
     nodeIds: [],
     presetId,
@@ -670,6 +698,33 @@ export function forkThread(
     threadId: thread.id,
     session: touch({ ...session, threads: { ...session.threads, [thread.id]: thread } })
   }
+}
+
+export function forkThread(
+  session: Session,
+  parentThreadId: string,
+  forkFromNodeId: string,
+  presetId: string | undefined,
+  quote?: string
+): { session: Session; threadId: string } {
+  return addFork(
+    session,
+    parentThreadId,
+    { kind: 'node', nodeId: forkFromNodeId },
+    presetId,
+    quote
+  )
+}
+
+/** An aside anchored in the document; its parent thread is inherited whole. */
+export function forkDocThread(
+  session: Session,
+  parentThreadId: string,
+  locator: DocLocator,
+  presetId: string | undefined,
+  quote?: string
+): { session: Session; threadId: string } {
+  return addFork(session, parentThreadId, { kind: 'doc', locator }, presetId, quote)
 }
 
 export function setThreadPreset(session: Session, threadId: string, presetId: string): Session {

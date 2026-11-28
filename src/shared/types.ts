@@ -209,14 +209,45 @@ export interface Project {
 }
 
 /**
+ * Where a thread grew from. A node anchor cuts its parent thread at that
+ * message; a document anchor has no node, so the child inherits the parent
+ * whole.
+ */
+export type Anchor =
+  | { kind: 'node'; nodeId: string }
+  | { kind: 'doc'; locator: DocLocator }
+
+/** Where in the document a document-anchored aside points. */
+export type DocLocator =
+  /** Ask about the whole text: no position and no marks. */
+  | { kind: 'whole' }
+  | {
+      kind: 'text'
+      /** Offset in the decoded, newline-normalised text; UTF-16 code units. */
+      start: number
+      end: number
+      /** 1-based line numbers, for the outline, the window and the UI. */
+      lineStart: number
+      lineEnd: number
+      /** The selected text, searched for when the document has changed. */
+      text: string
+      /** Up to 48 characters each side, to pick the right occurrence. */
+      before: string
+      after: string
+      /** SHA-256 of the text the offsets came from; unchanged means no search. */
+      docHash: string
+    }
+
+/**
  * A conversation is a tree of threads. The main thread has no parent;
- * every branch names the thread it grew out of and the node it forked after,
+ * every branch names the thread it grew out of and the anchor it forked after,
  * which is exactly the prefix of that thread it inherits.
  */
 export interface Thread {
   id: string
   parentThreadId: string | null
-  forkFromNodeId: string | null
+  /** From where this thread grew; the root thread has none. */
+  anchor?: Anchor
   /** The passage the reader selected when forking, kept for the breadcrumb. */
   quote?: string
   nodeIds: string[]
@@ -289,6 +320,13 @@ export interface Session {
   mainThreadId: string
   /** Set when the conversation lives inside a project folder. */
   projectId?: string
+  /** The text this session is an aside about; absent for a plain conversation. */
+  doc?: DocRef
+  /**
+   * Structure version of the session file, mapped on read by `sessionSchema.ts`.
+   * Separate from settings' own schema: the two files evolve independently.
+   */
+  schema?: number
   /** Set once the title model has had its one shot at naming this session. */
   named?: boolean
   /** Running total over every node, recomputed when a node's usage changes. */

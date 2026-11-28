@@ -164,14 +164,13 @@ export function buildFixtureSession() {
       main: {
         id: 'main',
         parentThreadId: null,
-        forkFromNodeId: null,
         nodeIds: ['u1', 'a1', 'u2', 'a2', 'u3', 'a3', 'u4', 'a4', 'u5', 'a5'],
         createdAt: now
       },
       b1: {
         id: 'b1',
         parentThreadId: 'main',
-        forkFromNodeId: 'a1',
+        anchor: { kind: 'node', nodeId: 'a1' },
         quote: '步长太大就会越过谷底',
         nodeIds: ['bu1', 'ba1'],
         createdAt: now

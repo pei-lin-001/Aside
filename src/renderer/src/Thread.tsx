@@ -75,7 +75,7 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   const forkedAt = useMemo(() => {
     const ids = new Set<string>()
     for (const item of Object.values(session?.threads ?? {}))
-      if (item.forkFromNodeId) ids.add(item.forkFromNodeId)
+      if (item.anchor?.kind === 'node') ids.add(item.anchor.nodeId)
     return ids
   }, [session?.threads])
 

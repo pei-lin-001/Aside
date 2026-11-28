@@ -29,6 +29,7 @@ import { readJSONFile } from './atomicJson'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
 import { LAUNCH_BACKGROUND, normalizeTheme } from '../shared/theme'
+import { storedSession } from '../shared/sessionSchema'
 import {
   deleteNote,
   deleteSession,
@@ -402,7 +403,9 @@ app.whenReady().then(async () => {
       for (const meta of await listSessions()) {
         const session = await loadSession(meta.id)
         if (!session) continue
-        await handle.writeFile(`${count ? ',' : ''}\n${JSON.stringify(session, null, 2)}`)
+        await handle.writeFile(
+          `${count ? ',' : ''}\n${JSON.stringify(storedSession(session), null, 2)}`
+        )
         count += 1
       }
       await handle.writeFile('\n]}\n')

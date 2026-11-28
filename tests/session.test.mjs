@@ -10,6 +10,7 @@ import {
   depthOf,
   effectiveContextLimit,
   estimateTokens,
+  forkDocThread,
   forkThread,
   inheritedNodes,
   NO_ANSWER_NOTE,
@@ -31,6 +32,9 @@ import { branchNote } from '../src/shared/prompts.ts'
 
 /** The built-in note every branch's first question opens with. */
 const NOTE = branchNote()
+
+/** Stands in for the document-aside note that its own step will add. */
+const DOC_NOTE = '（这是一条正文旁问。）'
 
 function message(id, role, content, extra = {}) {
   return { id, role, content, createdAt: id.length, ...extra }
@@ -69,6 +73,63 @@ function buildBranchTree() {
   }
 }
 
+/** The same tree in the shape a file from before anchors has. */
+function legacyShape(session) {
+  const threads = {}
+  for (const [id, thread] of Object.entries(session.threads)) {
+    const { anchor, ...rest } = thread
+    threads[id] = { ...rest, forkFromNodeId: anchor?.kind === 'node' ? anchor.nodeId : null }
+  }
+  return { ...session, threads }
+}
+
+/**
+ * The pre-anchor walk, kept as the reference the new one must match byte for
+ * byte. It covers a plain tree (no tools, no failed answers): the fork point is
+ * the only thing this task changed, so a plain tree is where a drift would show.
+ */
+function legacyContextMessages(session, threadId, excludeNodeId) {
+  const chain = threadChain(session, threadId)
+  const entries = []
+  chain.forEach((thread, index) => {
+    const forkPoint = chain[index + 1]?.forkFromNodeId
+    const stopAt = forkPoint ? thread.nodeIds.indexOf(forkPoint) : -1
+    let ids = stopAt >= 0 ? thread.nodeIds.slice(0, stopAt + 1) : thread.nodeIds
+    const excludedAt = excludeNodeId ? ids.indexOf(excludeNodeId) : -1
+    if (excludedAt >= 0) ids = ids.slice(0, excludedAt)
+    const firstUser =
+      index > 0 ? thread.nodeIds.find((id) => session.nodes[id]?.role === 'user') : undefined
+    for (const id of ids) {
+      const node = session.nodes[id]
+      if (!node || !(node.content.trim() || node.wire?.length || node.attachments?.length)) continue
+      entries.push(id === firstUser ? { node, quote: thread.quote, note: NOTE } : { node })
+    }
+  })
+  const spaced = []
+  for (const entry of entries) {
+    const previous = spaced[spaced.length - 1]
+    if (previous?.node.role === 'user' && entry.node.role === 'user')
+      spaced.push({
+        node: {
+          id: `no-answer:${previous.node.id}`,
+          role: 'assistant',
+          content: NO_ANSWER_NOTE,
+          createdAt: previous.node.createdAt
+        }
+      })
+    spaced.push(entry)
+  }
+  return spaced.map(({ node, quote, note }) =>
+    node.role === 'user'
+      ? {
+          role: 'user',
+          content: withQuote(node.content, quote, note),
+          ...(node.attachments?.length ? { attachments: node.attachments } : {})
+        }
+      : { role: 'assistant', content: node.content }
+  )
+}
+
 test('新会话只有一条空主线程，并可绑定项目', () => {
   const session = createSession('project-1')
   const threads = Object.values(session.threads)
@@ -76,6 +137,7 @@ test('新会话只有一条空主线程，并可绑定项目', () => {
   assert.equal(threads.length, 1)
   assert.equal(session.mainThreadId, threads[0].id)
   assert.equal(threads[0].parentThreadId, null)
+  assert.equal(threads[0].anchor, undefined)
   assert.deepEqual(threads[0].nodeIds, [])
   assert.equal(session.projectId, 'project-1')
   assert.deepEqual(session.nodes, {})
@@ -572,7 +634,6 @@ test('分支树不会因为父线程缺失而漏掉线程', () => {
       lost: {
         id: 'lost',
         parentThreadId: 'gone',
-        forkFromNodeId: null,
         nodeIds: [],
         presetId: '',
         createdAt: 1
@@ -713,4 +774,97 @@ test('分支查找按线程表缓存，线程表变了才重建', () => {
     threadsForkedAt(copied, 'n1').map((thread) => thread.id),
     [first.threadId, second.threadId, third.threadId]
   )
+})
+
+test('锚点算法与旧算法拼出的消息逐字节相同', () => {
+  const { session, mainThreadId, firstBranchId, nestedBranchId } = buildBranchTree()
+  const before = legacyShape(session)
+
+  for (const threadId of [mainThreadId, firstBranchId, nestedBranchId])
+    assert.deepEqual(contextMessages(session, threadId), legacyContextMessages(before, threadId))
+
+  // A retry cuts the same prefix on both sides.
+  assert.deepEqual(
+    contextMessages(session, firstBranchId, 0, 'b2'),
+    legacyContextMessages(before, firstBranchId, 'b2')
+  )
+})
+
+test('文档会话：根线程零消息，旁问只带自己的消息，首问用文档旁注', () => {
+  let session = { ...createSession(), doc: { kind: 'file', projectId: 'p1', path: 'notes/a.md' } }
+  const main = session.mainThreadId
+  // The main thread is the document itself: it has no messages and is not sent.
+  assert.deepEqual(contextMessages(session, main), [])
+
+  const aside = forkDocThread(session, main, { kind: 'whole' }, 'quick')
+  session = aside.session
+  session = append(session, aside.threadId, message('d1', 'user', '整篇讲什么'))
+  session = append(session, aside.threadId, message('d2', 'assistant', '讲的是……'))
+
+  assert.deepEqual(session.threads[aside.threadId].anchor, {
+    kind: 'doc',
+    locator: { kind: 'whole' }
+  })
+  assert.deepEqual(inheritedNodes(session, aside.threadId), [])
+  // No document prompt exists yet: a document anchor gets no note at all, and
+  // the branch's note is never used for it.
+  assert.deepEqual(contextMessages(session, aside.threadId).map(({ content }) => content), [
+    '整篇讲什么',
+    '讲的是……'
+  ])
+  const noted = contextMessages(session, aside.threadId, 0, undefined, 0, {
+    documentNote: DOC_NOTE
+  })
+  assert.equal(noted[0].content, withQuote('整篇讲什么', undefined, DOC_NOTE))
+  assert.ok(!noted[0].content.includes(NOTE))
+})
+
+test('正文锚点的线程继承父线程全部，旁问里再开的分支仍按分叉点', () => {
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '主问题'))
+  session = append(session, main, message('a1', 'assistant', '主回答'))
+  session = append(session, main, message('u2', 'user', '后续问题'))
+  session = append(session, main, message('a2', 'assistant', '后续回答'))
+
+  const aside = forkDocThread(session, main, { kind: 'whole' }, 'quick', '整篇')
+  session = aside.session
+  session = append(session, aside.threadId, message('d1', 'user', '整篇讲什么'))
+  session = append(session, aside.threadId, message('d2', 'assistant', '讲的是……'))
+
+  // A document anchor is not a message: the parent thread comes whole.
+  assert.deepEqual(inheritedNodes(session, aside.threadId).map((node) => node.id), [
+    'u1',
+    'a1',
+    'u2',
+    'a2'
+  ])
+
+  const nested = forkThread(session, aside.threadId, 'd2', 'quick')
+  session = nested.session
+  session = append(session, nested.threadId, message('e1', 'user', '再追问'))
+
+  // The branch inside the aside follows the old rule: the aside up to its last
+  // answer, then the branch's own question with the branch note; the aside's own
+  // first question keeps the document note.
+  assert.deepEqual(
+    contextMessages(session, nested.threadId, 0, undefined, 0, { documentNote: DOC_NOTE }).map(
+      ({ content }) => content
+    ),
+    [
+      '主问题',
+      '主回答',
+      '后续问题',
+      '后续回答',
+      withQuote('整篇讲什么', '整篇', DOC_NOTE),
+      '讲的是……',
+      withQuote('再追问', undefined, NOTE)
+    ]
+  )
+  assert.deepEqual(
+    threadsForkedAt(session, 'd2').map((thread) => thread.id),
+    [nested.threadId]
+  )
+  // A document anchor forks from the text, not from a message.
+  assert.deepEqual(threadsForkedAt(session, 'd1'), [])
 })
