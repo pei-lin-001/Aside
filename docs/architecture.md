@@ -12,6 +12,7 @@ src/main/       Electron 主进程
   protocol.ts   请求体拼装：五种协议与六种思考写法
   streamParsers.ts  NDJSON / SSE 增量解析
   store.ts      设置、项目、会话、笔记和 key 的持久化
+  sessionIndex.ts  会话列表索引：按 mtime / size 增量重解析，带用量与附件 id
   atomicJson.ts 原子 JSON 写入、排队删除与损坏文件报错
   attachmentStore.ts  附件的分类、内容寻址写入、按 id 读取、打开与 GC
   models.ts     模型能力解析、模型列表、Ollama Cloud 额度
@@ -27,7 +28,8 @@ src/main/       Electron 主进程
   textEncoding.ts  按内容识别 UTF-8 / UTF-16 / GB18030，并按原编码写回
 src/preload/    contextBridge，只暴露 src/shared/types.ts 里的 Api
 src/renderer/src/  React 界面
-  App.tsx       外壳：左栏、主栏、分支栏、笔记、设置
+  App.tsx       外壳：左栏、按 view 切换主栏、分支栏、笔记、设置
+  ConversationView.tsx  主栏：页眉 + Conversation
   Conversation.tsx  一个面板的全部骨架：头 + 滚动区 + 输入框
   Thread.tsx    消息列表与滚动跟随
   Composer.tsx  输入框、附件托盘、预设与思考选择、发送 / 停止
@@ -39,12 +41,19 @@ src/renderer/src/  React 界面
   Notebook.tsx  笔记面板
   Markdown.tsx  流式 Markdown、公式、代码高亮、图示接入
   session.ts    纯函数：会话树、上下文继承、裁剪、token 估算
-  store.ts      zustand：状态 + 流式增量按帧合并
+  anchor.ts     正文锚点：选区 → locator，按当前正文重新定位
+  documentContext.ts  正文进请求的预算：全文、提纲 + 窗口、一行标题
+  view.ts       会话 → 中栏显示什么
+  store/        zustand：状态 + 流式增量按帧合并，一份职责一个 slice
+    index.ts    初始 state、slice 组合、对外导出（`./store` 解析到这里）
+    sessions / stream / threads / settings / models / projects / boot / persist / notice / view
   figure*.ts    图示解析、样式作用域、运行时
   richText.ts   正文与内联 SVG 的白名单
   usageStats.ts 用量页的纯统计
 src/shared/     共用类型和纯规则
-  types.ts      Api、Session、Thread、MessageNode、Note 等
+  types.ts      Api、Session、Thread、Anchor、DocRef、MessageNode、Note 等
+  docRef.ts     正文的键、标题、所属项目，「一份正文一场会话」
+  sessionSchema.ts  会话文件版本、读时映射、写时镜像
   prompts.ts    一套系统提示词与三处可改写文本
   providerConfig.ts  地址规范化、认证头、思考写法
   reading.ts    阅读字体与字号 / 行距 / 栏宽的缺省值
@@ -64,7 +73,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 两条机械约束由 `tests/panes.test.mjs` 钉住：
 
-- `App.tsx` 和 `Margin.tsx` 只能通过 `<Conversation>` 渲染，不许自己组合 `<Thread>` / `<Composer>`；
+- `ConversationView.tsx` 和 `Margin.tsx` 只能通过 `<Conversation>` 渲染，不许自己组合 `<Thread>` / `<Composer>`；`App.tsx` 通过 `<ConversationView>` 渲染主栏，自己不碰 `<Conversation>`；
 - 滚动容器只有一个类名 `.pane-scroll`（`Thread.tsx` 的 `SCROLLER`），加第三个面板时不会静默失去滚动跟随。
 
 空对话在两个面板里都是空的：只有输入框，没有示例问题、占位标题或产品说明。
@@ -74,7 +83,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 一个 `Session` 包含 `nodes` 和 `threads`，`threads` 是一棵树。主线程没有 `parentThreadId`；每条分支记住：
 
 - `parentThreadId`：从哪条线程分出来；
-- `forkFromNodeId`：从那一条消息分出来；
+- `anchor`：从哪儿长出来。`{ kind: 'node', nodeId }` 是一条消息，`{ kind: 'doc', locator }` 是正文里的一处（或整篇），见「正文与锚点」；
 - `quote?`：开分支时选中的那段话，只在界面上显示，拼请求时也作为引文带上；
 - `nodeIds`：这条线程自己的消息；
 - `presetId?` / `thinking?`：这条线程临时选用的预设与思考档位。
@@ -85,14 +94,15 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 ```
 主对话   u1 a1 u2 a2
-            └─⑂ 分支 1:  forkFromNodeId = a1  →  上下文 = u1 a1 + 分支 1 自己的消息
+            └─⑂ 分支 1:  anchor = { kind: 'node', nodeId: a1 }
+                                      →  上下文 = u1 a1 + 分支 1 自己的消息
                   └─⑂ 分支 2:  从分支 1 的某节点 fork
                                       →  上下文 = u1 a1 + 分支 1 到分叉点 + 分支 2 自己的
 ```
 
 实现是 `session.ts` 的 `walk()`。继承来的这一段和主对话自己的请求逐字节相同（系统提示词也一样），所以分支的第一条提问之前就是一个现成的缓存前缀。
 
-分支自己的话（`BRANCH_PROMPT`）不放在系统提示词里：它作为一段括号旁注，加在这条分支第一条提问的前面，排在继承的全部历史之后；如果有引文，再接「针对这段：> …」。旁注不存进节点，只在拼请求时加，所以界面里看到的还是读者自己打的字。它只在首问出现一次，此后每轮原样重放，分支自己的缓存前缀也稳定。
+分支自己的话（`BRANCH_PROMPT`）不放在系统提示词里：它作为一段括号旁注，加在这条分支第一条提问的前面，排在继承的全部历史之后；如果有引文，再接「针对这段：> …」。旁注不存进节点，只在拼请求时加，所以界面里看到的还是读者自己打的字。它只在首问出现一次，此后每轮原样重放，分支自己的缓存前缀也稳定。正文旁问用同一个位置的 `DOC_ASIDE_PROMPT`：每条线程按自己的锚点选旁注，消息锚点用分支旁注，正文锚点用正文旁注。
 
 空内容的节点（被停止、报错的回答）不回放给模型；但如果一轮里已经有工具结果，会保留有 `wire` 的部分。丢掉一条失败回答后，可能会出现两条连续的用户消息，供应商会拒绝（DeepSeek 的推理模型直接 400），所以在拼接时补一条合成的「（这一轮没有回答。）」。这条不计入界面历史，但按实际发送的字节计入 `contextSize()`。
 
@@ -102,7 +112,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 超出预算时从最旧的消息开始整条丢弃，最新一条永远保留，不做摘要。裁剪点不是每轮往前挪一条：那样每轮前缀都变，供应商的缓存永远命中不了。`keptEntries()` 按整段历史重放，越界后把裁剪点向前推到剩余预算的 60%（`TRIM_TARGET`），于是裁剪点大约每增长 40% 移动一次，两次移动之间前缀完全一致；裁剪点落在一条用户消息上，请求仍以用户消息开头。
 
-`contextMessages()` 和 `contextSize()` 用同一套计算；页眉的「已用 / 上限」也用它。`promptReserve()` 先扣掉系统提示词的成本，项目对话再扣工具 schema（`TOOL_SCHEMA_TOKENS = 520`，实测 JSON 大小）。没有有效上限时不显示 `used / 0`。
+`contextMessages()` 和 `contextSize()` 用同一套计算；页眉的「已用 / 上限」也用它。`promptReserve()` 先扣掉系统提示词的成本（带正文时含正文段），有项目根时再扣工具 schema（`TOOL_SCHEMA_TOKENS = 520`，实测 JSON 大小）。没有有效上限时不显示 `used / 0`。
 
 ### 命名
 
@@ -110,20 +120,86 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 ## 提示词
 
-`src/shared/prompts.ts` 放在 shared，因为渲染层也要读默认文本。系统提示词只有一套，主对话和分支发的是同一串字节：供应商按前缀缓存，分支继承的正好是主对话那一大段历史，system prompt 一变整段缓存就作废。
+`src/shared/prompts.ts` 放在 shared，因为渲染层也要读默认文本。系统提示词只有一套拼法，主对话和分支发的是同一串字节：供应商按前缀缓存，分支继承的正好是主对话那一大段历史，system prompt 一变整段缓存就作废。带正文的会话在中间多一段正文，同一篇文档上所有旁问的 system 仍然逐字节相同（见「正文与锚点」）。
 
 顺序是：
 
 1. `MAIN_PROMPT`（角色 + 怎么讲，读者可改写）；
 2. `PLAIN_RULES`（说人话：默认读者聪明但不是行家、术语第一次出现就解释、先具体例子后一般结论、一句一事、公式前说要算什么、不写「显然」）；
-3. 项目对话才有的沙箱与工具段；
-4. `FIGURE_RULES`（什么时候画、怎么放、能用什么，读者可改写）。
+3. 文档会话才有的正文段（`documentSectionText()`：全文、提纲或一行标题）；
+4. 有项目根时的沙箱与工具段；
+5. `FIGURE_RULES`（什么时候画、怎么放、能用什么，读者可改写）。
 
-主对话和分支共用同一份 `PLAIN_RULES` 与图示契约，分开写一定会漂。`systemPromptFor({ root, prompts })` 是唯一拼装点；`promptReserve()` 和主进程的 `runTurn` 用它，渲染层估预算、主进程拼真正发出的 system 消息。
+主对话和分支共用同一份 `PLAIN_RULES` 与图示契约，分开写一定会漂。`systemPromptFor({ root, prompts, document })` 是唯一拼装点；`promptReserve()` 和主进程的 `runTurn` 用它，渲染层估预算、主进程拼真正发出的 system 消息。正文段由渲染层计划好，随 `ChatRequest.document` 带下来。
 
 注入点在 `runTurn`：`history = [system, ...req.messages]`，之后每一轮工具调用都往同一个 `history` 里 push，所以 system 始终是第一条，位置稳定。OpenAI 兼容和 Ollama 放在 `messages[0]`；Anthropic 不接受 `role=system` 的消息，由 `anthropicMessages()` 过滤掉，放在顶层 `system`；OpenAI Responses 放在顶层 `instructions`；Gemini 放在 `systemInstruction`。
 
 设置 → 指令里可以改写三段：主对话、分支、图示。改写只替换那一段，`PLAIN_RULES`、项目沙箱这些共享规矩不开放改写——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩；编辑框显示的是此刻真正发给模型的文本，点「恢复内置」是把这个键删掉。
+
+## 正文与锚点
+
+第一阶段把「正文」从「主线程的消息列表」推广成会话可以挂的东西，界面没有变：没有 `doc` 的会话就是今天的对话，带 `doc` 的会话是第二阶段的文档会话。第一阶段只把数据、请求拼装和迁移铺好。
+
+### 正文的来源
+
+`Session.doc?: DocRef` 说明这场会话问的是哪份正文。`DocRef` 有三种，只有 `file` 有代码路径：
+
+```ts
+export type DocRef =
+  | { kind: 'file'; projectId: string; path: string } // 相对项目根，/ 分隔
+  | { kind: 'paper'; paperId: string }
+  | { kind: 'draft'; draftId: string }
+```
+
+`src/shared/docRef.ts` 是两栏共用的一小套规则：`normalizeDocRef()` 校验从磁盘读回来的值，坏值丢弃；`docKey()` 给出「一份正文一场会话」的查找键（`file:<projectId>:<path>`，只合并 `//`、去掉开头的 `./` 和结尾的 `/`，不折大小写、不做 Unicode 归一化）；`docLabel()` 从路径取标题（文件名去掉扩展名）；`sessionProjectId()` 给出会话所属的项目（文件正文看 `doc.projectId`，普通对话看 `session.projectId`），`sessionIndex.ts` 用它填条目，第二阶段取工具根目录也用它；`docSessionMeta()` 在多场会话指向同一份正文时取 `updatedAt` 最新的那场，不合并、不迁移。`SessionMeta.doc` 跟着条目写进 `sessions/index.json`，`indexEntry()`、`cleanEntry()`、`sessionMeta()` 三处一起带，`INDEX_VERSION` 因此升到 2，旧索引整份重建一次。`paper` / `draft` 现在只有类型和这几条规则，没有代码会创建它们。
+
+### 线程的锚点
+
+`Thread.anchor?: Anchor` 取代了 `forkFromNodeId`，同时回答「从哪儿长出来」和「继承到哪儿」：
+
+- `{ kind: 'node', nodeId }`：从某条消息分出来，父线程继承到这条消息（含）；
+- `{ kind: 'doc', locator }`：从正文里的一处（或整篇）分出来，父线程全部继承——锚点不是消息。
+
+`DocLocator` 现在有两种：`{ kind: 'whole' }` 问整篇，`{ kind: 'text', start, end, lineStart, lineEnd, text, before, after, docHash }` 指一段。偏移是解码、统一换行（CRLF → LF）之后的 UTF-16 码元，行号从 1 开始；`before` / `after` 各最多 48 个字符，`text` 截到 4000（再长是整节，不是「这一段」）。第三、四阶段还会加 `page` 和结构化 markdown 的 kind，`resolveAnchor()` 认不出的 `kind` 一律当 `lost`。
+
+`walk()` 的分叉点只读 `anchor`：消息锚点把父线程截在那条消息上，正文锚点不截。每条线程按自己的锚点选首问的旁注（消息锚点用 `BRANCH_PROMPT`，正文锚点用 `DOC_ASIDE_PROMPT`），文档旁问里再开的分支仍然拿分支旁注。`threadsForkedAt()` 也只认 `anchor.kind === 'node'`；`threadOutline()` / `threadLabel()` 只看 `parentThreadId` 和 `nodeIds`，没有改。`forkDocThread()` 和 `forkThread()` 摆在一起，是正文旁问的建线程入口，今天只有测试调用。
+
+### 读时映射，写时镜像
+
+`Session.schema` 升到 2（`SESSION_SCHEMA`，和设置自己的 `SCHEMA = 4` 是两套数），磁盘上的旧文件不批量升级，三件事分工：
+
+- **读**：`loadSession()` 在交给界面之前过 `normalizeSession()`（`src/shared/sessionSchema.ts`）。有合法的 `anchor` 就用它，没有就从 `forkFromNodeId` 映射成 `{ kind: 'node', nodeId }`，映射完把 `forkFromNodeId` 从内存对象里删掉；`doc` 过 `normalizeDocRef()`，坏值丢弃；缺 `schema` 当 1。节点原样带过，`parts` / `processMs` / `timing` / `wire` / `usage` 一个都不碰。
+- **写**：`saveSession()` 写出之前过 `storedSession()`，写 `schema: 2` 和每个线程的 `anchor`，再按 `anchor` 派生一份 `forkFromNodeId` 镜像（正文锚点写 `null`），装回旧版本还能找到消息分叉点；镜像只在写时派生、读时忽略，两者不会不一致。非法 `doc` 直接抛错，不静默丢掉。`data:export` 也走 `storedSession()`，导出的文件和磁盘上的新格式同形。
+- **磁盘**：不改文件，除非它本来就要被保存。一场会话在第一次保存时自然升级，只读不改的会话永远保持旧结构，两种都能读。索引不走 `normalizeSession()`，它在 `sessionIndex.ts` 的 `reconcile()` 里自己解析文件、只取列表要用的字段，所以一个坏锚点不会连累列表。
+
+### 从选区到位置
+
+`src/renderer/src/anchor.ts` 是两个纯函数，今天只有测试调用，第二阶段把 DOM 选区接进来：
+
+- `buildTextLocator({ text, start, end, docHash })` 把一次选区变成 `DocLocator`：算行号、取前后各 48 个字符、把过长的选区截到 4000 字符。`thread.quote` 和 `locator.text` 用同一份截断后的文本，右栏的引文和重新定位要搜的文本从写入那一刻起就一致。空选区或越界选区返回 `{ kind: 'whole' }`。
+- `resolveAnchor(locator, { text, hash })` 返回 `exact` / `moved` / `lost`，规则按「越确定越先」：`whole` 是 `exact`；`docHash` 没变是 `exact`；原偏移处的切片仍是原文是 `exact`；否则全文找 `locator.text`，用去掉空白差异的 `before` / `after` 筛掉重复出现，筛到一处、几处（或一处不剩但原句还在全文里）都取离原 `start` 最近的一处，给 `moved`；原句全篇不出现才是 `lost`。结果不写回：同一个 locator 在同一份正文上每次算出同样的结果，一次错的启发式不该被固化。
+
+### 正文进请求
+
+正文不进 `messages`，进系统提示词。`systemPromptFor({ root, prompts, document })` 在 `PLAIN_RULES` 之后、项目沙箱之前插入 `documentSectionText(document)`。`DocumentSection` 只有 `title` / `text` / `mode` 三样，`mode` 是 `whole`（全文）、`outline`（markdown 标题行，没有标题时取每 100 行的第一行）或 `title`（窗口连一行正文都放不下，只剩标题一句）。
+
+`planDocumentContext()`（`src/renderer/src/documentContext.ts`）按预算挑一种：先扣掉系统提示词的成本，正文最多占剩下的 `DOC_SHARE = 0.6`；没有窗口时按 `DOC_WHOLE_MAX = 48000` 封顶；整篇放不下就换成提纲，并给正文锚点配一段 `WINDOW_LINES = 120` / `WINDOW_TOKENS = 2000` 的窗口，随首问发出；连 `DOC_MIN_TOKENS = 200` 都放不下就只剩标题，引文照发。正文段只由文本、标题、mode 和预算决定，不由锚点决定：同一篇文档上两个不同锚点得到逐字节相同的 `section`，引文、窗口、线程 id、时间都不进系统提示词。这就是同一篇文档上所有旁问共享的那段缓存前缀，也是分支继承历史能命中缓存的同一个道理。
+
+`ChatRequest.document` 把渲染层计划好的这段交给主进程，`runTurn()` 转给同一个 `systemPromptFor()`。正文不在主进程读：第三、四阶段的正文不是文件，而且渲染层本来就要有这份文本才能显示和定位。`promptReserve({ document })` 把这段算进固定成本，裁剪先给正文让路；`requestContext()` 让附件闸门和真正发出的请求用同一份 reserve、旁注和窗口。
+
+### 工具
+
+文档旁问只读：`runTurn()` 在项目根下按 `req.document` 是否存在调用 `toolSchemas({ readOnly })`，只发 `ls` / `read` / `grep` / `find`。模型从记忆里点名 `write` / `edit` 时 `mutates()` 会把它拦下，不开审批，直接返回「只读旁问」。根目录和普通项目对话完全一样，工具只在项目里。正文是打开时读到的快照，外部改动不会在请求中途进来。
+
+### 中栏与 view
+
+`view` 是 store 的一份状态，`{ kind: 'conversation' } | { kind: 'document', doc: DocRef }`，不落盘。`viewFor(session)`（`src/renderer/src/view.ts`）由 `openSession()` 调用：会话有 `doc` 就是文档，`newSession()` 回到对话。`App.tsx` 只留一个 switch：`ConversationView`（页眉 + `<Conversation>`）或第二阶段的 `DocumentView`；`Notebook` / `Margin` 留在外壳里，两个视图共用。第一阶段没有创建文档会话的入口，所以 `document` 这一支还是空的中栏，`tests/panes.test.mjs` 钉的是 `ConversationView.tsx` 和 `Margin.tsx` 走 `<Conversation>`、`App.tsx` 走 `<ConversationView>`。
+
+### 第二阶段的接缝
+
+`documentSource()`（`src/renderer/src/store/stream.ts`）今天返回 `undefined`，所以没有请求会带上正文。第二阶段让它返回打开着的正文快照和这条线程的正文锚点，`requestContext()` 就会开始计划正文段。`StatsLine` 也还只算不含正文的 `promptReserve()`，圆环没把正文算进去；第二阶段给它同一份 `document`，圆环和裁剪才是同一个量。
+
+其余部分已经就位但没有界面入口：`Session.doc` 没有创建方，`forkDocThread()`、`asidesForDoc()`、`docKey()` / `docSessionMeta()`、`buildTextLocator()` / `resolveAnchor()` 只有测试调用。`DocumentView`、`askAside()`、`doc:read` 都还没有实现。
 
 ## 附件
 
@@ -313,7 +389,7 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 
 ## 项目与文件工具
 
-项目根目录加入时先做 `realpath`，聊天请求还会再次确认它仍在 `projects.json` 中；模型只能看到这个根目录内的文件。现有工具是 `ls`、`read`、`grep`、`find`、`write`、`edit`，没有 `bash`。schema 在 `src/shared/toolSchemas.ts`：主进程据此发送，界面用同一份算出工具块占多少 token（`src/shared/tokens.ts`），不再维护手写常数。
+项目根目录加入时先做 `realpath`，聊天请求还会再次确认它仍在 `projects.json` 中；模型只能看到这个根目录内的文件。现有工具是 `ls`、`read`、`grep`、`find`、`write`、`edit`，没有 `bash`。文档旁问只发前四个（`toolSchemas({ readOnly })`），`write` / `edit` 不进 schema，见「正文与锚点」。schema 在 `src/shared/toolSchemas.ts`：主进程据此发送，界面用同一份算出工具块占多少 token（`src/shared/tokens.ts`），不再维护手写常数。
 
 - `ls` 列目录；`read` 按行号和 `offset` / `limit` 读取文本；`grep` 用大小写不敏感正则搜索内容；`find` 按 glob 找文件名 / 路径。`grep` 与 `find` 共用 `fileWalk.ts`：跳过 `.git`、`node_modules` 和常见构建目录，不跟符号链接，并限制访问文件数与结果数，到上限时在结果里说明不完整。`grep` 默认不进隐藏目录，还跳过二进制和超过 1MB 的文件；`find` 默认连隐藏文件也跳过，`hidden` 打开两者。
 - `find` 的匹配无依赖（`glob.ts`）：`*` 只在同一段内，`**` 跨目录（`**/` 也可以为零层），`?` 一个字符，其余按字面量；大小写不敏感。不含 `/` 的模式匹配任意层级的文件名，含 `/` 的按项目根相对路径匹配。结果排序后以根目录相对路径返回。
