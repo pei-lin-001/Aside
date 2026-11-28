@@ -12,7 +12,8 @@ import { Icon } from './icons/Icon'
 import { Select } from './Select'
 import { StatsLine } from './StatsLine'
 import { ThinkSelect } from './ThinkSelect'
-import { resolvePreset, resolveThinking, useChat } from './store'
+import { presetFor } from './presets'
+import { useChat } from './store'
 
 interface Props {
   threadId: string
@@ -45,8 +46,12 @@ export function Composer({
   const send = useChat((s) => s.send)
   const stop = useChat((s) => s.stop)
   const streaming = useChat((s) => s.stream !== null)
-  const session = useChat((s) => s.session)
-  ownerRef.current = `${session?.id ?? ''}:${threadId}`
+  // The composer needs one thread's preset row and the session's identity, not
+  // the session: a streamed delta replaces it every frame.
+  const sessionId = useChat((s) => s.session?.id)
+  const mainThreadId = useChat((s) => s.session?.mainThreadId)
+  const thread = useChat((s) => s.session?.threads[threadId])
+  ownerRef.current = `${sessionId ?? ''}:${threadId}`
   const settings = useChat((s) => s.settings)
   const setPreset = useChat((s) => s.setPreset)
   const setThinking = useChat((s) => s.setThinking)
@@ -54,8 +59,11 @@ export function Composer({
   const openSettings = useChat((s) => s.setSettingsOpen)
   const notify = useChat((s) => s.notify)
 
-  const preset = session && settings ? resolvePreset(session, settings, threadId) : undefined
-  const thinking = session && settings ? resolveThinking(session, settings, threadId) : ''
+  const preset =
+    settings && mainThreadId
+      ? presetFor(thread, threadId === mainThreadId, settings)
+      : undefined
+  const thinking = thread?.thinking ?? preset?.thinking ?? ''
   const provider: Provider | undefined = settings?.providers.find(
     (item) => item.id === preset?.providerId
   )
@@ -80,7 +88,7 @@ export function Composer({
   // A viewer belongs to the thread that opened it.
   useEffect(() => {
     setViewing(null)
-  }, [threadId, session?.id])
+  }, [threadId, sessionId])
 
   // Switching the preset with a file in the tray must say so right away, not
   // only when Send is pressed. The gate key includes what is known about

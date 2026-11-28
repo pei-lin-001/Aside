@@ -1,25 +1,26 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { MessageNode, Part, Session, ToolCall } from '../../shared/types'
+import type { MessageNode, Part, ToolCall, Thread } from '../../shared/types'
 import { Icon } from './icons/Icon'
 import type { IconName } from './icons/icons'
 import { ErrorNote } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
 import { MarkdownView } from './Markdown'
 import { partitionAnswer, TOOL_NAME, type LiveStatus, type ProcessSummary } from './answerParts'
-import { selectionText } from './selection'
+import { watchSelection, type PickedPassage } from './selection'
 import { threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
 
 interface Props {
   node: MessageNode
-  session: Session
   threadId: string
   streaming: boolean
   /** The margin speaks in a quieter, serif voice than the page. */
   voice: 'page' | 'margin'
   /** Last node of a settled thread, so this is the one a retry would replace. */
   tail?: boolean
+  /** Has a branch under it; whether there is one, not the list (ForkChips). */
+  forked: boolean
 }
 
 /** The model's reasoning: open while it is still thinking, folded once it answers. */
@@ -304,21 +305,60 @@ function ProcessFold({
   )
 }
 
-interface Picked {
-  text: string
-  x: number
-  y: number
-}
-
-export function Message({ node, session, threadId, streaming, voice, tail }: Props) {
-  const fork = useChat((s) => s.fork)
+/**
+ * The forks of one answer, with their labels. It subscribes on its own because
+ * a label is read from the session's nodes: this row then re-renders on a delta,
+ * instead of the reply it hangs under.
+ */
+const ForkChips = memo(function ForkChips({
+  nodeId,
+  threadId
+}: {
+  nodeId: string
+  threadId: string
+}) {
+  const session = useChat((s) => s.session)
   const focus = useChat((s) => s.focus)
+  if (!session) return null
+  const forks: Thread[] = threadsForkedAt(session, nodeId)
+  if (!forks.length) return null
+  return (
+    <div className="fork-list">
+      {forks.map((thread) => (
+        <button
+          key={thread.id}
+          type="button"
+          className="fork-chip"
+          onClick={() => focus(thread.id)}
+        >
+          <Icon name="fork" size="sm" />
+          <span className="fork-chip-label">{threadLabel(session, thread)}</span>
+          {thread.nodeIds.length === 0 && <span className="fork-chip-dot" />}
+        </button>
+      ))}
+    </div>
+  )
+})
+
+/**
+ * Memoised on props: a settled reply's node, thread, voice and flags only change
+ * when that reply does, so a delta in another node (or the session object being
+ * replaced every frame) no longer re-runs its partition and subtree.
+ */
+export const Message = memo(function Message({
+  node,
+  threadId,
+  streaming,
+  voice,
+  tail,
+  forked
+}: Props) {
+  const fork = useChat((s) => s.fork)
   const retry = useChat((s) => s.retry)
   const approveTool = useChat((s) => s.approveTool)
   const provider = useChat((s) =>
     node.providerId ? s.settings?.providers.find((item) => item.id === node.providerId) : undefined
   )
-  const forks = threadsForkedAt(session, node.id)
   // Legacy nodes kept reasoning and calls outside `parts`; fold them in the
   // same order instead of showing a second transcript.
   const segments: Part[] = node.parts?.length
@@ -335,8 +375,8 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
     (part) => !(part.kind === 'tool' && part.call.status === 'pending')
   )
   const isUser = node.role === 'user'
-  const body = useRef<HTMLDivElement>(null)
-  const [picked, setPicked] = useState<Picked | null>(null)
+  const article = useRef<HTMLElement>(null)
+  const [picked, setPicked] = useState<PickedPassage | null>(null)
   const [copied, setCopied] = useState(false)
   const [openTools, setOpenTools] = useState<string[]>([])
   const [processOpen, setProcessOpen] = useState(false)
@@ -346,48 +386,24 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
     window.setTimeout(() => setCopied(false), 1400)
   }
 
-  // Select any passage of a reply to fork right there.
+  // Select any passage of a reply to fork right there. The document listeners
+  // are shared by every reply (selection.ts) and only live while this one is
+  // settled: one set, not three per message.
   useEffect(() => {
-    if (isUser || streaming) return
-    const read = () => {
-      const selection = window.getSelection()
-      if (!selection || selection.isCollapsed || selection.rangeCount === 0)
-        return setPicked(null)
-      const range = selection.getRangeAt(0)
-      // Every settled reply listens, so the cheap test comes first: cloning the
-      // selection is only worth it for the one reply it actually sits in.
-      // Figures are plain DOM in the reply now, so containment is enough.
-      if (!body.current?.contains(range.commonAncestorContainer)) return setPicked(null)
-      const text = selectionText(range)
-      if (!text) return setPicked(null)
-      const rects = range.getClientRects()
-      const rect = rects[rects.length - 1] ?? range.getBoundingClientRect()
-      setPicked({
-        text,
-        x: Math.max(16, Math.min(rect.right, window.innerWidth - 92)),
-        y: Math.min(rect.bottom + 6, window.innerHeight - 44)
-      })
-    }
-    const dismiss = () => setPicked(null)
-    document.addEventListener('mouseup', read)
-    document.addEventListener('keyup', read)
-    document.addEventListener('scroll', dismiss, true)
-    return () => {
-      document.removeEventListener('mouseup', read)
-      document.removeEventListener('keyup', read)
-      document.removeEventListener('scroll', dismiss, true)
-    }
+    if (isUser || streaming || !article.current) return
+    return watchSelection(article.current, setPicked)
   }, [isUser, streaming])
 
   return (
     <article
+      ref={article}
       className={`msg ${isUser ? 'msg-ask' : 'msg-reply'} voice-${voice}`}
       // The extent of `data-link` highlighting: twins are only twins within one message.
       data-msg=""
       // The jump rail finds a round's question by this, never by content.
       data-node-id={node.id}
     >
-      <div className="msg-body" ref={body}>
+      <div className="msg-body">
         {isUser ? (
           <>
             {node.attachments?.length ? <SentAttachments refs={node.attachments} /> : null}
@@ -443,7 +459,7 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
         )}
         {/* Nothing to copy or regenerate until the answer has finished arriving. */}
         {!streaming &&
-          (partition.answerText.trim() || (!isUser && tail && forks.length === 0)) && (
+          (partition.answerText.trim() || (!isUser && tail && !forked)) && (
             <div className="msg-acts">
               {partition.answerText.trim() && (
                 <button
@@ -456,7 +472,7 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
                   <Icon name={copied ? 'check' : 'copy'} />
                 </button>
               )}
-              {!isUser && tail && forks.length === 0 && (
+              {!isUser && tail && !forked && (
                 <button
                   type="button"
                   className="msg-act"
@@ -469,22 +485,7 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
               )}
             </div>
           )}
-        {forks.length > 0 && (
-          <div className="fork-list">
-            {forks.map((thread) => (
-              <button
-                key={thread.id}
-                type="button"
-                className="fork-chip"
-                onClick={() => focus(thread.id)}
-              >
-                <Icon name="fork" size="sm" />
-                <span className="fork-chip-label">{threadLabel(session, thread)}</span>
-                {thread.nodeIds.length === 0 && <span className="fork-chip-dot" />}
-              </button>
-            ))}
-          </div>
-        )}
+        {forked && <ForkChips nodeId={node.id} threadId={threadId} />}
       </div>
       {picked &&
         createPortal(
@@ -518,4 +519,4 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
       )}
     </article>
   )
-}
+})

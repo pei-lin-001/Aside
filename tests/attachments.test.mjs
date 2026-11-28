@@ -4,6 +4,9 @@ import test from 'node:test'
 import {
   ATTACHMENT_MAX_BYTES,
   IMAGE_TOKEN_CAP,
+  PICK_MAX_BYTES,
+  PICK_TOTAL_BYTES,
+  TEXT_MAX_BYTES,
   TEXT_MAX_TOKENS,
   attachmentBlocked,
   attachmentGate,
@@ -15,6 +18,7 @@ import {
   expandUserText,
   fileBlock,
   formatFileSize,
+  imageDataUrl,
   imageSizeError,
   isImageFile,
   isPdfFile,
@@ -22,8 +26,11 @@ import {
   notTextError,
   pdfSizeError,
   pdfSupported,
+  pickSizeError,
+  pickTotalError,
   referencedAttachmentIds,
   storedExtension,
+  textBytesError,
   textSizeError
 } from '../src/shared/attachments.ts'
 import { decodeBytes } from '../src/main/textEncoding.ts'
@@ -245,4 +252,57 @@ test('目录里每个模型都记下了 pi 的输入模态', () => {
         assert.ok(modality === 'text' || modality === 'image', `${entry.id}/${model.id}`)
     }
   }
+})
+
+test('文本字节预检在解码前拒绝，且 1 MB 的界限不会误伤能发出去的文件', () => {
+  assert.equal(textBytesError('a.txt', TEXT_MAX_BYTES), undefined)
+  assert.match(textBytesError('a.txt', TEXT_MAX_BYTES + 1), /1 MB/)
+  assert.match(textBytesError('a.txt', TEXT_MAX_BYTES + 1), /5 万 tokens/)
+  assert.match(textBytesError('a.txt', TEXT_MAX_BYTES + 1), /截取/)
+
+  // Every encoding the reader accepts holds at least this many characters in
+  // TEXT_MAX_BYTES, and even latin text costs a token per four characters, so
+  // a file past the bound is over 50k tokens whatever it really contains. The
+  // sparsest case is UTF-16 latin at two bytes per character.
+  const sparse = Buffer.concat([
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from('a'.repeat(TEXT_MAX_BYTES / 2), 'utf16le')
+  ])
+  assert.ok(sparse.length > TEXT_MAX_BYTES)
+  const decoded = decodeBytes(sparse)
+  assert.ok(decoded)
+  assert.ok(estimateTokens(decoded.text) > TEXT_MAX_TOKENS)
+})
+
+test('选择的文件逐个和整体都设上限，超出时说明怎么办', () => {
+  assert.equal(pickSizeError('a.bin', PICK_MAX_BYTES), undefined)
+  assert.match(pickSizeError('a.bin', PICK_MAX_BYTES + 1), /100 MB/)
+  assert.match(pickSizeError('a.bin', PICK_MAX_BYTES + 1), /截取/)
+  assert.equal(pickTotalError(PICK_TOTAL_BYTES), undefined)
+  assert.match(pickTotalError(PICK_TOTAL_BYTES + 1), /分几次添加/)
+})
+
+test('data: URL 每轮只建一次，同一个附件在各轮之间复用', () => {
+  const ref = image({ id: id('f'), mime: 'image/jpeg' })
+  let reads = 0
+  const data = {
+    [ref.id]: Object.defineProperty({}, 'base64', {
+      get() {
+        reads += 1
+        return 'AAAA'
+      }
+    })
+  }
+  assert.equal(imageDataUrl(ref, data), 'data:image/jpeg;base64,AAAA')
+  assert.equal(imageDataUrl(ref, data), 'data:image/jpeg;base64,AAAA')
+  // A rebuilt string would read the bytes again; a cached one does not, so a
+  // 5 MB image costs one 6.7 M-char string per turn rather than one per round.
+  assert.equal(reads, 1)
+
+  // A new turn loads its own record, and that record builds its own URL.
+  const next = { [ref.id]: { base64: 'BBBB' } }
+  assert.equal(imageDataUrl(ref, next), 'data:image/jpeg;base64,BBBB')
+  // Bytes that are not there are still an error, and nothing is cached.
+  assert.throws(() => imageDataUrl({ ...ref, id: id('e') }, data), /没有读到内容/)
+  assert.throws(() => imageDataUrl(ref, undefined), /没有读到内容/)
 })

@@ -1,5 +1,5 @@
 import type { ChatMessage, WireToolCall } from '../shared/types'
-import { estimateTokens } from '../shared/tokens.ts'
+import { estimateTokens, messageTokens } from '../shared/tokens.ts'
 import { ANSWER_TOKENS } from './protocol.ts'
 
 /**
@@ -18,6 +18,34 @@ export const TOOL_RESULT_TOKENS = 12_000
 export const TOOL_RESULTS_TOKENS = 24_000
 /** Never make a result uselessly tiny; a few hundred tokens still says something. */
 export const TOOL_RESULT_FLOOR = 400
+
+/**
+ * The conversation's token cost, counted once per message. A tool round pushes
+ * new messages onto the same history and needs the whole total again, so
+ * counting everything every round re-walks the whole context — up to 24 times
+ * in one turn, with the context at its largest. Messages are immutable once
+ * pushed, which is what makes a WeakMap keyed by the object a safe memo: it
+ * dies with the history.
+ */
+export class MessageTokens {
+  private readonly counts = new WeakMap<ChatMessage, number>()
+
+  /** What this message costs; computed on first sight, then reused. */
+  count(message: ChatMessage): number {
+    const known = this.counts.get(message)
+    if (known !== undefined) return known
+    const value = messageTokens([message])
+    this.counts.set(message, value)
+    return value
+  }
+
+  /** `messageTokens(messages)`, with only the messages not seen before counted. */
+  total(messages: readonly ChatMessage[]): number {
+    let sum = 0
+    for (const message of messages) sum += this.count(message)
+    return sum
+  }
+}
 
 /** Tokens left for the model's next answer before tool results may use the rest. */
 function answerReserve(limit: number): number {

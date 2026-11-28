@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Message } from './Message'
 import { useChat } from './store'
 
@@ -62,6 +62,15 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
     if (scroller) scroller.scrollTop = scroller.scrollHeight
   }, [stream?.requestId, content])
 
+  // Nodes that have a fork under them: one set for the pane instead of a store
+  // subscription in every message.
+  const forkedAt = useMemo(() => {
+    const ids = new Set<string>()
+    for (const item of Object.values(session?.threads ?? {}))
+      if (item.forkFromNodeId) ids.add(item.forkFromNodeId)
+    return ids
+  }, [session?.threads])
+
   const thread = session?.threads[threadId]
   if (!session || !thread) return null
 
@@ -79,11 +88,11 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
           <Message
             key={id}
             node={node}
-            session={session}
             threadId={threadId}
             streaming={stream?.nodeId === id}
             voice={voice}
             tail={index === thread.nodeIds.length - 1 && !stream}
+            forked={forkedAt.has(id)}
           />
         )
       })}

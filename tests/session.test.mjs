@@ -13,6 +13,7 @@ import {
   forkThread,
   inheritedNodes,
   NO_ANSWER_NOTE,
+  onlyLiveChanged,
   patchNode,
   promptReserve,
   requestContextLimit,
@@ -656,4 +657,60 @@ test('没有附件的旧节点读出来和以前一样', () => {
   // A file written before attachments existed has no refs, so GC has nothing
   // to keep on its behalf.
   assert.deepEqual([...referencedAttachmentIds(session)], [])
+})
+
+test('只有流式节点的补丁才算「已定稿部分没变」', () => {
+  const base = createSession()
+  const asked = append(base, base.mainThreadId, message('u1', 'user', '问'))
+  const answered = append(asked, base.mainThreadId, message('a1', 'assistant', '答'))
+  const grown = patchNode(answered, 'a1', { content: '答，又一句' })
+
+  assert.equal(onlyLiveChanged(answered, grown, 'a1'), true)
+  assert.equal(onlyLiveChanged(answered, grown, 'u1'), false)
+  assert.equal(onlyLiveChanged(answered, grown, undefined), false)
+  assert.equal(onlyLiveChanged(answered, answered, 'a1'), true)
+  assert.equal(onlyLiveChanged(null, grown, 'a1'), false)
+
+  // Another node's patch is a change, even while one answer streams.
+  assert.equal(onlyLiveChanged(answered, patchNode(answered, 'u1', { content: '改问' }), 'a1'), false)
+
+  // Two patches between two renders: the record points at an intermediate map.
+  const twice = patchNode(grown, 'a1', { content: '答，又一句，再一句' })
+  assert.equal(onlyLiveChanged(grown, twice, 'a1'), true)
+  assert.equal(onlyLiveChanged(answered, twice, 'a1'), false)
+
+  // A session replaced without patchNode (usage recomputed, tools settled).
+  assert.equal(onlyLiveChanged(grown, { ...grown, usage: { input: 1 } }, 'a1'), false)
+  assert.equal(onlyLiveChanged(grown, { ...grown, nodes: { ...grown.nodes } }, 'a1'), false)
+
+  // The record is kept beside the session, so a patch adds nothing to the file.
+  assert.deepEqual(Object.keys(grown).sort(), Object.keys(answered).sort())
+})
+
+test('分支查找按线程表缓存，线程表变了才重建', () => {
+  const base = createSession()
+  const first = forkThread(base, base.mainThreadId, 'n1', undefined)
+  const second = forkThread(first.session, base.mainThreadId, 'n1', undefined)
+
+  const forks = threadsForkedAt(second.session, 'n1')
+  assert.deepEqual(
+    forks.map((thread) => thread.id),
+    [first.threadId, second.threadId]
+  )
+  // Same thread table, same answer: every message asks on every store update.
+  assert.equal(threadsForkedAt(second.session, 'n1'), forks)
+  assert.deepEqual(threadsForkedAt(second.session, 'nothing'), [])
+
+  const third = forkThread(second.session, base.mainThreadId, 'n1', undefined)
+  assert.deepEqual(
+    threadsForkedAt(third.session, 'n1').map((thread) => thread.id),
+    [first.threadId, second.threadId, third.threadId]
+  )
+
+  // A copied table is a new table: rebuilt, same result.
+  const copied = { ...third.session, threads: { ...third.session.threads } }
+  assert.deepEqual(
+    threadsForkedAt(copied, 'n1').map((thread) => thread.id),
+    [first.threadId, second.threadId, third.threadId]
+  )
 })

@@ -19,6 +19,17 @@ export const IMAGE_MAX_BYTES = 5 * 1024 * 1024
 export const ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024
 /** A text file bigger than this is refused instead of silently truncated. */
 export const TEXT_MAX_TOKENS = 50_000
+/**
+ * A text pick can be refused before it is decoded: at four bytes per character
+ * (the widest UTF-8 and GB18030 sequences) a megabyte still holds 262k
+ * characters, which is 65k tokens — already past the limit above. So this
+ * bound never refuses a text file that the exact check would have kept.
+ */
+export const TEXT_MAX_BYTES = 1024 * 1024
+/** A picker may read a large photo and let the renderer shrink it; beyond this, refuse. */
+export const PICK_MAX_BYTES = 100 * 1024 * 1024
+/** One pick is bounded as a whole too: its bytes are held here and in the renderer at once. */
+export const PICK_TOTAL_BYTES = 100 * 1024 * 1024
 
 /** Anthropic's rule of thumb: pixels / 750, capped per image. */
 export const IMAGE_PIXELS_PER_TOKEN = 750
@@ -199,6 +210,24 @@ export function textSizeError(name: string, tokens: number): string | undefined 
     : undefined
 }
 
+/** The same refusal, reached from the byte count before anything is decoded. */
+export function textBytesError(name: string, size: number): string | undefined {
+  return size > TEXT_MAX_BYTES
+    ? `「${name}」超过 1 MB，按文本算已超过 5 万 tokens：先截取需要的部分再发`
+    : undefined
+}
+
+export function pickSizeError(name: string, size: number): string | undefined {
+  return size > PICK_MAX_BYTES ? `「${name}」超过 100 MB：先截取需要的部分再发` : undefined
+}
+
+export function pickTotalError(size: number): string | undefined {
+  // Ceiled to whole MB: just over the cap must not read as "100.0 MB > 100 MB".
+  return size > PICK_TOTAL_BYTES
+    ? `这批附件共 ${Math.ceil(size / 1024 / 1024)} MB，超过单次 100 MB 上限：分几次添加`
+    : undefined
+}
+
 export function notTextError(name: string): string {
   return `「${name}」不是文本文件：可发图片、PDF 或文本文件`
 }
@@ -346,11 +375,32 @@ export function dataBase64(
   return value
 }
 
+/**
+ * `data:` URLs, keyed by the per-turn attachment record they were built from.
+ * Every tool round rebuilds the protocol body from the same record, and an
+ * image's URL is a multi-megabyte string; the record is fresh each turn, so the
+ * cache goes away with it.
+ */
+const dataUrlCache = new WeakMap<Record<string, AttachmentData>, Map<string, string>>()
+
 export function imageDataUrl(
   ref: AttachmentRef,
   data: Record<string, AttachmentData> | undefined
 ): string {
-  return `data:${ref.mime || 'image/jpeg'};base64,${dataBase64(ref, data)}`
+  const mime = ref.mime || 'image/jpeg'
+  if (!data) return `data:${mime};base64,${dataBase64(ref, data)}`
+  let byKey = dataUrlCache.get(data)
+  if (!byKey) {
+    byKey = new Map()
+    dataUrlCache.set(data, byKey)
+  }
+  const key = `${ref.id}|${mime}`
+  const known = byKey.get(key)
+  if (known !== undefined) return known
+  // dataBase64 throws for a ref whose bytes are missing; nothing is cached then.
+  const url = `data:${mime};base64,${dataBase64(ref, data)}`
+  byKey.set(key, url)
+  return url
 }
 
 /** The attachment ids a stored session still references, for the GC pass. */

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Session } from '../../shared/types'
 import { branchNote } from '../../shared/prompts'
 import { collectUsageRecords } from '../../shared/usageRecords'
 import {
@@ -12,9 +13,17 @@ import {
   usageSummary
 } from './composerStats'
 import { Icon } from './icons/Icon'
-import { capEndpoint, contextSize, effectiveContextLimit, promptReserve } from './session'
+import {
+  capEndpoint,
+  contextSize,
+  effectiveContextLimit,
+  nodeCost,
+  onlyLiveChanged,
+  promptReserve
+} from './session'
 import { fmtPct, fmtTokens } from './settings/charts/scale'
-import { resolvePreset, useChat } from './store'
+import { resolvePreset } from './presets'
+import { useChat } from './store'
 
 /** How often the live estimate is re-rendered while output arrives. */
 const LIVE_TICK_MS = 250
@@ -115,15 +124,37 @@ export function StatsLine({ threadId }: { threadId: string }) {
         provider ? capEndpoint(provider, preset.model) : undefined
       )
     : 0
-  const used = useMemo(
-    () =>
-      session
-        ? contextSize(session, threadId, limit, undefined, reserve, {
-            note: branchNote(prompts)
-          })
-        : 0,
-    [session, threadId, limit, reserve, prompts]
-  )
+  // The answer that is arriving is charged by length below, never by re-walking
+  // the conversation: the walk is kept across frames and rerun only when the
+  // settled part, the window or the prompt really moved. The live node is left
+  // out even when another pane is streaming it; a reply this pane inherited from
+  // a live stream is charged when it settles.
+  const note = branchNote(prompts)
+  const usedRef = useRef<{
+    session: Session
+    threadId: string
+    limit: number
+    reserve: number
+    note: string
+    used: number
+  } | null>(null)
+  let used = 0
+  if (session) {
+    const cached = usedRef.current
+    used =
+      cached &&
+      cached.threadId === threadId &&
+      cached.limit === limit &&
+      cached.reserve === reserve &&
+      cached.note === note &&
+      onlyLiveChanged(cached.session, session, stream?.nodeId)
+        ? cached.used
+        : contextSize(session, threadId, limit, stream?.nodeId, reserve, { note })
+    usedRef.current = { session, threadId, limit, reserve, note, used }
+  }
+  // What the live node itself would add, priced the same way the walk prices it
+  // (a reply that ran tools is charged by its wire, one that did not by text).
+  const tail = streamNode ? nodeCost(streamNode) : 0
 
   const rounds = session && thread ? answeredRounds(thread.nodeIds, session.nodes) : 0
   const last = session && thread ? lastAnswer(thread.nodeIds, session.nodes) : undefined
@@ -133,7 +164,8 @@ export function StatsLine({ threadId }: { threadId: string }) {
       : answerSpeed(last?.usage?.output, last?.timing)
   // Nothing beyond the system prompt has been sent: a ring would measure the
   // prompt itself and read as usage the reader has not made.
-  const percent = limit > 0 && used > reserve ? (used / limit) * 100 : undefined
+  const total = used + tail
+  const percent = limit > 0 && total > reserve ? (total / limit) * 100 : undefined
 
   return (
     <div className="stats-line">
@@ -160,7 +192,7 @@ export function StatsLine({ threadId }: { threadId: string }) {
         </span>
       ) : null}
       {percent !== undefined ? (
-        <span className="stats-group" title={`${fmtContext(used)} / ${fmtContext(limit)}`}>
+        <span className="stats-group" title={`${fmtContext(total)} / ${fmtContext(limit)}`}>
           <ProgressRing fraction={percent / 100} />
           <span className="stats-item">{Math.max(0, Math.round(percent))}%</span>
         </span>

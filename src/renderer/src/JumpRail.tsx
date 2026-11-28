@@ -42,10 +42,17 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
     const measure = () => {
       // `clientTop` is the border, if any; content offsets start below it.
       const origin = scroller.getBoundingClientRect().top + scroller.clientTop
+      // One walk of the pane per measure: a querySelector per round re-walks the
+      // whole thread from the top each time, so a long conversation made this
+      // quadratic in the round count. The map also keeps the first element for
+      // an id, which is what querySelector returned.
+      const found = new Map<string, HTMLElement>()
+      for (const element of scroller.querySelectorAll<HTMLElement>('[data-node-id]')) {
+        const id = element.dataset.nodeId
+        if (id && !found.has(id)) found.set(id, element)
+      }
       const tops = latest.current.map((round) => {
-        const node = scroller.querySelector<HTMLElement>(
-          `[data-node-id="${CSS.escape(round.id)}"]`
-        )
+        const node = found.get(round.id)
         // A round without an element cannot be reached; Infinity leaves it out
         // of the pick without hiding the rounds after it.
         return node

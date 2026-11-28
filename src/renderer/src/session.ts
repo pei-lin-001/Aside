@@ -236,7 +236,7 @@ export { TOOL_SCHEMA_TOKENS, estimateTokens }
  */
 const nodeCosts = new WeakMap<MessageNode, number>()
 
-function nodeCost(node: MessageNode): number {
+export function nodeCost(node: MessageNode): number {
   const hit = nodeCosts.get(node)
   if (hit !== undefined) return hit
   let cost = 0
@@ -361,6 +361,40 @@ export function contextSize(
       0
     )
   )
+}
+
+/**
+ * What the last patch of a session replaced, keyed by the session object it
+ * produced. Nothing is stored on the session itself, so nothing extra reaches
+ * the save file or the IPC copy, and the record dies with the session.
+ */
+const lastPatch = new WeakMap<
+  Session,
+  { before: Record<string, MessageNode>; nodeId: string }
+>()
+
+/**
+ * True when `next` differs from `previous` at most in one node — the one that is
+ * currently streaming — and in nothing else a context figure would price.
+ *
+ * That is what lets StatsLine keep its walk: an answer that grows every frame is
+ * charged by length, while the settled part is re-priced when it really changed
+ * (an appended node, another node's patch, a re-costed usage). A false negative
+ * only costs a recompute; the point is that a streamed delta is not one.
+ */
+export function onlyLiveChanged(
+  previous: Session | null,
+  next: Session,
+  liveId?: string
+): boolean {
+  if (previous === next) return true
+  if (!previous || !liveId) return false
+  if (previous.id !== next.id || previous.threads !== next.threads) return false
+  if (previous.usage !== next.usage) return false
+  const patch = lastPatch.get(next)
+  // Two patches between two renders leave `before` pointing at an intermediate
+  // map: reported as a change, which is the safe answer.
+  return patch !== undefined && patch.before === previous.nodes && patch.nodeId === liveId
 }
 
 /**
@@ -508,10 +542,28 @@ export function settleStoppedTools(session: Session): Session {
   return changed ? { ...session, nodes } : session
 }
 
+/**
+ * Every node's forks, built once per thread table. `threads` is immutable and
+ * replaced whenever a fork is added, so the cache cannot go stale; every
+ * message asks this on every store update (its own subscription), where
+ * scanning every thread per message per frame is a linear cost for nothing.
+ */
+const forksByThreads = new WeakMap<Session['threads'], Map<string, Thread[]>>()
+
 export function threadsForkedAt(session: Session, nodeId: string): Thread[] {
-  return Object.values(session.threads)
-    .filter((t) => t.forkFromNodeId === nodeId)
-    .sort((a, b) => a.createdAt - b.createdAt)
+  let index = forksByThreads.get(session.threads)
+  if (!index) {
+    index = new Map()
+    for (const thread of Object.values(session.threads)) {
+      if (!thread.forkFromNodeId) continue
+      const list = index.get(thread.forkFromNodeId)
+      if (list) list.push(thread)
+      else index.set(thread.forkFromNodeId, [thread])
+    }
+    for (const list of index.values()) list.sort((a, b) => a.createdAt - b.createdAt)
+    forksByThreads.set(session.threads, index)
+  }
+  return index.get(nodeId) ?? []
 }
 
 export function threadLabel(session: Session, thread: Thread): string {
@@ -592,7 +644,9 @@ export function appendNode(session: Session, threadId: string, node: MessageNode
 export function patchNode(session: Session, nodeId: string, patch: Partial<MessageNode>): Session {
   const node = session.nodes[nodeId]
   if (!node) return session
-  return touch({ ...session, nodes: { ...session.nodes, [nodeId]: { ...node, ...patch } } })
+  const next = touch({ ...session, nodes: { ...session.nodes, [nodeId]: { ...node, ...patch } } })
+  lastPatch.set(next, { before: session.nodes, nodeId })
+  return next
 }
 
 export function forkThread(

@@ -4,8 +4,8 @@ import { keyForProvider } from './store'
 import { systemPromptFor } from '../shared/prompts'
 import { mutates, previewMutation, runTool } from './tools'
 import { toolSchemas } from '../shared/toolSchemas'
-import { messageTokens, toolSchemaTokens } from '../shared/tokens'
-import { ToolResultBudget, roundCalls, stoppedRound, storedWire } from './turn'
+import { toolSchemaTokens } from '../shared/tokens'
+import { MessageTokens, ToolResultBudget, roundCalls, stoppedRound, storedWire } from './turn'
 
 /** How many tool round-trips one answer may take before we stop it. */
 const MAX_ROUNDS = 24
@@ -60,13 +60,19 @@ export async function runTurn(
   const added: ChatMessage[] = []
   const reportWire = () =>
     hooks.onEvent({ requestId, type: 'wire', messages: storedWire(added) })
+  // The key cannot change mid-answer, and reading it re-opens secrets.json and
+  // asks the keychain to decrypt: once per turn, not once per tool round.
+  const apiKey = await keyForProvider(req.provider)
+  // Only new messages are tokenised, and the schema block is measured once.
+  const tokens = new MessageTokens()
+  const schemaTokens = toolSchemaTokens(tools ?? [])
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let text = ''
     let thinking = ''
     const result = await streamChat(
       { ...req, messages: history },
-      await keyForProvider(req.provider),
+      apiKey,
       (channel, chunk) => {
         if (channel === 'answer') text += chunk
         else thinking += chunk
@@ -107,7 +113,7 @@ export async function runTurn(
     // the conversation already costs (system, schemas and history included).
     const budget = new ToolResultBudget({
       limit: req.contextLimit,
-      used: messageTokens(history) + toolSchemaTokens(tools ?? [])
+      used: tokens.total(history) + schemaTokens
     })
     const answers: ChatMessage[] = []
     // The calls that produced a result, in order. A stopped round keeps these

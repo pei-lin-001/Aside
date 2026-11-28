@@ -6,7 +6,14 @@ import test from 'node:test'
 
 import { Worker } from 'node:worker_threads'
 
-import { GREP_TIMEOUT_MS, runGrep, workerFile } from '../src/main/grepRunner.ts'
+import {
+  GREP_IDLE_MS,
+  GREP_TIMEOUT_MS,
+  createGrepRunner,
+  runGrep,
+  stopIdleGrep,
+  workerFile
+} from '../src/main/grepRunner.ts'
 import { runTool } from '../src/main/tools.ts'
 
 async function workspace(t) {
@@ -124,4 +131,101 @@ test('worker 起不来时返回错误，不把异常抛给对话', async () => {
   })
   assert.equal(outcome.error, 'worker 启动失败')
   assert.deepEqual(outcome.hits, [])
+})
+
+// A worker that speaks the runner's protocol without touching the disk, so a
+// test can count thread starts instead of timing them.
+const FAKE_WORKER = `
+import { parentPort } from 'node:worker_threads'
+parentPort.on('message', (message) => {
+  if (message?.type !== 'job') return
+  if (message.job.pattern === 'hang') return
+  parentPort.postMessage({ type: 'hit', text: 'fake:' + message.job.pattern })
+  parentPort.postMessage({ type: 'done', visited: 1, cappedByFiles: false, cappedByHits: false })
+})
+`
+
+async function fakeWorker(t, root) {
+  const file = join(root, 'fake-worker.mjs')
+  await writeFile(file, FAKE_WORKER)
+  let starts = 0
+  const spawn = () => {
+    starts += 1
+    return new Worker(file)
+  }
+  t.after(() => stopIdleGrep(spawn))
+  return { spawn, starts: () => starts }
+}
+
+test('干净的搜索留着线程给下一次，结果和上限与一次一线程时一致', async (t) => {
+  const root = await workspace(t)
+  const fake = await fakeWorker(t, root)
+  assert.equal(GREP_IDLE_MS, 60_000)
+
+  const first = await runGrep(job(root, 'one'), { spawn: fake.spawn })
+  const second = await runGrep(job(root, 'two'), { spawn: fake.spawn })
+  assert.deepEqual(first, {
+    hits: ['fake:one'],
+    visited: 1,
+    cappedByFiles: false,
+    cappedByHits: false,
+    timedOut: false,
+    aborted: false
+  })
+  assert.deepEqual(second.hits, ['fake:two'])
+  // One thread served both searches.
+  assert.equal(fake.starts(), 1)
+})
+
+test('超时或停止的线程不再复用，下一次起新线程', async (t) => {
+  const root = await workspace(t)
+  const fake = await fakeWorker(t, root)
+
+  const timedOut = await runGrep(job(root, 'hang'), { spawn: fake.spawn, timeoutMs: 100 })
+  assert.equal(timedOut.timedOut, true)
+  assert.equal(timedOut.aborted, false)
+  assert.equal(fake.starts(), 1)
+
+  const recovered = await runGrep(job(root, 'ok'), { spawn: fake.spawn })
+  assert.deepEqual(recovered.hits, ['fake:ok'])
+  assert.equal(fake.starts(), 2)
+
+  const controller = new AbortController()
+  const running = runGrep(job(root, 'hang'), { spawn: fake.spawn, signal: controller.signal })
+  controller.abort()
+  const stopped = await running
+  assert.equal(stopped.aborted, true)
+  // The stopped thread was killed, not parked.
+  const afterStop = await runGrep(job(root, 'again'), { spawn: fake.spawn })
+  assert.deepEqual(afterStop.hits, ['fake:again'])
+  assert.equal(fake.starts(), 3)
+})
+
+test('空闲超过期限后线程自己退出，下一次再起一个', async (t) => {
+  const root = await workspace(t)
+  const file = join(root, 'fake-worker.mjs')
+  await writeFile(file, FAKE_WORKER)
+  let starts = 0
+  const runner = createGrepRunner(() => {
+    starts += 1
+    return new Worker(file)
+  }, 40)
+  t.after(() => runner.stop())
+
+  assert.deepEqual((await runner.run(job(root, 'one'))).hits, ['fake:one'])
+  assert.equal(starts, 1)
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.deepEqual((await runner.run(job(root, 'two'))).hits, ['fake:two'])
+  assert.equal(starts, 2)
+})
+
+test('已经停止的搜索不启动线程', async (t) => {
+  const root = await workspace(t)
+  const fake = await fakeWorker(t, root)
+  const controller = new AbortController()
+  controller.abort()
+  const outcome = await runGrep(job(root, 'needle'), { spawn: fake.spawn, signal: controller.signal })
+  assert.equal(outcome.aborted, true)
+  assert.deepEqual(outcome.hits, [])
+  assert.equal(fake.starts(), 0)
 })

@@ -22,6 +22,8 @@ import {
   providerBinding
 } from '../shared/providerConfig'
 import { deleteJSONFile, readJSONFile, writeJSONFile } from './atomicJson'
+import { mapLimit } from './limited'
+import { finishNotesSweep, readNotesSweepDone } from './migrationMarker'
 import {
   isBoundSecret,
   openSecretRecord,
@@ -95,6 +97,9 @@ export const defaultSettings = (): Settings => ({
 })
 
 const SCHEMA = 4
+
+/** Session files held in memory at once; enough to keep the disk busy, not the heap. */
+const READ_CONCURRENCY = 8
 
 export async function getSettings(): Promise<Settings> {
   const stored = await readJSONFile<Partial<Settings> | null>(settingsPath(), null)
@@ -220,23 +225,23 @@ export async function listSessions(): Promise<SessionMeta[]> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error
   }
-  const metas = await Promise.all(
-    files
-      .filter((f) => f.endsWith('.json'))
-      .map(async (f) => {
-        const s = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
-        if (!s) return null
-        // A renamed or restored copy is not a session for this id. Skipping it
-        // keeps the other fifty readable instead of failing the whole list.
-        if (s.id !== f.slice(0, -5)) return null
-        return {
-          id: s.id,
-          title: s.title,
-          updatedAt: s.updatedAt,
-          ...(s.projectId ? { projectId: s.projectId } : {}),
-          ...(s.usage ? { usage: s.usage } : {})
-        }
-      })
+  const metas = await mapLimit(
+    files.filter((f) => f.endsWith('.json')),
+    READ_CONCURRENCY,
+    async (f) => {
+      const s = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
+      if (!s) return null
+      // A renamed or restored copy is not a session for this id. Skipping it
+      // keeps the other fifty readable instead of failing the whole list.
+      if (s.id !== f.slice(0, -5)) return null
+      return {
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updatedAt,
+        ...(s.projectId ? { projectId: s.projectId } : {}),
+        ...(s.usage ? { usage: s.usage } : {})
+      }
+    }
   )
   return metas.filter((m): m is SessionMeta => m !== null).sort((a, b) => b.updatedAt - a.updatedAt)
 }
@@ -252,20 +257,52 @@ export async function usageHistory(): Promise<UsageRecord[]> {
   } catch {
     return []
   }
-  const perFile = await Promise.all(
-    files
-      .filter((f) => f.endsWith('.json'))
-      .map(async (f) => {
-        try {
-          const session = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
-          // Same rule as listSessions: a copy under another name is not this session.
-          return session && session.id === f.slice(0, -5) ? collectUsageRecords(session) : []
-        } catch {
-          return []
-        }
-      })
+  const perFile = await mapLimit(
+    files.filter((f) => f.endsWith('.json')),
+    READ_CONCURRENCY,
+    async (f) => {
+      try {
+        const session = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
+        // Same rule as listSessions: a copy under another name is not this session.
+        return session && session.id === f.slice(0, -5) ? collectUsageRecords(session) : []
+      } catch {
+        return []
+      }
+    }
   )
   return perFile.flat().sort((a, b) => a.at - b.at)
+}
+
+/**
+ * Every stored session, read once and handed to `visit` (in no particular
+ * order), for a caller that needs more than a meta (the attachment GC).
+ * Resolves false when a file could not be read or parsed: a caller that deletes
+ * things must stop rather than treat a damaged conversation as empty.
+ */
+export async function forEachSession(visit: (session: Session) => void): Promise<boolean> {
+  let files: string[]
+  try {
+    files = await readdir(sessionsDir())
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+    throw error
+  }
+  const results = await mapLimit(
+    files.filter((f) => f.endsWith('.json')),
+    READ_CONCURRENCY,
+    async (f) => {
+      try {
+        const session = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
+        // Same rule as listSessions: a copy under another name is not this session.
+        if (!session || session.id !== f.slice(0, -5)) return true
+        visit(session)
+        return true
+      } catch {
+        return false
+      }
+    }
+  )
+  return results.every((read) => read)
 }
 
 function sessionPath(id: string): string {
@@ -347,25 +384,33 @@ let notesMigration: Promise<void> | null = null
 
 /**
  * The first version kept notes inside each session file. Move them into the
- * notebook once per run; ids and times are kept, so an interrupted move simply
- * resumes — an id already in the notebook is never written twice.
+ * notebook once per install; ids and times are kept, so an interrupted move
+ * simply resumes — an id already in the notebook is never written twice.
  */
 export function migrateNotes(): Promise<void> {
-  notesMigration ??= sweepSessionNotes().catch((error) => {
+  notesMigration ??= (async () => {
+    // The sweep reads every conversation file, so it is skipped once a complete
+    // pass has left its marker; a partial one writes no marker and resumes.
+    const dir = app.getPath('userData')
+    if (await readNotesSweepDone(dir)) return
+    await finishNotesSweep(dir, await sweepSessionNotes())
+  })().catch((error) => {
     notesMigration = null
     throw error
   })
   return notesMigration
 }
 
-async function sweepSessionNotes(): Promise<void> {
+/** Resolves false when some file could not be swept, so no marker is written. */
+async function sweepSessionNotes(): Promise<boolean> {
   let files: string[]
   try {
     files = await readdir(sessionsDir())
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
     throw error
   }
+  let complete = true
   const known = new Set((await listNotes()).map((note) => note.id))
   for (const file of files) {
     if (!file.endsWith('.json')) continue
@@ -388,9 +433,12 @@ async function sweepSessionNotes(): Promise<void> {
       delete fresh.notes
       await writeJSONFile(path, fresh)
     } catch {
-      // One unreadable file must not keep the other notes out of the notebook.
+      // One unreadable file must not keep the other notes out of the notebook,
+      // but it does keep the marker away: the next launch tries again.
+      complete = false
     }
   }
+  return complete
 }
 
 // --- API keys: encrypted at rest through the OS keychain -------------------

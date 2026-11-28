@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell } from 'electron'
-import { realpath, stat, writeFile } from 'node:fs/promises'
+import { open, realpath, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type {
   AttachmentRef,
@@ -338,7 +338,9 @@ app.whenReady().then(async () => {
   })
 
   // Export is a plain JSON of whole sessions, so a file can be read, grepped or
-  // handed to someone else without this application.
+  // handed to someone else without this application. Sessions are written one at
+  // a time: collecting them and stringifying the payload holds every
+  // conversation and a 20 MB string at once.
   ipcMain.handle('data:export', async () => {
     const stamp = new Date().toISOString().slice(0, 10)
     const target = await dialog.showSaveDialog({
@@ -347,14 +349,27 @@ app.whenReady().then(async () => {
       filters: [{ name: 'JSON', extensions: ['json'] }]
     })
     if (target.canceled || !target.filePath) return { canceled: true }
-    const sessions: Session[] = []
-    for (const meta of await listSessions()) {
-      const session = await loadSession(meta.id)
-      if (session) sessions.push(session)
+    const handle = await open(target.filePath, 'w')
+    let count = 0
+    try {
+      await handle.writeFile(
+        `{"app": "旁问", "exportedAt": ${JSON.stringify(new Date().toISOString())}, "sessions": [`
+      )
+      for (const meta of await listSessions()) {
+        const session = await loadSession(meta.id)
+        if (!session) continue
+        await handle.writeFile(`${count ? ',' : ''}\n${JSON.stringify(session, null, 2)}`)
+        count += 1
+      }
+      await handle.writeFile('\n]}\n')
+    } catch (error) {
+      // A half-written file must not be left looking like a finished export.
+      await handle.close().catch(() => undefined)
+      await rm(target.filePath, { force: true }).catch(() => undefined)
+      throw error
     }
-    const payload = { app: '旁问', exportedAt: new Date().toISOString(), sessions }
-    await writeFile(target.filePath, JSON.stringify(payload, null, 2), 'utf8')
-    return { path: target.filePath, count: sessions.length }
+    await handle.close()
+    return { path: target.filePath, count }
   })
 
   ipcMain.handle('cache:clear', async () => {

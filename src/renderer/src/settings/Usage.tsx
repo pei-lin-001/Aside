@@ -70,7 +70,12 @@ function ChartSection({ title, children }: { title: string; children: React.Reac
 }
 
 export function UsagePage() {
-  const session = useChat((s) => s.session)
+  // What this page draws moves only when a billed figure does or another
+  // conversation opens; a streamed delta replaces the session object every
+  // frame, so the session itself is read at render time instead of subscribed.
+  const sessionId = useChat((s) => s.session?.id)
+  const sessionUsage = useChat((s) => s.session?.usage)
+  const session = useChat.getState().session
   const sessions = useChat((s) => s.sessions)
   // A boolean, not the stream object, so a delta does not re-render this page.
   const idle = useChat((s) => s.stream === null)
@@ -98,11 +103,13 @@ export function UsagePage() {
 
   // The open conversation's records come from memory, not from disk: its newest
   // answer may still be waiting on the debounced save when the history is read.
+  // Only `sessionId`/`sessionUsage` are dependencies: a delta that does not bill
+  // anything must not re-price the charts.
   const merged = useMemo(() => {
     if (!session) return history ?? []
     const others = (history ?? []).filter((record) => record.sessionId !== session.id)
     return [...others, ...collectUsageRecords(session)].sort((a, b) => a.at - b.at)
-  }, [history, session])
+  }, [history, sessionId, sessionUsage])
   const records = useMemo(() => inRange(merged, range, now), [merged, range, now])
   const sum = useMemo(() => totals(records), [records])
   const days = useMemo(() => dailyBuckets(records, range, now), [records, range, now])
@@ -112,7 +119,7 @@ export function UsagePage() {
   // may still be waiting on the debounced save.
   const mine = useMemo(
     () => inRange(session ? collectUsageRecords(session) : [], range, now),
-    [session, range, now]
+    [sessionId, sessionUsage, range, now]
   )
   // An answer saved before nodes carried their model is named by its preset.
   const points = useMemo(

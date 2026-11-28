@@ -20,6 +20,7 @@ import { belongsToActiveStream } from '../../shared/streamEvent'
 import { branchNote } from '../../shared/prompts'
 import * as tree from './session'
 import { uid } from './session'
+import { resolvePreset, resolveThinking } from './presets'
 
 interface ChatStream {
   requestId: string
@@ -384,8 +385,10 @@ export const useChat = create<Store>((set, get) => ({
         const next = tree.patchNode(state.session, nodeId, {
           usage: tree.addUsage(node.usage, event.usage)
         })
+        // Not saved here: a tool loop reports usage between rounds, and each save
+        // clones the whole session over IPC for a figure the turn's own save
+        // (done, error or stop) carries anyway.
         set({ session: { ...next, usage: tree.totalUsage(next) } })
-        persist(get().session ?? next)
         return
       }
       if (event.type === 'wire') {
@@ -1083,15 +1086,6 @@ const providerSignature = (provider: {
 }) =>
   `${provider.id}:${provider.kind}:${provider.baseURL}:${provider.thinking?.format ?? ''}:${(provider.thinking?.levels ?? []).join('/')}`
 
-export function resolveThinking(
-  session: Session,
-  settings: Settings,
-  threadId: string
-): string {
-  const thread = session.threads[threadId]
-  return thread?.thinking ?? resolvePreset(session, settings, threadId)?.thinking ?? ''
-}
-
 /**
  * Why this thread cannot send right now, or null when it can. A deleted preset
  * must not silently fall back to presets[0]: that would send this branch's
@@ -1163,16 +1157,3 @@ function requestAttachments(input: {
     if (message.role === 'user') refs.push(...(message.attachments ?? []))
   return refs
 }
-
-export function resolvePreset(
-  session: Session,
-  settings: Settings,
-  threadId: string
-): Preset | undefined {
-  const thread = session.threads[threadId]
-  const id =
-    thread?.presetId ??
-    (threadId === session.mainThreadId ? settings.mainPresetId : settings.branchPresetId)
-  return settings.presets.find((p) => p.id === id) ?? settings.presets[0]
-}
-

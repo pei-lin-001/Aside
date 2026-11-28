@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  MessageTokens,
   TOOL_RESULT_FLOOR,
   TOOL_RESULT_TOKENS,
   TOOL_RESULTS_TOKENS,
@@ -177,4 +178,48 @@ test('Responses 的推理 item 留在本轮历史里，不写进落盘的 wire',
   // Messages without the item come back as the same objects.
   const plain = { role: 'user', content: '问' }
   assert.equal(storedWire([plain])[0], plain)
+})
+
+test('MessageTokens 与 messageTokens 同值，且同一条消息只数一次', () => {
+  const messages = [
+    { role: 'system', content: '你是助教' },
+    { role: 'user', content: '解释一下梯度' },
+    {
+      role: 'assistant',
+      content: '从斜率说起',
+      reasoning: '先想定义',
+      toolCalls: [{ id: 'c1', name: 'read', args: '{"path":"a.ts"}' }]
+    },
+    { role: 'tool', toolCallId: 'c1', name: 'read', content: 'export const x = 1' }
+  ]
+  const memo = new MessageTokens()
+  assert.equal(memo.total(messages), messageTokens(messages))
+  assert.equal(memo.total(messages), messageTokens(messages))
+
+  // A getter counts how often the text is actually read: the memo must not
+  // walk a message it has already priced.
+  let reads = 0
+  const watched = { role: 'user', content: '' }
+  Object.defineProperty(watched, 'content', {
+    get() {
+      reads += 1
+      return '反复读的正文'
+    }
+  })
+  assert.equal(memo.total([watched]), messageTokens([watched]))
+  reads = 0
+  memo.total([watched])
+  memo.total([watched])
+  assert.equal(reads, 0)
+})
+
+test('MessageTokens 只数这一轮新推入的消息', () => {
+  const memo = new MessageTokens()
+  const history = [{ role: 'user', content: '问' }]
+  const first = memo.total(history)
+  history.push({ role: 'assistant', content: '答' })
+  const second = memo.total(history)
+  assert.equal(second - first, messageTokens([{ role: 'assistant', content: '答' }]))
+  // A fresh turn's memo prices the carried-over history again, once.
+  assert.equal(new MessageTokens().total(history), second)
 })

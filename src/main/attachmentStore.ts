@@ -1,5 +1,4 @@
 import { app, dialog, shell } from 'electron'
-import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type {
@@ -19,13 +18,17 @@ import {
   mimeForName,
   notTextError,
   pdfSizeError,
+  pickSizeError,
+  pickTotalError,
   referencedAttachmentIds,
   storedExtension,
+  textBytesError,
   textSizeError
 } from '../shared/attachments.ts'
 import { estimateTokens } from '../shared/tokens.ts'
+import { sha256Hex } from './hashing.ts'
 import { decodeBytes } from './textEncoding.ts'
-import { listSessions, loadSession } from './store.ts'
+import { forEachSession } from './store.ts'
 
 /**
  * Attachment bytes live in their own folder, named by the SHA-256 of the file.
@@ -47,9 +50,6 @@ const SHA = /^[a-f0-9]{64}$/
 const pending = new Set<string>()
 
 let tempCounter = 0
-
-/** A picker may read a large photo and let the renderer shrink it; beyond this, refuse. */
-const MAX_PICK_BYTES = 100 * 1024 * 1024
 
 function cleanName(raw: string): string {
   const name = basename(String(raw ?? '').replace(/\\/g, '/')).trim()
@@ -100,7 +100,7 @@ export async function saveAttachment(file: AttachmentUpload): Promise<Attachment
     if (!bytes.length) throw new Error(`「${name}」是空文件：换一个再发`)
     const tooLarge = imageSizeError(name, bytes.length)
     if (tooLarge) throw new Error(tooLarge)
-    const id = createHash('sha256').update(bytes).digest('hex')
+    const id = await sha256Hex(bytes)
     await writeOnce(id, mime, bytes)
     pending.add(id)
     const width = Number(file.width)
@@ -124,13 +124,18 @@ export async function saveAttachment(file: AttachmentUpload): Promise<Attachment
     if (!bytes.length) throw new Error(`「${name}」是空文件：换一个再发`)
     const tooLarge = pdfSizeError(name, bytes.length)
     if (tooLarge) throw new Error(tooLarge)
-    const id = createHash('sha256').update(bytes).digest('hex')
+    const id = await sha256Hex(bytes)
     // Store under the canonical type even when the picker only knew the magic.
     await writeOnce(id, 'application/pdf', bytes)
     pending.add(id)
     return { id, kind: 'pdf', name, mime: 'application/pdf', size: bytes.length }
   }
 
+  // Byte size before decoding: tokenising a 100 MB pick just to refuse it
+  // blocks the main thread for seconds, and any encoding this app reads fits
+  // the 50k-token budget in under a megabyte.
+  const tooBig = textBytesError(name, bytes.length)
+  if (tooBig) throw new Error(tooBig)
   const decoded = decodeBytes(bytes)
   if (!decoded) throw new Error(notTextError(name))
   const tokens = estimateTokens(decoded.text)
@@ -140,7 +145,7 @@ export async function saveAttachment(file: AttachmentUpload): Promise<Attachment
   // the chip opens it with the system app, and a GB18030 note would otherwise
   // open as mojibake. The model gets exactly this text too.
   const stored = Buffer.from(decoded.text, 'utf8')
-  const id = createHash('sha256').update(stored).digest('hex')
+  const id = await sha256Hex(stored)
   await writeOnce(id, 'text/plain', stored)
   pending.add(id)
   return { id, kind: 'text', name, mime: 'text/plain', size: stored.length, tokens }
@@ -153,7 +158,10 @@ export async function pickAttachments(): Promise<PickedFile[]> {
     properties: ['openFile', 'multiSelections']
   })
   if (picked.canceled) return []
-  const out: PickedFile[] = []
+  // Sizes are checked before a single byte is read: the whole pick is held here
+  // and again in the renderer, so the cap is on the pick, not only on one file.
+  const chosen: { name: string; path: string; size: number }[] = []
+  let total = 0
   for (const path of picked.filePaths) {
     const name = basename(path)
     const size = await stat(path).then(
@@ -162,15 +170,23 @@ export async function pickAttachments(): Promise<PickedFile[]> {
         throw new Error(`读不了「${name}」：换一个文件，或检查文件权限`)
       }
     )
-    if (size > MAX_PICK_BYTES)
-      throw new Error(`「${name}」超过 100 MB：先截取需要的部分再发`)
+    const tooLarge = pickSizeError(name, size)
+    if (tooLarge) throw new Error(tooLarge)
+    total += size
+    chosen.push({ name, path, size })
+  }
+  const tooMuch = pickTotalError(total)
+  if (tooMuch) throw new Error(tooMuch)
+
+  const out: PickedFile[] = []
+  for (const file of chosen) {
     let bytes: Buffer
     try {
-      bytes = await readFile(path)
+      bytes = await readFile(file.path)
     } catch {
-      throw new Error(`读不了「${name}」：换一个文件，或检查文件权限`)
+      throw new Error(`读不了「${file.name}」：换一个文件，或检查文件权限`)
     }
-    out.push({ name, mime: mimeForName(name), bytes: new Uint8Array(bytes) })
+    out.push({ name: file.name, mime: mimeForName(file.name), bytes: new Uint8Array(bytes) })
   }
   return out
 }
@@ -258,15 +274,12 @@ export function gcAttachments(): Promise<void> {
     const names = await readdir(attachmentsDir()).catch(() => [] as string[])
     if (!names.length) return
     const referenced = new Set<string>()
-    for (const meta of await listSessions()) {
-      try {
-        const session = await loadSession(meta.id)
-        if (!session) continue
-        for (const id of referencedAttachmentIds(session)) referenced.add(id)
-      } catch {
-        return
-      }
-    }
+    // One pass over the folder: listing and then loading every session parsed
+    // each file twice, only to read its attachment ids.
+    const complete = await forEachSession((session) => {
+      for (const id of referencedAttachmentIds(session)) referenced.add(id)
+    })
+    if (!complete) return
     const files = await Promise.all(
       names.map(async (name) => ({
         name,

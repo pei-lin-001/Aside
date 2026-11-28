@@ -26,10 +26,20 @@ const woff2Only = (): Plugin => ({
 // electron-vite already knows where main / preload / renderer live.
 // electron-vite only builds the sections declared here; empty objects mean
 // "use the default entry" (src/main/index.ts, src/preload/index.ts).
+//
+// electron-vite presets `build.minify: false` for all three sections, so a
+// production build ships the bundles as written. Its presets are `apply:
+// 'build'`, so this only affects `electron-vite build`; `dev` is untouched.
+// Source maps stay off (Vite's default).
+//
+// `keepNames` is not needed: nothing reads a function or class name at runtime
+// (no `.name`, no `Function.prototype.toString`), and the figure frame's script
+// is a literal string in Figure.tsx, not a serialized function.
 export default defineConfig({
-  main: {},
-  preload: {},
+  main: { build: { minify: 'oxc' } },
+  preload: { build: { minify: 'oxc' } },
   renderer: {
-    plugins: [react(), woff2Only()]
+    plugins: [react(), woff2Only()],
+    build: { minify: 'oxc', cssMinify: 'lightningcss' }
   }
 })

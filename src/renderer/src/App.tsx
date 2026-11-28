@@ -17,7 +17,18 @@ import { useChat } from './store'
 export function App() {
   const ready = useChat((s) => s.ready)
   const boot = useChat((s) => s.boot)
-  const session = useChat((s) => s.session)
+  const sessionId = useChat((s) => s.session?.id)
+  const mainThreadId = useChat((s) => s.session?.mainThreadId)
+  // What the shell itself shows: a title, and whether the column is still
+  // blank. Selected apart from the session so a streamed delta (a new session
+  // object every frame) does not re-render the rail, the notebook and the
+  // margin, none of which read it.
+  const title = useChat((s) => s.session?.title)
+  const blank = useChat((s) => {
+    const session = s.session
+    const main = session ? session.threads[session.mainThreadId] : undefined
+    return !main || main.nodeIds.length === 0
+  })
   const bootError = useChat((s) => s.bootError)
   const settings = useChat((s) => s.settings)
 
@@ -65,18 +76,14 @@ export function App() {
     )
   }
 
-  if (!session) return <div className="boot">正在打开笔记…</div>
-
-  const main = session.threads[session.mainThreadId]
-  // A brand-new conversation has no title worth showing.
-  const blank = main.nodeIds.length === 0
+  if (!sessionId || !mainThreadId) return <div className="boot">正在打开笔记…</div>
 
   return (
     <div className={`shell ${rail ? '' : 'rail-folded'}`}>
       <Rail onFold={toggleRail} folded={!rail} />
       <main className="page">
         <Conversation
-          threadId={session.mainThreadId}
+          threadId={mainThreadId}
           voice="page"
           placeholder="问点什么…"
           head={
@@ -94,7 +101,7 @@ export function App() {
                 </button>
               )}
               {!blank && (
-                <h1 className="page-title">{session.title || '未命名的钻研'}</h1>
+                <h1 className="page-title">{title || '未命名的钻研'}</h1>
               )}
             </header>
           }
