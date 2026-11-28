@@ -7,46 +7,73 @@
 --------------------------------------------------------------------------- */
 
 :root {
-  /* surfaces */
-  --paper: #eef0e9;
-  --paper-raise: #f6f7f1;
-  --margin: #e4e8dd;
-  --margin-raise: #dbe0d3;
+  /* Paper is warm cream, the surface above it a shade lighter, the panes beside
+     the page a shade deeper. Depth comes from these four tones, never a frame. */
+  --paper: #f3f0e8;
+  --paper-raise: #fbf9f4;
+  --margin: #ece8de;
+  --margin-raise: #e4dfd2;
 
-  /* ink */
-  --ink: #171d1a;
-  --ink-2: #46524b;
-  --ink-3: #77857c;
-  --ink-think: #5f6d64;
+  /* Ink: a near-black carrying the green of the brand, then three quieter ranks. */
+  --ink: #1d211e;
+  --ink-2: #49504a;
+  --ink-3: #6e786d;
+  --ink-think: #5b655c;
 
-  /* lines & accent */
-  --rule: #cfd5c7;
-  --rule-2: #bcc4b3;
-  --accent: #1f6f5c;
-  --accent-ink: #144a3d;
-  --accent-wash: #d3e2da;
-  --danger: #8c3a2b;
-  --danger-wash: rgba(140, 58, 43, 0.08);
-  --code-wash: rgba(31, 111, 92, 0.09);
+  /* Lines are warm and nearly invisible. --hair is the one a raised surface
+     needs to keep its edge (the composer); everything else fades instead. */
+  --rule: #d9d2c2;
+  --rule-2: #c7bfac;
+  --hair: color-mix(in srgb, var(--ink) 6%, transparent);
+
+  /* Ink green: the brand, and every primary action — send, selection, links,
+     code, focus. */
+  --accent: #1d5e4d;
+  --accent-ink: #16493c;
+  --accent-wash: #d7ddd4;
+  --code-wash: color-mix(in srgb, var(--accent) 9%, transparent);
+
+  /* Vermilion is a mark, not a scheme: it appears only where the reader forks
+     from a passage (docs/design.md §三). --aside-ink carries it as text (5.6:1
+     on paper); --aside itself is for bars, strokes and dots, which need 3:1. */
+  --aside: #d95a3a;
+  --aside-ink: #a2411f;
+  --aside-wash: #efdace;
+
+  /* Danger is a deep maroon, deeper and cooler than the vermilion, so an error
+     can never be mistaken for a branch mark. */
+  --danger: #7e332e;
+  --danger-wash: color-mix(in srgb, var(--danger) 8%, transparent);
 
   /* Five category tones for figures and for sentences that point at them.
-     Same family as the accent: muted, one hue apart each, and every one reads
-     as text on --paper at >= 4.5:1. The wash is the tone at 12% over --paper. */
-  --tone-1: #a04a2c; /* clay */
-  --tone-1-wash: #e5dcd2;
-  --tone-2: #80600f; /* ochre */
-  --tone-2-wash: #e1dfcf;
-  --tone-3: #566e1f; /* moss */
-  --tone-3-wash: #dce0d1;
+     Muted, one hue apart each, and every one reads as text on --paper at
+     >= 4.5:1. Tone-1 is a dull umber on purpose: a tone must never come close
+     enough to the vermilion to be read as an aside mark. The wash is the tone
+     at 12% over --paper. */
+  --tone-1: #6b4a38; /* umber */
+  --tone-1-wash: #e3dcd3;
+  --tone-2: #7d600f; /* ochre */
+  --tone-2-wash: #e5dfce;
+  --tone-3: #4f6a1f; /* moss */
+  --tone-3-wash: #dfe0d0;
   --tone-4: #3a6190; /* slate blue */
-  --tone-4-wash: #d8dfde;
+  --tone-4-wash: #dddfdd;
   --tone-5: #7d4a78; /* plum */
-  --tone-5-wash: #e0dcdb;
+  --tone-5-wash: #e5dcdb;
 
-  /* interaction fills */
-  --fill-hover: rgba(23, 29, 26, 0.055);
-  --fill-active: rgba(23, 29, 26, 0.1);
-  --ring: rgba(31, 111, 92, 0.3);
+  /* Chart series, kept apart from --tone-*: the tones are tuned as text inks for
+     figures, and the slate one is too gray to tell a stacked segment by. These
+     three are their own validated set (chroma, CVD, normal vision) and, like
+     every other colour here, stay out of the vermilion's hue. */
+  --series-cached: #6a7f1e;
+  --series-write: #355a9e;
+  --series-fresh: #8a3a5e;
+
+  /* Interaction fills and the focus ring, derived from the ink and the accent so
+     a palette change can never leave a grey behind. */
+  --fill-hover: color-mix(in srgb, var(--ink) 5.5%, transparent);
+  --fill-active: color-mix(in srgb, var(--ink) 10%, transparent);
+  --ring: color-mix(in srgb, var(--accent) 30%, transparent);
 
   /* radius scale */
   --r-xs: 4px;
@@ -55,10 +82,13 @@
   --r-lg: 14px;
   --r-xl: 22px; /* the composer: a surface, not a field */
 
-  /* elevation */
-  --shadow-1: 0 1px 2px rgba(12, 24, 18, 0.06);
-  --shadow-pop: 0 10px 30px -12px rgba(12, 24, 18, 0.28);
-  --shadow-sheet: 0 30px 70px -30px rgba(12, 24, 18, 0.42), 0 2px 8px rgba(12, 24, 18, 0.08);
+  /* elevation — a warm dark, not a green-black, so a shadow reads as a lamp
+     held over paper rather than as ink. */
+  --shade: #2b2119;
+  --shadow-1: 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent);
+  --shadow-pop: 0 10px 30px -12px color-mix(in srgb, var(--shade) 28%, transparent);
+  --shadow-sheet: 0 30px 70px -30px color-mix(in srgb, var(--shade) 42%, transparent),
+    0 2px 8px color-mix(in srgb, var(--shade) 8%, transparent);
 
   /* motion */
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
@@ -167,13 +197,13 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background-color: rgba(23, 29, 26, 0.16);
+  background-color: color-mix(in srgb, var(--ink) 16%, transparent);
   border: 4px solid transparent;
   background-clip: content-box;
   border-radius: 99px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(23, 29, 26, 0.32);
+  background-color: color-mix(in srgb, var(--ink) 32%, transparent);
 }
 
 .boot {
@@ -290,7 +320,7 @@
 .rail-fold:focus-visible,
 .rail-unfold:focus-visible {
   color: var(--ink);
-  outline: 2px solid var(--accent-soft);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -916,7 +946,9 @@
   padding-bottom: 2px;
 }
 
-/* The fork button that appears under a selected passage. */
+/* The fork button that appears under a selected passage: the one moment the
+   page offers a single action, so it is the one solid vermilion mark. It takes
+   --aside-ink rather than --aside because its 11px label has to stay legible. */
 .fork-pick {
   position: fixed;
   z-index: 40;
@@ -926,15 +958,15 @@
   height: var(--ctl-sm);
   padding: 0 9px 0 7px;
   border-radius: var(--r-sm);
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--aside-ink);
+  color: var(--paper-raise);
   font-size: var(--fs-2xs);
   letter-spacing: 0.02em;
-  box-shadow: 0 6px 18px rgb(23 29 26 / 22%);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 22%, transparent);
   animation: pop-in 0.12s var(--ease);
 }
 .fork-pick:hover {
-  background: var(--accent-ink);
+  background: color-mix(in srgb, var(--aside-ink) 86%, var(--ink));
 }
 .fork-pick svg {
   opacity: 0.9;
@@ -943,7 +975,8 @@
 .branch-quote {
   margin: 8px 16px 14px;
   padding-left: 10px;
-  border-left: 2px solid var(--rule-2);
+  /* The quote is the passage the branch came from: the bar is vermilion. */
+  border-left: 2px solid var(--aside);
   font-family: var(--read);
   color: var(--ink-2);
   /* Rendered markdown has block children, so clamp by height rather than lines. */
@@ -976,22 +1009,23 @@
   display: grid;
   place-items: center;
   border-radius: var(--r-sm);
-  color: var(--ink-3);
-  opacity: 0.42;
+  /* The branch entry at the end of an answer: vermilion, dimmed until wanted. */
+  color: var(--aside);
+  opacity: 0.45;
   transition: opacity var(--fast) var(--ease), color var(--fast) var(--ease),
     background var(--fast) var(--ease);
 }
 .msg:hover .fork-glyph,
 .fork-glyph:focus-visible {
-  opacity: 0.85;
+  opacity: 0.9;
 }
 .fork-glyph:hover {
   opacity: 1;
-  color: var(--accent);
-  background: var(--accent-wash);
+  color: var(--aside-ink);
+  background: var(--aside-wash);
 }
 .fork-glyph:active {
-  background: var(--accent-wash);
+  background: var(--aside-wash);
 }
 
 .fork-list {
@@ -1008,20 +1042,22 @@
   max-width: 100%;
   height: var(--ctl-sm);
   padding: 0 9px;
-  border: 1px solid var(--rule);
+  /* A branch that exists is a vermilion mark too, but only its hairline and
+     its label: a chip is a quiet thing until it is hovered. */
+  border: 1px solid color-mix(in srgb, var(--aside) 40%, var(--rule));
   border-radius: var(--r-sm);
   font-size: var(--fs-xs);
-  color: var(--ink-2);
+  color: var(--aside-ink);
   transition: border-color var(--fast) var(--ease), color var(--fast) var(--ease),
     background var(--fast) var(--ease);
 }
 .fork-chip:hover {
-  border-color: var(--accent);
-  color: var(--accent-ink);
-  background: var(--accent-wash);
+  border-color: var(--aside);
+  color: var(--aside-ink);
+  background: var(--aside-wash);
 }
 .fork-chip:active {
-  background: var(--accent-wash);
+  background: var(--aside-wash);
 }
 
 .fork-chip-label {
@@ -1035,7 +1071,7 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--aside);
 }
 
 .voice-margin .ask-text {
@@ -1507,15 +1543,15 @@
   max-width: var(--col);
   margin-inline: auto;
   padding: 11px 13px 9px;
-  border: 1px solid rgba(23, 29, 26, 0.06);
+  border: 1px solid var(--hair);
   border-radius: var(--r-xl);
   background: var(--paper-raise);
-  box-shadow: var(--shadow-1), 0 16px 36px -20px rgba(12, 24, 18, 0.22);
+  box-shadow: var(--shadow-1), 0 16px 36px -20px color-mix(in srgb, var(--shade) 22%, transparent);
   transition: box-shadow var(--fast) var(--ease);
 }
 
 .composer-box:focus-within {
-  box-shadow: var(--shadow-1), 0 20px 44px -22px rgba(12, 24, 18, 0.28);
+  box-shadow: var(--shadow-1), 0 20px 44px -22px color-mix(in srgb, var(--shade) 28%, transparent);
 }
 
 /* A step less radius in the narrow pane, where the box is smaller throughout. */
@@ -1655,7 +1691,7 @@
   place-items: center;
   border-radius: 50%;
   background: var(--accent);
-  color: #f3f6f0;
+  color: var(--paper-raise);
   transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
 }
 .send:hover:not(:disabled) {
@@ -1672,14 +1708,15 @@
   cursor: not-allowed;
 }
 
-/* Stop is the same disc, in the danger tone. */
+/* Stop keeps the same disc but turns into a soft danger tint with a danger
+   glyph: a destructive action does not deserve a solid red fill (§六). */
 .send-stop {
-  background: var(--danger);
-  color: #f3f6f0;
+  background: var(--danger-wash);
+  color: var(--danger);
 }
 .send-stop:hover:not(:disabled),
 .send-stop:active:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 86%, var(--ink));
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
 /* --- live stats under a composer -----------------------------------------
@@ -2084,7 +2121,7 @@ button.crumb:hover {
   display: grid;
   place-items: center;
   padding: 32px;
-  background: rgba(18, 26, 22, 0.3);
+  background: color-mix(in srgb, var(--shade) 30%, transparent);
 }
 
 .sheet {
@@ -2386,7 +2423,7 @@ button.crumb:hover {
 
 .btn-primary {
   background: var(--accent);
-  color: #f3f6f0;
+  color: var(--paper-raise);
   font-weight: 500;
 }
 .btn-primary:hover {
@@ -2629,6 +2666,8 @@ button.crumb:hover {
 }
 .tree-count {
   font-variant-numeric: tabular-nums;
+  /* The badge counting branches: the one vermilion thing in the head. */
+  color: var(--aside-ink);
 }
 
 .thread-tree {
@@ -2694,7 +2733,7 @@ button.crumb:hover {
 .thread-tree-count {
   flex: 0 0 auto;
   font-size: var(--fs-2xs);
-  color: var(--ink-3);
+  color: var(--aside-ink);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3149,7 +3188,10 @@ button.crumb:hover {
   }
   .figure select {
     padding-right: 20px;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5' fill='none' stroke='%2377857c' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    /* A data URI is its own document and cannot read a custom property, so
+       the chevron repeats the value of --ink-3 below; it is the only colour
+       in this file that is not a token. */
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5' fill='none' stroke='%236e786d' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 3px center;
     cursor: pointer;
@@ -3283,11 +3325,11 @@ button.crumb:hover {
 
 .btn-danger {
   background: var(--danger);
-  color: #f7f1ee;
+  color: var(--paper-raise);
   font-weight: 500;
 }
 .btn-danger:hover {
-  background: #742f22;
+  background: color-mix(in srgb, var(--danger) 86%, var(--ink));
 }
 
 /* Destructive, but not the final word: the dialog is where it turns red. */
@@ -3657,15 +3699,6 @@ button.crumb:hover {
 }
 
 /* --- usage: range, figures, charts ----------------------------------------- */
-
-/* Chart series, kept apart from --tone-*: the tones are tuned as text inks for
-   figures, and the slate one is too gray to tell a stacked segment by. These
-   three pass the dataviz validator on --paper (chroma, CVD, normal vision). */
-:root {
-  --series-cached: #6b8a1a;
-  --series-write: #2f5bb5;
-  --series-fresh: #b8432a;
-}
 
 .range-row {
   display: flex;

@@ -18,7 +18,7 @@ button {
   padding: 1px 11px; border: 1px solid var(--rule-2); border-radius: var(--r-xs);
   background: none; color: var(--ink-2); font-size: .88em; cursor: pointer;
 }
-button:hover { background: rgba(23, 29, 26, .055); color: var(--ink); }
+button:hover { background: var(--fill-hover); color: var(--ink); }
 .t1 { color: var(--tone-1); } .t2 { color: var(--tone-2); } .t3 { color: var(--tone-3); }
 .t4 { color: var(--tone-4); } .t5 { color: var(--tone-5); }
 .w1 { background: var(--tone-1-wash); } .w2 { background: var(--tone-2-wash); }
@@ -36,6 +36,7 @@ const TOKEN_NAMES = [
   '--ink', '--ink-2', '--ink-3',
   '--rule', '--rule-2',
   '--accent', '--accent-ink', '--accent-wash', '--danger', '--code-wash', '--ring',
+  '--fill-hover', '--fill-active',
   '--tone-1', '--tone-1-wash', '--tone-2', '--tone-2-wash', '--tone-3', '--tone-3-wash',
   '--tone-4', '--tone-4-wash', '--tone-5', '--tone-5-wash',
   '--r-xs', '--r-sm', '--r-md', '--r-lg',
