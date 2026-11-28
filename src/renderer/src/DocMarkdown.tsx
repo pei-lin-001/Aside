@@ -34,7 +34,7 @@ export const DocMarkdown = memo(function DocMarkdown({
     [text, edits, ranges, scope]
   )
   return (
-    <div className="prose">
+    <div className="prose file-sheet">
       <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={plugins} components={COMPONENTS}>
         {text}
       </Markdown>

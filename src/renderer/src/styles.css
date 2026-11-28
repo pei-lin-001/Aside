@@ -1980,24 +1980,84 @@
 
   /* --- a whole file --------------------------------------------------------- */
 
-  /* One block, one span per line: the line's offsets live on the span, so a
-     selection inside it resolves to the file without guessing at syntax. Long
-     lines scroll inside the block and do not wrap. */
-  .doc-code-body {
-    padding: 12px 14px;
+  /* A document is still prose, but it reads as a document: the reader's own
+     width and leading (the sheet carries `--col`), and a long path stays in one
+     piece — `anywhere` would break it mid-segment. */
+  .prose.file-sheet {
+    overflow-wrap: break-word;
+  }
+
+  /* Headings keep the document's rhythm. The multipliers are `em` on purpose:
+     the body follows `--fs-read`, so a title has to follow it too, and the
+     interface's `--fs-title` would not scale with the reader's setting. */
+  .file-sheet h1 {
+    margin: 0 0 0.7em;
+    font-size: 1.5em;
+    font-weight: 500;
+  }
+  .file-sheet h2 {
+    margin: 2em 0 0.5em;
+    font-size: 1.24em;
+    font-weight: 600;
+  }
+  .file-sheet h3 {
+    margin: 1.7em 0 0.45em;
+    font-size: 1.08em;
+    font-weight: 600;
+  }
+  .file-sheet h4,
+  .file-sheet h5,
+  .file-sheet h6 {
+    margin: 1.5em 0 0.35em;
+    font-size: 1em;
+    font-weight: 600;
+  }
+  .file-sheet p {
+    margin: 0 0 0.95em;
+  }
+  .file-sheet ul,
+  .file-sheet ol {
+    padding-left: 1.4em;
+  }
+  /* A fence in a document is a block of the document, not a card in an answer. */
+  .file-sheet .code {
+    margin: 1.3em 0;
+  }
+
+  /* One row per line: the number in its own gutter, the line's text in a span
+     that carries the line's offsets. The number is sticky on the paper, so a
+     long line scrolls under it; it is never part of the line's text. */
+  .doc-scroll {
     font-family: var(--mono);
     font-size: var(--fs-sm);
-    line-height: 1.62;
+    line-height: 1.7;
+    overflow-x: auto;
+  }
+  .doc-line-row {
+    display: flex;
+    align-items: baseline;
+    min-width: max-content;
+  }
+  .doc-ln {
+    flex: 0 0 auto;
+    padding-right: 16px;
+    text-align: right;
+    font-size: var(--fs-2xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+    user-select: none;
+    position: sticky;
+    left: 0;
+    background: var(--paper);
   }
   .doc-line {
-    display: block;
     min-height: 1lh;
     white-space: pre;
   }
-  .doc-code .doc-line span {
+  .doc-line span {
     color: var(--shiki-light, inherit);
   }
-  :root[data-theme='dark'] .doc-code .doc-line span {
+  :root[data-theme='dark'] .doc-line span {
     color: var(--shiki-dark, inherit);
   }
 
@@ -2007,7 +2067,7 @@
      from inside its own span. */
   .prose mark.aside-mark,
   .prose [data-aside],
-  .doc-code mark.aside-mark {
+  .doc-line mark.aside-mark {
     background: var(--aside-wash);
     color: inherit;
     border-radius: var(--r-xs);
@@ -5422,23 +5482,13 @@ button.crumb:hover {
 }
 
 /* ---------------------------------------------------------------------------
-   项目页（第二阶段 2.2）：recent files, path breadcrumb, directory rows.
+   Browsing rows (第二阶段修订 5): a real directory entry, opened by a click.
 
-   The page is paper, not a table: rows are real directory entries and only the
-   hovered one lifts off the surface, so a listing reads as text. Type comes from
-   the three roles — names in --ui, paths in --mono, the count as quiet data.
-   Nothing here adds a line: the head fades, and rows sit on the page directly.
+   The project page that used these is gone; the popover and ⌘P bring the same
+   rows back. Rows are paper, not a table: only the hovered one lifts off the
+   surface, and type comes from the three roles — names in --ui, paths in
+   --mono, counts as quiet data.
 --------------------------------------------------------------------------- */
-
-.doc-page {
-  max-width: var(--col);
-  margin-inline: auto;
-}
-
-/* The recent files sit above the breadcrumb, spaced from it as one block. */
-.doc-recent {
-  margin-bottom: 16px;
-}
 
 .doc-label {
   margin: 0 0 2px;
@@ -5495,31 +5545,6 @@ button.crumb:hover {
   color: var(--ink-2);
 }
 
-/* The breadcrumb reuses the margin's crumb markup; only its place on the page
-   is new, so it starts where the labels do. */
-.doc-crumbs {
-  margin: 0 0 4px;
-  padding: 0 8px;
-}
-
-/* Shown only when the folder holds more rows than the page was given. */
-.doc-count {
-  margin: 4px 0 0;
-  padding: 0 8px;
-  font-size: var(--fs-2xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
-}
-
-/* A page-sized error is one sentence in danger ink; the sentence is the whole
-   message, so no frame or second line is added around it. */
-.doc-error {
-  margin: 8px;
-  font-size: var(--fs-sm);
-  line-height: 1.6;
-  color: var(--danger);
-}
-
 /* A document session in the rail: one glyph before the title, on the title's
    own line, so the row keeps the height of a plain conversation's. */
 .rail-title-row {
@@ -5538,85 +5563,128 @@ button.crumb:hover {
 }
 
 /* ---------------------------------------------------------------------------
-   文档（第二阶段 2.5–2.7）：页眉一行数据、与对话同宽的正文、右栏的旁问列表。
+   文件（第二阶段修订 3）：页眉两行，一张自己的纸。
 
-   The head is one row: where the file is on the left, and what can be done
-   with it on the right. Every item is a label, data or a state — no sentence
-   explains the view. The body is the reader's own width, and the marks in it
-   are the wash `@layer prose` already paints.
+   The head is a band of the page's own paper: where the file is above, its
+   name below, and the file's states and the way out on the name's baseline.
+   The sheet is one column of the reader's width; the head fades into it with
+   `.page-head::after`, and nothing is drawn between them. Every word in the
+   head is a label, data or a state.
 --------------------------------------------------------------------------- */
 
-.doc-body {
+/* The head keeps the page band's top padding; the name is the band's last
+   line, so a little room under it keeps its descender off the fade. */
+.file-head {
+  padding-bottom: 4px;
+}
+
+.file-head-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
   max-width: var(--col);
   margin-inline: auto;
 }
 
-/* The header shares the page head's band; the row keeps the path and the
-   controls on one baseline. */
-.doc-head {
+.file-titles {
   display: flex;
-  align-items: center;
-  gap: 16px;
-  max-width: var(--col);
-  margin: 0 auto;
-  min-height: var(--ctl-sm);
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
 }
 
-/* The relative path is data: mono, one line, ellipsized from the right so the
-   file's own name stays visible. (`doc-path` is the prose's inline path, 2.7.) */
-.doc-head-path {
-  flex: 1;
+/* Where the file is, above what it is: the address is quiet data. */
+.file-dir-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  color: var(--ink);
+}
+
+.file-dir {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
 }
 
-.doc-meta {
+/* A file that is gone is a state about the file, not a failure of the app. */
+.file-gone {
   flex: 0 0 auto;
+  font-size: var(--fs-2xs);
+  color: var(--danger);
+}
+
+/* The name is the one loud thing in the head; everything else in it is quiet,
+   so the reader's eye lands on what they opened. */
+.file-name {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--read);
+  font-size: var(--fs-title);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+/* Encoding and truncation are data about the file, written once and small;
+   `tabular-nums` keeps a state from shifting the row. One line of type puts
+   the group's foot on the name's line. */
+.file-meta {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 12px;
   font-size: var(--fs-2xs);
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
 }
 
-.doc-back {
+.file-act {
+  padding: 0 2px;
   font-size: var(--fs-2xs);
   color: var(--ink-3);
   transition: color var(--fast) var(--ease);
 }
-.doc-back:hover {
+.file-act:hover {
   color: var(--ink);
 }
 
-/* Asking about the whole file is an aside, so it is the one vermilion word in
-   the head; its count is the data beside the label. It stays --aside-ink, the
-   legible vermilion for text, and the wash only says it can be pressed. */
-.doc-asides {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--icon-gap);
-  padding: 0 6px;
-  border-radius: var(--r-xs);
-  font-size: var(--fs-2xs);
-  color: var(--aside-ink);
-  transition: background var(--fast) var(--ease);
-}
-.doc-asides:hover {
-  background: var(--aside-wash);
+/* The sheet: one column of reading, the reader's own width — the same `--col`
+   a conversation uses, so the two columns do not disagree about how wide a
+   page is. */
+.file-sheet {
+  max-width: var(--col);
+  margin-inline: auto;
 }
 
-/* A file that is gone is a state about the file, not a failure of the app. */
-.doc-missing {
+/* The head ends here; the sheet starts just under it, at the foot of the fade,
+   so the first line is read at full ink and the head still needs no line. */
+.file-scroll {
+  padding-top: 24px;
+  padding-bottom: var(--note-dock-clear);
+}
+
+/* A page-sized error is one sentence in danger ink; the sentence is the whole
+   message, so no frame or second line is added around it. */
+.file-error {
+  margin: 0;
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
   color: var(--danger);
 }
 
-/* 「本文的旁问」: the document's own list in the margin. */
+/* 「本文的旁问」: transitional. Margin still draws this list while step 4 has
+   not moved the right column to the conversation; the rules go with it. */
 .aside-list-title {
   flex: 1;
   min-width: 0;

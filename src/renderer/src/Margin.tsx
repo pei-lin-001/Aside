@@ -76,7 +76,7 @@ export function Margin() {
   const [treeOpen, setTreeOpen] = useState(false)
   const dragging = useRef(false)
   const closeTree = useCallback(() => setTreeOpen(false), [])
-  const isDocView = useChat((s) => s.view.kind === 'document')
+  const isDocView = useChat((s) => s.view.kind === 'file')
   const asidesOpen = useChat((s) => s.asidesOpen)
   const setAsidesOpen = useChat((s) => s.setAsidesOpen)
   // A document's margin names its root after the file, never 主对话: the root
@@ -281,7 +281,7 @@ function DocAsideList({ onClose }: { onClose: () => void }) {
     // A merged passage carries every aside that covers it; any of them lands
     // the reader on the same wash.
     document
-      .querySelector(`.doc-body [data-aside~="${mark.thread.id}"]`)
+      .querySelector(`.file-sheet [data-aside~="${mark.thread.id}"]`)
       ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }
 

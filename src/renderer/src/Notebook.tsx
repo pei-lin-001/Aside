@@ -379,12 +379,19 @@ export function Notebook() {
     // came back finds its way into the results.
   }, [query, openId, summaries, saved])
 
-  // The launcher rides above the composer, which grows with the draft.
+  // The launcher rides above the composer, which grows with the draft. The
+  // middle column is a file sometimes and has no composer then: the pen comes
+  // down to the page's own edge instead of keeping a height that was another
+  // view's.
+  const viewKind = useChat((s) => s.view.kind)
   useLayoutEffect(() => {
     const composer = dockRef.current
       ?.closest<HTMLElement>('.page')
       ?.querySelector<HTMLElement>('.composer-page')
-    if (!composer) return
+    if (!composer) {
+      setComposerHeight(0)
+      return
+    }
     const measure = () => {
       const height = composer.getBoundingClientRect().height
       setComposerHeight((previous) => (Math.abs(previous - height) < 0.5 ? previous : height))
@@ -393,7 +400,7 @@ export function Notebook() {
     observer.observe(composer)
     measure()
     return () => observer.disconnect()
-  }, [])
+  }, [viewKind])
 
   // A window that shrank must not strand the panel outside the glass.
   useEffect(() => {

@@ -8,14 +8,34 @@ const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer
 const read = (name) => readFile(join(src, name), 'utf8')
 
 // Both panes are the same shell, so a fix cannot land in one and miss the other.
-test('主对话、分支面板与文档视图都通过 Conversation 渲染', async () => {
-  for (const pane of ['ConversationView.tsx', 'Margin.tsx', 'DocumentView.tsx']) {
+test('主对话与分支面板都通过 Conversation 渲染', async () => {
+  for (const pane of ['ConversationView.tsx', 'Margin.tsx']) {
     const source = await read(pane)
     assert.match(source, /from '\.\/Conversation'/, `${pane} 没有 import Conversation`)
     assert.match(source, /<Conversation\b/, `${pane} 没有用 <Conversation>`)
     assert.doesNotMatch(source, /<Composer\b/, `${pane} 自己渲染了 Composer`)
     assert.doesNotMatch(source, /<Thread\b/, `${pane} 自己渲染了 Thread`)
   }
+})
+
+// The middle column is a file, not a second conversation: it must not borrow
+// the shell, the composer or the thread, or the file would grow a message list.
+test('中栏只有文件：FileView 不经过对话的壳', async () => {
+  const source = await read('FileView.tsx')
+  for (const name of ['Conversation', 'Composer', 'Thread']) {
+    assert.doesNotMatch(
+      source,
+      new RegExp(`from '\\./${name}'`),
+      `FileView 引了 ${name}，中栏会变成第二种正文`
+    )
+  }
+  // Same scroller contract as the panes, so the shared scroll and the note
+  // dock keep working over a file.
+  assert.match(
+    source,
+    /className="pane-scroll page-scroll file-scroll"/,
+    'FileView 的滚动容器不再是 pane-scroll + page-scroll'
+  )
 })
 
 // The shell switches on `view`; the conversation column is one of the views.
@@ -26,22 +46,33 @@ test('App 通过 ConversationView 渲染主栏', async () => {
   assert.doesNotMatch(app, /<Conversation\b/, 'App 绕过 ConversationView 直接渲染了 Conversation')
 })
 
-// The third view is a page of the project, not another conversation pane.
-test('App 对 project 视图渲染 ProjectView', async () => {
+// The shell switches on `view`: two kinds — a conversation, or the one file
+// opened over it. A file is not a session, so opening it does not move the
+// session, the stream or the margin's focus.
+test('App 只有两种视图，file 交给 FileView', async () => {
   const app = await read('App.tsx')
-  assert.match(app, /from '\.\/ProjectView'/, 'App 没有 import ProjectView')
+  assert.match(app, /from '\.\/FileView'/, 'App 没有 import FileView')
   assert.match(
     app,
-    /view\.kind === 'project'[\s\S]{0,200}<ProjectView/,
-    'App 没有把 project 视图交给 ProjectView'
+    /view\.kind === 'file'[\s\S]{0,160}<FileView/,
+    'App 没有把 file 视图交给 FileView'
   )
+  assert.match(app, /from '\.\/ConversationView'/, 'App 没有 import ConversationView')
+  assert.doesNotMatch(app, /ProjectView|DocumentView/, 'App 还留着已经不存在的视图')
 })
 
-// A document is its own pane, rendered through the same shell as a conversation.
-test('App 对 document 视图渲染 DocumentView', async () => {
-  const app = await read('App.tsx')
-  assert.match(app, /from '\.\/DocumentView'/, 'App 没有 import DocumentView')
-  assert.match(app, /<DocumentView\s+doc=\{view\.doc\}/, 'App 没有把 document 视图交给 DocumentView')
+// A file's line numbers are chrome, not text: they sit in their own span, never
+// inside the `data-src` span, because `spanOf()` reads an element's textContent.
+// A digit in there would turn every line into a whole-line snapshot and throw
+// each selection offset away (step 3 risk 3).
+test('代码行号在 [data-src] 之外', async () => {
+  const source = await read('SourceCode.tsx')
+  assert.match(
+    source,
+    /<span className="doc-ln"[^>]*>[\s\S]{0,160}<span className="doc-line" data-src=/,
+    'SourceCode 的每一行不是「行号，然后是带 data-src 的行」'
+  )
+  assert.doesNotMatch(source, /doc-ln"[^>]*data-src/, '行号自己带了 data-src')
 })
 
 // 2.7: a file session reads like any conversation row, with a glyph before the

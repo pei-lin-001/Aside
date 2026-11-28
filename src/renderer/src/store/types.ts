@@ -17,20 +17,14 @@ import type {
   Settings
 } from '../../../shared/types'
 
-/** What the main column shows. Follows the open session, never persisted. */
-type View =
-  | { kind: 'conversation' }
-  | { kind: 'document'; doc: DocRef }
-  | { kind: 'project'; projectId: string; path: string } // path '' is the project root
+/**
+ * What the main column shows: the conversation, or the one file the reader
+ * opened over it. A file is not a session of its own, so this never follows
+ * the session and is never persisted.
+ */
+type View = { kind: 'conversation' } | { kind: 'file'; doc: DocRef }
 
-/** One step back: where the reader was, and the conversation that was open. */
-interface ViewEntry {
-  view: View
-  /** Only a conversation view has one; a document is found again by its key. */
-  sessionId?: string
-}
-
-/** The document a document view is showing; null outside that view. */
+/** The file the file view is showing; null outside that view. */
 interface OpenDoc {
   doc: DocRef
   /** docKey(doc); a snapshot with another key belongs to another file. */
@@ -42,7 +36,7 @@ interface OpenDoc {
   error?: string
 }
 
-/** One project directory, as the project page (or a click) asked for it. */
+/** One project directory, as a browse step asked for it. */
 interface OpenDir {
   projectId: string
   path: string
@@ -70,13 +64,14 @@ interface Store {
   /** Thread shown in the margin, null when the margin is closed. */
   focusThreadId: string | null
   view: View
-  /** The open document's snapshot; null outside a document view. */
+  /** The open file's snapshot; null outside the file view. */
   openDoc: OpenDoc | null
-  /** The project directory the project page is showing. */
+  /** The project directory a browse step listed. */
   openDir: OpenDir | null
-  /** Places the reader came from, newest last; never persisted. */
-  viewStack: ViewEntry[]
-  /** Whether the document view's aside list is showing. */
+  /**
+   * Transitional until step 4: whether the file's aside list is showing in the
+   * margin while nothing is focused. `Margin` still reads it.
+   */
   asidesOpen: boolean
   stream: ChatStream | null
   settingsOpen: boolean
@@ -113,26 +108,31 @@ interface Store {
   stop(): void
   fork(parentThreadId: string, nodeId: string, quote?: string): void
   focus(threadId: string | null): void
-  setView(view: View): void
-  /** Opens a document, finding its one session or creating one that is not saved until asked. */
-  openDocument(doc: DocRef, file?: DocFile): Promise<void>
-  /** Opens a project page at one directory; the conversation stays as it was. */
-  openProject(projectId: string, path?: string): void
-  /** Probes a path, then opens it as a directory or (after reading it) as a file. */
+  /**
+   * Shows one file in the middle column. The session, the stream and the
+   * margin's focus stay where they are: opening a file is not a move.
+   */
+  openFile(doc: DocRef, file?: DocFile): Promise<void>
+  /** Puts the conversation back in the middle column; the file's place is kept. */
+  closeFile(): void
+  /** Probes a path, then opens it as a file (after reading it) or as a folder. */
   openProjectPath(projectId: string, path: string): Promise<void>
-  /** Returns to the previous view, or does nothing when the stack is empty. */
-  back(): Promise<void>
-  /** Reads the open document if the snapshot is not already for this file. */
+  /**
+   * Transitional until step 5's browse popover: the rail's project row and a
+   * folder path have no page left to open, so they only list the folder.
+   */
+  openProject(projectId: string, path?: string): void
+  /** Reads the open file if the snapshot is not already for it. */
   ensureDoc(doc: DocRef): Promise<void>
-  /** Reads the open document again; the snapshot stays until the new one arrives. */
+  /** Reads the open file again; the snapshot stays until the new one arrives. */
   reloadDoc(): Promise<void>
-  /** Lists a project directory if the page is not already showing it. */
+  /** Lists a project directory if it is not already listed. */
   ensureDir(projectId: string, path: string): Promise<void>
-  /** Saves the open session even if it is a document session with nothing asked. */
+  /** Saves the open session even if nothing was asked in it yet. */
   pinSession(): Promise<void>
-  /** Opens an aside on a passage of the open document, and shows it in the margin. */
-  forkDoc(locator: DocLocator, quote?: string): void
-  /** Shows or hides the document's aside list in the margin. */
+  /** Opens an aside on a passage of `doc`, and shows it in the margin. */
+  forkDoc(doc: DocRef, locator: DocLocator, quote?: string): void
+  /** Shows or hides the file's aside list in the margin. */
   setAsidesOpen(open: boolean): void
   setPreset(threadId: string, presetId: string): void
   setThinking(threadId: string, thinking: string): void
@@ -159,7 +159,7 @@ interface Store {
   dismissNotice(): void
 }
 
-export type { ChatStream, OpenDir, OpenDoc, Store, View, ViewEntry }
+export type { ChatStream, OpenDir, OpenDoc, Store, View }
 
 /** The store's setter and getter, for helpers that cannot import `useChat`. */
 export type StoreSet = StoreApi<Store>['setState']
@@ -180,18 +180,16 @@ export type SessionsSlice = Pick<
   'newSession' | 'openSession' | 'removeSession' | 'nameSession' | 'focus'
 >
 
-export type ViewSlice = Pick<Store, 'setView'>
-
 export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool'>
 
 export type ThreadsSlice = Pick<Store, 'fork' | 'setPreset' | 'setThinking'>
 
-export type DocSlice = Pick<
+export type FileSlice = Pick<
   Store,
-  | 'openDocument'
-  | 'openProject'
+  | 'openFile'
+  | 'closeFile'
   | 'openProjectPath'
-  | 'back'
+  | 'openProject'
   | 'ensureDoc'
   | 'reloadDoc'
   | 'ensureDir'

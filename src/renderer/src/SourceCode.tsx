@@ -1,18 +1,22 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { codeToTokensWithThemes, type ThemedTokenWithVariants } from 'shiki'
 import { asideIds, sourceLines, splitByRanges, type AsideRange, type SourceLine } from './docSource'
-import { Icon } from './icons/Icon'
 import { codeLang } from './projectFiles'
 
 /**
  * A whole file, read as code or plain text.
  *
- * One `<span class="doc-line">` per line, each carrying `data-src` with the
- * line's offsets in the file. That is the line's whole contract: a selection
- * inside it resolves exactly, so a passage can be quoted without guessing at
- * markdown syntax. For the same reason the body is not `codeToHtml` output —
- * shiki's markup would wrap and split the text — only its tokens: the line's
- * text stays character for character what the file holds, whitespace included.
+ * One row per line: a quiet line number in its own span, then the line's text
+ * in a `<span class="doc-line" data-src>`. That is the line's whole contract —
+ * a selection inside it resolves exactly, so a passage can be quoted without
+ * guessing at syntax. The number must therefore stay *outside* the `data-src`
+ * span: `spanOf()` reads an element's `textContent`, so a digit inside it would
+ * make every line read as a snapshot of the whole line and throw the selection
+ * offset away.
+ *
+ * Long lines do not wrap: the sheet keeps one column (`--col`), and the code
+ * scrolls sideways inside it. The number is sticky at the left, on the paper,
+ * so it stays put while the text moves under it.
  */
 
 /** Above this a file is shown plain: one shiki pass over a book would stall the window. */
@@ -37,7 +41,7 @@ export const SourceCode = memo(function SourceCode({
   ranges = NO_RANGES
 }: {
   text: string
-  /** Only used to choose the language; the header shows the path. */
+  /** Only used to choose the language; the head shows the path. */
   path?: string
   /** Merged asides from `mergeRanges(docMarkers(...))`; a covered run takes the wash. */
   ranges?: readonly AsideRange[]
@@ -47,7 +51,6 @@ export const SourceCode = memo(function SourceCode({
   const highlight = text.length > 0 && text.length <= HIGHLIGHT_MAX
   const [near, setNear] = useState(false)
   const [tokens, setTokens] = useState<ThemedTokenWithVariants[][] | null>(null)
-  const [copied, setCopied] = useState(false)
   const body = useRef<HTMLDivElement>(null)
 
   // Same rule as `CodeBlock`: colouring is invisible until the block is looked
@@ -90,14 +93,8 @@ export const SourceCode = memo(function SourceCode({
     }
   }, [text, lang, highlight, near])
 
-  // An empty file has an empty body, not an empty code frame.
+  // An empty file has an empty sheet, not an empty code frame.
   if (text === '') return null
-
-  const copy = () => {
-    void navigator.clipboard.writeText(text)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1400)
-  }
 
   /** The line's tokens, or undefined when they do not join back to its text. */
   const lineRow = (line: SourceLine, index: number): ThemedTokenWithVariants[] | undefined => {
@@ -161,27 +158,23 @@ export const SourceCode = memo(function SourceCode({
     )
   }
 
+  // Every number takes the same width, from the widest number in the file:
+  // `ch` is the gutter's own mono digit, so a file of 9 or 900 lines still has
+  // one code column. The padding is part of the width (border-box).
+  const gutter = `calc(${String(lines.length).length}ch + 16px)`
+
   return (
-    <figure className="code doc-code">
-      <figcaption className="code-bar">
-        <span className="code-lang">{lang}</span>
-        <button
-          className="code-copy"
-          onClick={copy}
-          type="button"
-          aria-label={copied ? '已复制' : '复制'}
-          data-name={copied ? '已复制' : '复制'}
-        >
-          <Icon name={copied ? 'check' : 'copy'} size="sm" />
-        </button>
-      </figcaption>
-      <div className="code-body doc-code-body" ref={body}>
-        {lines.map((line, index) => (
-          <span className="doc-line" data-src={`${line.start}:${line.end}`} key={line.start}>
+    <div className="doc-scroll" ref={body}>
+      {lines.map((line, index) => (
+        <span className="doc-line-row" key={line.start}>
+          <span className="doc-ln" style={{ width: gutter }} aria-hidden="true">
+            {index + 1}
+          </span>
+          <span className="doc-line" data-src={`${line.start}:${line.end}`}>
             {lineBody(line, index)}
           </span>
-        ))}
-      </div>
-    </figure>
+        </span>
+      ))}
+    </div>
   )
 })

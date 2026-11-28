@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ConfirmHost } from './Confirm'
 import { ConversationView } from './ConversationView'
-import { DocumentView } from './DocumentView'
+import { FileView } from './FileView'
 import { Margin } from './Margin'
 import { Notebook } from './Notebook'
 import { HoverNames } from './HoverNames'
 import { Icon } from './icons/Icon'
-import { ProjectView } from './ProjectView'
 import { Rail } from './Rail'
 import { NoticeBar } from './Notice'
 import { ProjectPathsContext } from './projectPaths'
@@ -90,21 +89,14 @@ export function App() {
       <Rail onFold={toggleRail} folded={!rail} />
       <ProjectPathsContext.Provider value={paths}>
         <main className="page">
-          {view.kind === 'conversation' ? (
+          {view.kind === 'file' ? (
+            <FileView doc={view.doc} rail={rail} onToggleRail={toggleRail} />
+          ) : (
             <ConversationView
               threadId={mainThreadId}
               rail={rail}
               onToggleRail={toggleRail}
             />
-          ) : view.kind === 'project' ? (
-            <ProjectView
-              projectId={view.projectId}
-              path={view.path}
-              rail={rail}
-              onToggleRail={toggleRail}
-            />
-          ) : (
-            <DocumentView doc={view.doc} rail={rail} onToggleRail={toggleRail} />
           )}
           <Notebook />
         </main>

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { bootSlice } from './boot'
-import { docSlice } from './doc'
+import { fileSlice } from './file'
 import { modelsSlice } from './models'
 import { bindNoticeSink, noticeSlice } from './notice'
 import { projectsSlice } from './projects'
@@ -9,7 +9,6 @@ import { settingsSlice } from './settings'
 import { streamSlice } from './stream'
 import { threadsSlice } from './threads'
 import type { Store } from './types'
-import { viewSlice } from './view'
 
 const initialState = {
   ready: false,
@@ -22,7 +21,6 @@ const initialState = {
   view: { kind: 'conversation' } as const,
   openDoc: null,
   openDir: null,
-  viewStack: [],
   asidesOpen: false,
   stream: null,
   settingsOpen: false,
@@ -42,10 +40,9 @@ export const useChat = create<Store>()((set, get, api) => ({
   ...noticeSlice(set, get, api),
   ...bootSlice(set, get, api),
   ...sessionsSlice(set, get, api),
-  ...docSlice(set, get, api),
+  ...fileSlice(set, get, api),
   ...streamSlice(set, get, api),
   ...threadsSlice(set, get, api),
-  ...viewSlice(set, get, api),
   ...settingsSlice(set, get, api),
   ...modelsSlice(set, get, api),
   ...projectsSlice(set, get, api)

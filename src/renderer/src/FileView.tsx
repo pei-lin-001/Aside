@@ -1,0 +1,351 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { docKey, docLabel, normalizeDocPath } from '../../shared/docRef'
+import { ENCODING_LABEL } from '../../shared/textEncoding'
+import type { DocLocator, DocRef } from '../../shared/types'
+import { buildTextLocator } from './anchor'
+import { DocMarkdown } from './DocMarkdown'
+import { boundaryOf, sourceElements, spansFromDom } from './docSelection'
+import { docMarkers, mergeRanges, resolveSelection, type DocMark } from './docSource'
+import { Icon } from './icons/Icon'
+import { markdownFile } from './projectFiles'
+import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
+import { watchSelection, type PickedPassage } from './selection'
+import { SourceCode } from './SourceCode'
+import { useChat } from './store'
+
+/** No snapshot to resolve against: every aside reads as moved away from its text. */
+const NO_TEXT = { text: '', hash: '' }
+const NO_MARKS: DocMark[] = []
+
+/** A selection already measured against the file, waiting for the chip's click. */
+interface DocPick {
+  start: number
+  end: number
+  x: number
+  y: number
+}
+
+/** The file's own name, extension included: a document writes `turn.ts`. */
+function fileName(doc: DocRef): string {
+  if (doc.kind !== 'file') return docLabel(doc)
+  const path = normalizeDocPath(doc.path)
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+
+/** The folder the file sits in; at the project root, the project's name. */
+function folderName(doc: DocRef, project: string | undefined): string {
+  if (doc.kind !== 'file') return ''
+  const path = normalizeDocPath(doc.path)
+  const at = path.lastIndexOf('/')
+  return at < 0 ? (project ?? '') : path.slice(0, at)
+}
+
+/**
+ * One file of the reader's project, filling the middle column.
+ *
+ * The column is a page, not a conversation: a head that names the file, and a
+ * sheet that holds nothing but the file's text. Markdown goes through the same
+ * pipeline as an answer, so a fence, a table or a formula reads the way it does
+ * beside it; everything else is shown line by line with the line's offsets in
+ * the file, so a selection resolves to an exact passage. There is no composer:
+ * the question a passage raises belongs to the margin (step 4), and this view
+ * only opens one.
+ *
+ * The head sits outside the scroller, so the text fades under it rather than
+ * scrolling beneath a sticky bar. States (`GB18030`, `已截断`) are data, not
+ * explanations: the header never says more than what the file is and how to
+ * leave it.
+ */
+export function FileView({
+  doc,
+  rail,
+  onToggleRail
+}: {
+  doc: DocRef
+  rail: boolean
+  onToggleRail: () => void
+}) {
+  const session = useChat((s) => s.session)
+  const openDoc = useChat((s) => s.openDoc)
+  const projectName = useChat(
+    (s) => s.projects.find((item) => doc.kind === 'file' && item.id === doc.projectId)?.name
+  )
+  const ensureDoc = useChat((s) => s.ensureDoc)
+  const reloadDoc = useChat((s) => s.reloadDoc)
+  const closeFile = useChat((s) => s.closeFile)
+  const focus = useChat((s) => s.focus)
+  const setAsidesOpen = useChat((s) => s.setAsidesOpen)
+  const forkDoc = useChat((s) => s.forkDoc)
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  const [pick, setPick] = useState<DocPick | null>(null)
+  const [copied, setCopied] = useState(false)
+  // Which file a remembered place was restored for: a re-read changes the
+  // snapshot but not the reader's place, so it must not restore again.
+  const restored = useRef<string | null>(null)
+
+  const key = docKey(doc)
+  // A document is one file of a project today; the ref's other kinds have no
+  // reader yet, and nothing here may watch or re-read them.
+  const fileDoc = doc.kind === 'file' ? doc : null
+  // The snapshot can be cleared without the file changing: opening the same
+  // session from the rail is a fresh destination. Keyed on whether there is one
+  // for this file, so a failure does not start a read loop.
+  const hasSnapshot = openDoc?.key === key
+  useEffect(() => {
+    void ensureDoc(doc)
+  }, [key, hasSnapshot, ensureDoc])
+
+  // A chip measured against another file would fork the wrong passage.
+  useEffect(() => {
+    setPick(null)
+    setCopied(false)
+  }, [key])
+
+  // The file can change under the reader. The main process watches its folder,
+  // and the window regaining focus is the fallback for a watcher that went
+  // quiet (an atomic save, a network mount). Both only ask for a re-read: the
+  // text and the marks resolve against the new snapshot, while an aside
+  // already opened keeps the excerpt it was opened with.
+  useEffect(() => {
+    if (!fileDoc) return
+    void window.api
+      .watchDoc({ projectId: fileDoc.projectId, path: fileDoc.path })
+      .catch(() => undefined)
+    const onFocus = () => {
+      if (document.hasFocus()) void reloadDoc()
+    }
+    window.addEventListener('focus', onFocus)
+    const stop = window.api.onDocChanged((change) => {
+      // Asked of the store, not of this render: a change that lands while the
+      // view is moving belongs to whatever file is open when it arrives.
+      const open = useChat.getState().openDoc
+      const changed = docKey({
+        kind: 'file',
+        projectId: change.projectId,
+        path: change.path
+      })
+      if (!open || open.key !== changed) return
+      void reloadDoc()
+    })
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      stop()
+      // The folder was watched for the file that was open, not for the window.
+      void window.api.watchDoc(null).catch(() => undefined)
+    }
+  }, [key, reloadDoc])
+
+  const file = openDoc?.key === key && openDoc.status === 'ready' ? openDoc.file : undefined
+  const missing = openDoc?.key === key && openDoc.status === 'missing'
+  const failure = openDoc?.key === key && openDoc.status === 'error' ? openDoc.error : undefined
+  const path = doc.kind === 'file' ? normalizeDocPath(doc.path) : ''
+  const asMarkdown = markdownFile(path)
+
+  // The reader's place in this file. A file is not a conversation: one opened
+  // for the first time starts at its beginning, so only a place that was
+  // actually recorded is restored. Re-reads keep the place that was recorded.
+  useLayoutEffect(() => {
+    if (!scroller || !file) return
+    if (restored.current !== key) {
+      const spot = recallScroll(key)
+      const max = scroller.scrollHeight - scroller.clientHeight
+      scroller.scrollTop = spot ? restoreTop(spot, max).top : 0
+      restored.current = key
+    }
+    const onScroll = () =>
+      rememberScroll(key, {
+        top: scroller.scrollTop,
+        atBottom: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < NEAR_TAIL
+      })
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => scroller.removeEventListener('scroll', onScroll)
+  }, [scroller, key, file])
+
+  // Both the marks in the text and the margin's list resolve against the same
+  // answer; a streamed delta replaces the session but not its threads, so
+  // neither is recomputed while an answer arrives.
+  const marks = useMemo(
+    () =>
+      session
+        ? docMarkers(session, doc, file ? { text: file.text, hash: file.hash } : NO_TEXT)
+        : NO_MARKS,
+    [session?.threads, doc, file?.text, file?.hash]
+  )
+  const ranges = useMemo(() => mergeRanges(marks), [marks])
+
+  // Read the selection while the DOM range is still the reader's: a chip click
+  // comes later, and by then only its clone would be left.
+  useEffect(() => {
+    if (!scroller) return
+    return watchSelection(scroller, (picked: PickedPassage | null) => {
+      if (!picked) {
+        setPick(null)
+        return
+      }
+      const elements = sourceElements(scroller)
+      const from = boundaryOf(elements, picked.range.startContainer, picked.range.startOffset)
+      const to = boundaryOf(elements, picked.range.endContainer, picked.range.endOffset)
+      const resolved = from && to ? resolveSelection(spansFromDom(scroller, elements), from, to) : null
+      if (!resolved) {
+        setPick(null)
+        return
+      }
+      setPick({ start: resolved.start, end: resolved.end, x: picked.x, y: picked.y })
+    })
+  }, [scroller])
+
+  // Escape closes the file, but only when nothing else has claimed it: the
+  // settings sheet, a confirmation, the branch tree, the note card and a text
+  // field all come first, or a reader typing would lose their place.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const state = useChat.getState()
+      if (
+        state.settingsOpen ||
+        document.querySelector('.scrim-confirm, .thread-tree, .note-panel.is-open, [aria-modal="true"]')
+      )
+        return
+      const active = document.activeElement
+      if (
+        active instanceof HTMLElement &&
+        (active.isContentEditable ||
+          active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT')
+      )
+        return
+      state.closeFile()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  if (!session) return null
+
+  /** A marked passage opens the newest aside that covers it. */
+  const onBodyClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    const target = event.target as Element
+    const mark = target.closest('[data-aside]')
+    if (!mark || !scroller?.contains(mark)) return
+    // A copy button or a link inside a marked fence keeps its own action.
+    const control = target.closest('a, button')
+    if (control && mark.contains(control)) return
+    const ids = (mark.getAttribute('data-aside') ?? '').split(/\s+/).filter(Boolean)
+    const newest = ids[ids.length - 1]
+    if (!newest || !session.threads[newest]) return
+    focus(newest)
+    setAsidesOpen(true)
+  }
+
+  const fork = (at: DocPick) => {
+    if (!file) return
+    const locator: DocLocator = buildTextLocator({
+      text: file.text,
+      start: at.start,
+      end: at.end,
+      docHash: file.hash
+    })
+    // The quote is the file's own text for that span, not the rendered text: a
+    // passage over a formula, inline code or a fence keeps the markers, so the
+    // margin typesets the same thing the reader selected.
+    forkDoc(doc, locator, locator.kind === 'text' ? locator.text : undefined)
+    setPick(null)
+    window.getSelection()?.removeAllRanges()
+  }
+
+  const copy = () => {
+    if (!file) return
+    void navigator.clipboard.writeText(file.text)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1400)
+  }
+
+  const name = fileName(doc)
+  const folder = folderName(doc, projectName)
+  const encoding = file && file.encoding !== 'utf-8' ? ENCODING_LABEL[file.encoding] : undefined
+
+  return (
+    <>
+      <header className="page-head file-head">
+        {!rail && (
+          <button
+            type="button"
+            className="rail-unfold"
+            onClick={onToggleRail}
+            aria-label="展开对话列表"
+            aria-expanded={rail}
+            data-name="展开对话列表"
+          >
+            <Icon name="panel" />
+          </button>
+        )}
+        <div className="file-head-row">
+          <div className="file-titles">
+            <div className="file-dir-row">
+              <span className="file-dir" title={path || name}>
+                {folder}
+              </span>
+              {missing && <span className="file-gone">文件不在了</span>}
+            </div>
+            <h1 className="file-name" title={name}>
+              {name}
+            </h1>
+          </div>
+          <div className="file-meta">
+            {encoding && <span>{encoding}</span>}
+            {file?.truncated && <span>已截断</span>}
+            {file && !asMarkdown && (
+              <button type="button" className="file-act" onClick={copy} aria-live="polite">
+                {copied ? '已复制' : '复制'}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className="close"
+            onClick={closeFile}
+            aria-label="关闭文件"
+            data-name="关闭文件"
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+      </header>
+      <div
+        className="pane-scroll page-scroll file-scroll"
+        ref={setScroller}
+        onClick={onBodyClick}
+      >
+        {failure ? (
+          <article className="file-sheet">
+            <p className="file-error">{failure}</p>
+          </article>
+        ) : file ? (
+          asMarkdown ? (
+            <DocMarkdown source={file.text} ranges={ranges} scope={key} />
+          ) : (
+            <article className="file-sheet file-code">
+              <SourceCode text={file.text} path={path} ranges={ranges} />
+            </article>
+          )
+        ) : null}
+      </div>
+      {pick &&
+        file &&
+        createPortal(
+          <button
+            type="button"
+            className="fork-pick"
+            style={{ left: pick.x, top: pick.y }}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => fork(pick)}
+          >
+            <Icon name="fork" size="sm" /> 旁问
+          </button>,
+          document.body
+        )}
+    </>
+  )
+}

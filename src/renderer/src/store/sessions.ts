@@ -1,5 +1,4 @@
 import * as tree from '../session'
-import { viewFor } from '../view'
 import { openFirst } from './boot'
 import { reportError, textNotice } from './notice'
 import { cancelSessionSave, persist } from './persist'
@@ -55,9 +54,8 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       settingsOpen: false,
       view: { kind: 'conversation' },
       // A new conversation is a new destination, not somewhere the reader
-      // arrived from: whatever document or page was open is left behind.
+      // arrived from: whatever file was open is left behind.
       openDoc: null,
-      viewStack: [],
       asidesOpen: false
     })
     if (!(await persist(session, true))) return
@@ -80,19 +78,15 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       // A quit while waiting for approval leaves a row whose buttons can only
       // reach a request that no longer exists; settle it on the way in.
       const session = tree.settleStoppedTools(stored)
-      // A legacy document session opens its file (step 7 will instead open the
-      // conversation and open the file beside it). The snapshot is cleared so
-      // DocumentView's ensureDoc reads it fresh; a direct open from the rail is
-      // a new destination, so the stack goes too.
+      // A legacy document session opens as a conversation. Step 7 opens its
+      // file beside it; until then the middle column is the conversation, as
+      // it is for every other session (3.3).
       set({
         session,
         focusThreadId: null,
-        view: viewFor(session),
+        view: { kind: 'conversation' },
         openDoc: null,
-        viewStack: [],
-        asidesOpen: session.doc
-          ? window.innerWidth >= 1040 && tree.asidesForDoc(session, session.doc).length > 0
-          : false
+        asidesOpen: false
       })
       get().updateSettings({ activeSessionId: id })
       return true
