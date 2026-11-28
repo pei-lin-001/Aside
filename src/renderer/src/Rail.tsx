@@ -6,6 +6,7 @@ import { useChat } from './store'
 
 /** Whether the loose conversations are folded; a reader choice, so it survives restarts. */
 const CHATS_KEY = 'study-rail-chats'
+const PROJECTS_KEY = 'study-rail-projects'
 
 const dateLabel = (ts: number) => {
   const minutes = Math.round((Date.now() - ts) / 60000)
@@ -31,6 +32,9 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const mac = window.api.platform === 'darwin'
   const [foldedProjects, setFoldedProjects] = useState<string[]>([])
   const [chatsOpen, setChatsOpen] = useState(() => localStorage.getItem(CHATS_KEY) !== 'closed')
+  const [projectsOpen, setProjectsOpen] = useState(
+    () => localStorage.getItem(PROJECTS_KEY) !== 'closed'
+  )
 
   // A chat whose project is gone is still readable; it falls back to the top list.
   const known = new Set(projects.map((project) => project.id))
@@ -85,6 +89,17 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       localStorage.setItem(CHATS_KEY, 'open')
     }
     void newSession()
+  }
+
+  const showProjects = (next: boolean) => {
+    setProjectsOpen(next)
+    localStorage.setItem(PROJECTS_KEY, next ? 'open' : 'closed')
+  }
+
+  // A folder just opened should be seen, even if the section was folded.
+  const openFolder = () => {
+    showProjects(true)
+    void addProject()
   }
 
   const chatsIn = (project: Project) => sessions.filter((session) => session.projectId === project.id)
@@ -142,13 +157,28 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           </>
         )}
 
-        {projects.length > 0 && (
-          <h3 className="rail-label rail-label-icon">
+        <div className="rail-section">
+          <button
+            type="button"
+            className="rail-label rail-label-toggle"
+            aria-expanded={projects.length > 0 ? projectsOpen : undefined}
+            onClick={() => projects.length > 0 && showProjects(!projectsOpen)}
+          >
             <Icon name="folder" size="sm" />
-            项目
-          </h3>
-        )}
-        {projects.map((project) => {
+            <span className="rail-label-text">项目</span>
+            {projects.length > 0 && <Icon name="chevron" size="sm" className="rail-chevron" />}
+          </button>
+          <button
+            type="button"
+            className="rail-section-add"
+            onClick={openFolder}
+            aria-label="打开文件夹"
+            data-name="打开文件夹"
+          >
+            <Icon name="folder-plus" size="sm" />
+          </button>
+        </div>
+        {projectsOpen && projects.map((project) => {
           const open = !foldedProjects.includes(project.id)
           return (
             <div className="rail-project" key={project.id}>
@@ -185,10 +215,6 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           )
         })}
 
-        <button className="rail-add" onClick={() => void addProject()}>
-          <Icon name="folder-plus" size="sm" />
-          打开文件夹
-        </button>
       </div>
       <div className="rail-foot">
         <button className="ghost ghost-icon" onClick={() => setSettingsOpen(true)}>

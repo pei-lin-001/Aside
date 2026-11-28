@@ -548,12 +548,6 @@
   color: var(--ink-3);
 }
 
-.rail-label-icon {
-  display: flex;
-  align-items: center;
-  gap: var(--icon-gap);
-}
-
 .rail-label-toggle {
   display: flex;
   align-items: center;
@@ -581,6 +575,14 @@
 .rail-label-toggle:hover {
   background: var(--fill-hover);
   color: var(--ink-2);
+}
+/* With no project yet there is nothing to fold: the head is only a label. */
+.rail-label-toggle:not([aria-expanded]) {
+  cursor: default;
+}
+.rail-label-toggle:not([aria-expanded]):hover {
+  background: none;
+  color: var(--ink-3);
 }
 .rail-label-toggle svg {
   flex: 0 0 auto;
@@ -636,23 +638,38 @@
   margin-left: 15px;
 }
 
-.rail-add {
+.rail-section {
   display: flex;
   align-items: center;
-  gap: var(--icon-gap);
-  width: 100%;
-  height: var(--ctl);
-  margin-top: 6px;
-  padding: 0 8px;
+  gap: 2px;
+  margin: 14px 0 4px;
+}
+.rail-section > .rail-label {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.rail-section-add {
+  flex: 0 0 var(--ctl-sm);
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  display: grid;
+  place-items: center;
   border-radius: var(--r-sm);
-  font-size: var(--fs-xs);
-  text-align: left;
   color: var(--ink-3);
   transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
 }
-.rail-add:hover {
+.rail-section-add:hover {
   background: var(--fill-hover);
   color: var(--ink);
+}
+.rail-section-add:active {
+  background: var(--fill-active);
+}
+.rail-section-add:focus-visible {
+  color: var(--ink);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .rail-list {
