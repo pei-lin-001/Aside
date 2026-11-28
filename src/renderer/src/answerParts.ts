@@ -37,6 +37,8 @@ export interface LiveStatus {
 }
 
 export interface LiveStep {
+  /** The part's index: the same step keeps it while it grows, so rows can move. */
+  id: number
   kind: 'reasoning' | 'text' | 'tool'
   /** One line of the model's own words, or a tool's verb and target. */
   text: string
@@ -183,13 +185,14 @@ function toolDetail(call: ToolCall): string | undefined {
   return undefined
 }
 
-function stepOf(part: Part, current: boolean): LiveStep | null {
+function stepOf(part: Part, id: number, current: boolean): LiveStep | null {
   if (part.kind === 'tool') {
     const { call } = part
     // An approval stands outside the fold, so it never previews inside it.
     if (call.status === 'pending') return null
     const state = call.status === 'running' ? 'running' : call.status === 'ok' ? 'done' : 'failed'
     return {
+      id,
       kind: 'tool',
       text: toolText(call),
       icon: TOOL_ICON[call.name] ?? 'process',
@@ -199,7 +202,7 @@ function stepOf(part: Part, current: boolean): LiveStep | null {
   }
   const text = tailCut(lastSentence(part.text))
   if (!text) return null
-  return { kind: part.kind, text, state: current ? 'running' : 'done' }
+  return { id, kind: part.kind, text, state: current ? 'running' : 'done' }
 }
 
 /**
@@ -211,7 +214,7 @@ export function liveSteps(parts: Part[], max = 3): LiveStep[] {
   if (max <= 0) return []
   const steps: LiveStep[] = []
   for (let index = parts.length - 1; index >= 0 && steps.length < max; index -= 1) {
-    const step = stepOf(parts[index], index === parts.length - 1)
+    const step = stepOf(parts[index], index, index === parts.length - 1)
     if (step) steps.push(step)
   }
   return steps.reverse()

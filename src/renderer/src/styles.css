@@ -1817,6 +1817,18 @@
   min-height: 0;
   overflow: hidden;
 }
+/* Exactly as tall as the visible rows; the track is bottom-aligned, so rows
+   rolling off sit above the top edge and are clipped. */
+.process-steps-window {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: calc(var(--ctl-xs) * var(--rows, 0));
+  overflow: hidden;
+}
+.process-steps-track {
+  flex: 0 0 auto;
+}
 .process-step {
   display: flex;
   align-items: center;
@@ -1825,6 +1837,9 @@
   font-size: var(--fs-2xs);
   line-height: var(--ctl-xs);
   white-space: nowrap;
+  transition: opacity var(--slow) var(--ease);
+  /* backwards only: once in, the row's opacity is the fade rules' again */
+  animation: process-step-in var(--slow) var(--ease) backwards;
 }
 /* The newest row is the last child and keeps --ink-3; the older two step back. */
 .process-step:nth-last-child(2) {
@@ -1832,6 +1847,14 @@
 }
 .process-step:nth-last-child(3) {
   opacity: var(--step-fade-3);
+}
+.process-step.is-leaving {
+  opacity: 0;
+}
+@keyframes process-step-in {
+  from {
+    opacity: 0;
+  }
 }
 .process-step-mark {
   display: grid;

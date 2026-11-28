@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { MessageNode, Part, ToolCall, Thread } from '../../shared/types'
 import { Icon } from './icons/Icon'
@@ -245,36 +245,142 @@ function Elapsed({ startedAt }: { startedAt: number }) {
   return <span className="process-meta">{`· ${elapsedSeconds(startedAt, now)} 秒`}</span>
 }
 
+/** The rows under a closed fold as they were, plus the ones rolling off the top. */
+interface StepMotion {
+  newest: number
+  leaving: LiveStep[]
+  added: number
+  seq: number
+}
+
+function translateY(element: HTMLElement): number {
+  const { transform } = getComputedStyle(element)
+  return transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42
+}
+
+function motionTiming(element: HTMLElement): KeyframeAnimationOptions {
+  const style = getComputedStyle(element)
+  const duration = parseFloat(style.getPropertyValue('--slow')) * 1000
+  return {
+    duration: Number.isFinite(duration) ? duration : 240,
+    easing: style.getPropertyValue('--ease').trim() || 'ease-out'
+  }
+}
+
 /**
  * The last few steps under a closed fold, newest at the bottom. It stays mounted
  * while the fold is open or the message settles so its height can close; the
  * grid row is what transitions, not the rows.
+ *
+ * A new step rolls in like a ticker: the track sits bottom-aligned in a window
+ * as tall as the visible rows, the rows that fell off stay rendered above the
+ * window for one slide, and the track slides from where the old rows were up to
+ * rest. A slide cut short by the next step starts from wherever it had got to.
  */
 function LivePreview({ steps, shown }: { steps: LiveStep[]; shown: boolean }) {
+  const windowRef = useRef<HTMLDivElement>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
+  const previous = useRef<LiveStep[]>(steps)
+  const newest = steps.at(-1)?.id ?? -1
+  const [motion, setMotion] = useState<StepMotion>(() => ({
+    newest,
+    leaving: [],
+    added: 0,
+    seq: 0
+  }))
+
+  // Derived during render, so a row rolling off keeps its node (and fades out)
+  // instead of being dropped and remounted a commit later.
+  if (newest !== motion.newest) {
+    const forward = newest > motion.newest
+    const oldest = steps[0]?.id ?? Number.POSITIVE_INFINITY
+    setMotion({
+      newest,
+      leaving: forward
+        ? [...motion.leaving, ...previous.current].filter((step) => step.id < oldest)
+        : [],
+      added: forward ? steps.filter((step) => step.id > motion.newest).length : 0,
+      seq: motion.seq + 1
+    })
+  }
+
+  useLayoutEffect(() => {
+    previous.current = steps
+  })
+
+  useLayoutEffect(() => {
+    const track = trackRef.current
+    const frame = windowRef.current
+    if (motion.seq === 0 || !track || !frame) return
+    const offset = translateY(track)
+    const fromHeight = frame.getBoundingClientRect().height
+    for (const animation of [...track.getAnimations(), ...frame.getAnimations()]) animation.cancel()
+    const seq = motion.seq
+    const settle = (): void =>
+      setMotion((current) =>
+        current.seq === seq && current.leaving.length ? { ...current, leaving: [] } : current
+      )
+    const row = (track.lastElementChild as HTMLElement | null)?.offsetHeight ?? 0
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!shown || still || motion.added === 0 || row === 0) {
+      settle()
+      return
+    }
+    const timing = motionTiming(frame)
+    const slide = track.animate(
+      [
+        { transform: `translateY(${offset + motion.added * row}px)` },
+        { transform: 'translateY(0)' }
+      ],
+      timing
+    )
+    const toHeight = steps.length * row
+    if (Math.abs(fromHeight - toHeight) > 0.5) {
+      frame.animate([{ height: `${fromHeight}px` }, { height: `${toHeight}px` }], timing)
+    }
+    slide.onfinish = settle
+  }, [motion.seq])
+
   return (
     <div className={`process-steps ${shown ? 'process-steps-open' : ''}`} aria-hidden={!shown}>
       <div className="process-steps-inner">
-        {steps.map((step, index) => (
-          <div className={`process-step is-${step.state}`} key={index}>
-            <span className="process-step-mark">
-              {step.kind === 'tool' && step.icon ? <Icon name={step.icon} size="sm" /> : null}
-            </span>
-            <span className="process-step-text">{step.text}</span>
-            {step.kind === 'tool' && step.state === 'running' && (
-              <span className="process-dot process-step-dot" aria-hidden="true" />
-            )}
-            {step.kind === 'tool' && step.state === 'done' && step.detail && (
-              <span className="process-step-detail">
-                <Icon name="check" size="sm" />
-                <span>{step.detail}</span>
-              </span>
-            )}
-            {step.kind === 'tool' && step.state === 'failed' && (
-              <span className="process-step-detail">失败</span>
-            )}
+        <div
+          className="process-steps-window"
+          ref={windowRef}
+          style={{ '--rows': steps.length } as React.CSSProperties}
+        >
+          <div className="process-steps-track" ref={trackRef}>
+            {/* One list, so a row moving from the visible set to the leaving
+                set keeps its node and fades instead of being remounted. */}
+            {[...motion.leaving, ...steps].map((step, index) => (
+              <StepRow step={step} leaving={index < motion.leaving.length} key={step.id} />
+            ))}
           </div>
-        ))}
+        </div>
       </div>
+    </div>
+  )
+}
+
+function StepRow({ step, leaving = false }: { step: LiveStep; leaving?: boolean }) {
+  return (
+    <div className={`process-step is-${step.state}${leaving ? ' is-leaving' : ''}`}>
+      <span className="process-step-mark">
+        {step.kind === 'tool' && step.icon ? <Icon name={step.icon} size="sm" /> : null}
+      </span>
+      <span className="process-step-text">{step.text}</span>
+      {step.kind === 'tool' && step.state === 'running' && (
+        <span className="process-dot process-step-dot" aria-hidden="true" />
+      )}
+      {step.kind === 'tool' && step.state === 'done' && step.detail && (
+        <span className="process-step-detail">
+          <Icon name="check" size="sm" />
+          <span>{step.detail}</span>
+        </span>
+      )}
+      {step.kind === 'tool' && step.state === 'failed' && (
+        <span className="process-step-detail">失败</span>
+      )}
     </div>
   )
 }
