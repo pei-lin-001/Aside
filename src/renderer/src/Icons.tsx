@@ -139,6 +139,43 @@ export function FolderIcon() {
 }
 
 
+/** A speedometer: the gauge behind the answer's tok/s figure. */
+export function GaugeIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M3.6 16.2a8.4 8.4 0 1 1 16.8 0"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <path d="M12 13 16.2 8.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <circle cx="12" cy="13" r="1.25" fill="currentColor" />
+    </svg>
+  )
+}
+
+/** A stack of disks: the conversation's stored tokens and cache hits. */
+export function DatabaseIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <ellipse cx="12" cy="5.9" rx="7.1" ry="2.9" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M4.9 5.9v5.7c0 1.6 3.18 2.9 7.1 2.9s7.1-1.3 7.1-2.9V5.9"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <path
+        d="M4.9 11.6v6.1c0 1.6 3.18 2.9 7.1 2.9s7.1-1.3 7.1-2.9v-6.1"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
 /** Send: a plain upward arrow, the shape every composer uses now. */
 export function SendIcon() {
   return (

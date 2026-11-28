@@ -423,6 +423,8 @@ export function resetAnswer(session: Session, nodeId: string): Session {
     tools: [],
     wire: undefined,
     usage: undefined,
+    // A new attempt gets its own clock; the old answer's speed is not its own.
+    timing: undefined,
     error: undefined,
     createdAt: Date.now()
   })

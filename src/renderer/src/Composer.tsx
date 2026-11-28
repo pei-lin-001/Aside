@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { SendIcon, StopIcon, ThinkIcon } from './Icons'
 import { Select } from './Select'
+import { StatsLine } from './StatsLine'
 import { ThinkSelect } from './ThinkSelect'
 import { resolvePreset, resolveThinking, useChat } from './store'
 
@@ -123,6 +124,7 @@ export function Composer({ threadId, voice, placeholder }: Props) {
           )}
         </div>
       </div>
+      <StatsLine threadId={threadId} />
     </div>
   )
 }

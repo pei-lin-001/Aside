@@ -545,7 +545,7 @@
 }
 
 /* The head is a band of the page's own paper, not a frame: text that scrolls up
-   dies under its lower edge instead of running into the meta line. The fade
+   dies under its lower edge instead of sitting against the title. The fade
    mirrors the one above the composer, and is exactly as tall as the scroller's
    top padding, so nothing is dimmed while the thread sits at the top. */
 .page-head {
@@ -576,13 +576,6 @@
   font-weight: 500;
   line-height: 1.3;
   letter-spacing: -0.01em;
-}
-
-.page-meta {
-  max-width: var(--col);
-  margin: 6px auto 0;
-  font-size: var(--fs-xs);
-  color: var(--ink-3);
 }
 
 .page-scroll {
@@ -1462,6 +1455,9 @@
 
 .composer {
   flex: 0 0 auto;
+  /* The stats line answers to the pane's width, not the window's: a branch can
+     be 330px wide on a full-size desktop. */
+  container-type: inline-size;
 }
 
 .composer-page {
@@ -1669,6 +1665,60 @@
 .send-stop:hover {
   background: var(--danger-wash);
   color: var(--danger);
+}
+
+/* --- live stats under a composer -----------------------------------------
+   One muted line: this thread's rounds and speed, the conversation's tokens,
+   this thread's context ring. Groups are kept on one line and lose their least
+   important part first rather than wrapping under a narrow branch pane.
+------------------------------------------------------------------------- */
+
+.stats-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  max-width: var(--col);
+  min-height: 16px;
+  margin: 6px auto 0;
+  overflow: hidden;
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.stats-group {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.stats-group svg {
+  flex: 0 0 auto;
+  opacity: 0.85;
+}
+
+.stats-sep {
+  opacity: 0.55;
+}
+
+@container (max-width: 380px) {
+  .stats-cache,
+  .stats-sep-cache {
+    display: none;
+  }
+}
+
+@container (max-width: 320px) {
+  .stats-rounds,
+  .stats-sep-rounds {
+    display: none;
+  }
 }
 
 /* --- select: chevron, padding and popup are ours -------------------------- */

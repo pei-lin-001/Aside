@@ -5,10 +5,8 @@ import { Margin } from './Margin'
 import { PanelIcon } from './Icons'
 import { Rail } from './Rail'
 import { Settings } from './Settings'
-import { capEndpoint, contextSize, effectiveContextLimit, promptReserve } from './session'
-import { branchNote } from '../../shared/prompts'
 import { normalizeReading } from '../../shared/reading'
-import { resolvePreset, useChat } from './store'
+import { useChat } from './store'
 
 export function App() {
   const ready = useChat((s) => s.ready)
@@ -17,7 +15,6 @@ export function App() {
   const notice = useChat((s) => s.notice)
   const bootError = useChat((s) => s.bootError)
   const settings = useChat((s) => s.settings)
-  const projects = useChat((s) => s.projects)
   const dismissNotice = useChat((s) => s.dismissNotice)
 
   // The rail folds away; the choice survives a restart.
@@ -44,18 +41,6 @@ export function App() {
     style.setProperty('--read', `var(--stack-${reading.font})`)
   }, [reading.fontScale, reading.leading, reading.col, reading.font])
 
-  // Whatever the current model publishes about itself, fetched once per model.
-  const preset = session && settings ? resolvePreset(session, settings, session.mainThreadId) : null
-  const presetProvider = preset
-    ? settings?.providers.find((item) => item.id === preset.providerId)
-    : undefined
-  const meta = useChat((s) => (preset ? s.modelMeta[`${preset.providerId}:${preset.model}`] : null))
-  const cacheVersion = useChat((s) => s.cacheVersion)
-  const ensureModelMeta = useChat((s) => s.ensureModelMeta)
-  useEffect(() => {
-    if (preset?.model) void ensureModelMeta(preset.providerId, preset.model)
-  }, [preset?.providerId, preset?.model, cacheVersion, ensureModelMeta])
-
   if (!ready) return <div className="boot">正在打开笔记…</div>
 
   if (bootError)
@@ -72,30 +57,8 @@ export function App() {
   if (!session) return <div className="boot">正在打开笔记…</div>
 
   const main = session.threads[session.mainThreadId]
-  const branches = Object.keys(session.threads).length - 1
-  // A brand-new conversation has no title and no counts worth showing.
+  // A brand-new conversation has no title worth showing.
   const blank = main.nodeIds.length === 0
-  // A preset's own ceiling wins; otherwise the model's own window.
-  const limit = preset
-    ? effectiveContextLimit(
-        preset.contextLimit,
-        meta?.contextLength,
-        presetProvider ? capEndpoint(presetProvider) : undefined
-      )
-    : 0
-  const root = session.projectId
-    ? projects.find((project) => project.id === session.projectId)?.root
-    : undefined
-  const reserve = promptReserve({
-    ...(root ? { root } : {}),
-    ...(settings?.preferences?.prompt ? { prompts: settings.preferences.prompt } : {})
-  })
-  // Costed the way the send path builds the request; the main column carries no
-  // note itself, so for it this argument changes nothing.
-  const used = contextSize(session, session.mainThreadId, limit, undefined, reserve, {
-    note: branchNote(settings?.preferences?.prompt)
-  })
-  const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
 
   return (
     <div className={`shell ${rail ? '' : 'rail-folded'}`}>
@@ -120,14 +83,7 @@ export function App() {
                 </button>
               )}
               {!blank && (
-                <>
-                  <h1 className="page-title">{session.title || '未命名的钻研'}</h1>
-                  <p className="page-meta">
-                    {main.nodeIds.length} 条消息
-                    {branches > 0 ? `，${branches} 条分支` : ''}
-                    {limit > 0 ? `，${k(used)} / ${k(limit)}` : ''}
-                  </p>
-                </>
+                <h1 className="page-title">{session.title || '未命名的钻研'}</h1>
               )}
             </header>
           }

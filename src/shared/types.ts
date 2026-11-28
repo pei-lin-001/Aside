@@ -100,6 +100,17 @@ export interface Settings {
   preferences?: Preferences
 }
 
+/**
+ * The wall-clock ends of one answer's generation, stored so its tokens per
+ * second can be shown again after a reload without re-timing anything.
+ */
+export interface AnswerTiming {
+  /** Arrival of the first streamed token. */
+  firstTokenAt: number
+  /** When the provider finished the answer. */
+  doneAt: number
+}
+
 export interface MessageNode {
   id: string
   role: 'user' | 'assistant'
@@ -127,6 +138,8 @@ export interface MessageNode {
   error?: string
   /** Summed over the tool rounds that produced this answer. */
   usage?: Usage
+  /** Present only on answers whose provider reported output tokens. */
+  timing?: AnswerTiming
   createdAt: number
 }
 

@@ -212,6 +212,7 @@ test('重试清掉旧的用量和 wire，会话总量被替换而不是叠加', 
     node('u1', 'user', '问', { usage: { input: 10, output: 1 } }),
     node('a1', 'assistant', '答', {
       usage: { input: 100, output: 20, cached: 50, cacheWrite: 5 },
+      timing: { firstTokenAt: 1000, doneAt: 3000 },
       wire: [{ role: 'assistant', content: '答' }]
     })
   )
@@ -221,6 +222,7 @@ test('重试清掉旧的用量和 wire，会话总量被替换而不是叠加', 
   const reset = resetAnswer(session, 'a1')
   assert.equal(reset.nodes.a1.usage, undefined)
   assert.equal(reset.nodes.a1.wire, undefined)
+  assert.equal(reset.nodes.a1.timing, undefined)
   assert.equal(reset.nodes.a1.content, '')
   assert.deepEqual(reset.usage, { input: 10, output: 1 })
 

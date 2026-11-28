@@ -19,6 +19,8 @@ import { uid } from './session'
 interface ChatStream {
   requestId: string
   nodeId: string
+  /** When the first token arrived; the live tok/s clock starts here. */
+  firstTokenAt?: number
 }
 
 interface Store {
@@ -272,6 +274,11 @@ function appendPart(
 }
 
 function queueDelta(channel: 'answer' | 'thinking', text: string) {
+  // Stamp the first token as it arrives, not when the frame flushes: the live
+  // estimate divides by the time since this moment.
+  const { stream } = useChat.getState()
+  if (text && stream && stream.firstTokenAt === undefined)
+    useChat.setState({ stream: { ...stream, firstTokenAt: Date.now() } })
   deltaBuffer[channel] += text
   if (!deltaFrame) deltaFrame = requestAnimationFrame(flushDelta)
 }
@@ -381,6 +388,17 @@ export const useChat = create<Store>((set, get) => ({
         if (!node?.content.trim())
           next = tree.patchNode(session, stream.nodeId, {
             error: event.type === 'aborted' ? '已停止生成' : '模型没有返回内容'
+          })
+        // The provider's output count is final by now, so this pair of stamps
+        // is what the idle tok/s figure is recomputed from after a reload.
+        if (
+          event.type === 'done' &&
+          node?.content.trim() &&
+          node.usage?.output !== undefined &&
+          stream.firstTokenAt !== undefined
+        )
+          next = tree.patchNode(next, stream.nodeId, {
+            timing: { firstTokenAt: stream.firstTokenAt, doneAt: Date.now() }
           })
         set({ session: next, stream: null })
         persist(next, true)
