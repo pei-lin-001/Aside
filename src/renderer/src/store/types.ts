@@ -144,8 +144,6 @@ interface Store {
   closeQuickOpen(): void
   /** Folds or unfolds the rail, and closes the popover when folding. */
   setRailOpen(open: boolean): void
-  /** Saves the open session even if nothing was asked in it yet. */
-  pinSession(): Promise<void>
   /** Opens an aside on a passage of `doc` under the thread the right column shows. */
   forkDoc(doc: DocRef, locator: DocLocator, quote?: string): void
   /** Shows or hides the conversation layer beside an open file. */
@@ -208,7 +206,6 @@ export type FileSlice = Pick<
   | 'ensureDoc'
   | 'reloadDoc'
   | 'ensureDir'
-  | 'pinSession'
   | 'forkDoc'
   | 'setConvoOpen'
 >

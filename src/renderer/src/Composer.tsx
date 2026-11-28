@@ -51,8 +51,8 @@ export function Composer({
   // the session: a streamed delta replaces it every frame.
   const sessionId = useChat((s) => s.session?.id)
   // One composer is one session and thread. The same instance may be handed a
-  // different one (another conversation, the whole-file aside appearing) without
-  // being unmounted, so the key is also where the words are saved and loaded.
+  // different one (another conversation, a focused aside) without being
+  // unmounted, so the key is also where the words are saved and loaded.
   const composerKey = draftKey(sessionId, threadId)
   const [text, setText] = useState(() => readDraft(composerKey))
   const [dropping, setDropping] = useState(false)
@@ -103,8 +103,8 @@ export function Composer({
   }, [preset?.providerId, preset?.model, attachments.length, ensureModelMeta])
 
   // The words belong to the composer, not to the instance: switching thread
-  // (the whole-file aside appears, another conversation opens) shows that
-  // composer's draft, and the one left behind keeps its own.
+  // (a focused aside, another conversation) shows that composer's draft, and
+  // the one left behind keeps its own.
   useEffect(() => {
     setText(readDraft(composerKey))
   }, [composerKey])

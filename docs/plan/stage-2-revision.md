@@ -1,5 +1,7 @@
 # 第二阶段修订：文件在中栏，对话在右栏（技术设计）
 
+> 已实施，2026-11-28。
+
 2026-11-28 定稿。修订对象是已经实施到 `5281d63` 的第二阶段（`docs/plan/stage-2-files.md`）。那一版的机制大多留下（读文件、编码、位置、标记、路径入口），方向改了一条：**文件不再是「一场会话的正文」，而是读者此刻在读的一份文件；对话留在右栏。**
 
 这一版读完代码再写，凡是和 `stage-2-files.md` 冲突的段落以本文为准；没有提到的部分（`docRead`、`doc:probe`、`markdownSource` 的位置映射、`docSource` 的选区解析、`figureFence` / `normalizeMathMapped` 补 `position`、`--aside-wash` 的标记、路径检测）原样保留。

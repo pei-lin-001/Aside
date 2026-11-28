@@ -212,14 +212,6 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       }
     },
 
-    async pinSession() {
-      const session = get().session
-      if (!session) return
-      // A note names the conversation it was written in, so that conversation
-      // must exist on disk first.
-      await persist(session, true)
-    },
-
     forkDoc(doc, locator, quote) {
       const { session, settings, openDoc, view, focusThreadId, convoOpen } = get()
       if (!session || !settings) return

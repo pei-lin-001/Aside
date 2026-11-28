@@ -463,7 +463,7 @@ app.whenReady().then(async () => {
     }
   )
 
-  // A document view watches one file while it is open; null stops watching.
+  // The file view watches one file while it is open; null stops watching.
   // Watching is an optimisation, so a project whose folder is gone has nothing
   // to report here — reading the file already says so.
   ipcMain.handle('doc:watch', async (event, target: { projectId: string; path: string } | null) => {

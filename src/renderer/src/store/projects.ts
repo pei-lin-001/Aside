@@ -27,8 +27,7 @@ export const projectsSlice: SliceCreator<ProjectsSlice> = (set, get) => ({
     const state = get()
     const open = state.session
     // A conversation belongs to the project its file or its own id names —
-    // including a file session that was never saved and so is not in
-    // `sessions` at all.
+    // a legacy document session keeps its project inside `session.doc`.
     const sessionGone = open !== null && sessionProjectId(open) === id
     // The open file goes with the project it was read from; a file left on
     // screen would fail every re-read once its project is gone.
@@ -36,6 +35,9 @@ export const projectsSlice: SliceCreator<ProjectsSlice> = (set, get) => ({
       state.view.kind === 'file' &&
       state.view.doc.kind === 'file' &&
       state.view.doc.projectId === id
+    // The rail's popover lists one project's files; removing that project
+    // closes it.
+    const browsing = state.browser?.projectId === id
     // The project and its conversations go together; the folder on disk stays.
     try {
       await window.api.removeProject(id)
@@ -45,12 +47,13 @@ export const projectsSlice: SliceCreator<ProjectsSlice> = (set, get) => ({
       ])
       set({ projects, sessions })
       if (sessionGone) {
-        // openFirst and newSession each reset the view and the file; nothing
-        // of the removed project may stay open behind them.
+        // openFirst and newSession each reset the view, the file and the
+        // overlays; nothing of the removed project may stay open behind them.
         if (!(await openFirst(get, sessions.map((meta) => meta.id)))) await get().newSession()
         return
       }
       if (fileGone) get().closeFile()
+      if (browsing) get().closeBrowser()
     } catch (error) {
       reportError(error, { what: '移除项目' })
     }

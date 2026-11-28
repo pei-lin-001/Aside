@@ -7,9 +7,10 @@
  * message do not have to be handed the project through every component between
  * them and the app.
  *
- * Null is the answer for a plain conversation: nothing in the text is clickable
- * then (2.1). The project id is the one `sessionProjectId()` derives, never
- * `session.projectId` — a file session keeps its project inside `session.doc`.
+ * Null is the answer for a conversation outside any project: nothing in the
+ * text is clickable then (2.1). The project id is the one `sessionProjectId()`
+ * derives, never `session.projectId` — a legacy file session keeps its project
+ * inside `session.doc`.
  */
 
 import { createContext, useContext } from 'react'

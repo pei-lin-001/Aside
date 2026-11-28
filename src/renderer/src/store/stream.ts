@@ -270,9 +270,9 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
     })
 
     set({ session: next, notice: null })
-    // A document session is already `named`, so no title request refreshes the
-    // rail for it: the first save that puts it on disk is what lists it there
-    // and on the project page.
+    // A legacy document session is already `named`, so no title request
+    // refreshes the rail for it: the first save that puts it on disk is what
+    // lists it there.
     const listIfNew = async (): Promise<void> => {
       if (get().sessions.some((meta) => meta.id === next.id)) return
       try {

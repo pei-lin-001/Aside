@@ -28,9 +28,9 @@ export function App() {
   const view = useChat((s) => s.view)
   const bootError = useChat((s) => s.bootError)
   const settings = useChat((s) => s.settings)
-  // The project every path in the text points into. A file session has no
-  // `projectId` of its own, so it comes from `sessionProjectId()`; a plain
-  // conversation has none, and then nothing in the text is clickable.
+  // The project every path in the text points into: the session's own, or —
+  // for a legacy file session — the one inside `session.doc`. Without one,
+  // nothing in the text is clickable.
   const projectId = useChat((s) => (s.session ? sessionProjectId(s.session) : undefined))
   const openProjectPath = useChat((s) => s.openProjectPath)
   const rail = useChat((s) => s.railOpen)

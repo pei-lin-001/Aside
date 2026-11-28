@@ -4,10 +4,8 @@ import test from 'node:test'
 import {
   docKey,
   docLabel,
-  docSessionMeta,
   normalizeDocPath,
   normalizeDocRef,
-  recentDocs,
   sessionProjectId
 } from '../src/shared/docRef.ts'
 import {
@@ -108,23 +106,6 @@ test('sessionProjectId：文件正文给项目，其余看会话自己的 projec
   assert.equal(sessionProjectId({ projectId: 'p1', doc: file('a.md', '') }), 'p1')
 })
 
-test('docSessionMeta：同一份正文取最新保存的那一场', () => {
-  const key = file('./a//b.md')
-  const sessions = [
-    { id: 'old', title: '旧', updatedAt: 5, doc: file('a/b.md') },
-    { id: 'other', title: '别的', updatedAt: 99, doc: file('c.md') },
-    { id: 'plain', title: '对话', updatedAt: 100 },
-    { id: 'new', title: '新', updatedAt: 9, doc: key }
-  ]
-  assert.equal(docSessionMeta(sessions, file('a/b.md')).id, 'new')
-  assert.equal(docSessionMeta(sessions, key).id, 'new')
-  assert.equal(docSessionMeta(sessions, paper('w1')), undefined)
-  assert.equal(docSessionMeta([], key), undefined)
-  // The path is normalized for the match, not for the answer: a ref that is
-  // absent is not a document.
-  assert.equal(docSessionMeta([{ id: 'plain', title: '对话', updatedAt: 1 }], key), undefined)
-})
-
 test('normalizeDocPath 与 docKey 用同一套折法，不改大小写与 Unicode', () => {
   assert.equal(normalizeDocPath('./a//b.md/'), 'a/b.md')
   assert.equal(normalizeDocPath('a/b.md'), 'a/b.md')
@@ -136,45 +117,6 @@ test('normalizeDocPath 与 docKey 用同一套折法，不改大小写与 Unicod
   for (const path of ['./a//b.md/', 'a/b.md', './/a/b.md', 'notes/a.md']) {
     assert.equal(docKey(file(path)), `file:p1:${normalizeDocPath(path)}`)
   }
-})
-
-test('recentDocs：同 docKey 取最新、按 updatedAt 倒序、只取本项目、上限 5', () => {
-  const meta = (id, updatedAt, doc, projectId) => ({
-    id,
-    title: id,
-    updatedAt,
-    ...(doc ? { doc } : {}),
-    ...(projectId !== undefined ? { projectId } : {})
-  })
-  const sessions = [
-    meta('g', 1, file('g.md')),
-    meta('a-old', 30, file('notes/a.md')),
-    // The same document spelled differently: one row, and the newest save wins.
-    meta('a-new', 50, file('./notes//a.md/')),
-    meta('b', 40, file('b.md')),
-    meta('c', 60, file('c.md')),
-    meta('d', 10, file('d.md')),
-    meta('e', 5, file('e.md')),
-    // Papers, plain conversations and other projects are not this page's files.
-    meta('paper', 80, paper('w1')),
-    meta('plain', 90, undefined, 'p1'),
-    meta('other', 100, file('h.md', 'p2')),
-    // A document names its project even when the meta's own field is absent.
-    meta('derived', 70, file('i.md'))
-  ]
-
-  assert.deepEqual(recentDocs(sessions, 'p1'), [
-    file('i.md'),
-    file('c.md'),
-    file('./notes//a.md/'),
-    file('b.md'),
-    file('d.md')
-  ])
-  assert.deepEqual(recentDocs(sessions, 'p1', 2), [file('i.md'), file('c.md')])
-  assert.deepEqual(recentDocs(sessions, 'p2'), [file('h.md', 'p2')])
-  assert.deepEqual(recentDocs(sessions, 'p3'), [])
-  assert.deepEqual(recentDocs([], 'p1'), [])
-  assert.deepEqual(recentDocs(sessions, 'p1', 0), [])
 })
 
 test('asidesForDoc：正文里的位置排序，整篇的排最后，嵌套分支跟着来源', () => {

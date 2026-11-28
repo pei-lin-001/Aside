@@ -25,34 +25,47 @@ src/main/       Electron 主进程
   grepRunner.ts 在 worker 线程里跑 grep：10 秒期限、停止、部分结果
   grepWorker.ts 搜索 worker 的入口（?modulePath 单独打包，随 asar 解包）
   glob.ts       find 的无依赖 glob 匹配
+  docRead.ts    读项目文件、列目录、索引项目文件（doc:read / doc:list / doc:index）
   textEncoding.ts  按内容识别 UTF-8 / UTF-16 / GB18030，并按原编码写回
 src/preload/    contextBridge，只暴露 src/shared/types.ts 里的 Api
 src/renderer/src/  React 界面
-  App.tsx       外壳：左栏、按 view 切换主栏、分支栏、笔记、设置
-  ConversationView.tsx  主栏：页眉 + Conversation
-  Conversation.tsx  一个面板的全部骨架：头 + 滚动区 + 输入框
+  App.tsx       外壳：左栏、按 view 切换中栏、右栏、笔记、设置、文件弹出层与 ⌘P
+  ConversationView.tsx  中栏的对话：页眉 + Conversation
+  FileView.tsx  中栏的文件：页眉、纸面、标记、选区旁问、滚动位置
+  Conversation.tsx  一个对话面板的全部骨架：头 + 滚动区 + 输入框
   Thread.tsx    消息列表与滚动跟随
   Composer.tsx  输入框、附件托盘、预设与思考选择、发送 / 停止
   attachmentView.tsx  附件托盘与查看层：缩略图、文件小条、整图查看
   StatsLine.tsx 输入框下面的统计行
   Message.tsx   一条消息、工具行、复制 / 重试 / 开分支
-  Margin.tsx    右侧分支面板：继承条、面包屑、分支树、拖拽宽度
+  Margin.tsx    右栏：rightPane 决定显示主对话还是某条旁问；面包屑、文件行、分支树、拖拽宽度
+  rightPane.ts  右栏显示哪一层（纯函数）
   JumpRail.tsx  右侧跳转栏
   Notebook.tsx  笔记面板
   Markdown.tsx  流式 Markdown、公式、代码高亮、图示接入
-  session.ts    纯函数：会话树、上下文继承、裁剪、token 估算
-  anchor.ts     正文锚点：选区 → locator，按当前正文重新定位
-  documentContext.ts  正文进请求的预算：全文、提纲 + 窗口、一行标题
-  view.ts       会话 → 中栏显示什么
+  DocMarkdown.tsx  文件的 Markdown：回答的插件链 + 位置映射与标记
+  SourceCode.tsx  整文件代码：逐行位置、行号、横向滚动
+  RailBrowser.tsx  左栏项目名的文件弹出层
+  QuickOpen.tsx  ⌘P 快速打开
+  session.ts    纯函数：会话树、上下文继承、裁剪、token 估算、分支树
+  anchor.ts     选区的 locator 与按当前文本回找
+  documentContext.ts  请求计划与首问的文件摘录（planExcerpt / requestPlan）
+  docSource.ts  文件里的标记：切行、合并、切分、docMarkers、L42–45
+  docSelection.ts / selection.ts  选区 → 文件偏移的 DOM 一侧，浮出的旁问按钮
+  markdownSource.ts  Markdown 渲染与文件偏移的映射
+  fileBrowser.ts  弹出层的过滤、路径与 ⌘P 的排序
+  recentFiles.ts  最近打开的文件（localStorage）
+  projectFiles.ts / projectPaths.ts  工具行与正文路径的项目根
   store/        zustand：状态 + 流式增量按帧合并，一份职责一个 slice
     index.ts    初始 state、slice 组合、对外导出（`./store` 解析到这里）
-    sessions / stream / threads / settings / models / projects / boot / persist / notice / view
+    sessions / stream / threads / settings / models / projects / boot / persist / notice / file / browse
   figure*.ts    图示解析、样式作用域、运行时
   richText.ts   正文与内联 SVG 的白名单
   usageStats.ts 用量页的纯统计
 src/shared/     共用类型和纯规则
-  types.ts      Api、Session、Thread、Anchor、DocRef、MessageNode、Note 等
-  docRef.ts     正文的键、标题、所属项目，「一份正文一场会话」
+  types.ts      Api、Session、Thread、Anchor、DocRef、DocFile、DocIndex、MessageNode、Note 等
+  docRef.ts     DocRef 的键、名字、所属项目
+  docExcerpt.ts 首问里那段文件原文：类型、校验、拼装
   sessionSchema.ts  会话文件版本、读时映射、写时镜像
   prompts.ts    一套系统提示词与三处可改写文本
   providerConfig.ts  地址规范化、认证头、思考写法
@@ -67,24 +80,29 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 `src/main/` 里 `agent.ts` 和 `store.ts` 直接 import Electron，测试不能加载；能测的纯逻辑都拆在别的模块里。
 
-## 一个面板，两个声音
+## 中栏与右栏
 
-主对话列和右侧分支面板不是两套界面，都通过 `Conversation` 渲染。传进去的只有头（页眉 / 面包屑）、`prefix`（引文 + 继承条，仅分支）和输入框占位文字。滚动区、输入框、空状态、工具行折叠、复制 / 重试按钮全在共用代码里。
+中栏是读者此刻在看的东西：一场对话（`ConversationView`）或一份文件（`FileView`）。右栏是同一场对话的另一个位置（`Margin`）：读者聚焦了某条旁问就显示那条，否则文件开着时显示主对话本身。两个对话面板都通过 `Conversation` 渲染（对话层和旁问层）；文件不走这条路，它没有消息、没有输入框。
 
-两条机械约束由 `tests/panes.test.mjs` 钉住：
+传进 `Conversation` 的只有头（页眉 / 面包屑）、`prefix`（文件行 + 引文 + 继承条，仅旁问层）和输入框占位文字。滚动区、输入框、空状态、工具行折叠、复制 / 重试按钮全在共用代码里。
 
-- `ConversationView.tsx` 和 `Margin.tsx` 只能通过 `<Conversation>` 渲染，不许自己组合 `<Thread>` / `<Composer>`；`App.tsx` 通过 `<ConversationView>` 渲染主栏，自己不碰 `<Conversation>`；
-- 滚动容器只有一个类名 `.pane-scroll`（`Thread.tsx` 的 `SCROLLER`），加第三个面板时不会静默失去滚动跟随。
+几条机械约束由 `tests/panes.test.mjs` 钉住：
 
-空对话在两个面板里都是空的：只有输入框，没有示例问题、占位标题或产品说明。
+- `ConversationView.tsx` 和 `Margin.tsx` 只能通过 `<Conversation>` 渲染，不许自己组合 `<Thread>` / `<Composer>`；`App.tsx` 通过 `<ConversationView>` 渲染中栏的对话，自己不碰 `<Conversation>`；
+- `FileView.tsx` 不许 import `Conversation` / `Composer` / `Thread`：中栏只有文件；
+- `Margin.tsx` 通过 `rightPane()` 决定显示哪一层，不在组件里另写一套判断；
+- 滚动容器只有一个类名 `.pane-scroll`（`Thread.tsx` 的 `SCROLLER`），对话面板都走它。
+
+空对话在两个对话面板里都是空的：只有输入框，没有示例问题、占位标题或产品说明。文件开着而会话还没说过话时，右栏是一条空线程加输入框，中栏仍是文件。
 
 ## 会话是一棵树
 
 一个 `Session` 包含 `nodes` 和 `threads`，`threads` 是一棵树。主线程没有 `parentThreadId`；每条分支记住：
 
 - `parentThreadId`：从哪条线程分出来；
-- `anchor`：从哪儿长出来。`{ kind: 'node', nodeId }` 是一条消息，`{ kind: 'doc', locator }` 是正文里的一处（或整篇），见「正文与锚点」；
+- `anchor`：从哪儿长出来。`{ kind: 'node', nodeId }` 是一条消息，`{ kind: 'doc', doc, locator, after? }` 是文件里的一处（或整篇），见「旁问的锚点」；
 - `quote?`：开分支时选中的那段话，只在界面上显示，拼请求时也作为引文带上；
+- `excerpt?`：文件旁问首问里带的那段原文，创建时算好，之后逐字节重放，见「首问带的文件文字」；
 - `nodeIds`：这条线程自己的消息；
 - `presetId?` / `thinking?`：这条线程临时选用的预设与思考档位。
 
@@ -100,9 +118,9 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
                                       →  上下文 = u1 a1 + 分支 1 到分叉点 + 分支 2 自己的
 ```
 
-实现是 `session.ts` 的 `walk()`。继承来的这一段和主对话自己的请求逐字节相同（系统提示词也一样），所以分支的第一条提问之前就是一个现成的缓存前缀。
+实现是 `session.ts` 的 `walk()`。消息锚点在父线程里找那个节点（找到就截到它，含）；文件锚点用 `after`（开旁问时父线程的最后一条消息）截，`after: null` 什么都不继承，`after` 缺失（旧文件）或找不到那个节点时退回整个继承。所以一条文件旁问的上下文在它诞生那一刻定下来，父线程后来再长也不进来。继承来的这一段和主对话自己的请求逐字节相同（系统提示词也一样），所以分支的第一条提问之前就是一个现成的缓存前缀。
 
-分支自己的话（`BRANCH_PROMPT`）不放在系统提示词里：它作为一段括号旁注，加在这条分支第一条提问的前面，排在继承的全部历史之后；如果有引文，再接「针对这段：> …」。旁注不存进节点，只在拼请求时加，所以界面里看到的还是读者自己打的字。它只在首问出现一次，此后每轮原样重放，分支自己的缓存前缀也稳定。正文旁问用同一个位置的 `DOC_ASIDE_PROMPT`：每条线程按自己的锚点选旁注，消息锚点用分支旁注，正文锚点用正文旁注。
+分支自己的话（`BRANCH_PROMPT`）不放在系统提示词里：它作为一段括号旁注，加在这条分支第一条提问的前面，排在继承的全部历史之后；文件旁问接着放那段摘录（`文件：…` / `第 N–M 行：` / 正文），最后如果有引文，再接「针对这段：> …」。旁注、摘录和引文都不存进节点，只在拼请求时加，所以界面里看到的还是读者自己打的字。它们只在首问出现一次，此后每轮原样重放，分支自己的缓存前缀也稳定。文件旁问用同一个位置的 `DOC_ASIDE_PROMPT`：每条线程按自己的锚点选旁注，消息锚点用分支旁注，文件锚点用文件旁注。
 
 空内容的节点（被停止、报错的回答）不回放给模型；但如果一轮里已经有工具结果，会保留有 `wire` 的部分。丢掉一条失败回答后，可能会出现两条连续的用户消息，供应商会拒绝（DeepSeek 的推理模型直接 400），所以在拼接时补一条合成的「（这一轮没有回答。）」。这条不计入界面历史，但按实际发送的字节计入 `contextSize()`。
 
@@ -112,7 +130,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 超出预算时从最旧的消息开始整条丢弃，最新一条永远保留，不做摘要。裁剪点不是每轮往前挪一条：那样每轮前缀都变，供应商的缓存永远命中不了。`keptEntries()` 按整段历史重放，越界后把裁剪点向前推到剩余预算的 60%（`TRIM_TARGET`），于是裁剪点大约每增长 40% 移动一次，两次移动之间前缀完全一致；裁剪点落在一条用户消息上，请求仍以用户消息开头。
 
-`contextMessages()` 和 `contextSize()` 用同一套计算；页眉的「已用 / 上限」也用它。`promptReserve()` 先扣掉系统提示词的成本（带正文时含正文段），有项目根时再扣工具 schema（`TOOL_SCHEMA_TOKENS = 520`，实测 JSON 大小）。没有有效上限时不显示 `used / 0`。
+`contextMessages()` 和 `contextSize()` 用同一套计算；页眉的「已用 / 上限」也用它。`promptReserve()` 先扣掉系统提示词的成本，有项目根时再扣工具 schema（`TOOL_SCHEMA_TOKENS = 520`，实测 JSON 大小）；文件旁问首问里那段摘录按 `entryCost()` 计价，所以上下文圆环和裁剪把它算进去了。没有有效上限时不显示 `used / 0`。
 
 ### 命名
 
@@ -120,29 +138,28 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 ## 提示词
 
-`src/shared/prompts.ts` 放在 shared，因为渲染层也要读默认文本。系统提示词只有一套拼法，主对话和分支发的是同一串字节：供应商按前缀缓存，分支继承的正好是主对话那一大段历史，system prompt 一变整段缓存就作废。带正文的会话在中间多一段正文，同一篇文档上所有旁问的 system 仍然逐字节相同（见「正文与锚点」）。
+`src/shared/prompts.ts` 放在 shared，因为渲染层也要读默认文本。系统提示词只有一套拼法，主对话和分支发的是同一串字节：供应商按前缀缓存，分支继承的正好是主对话那一大段历史，system prompt 一变整段缓存就作废。文件不进系统提示词，所以同一场对话里主对话、消息分支、文件旁问的 system 都逐字节相同（见「首问带的文件文字」）。
 
 顺序是：
 
 1. `MAIN_PROMPT`（角色 + 怎么讲，读者可改写）；
 2. `PLAIN_RULES`（说人话：默认读者聪明但不是行家、术语第一次出现就解释、先具体例子后一般结论、一句一事、公式前说要算什么、不写「显然」）；
-3. 文档会话才有的正文段（`documentSectionText()`：全文、提纲或一行标题）；
-4. 有项目根时的沙箱与工具段；
-5. `FIGURE_RULES`（什么时候画、怎么放、能用什么，读者可改写）。
+3. 有项目根时的沙箱与工具段；
+4. `FIGURE_RULES`（什么时候画、怎么放、能用什么，读者可改写）。
 
-主对话和分支共用同一份 `PLAIN_RULES` 与图示契约，分开写一定会漂。`systemPromptFor({ root, prompts, document })` 是唯一拼装点；`promptReserve()` 和主进程的 `runTurn` 用它，渲染层估预算、主进程拼真正发出的 system 消息。正文段由渲染层计划好，随 `ChatRequest.document` 带下来。
+主对话和分支共用同一份 `PLAIN_RULES` 与图示契约，分开写一定会漂。`systemPromptFor({ root, prompts })` 是唯一拼装点；`promptReserve()` 和主进程的 `runTurn` 用它，渲染层估预算、主进程拼真正发出的 system 消息。
 
 注入点在 `runTurn`：`history = [system, ...req.messages]`，之后每一轮工具调用都往同一个 `history` 里 push，所以 system 始终是第一条，位置稳定。OpenAI 兼容和 Ollama 放在 `messages[0]`；Anthropic 不接受 `role=system` 的消息，由 `anthropicMessages()` 过滤掉，放在顶层 `system`；OpenAI Responses 放在顶层 `instructions`；Gemini 放在 `systemInstruction`。
 
 设置 → 指令里可以改写三段：主对话、分支、图示。改写只替换那一段，`PLAIN_RULES`、项目沙箱这些共享规矩不开放改写——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩；编辑框显示的是此刻真正发给模型的文本，点「恢复内置」是把这个键删掉。
 
-## 正文与锚点
+## 正文与文件
 
-第一阶段把「正文」从「主线程的消息列表」推广成会话可以挂的东西，界面没有变：没有 `doc` 的会话就是今天的对话，带 `doc` 的会话是第二阶段的文档会话。第一阶段只把数据、请求拼装和迁移铺好。
+文件不是会话。第二阶段最初把「哪份正文」放进会话（`Session.doc`），一场文件一场会话；修订（2026-11-28）之后，文件是读者此刻在中栏读的一份东西：打开它不换会话、不停流、不动右栏的焦点，关掉它回到原来那场对话。旧的文档会话仍然读得出来：按普通对话打开，顺手把它那份文件读回中栏。
 
-### 正文的来源
+### 文件的引用
 
-`Session.doc?: DocRef` 说明这场会话问的是哪份正文。`DocRef` 有三种，只有 `file` 有代码路径：
+`DocRef` 有三种，只有 `file` 有代码路径：
 
 ```ts
 export type DocRef =
@@ -151,55 +168,109 @@ export type DocRef =
   | { kind: 'draft'; draftId: string }
 ```
 
-`src/shared/docRef.ts` 是两栏共用的一小套规则：`normalizeDocRef()` 校验从磁盘读回来的值，坏值丢弃；`docKey()` 给出「一份正文一场会话」的查找键（`file:<projectId>:<path>`，只合并 `//`、去掉开头的 `./` 和结尾的 `/`，不折大小写、不做 Unicode 归一化）；`docLabel()` 从路径取标题（文件名去掉扩展名）；`sessionProjectId()` 给出会话所属的项目（文件正文看 `doc.projectId`，普通对话看 `session.projectId`），`sessionIndex.ts` 用它填条目，第二阶段取工具根目录也用它；`docSessionMeta()` 在多场会话指向同一份正文时取 `updatedAt` 最新的那场，不合并、不迁移。`SessionMeta.doc` 跟着条目写进 `sessions/index.json`，`indexEntry()`、`cleanEntry()`、`sessionMeta()` 三处一起带，`INDEX_VERSION` 因此升到 2，旧索引整份重建一次。`paper` / `draft` 现在只有类型和这几条规则，没有代码会创建它们。
+`src/shared/docRef.ts` 是两边共用的一小套规则：`normalizeDocRef()` 校验从磁盘读回来的值，坏值丢弃；`normalizeDocPath()` 只折路径写法（`//`、开头的 `./`、结尾的 `/`），不折大小写、不做 Unicode 归一化；`docKey()` 给出一个文件的键（`file:<projectId>:<path>`）；`docLabel()` 取名字；`sessionProjectId()` 给出会话的工具根（旧文档会话看 `doc.projectId`，普通对话看 `session.projectId`）。修订删掉了「一份正文一场会话」的两个查询（`docSessionMeta()` / `recentDocs()`）：文件不再有会话，最近打开过的文件是界面状态（`recentFiles.ts`，`localStorage` 的 `study:recent-files`），不进会话文件。`SessionMeta.doc` 只为旧会话保留，索引仍然只读它。
 
-### 线程的锚点
+### 打开与关闭
 
-`Thread.anchor?: Anchor` 取代了 `forkFromNodeId`，同时回答「从哪儿长出来」和「继承到哪儿」：
+`view` 是 store 的一份状态，`{ kind: 'conversation' } | { kind: 'file', doc: DocRef }`，不落盘。`openFile()` 规范化路径、压快照（`openDoc`：loading / ready / missing / error，加上文本、编码、hash、字节数和是否截断）、`view: file`，并按窗口宽度设 `convoOpen`（≥ 1040 为开）；`closeFile()` 只把中栏交回对话。一次只开一份：同一份文件再点一次直接返回，快照、滚动位置和选区都还在；换一份先清快照再读，旧文件的位置留在 `scrollMemory`（键是 `docKey`）。
 
-- `{ kind: 'node', nodeId }`：从某条消息分出来，父线程继承到这条消息（含）；
-- `{ kind: 'doc', locator }`：从正文里的一处（或整篇）分出来，父线程全部继承——锚点不是消息。
+打开文件不动 `session`、不动 `stream`、不动 `focusThreadId`：右栏正在看的线程还在，流回来的回答继续写进同一个会话。关掉文件回到对话，右栏按 `rightPane()` 的规则（有焦点就是那条旁问，否则收起）。`✕` 和 `Esc` 都关文件，但 Esc 要先没有被别的东西认领：设置面板、确认框、⌘P、弹出层、分支树、笔记卡和正在输入的 `input` / `textarea` 都排在它前面。
 
-`DocLocator` 现在有两种：`{ kind: 'whole' }` 问整篇，`{ kind: 'text', start, end, lineStart, lineEnd, text, before, after, docHash }` 指一段。偏移是解码、统一换行（CRLF → LF）之后的 UTF-16 码元，行号从 1 开始；`before` / `after` 各最多 48 个字符，`text` 截到 4000（再长是整节，不是「这一段」）。第三、四阶段还会加 `page` 和结构化 markdown 的 kind，`resolveAnchor()` 认不出的 `kind` 一律当 `lost`。
+文件可能在读者读的时候变：主进程监视它的文件夹（`doc:watch`），窗口重新拿到焦点时也读一次。重读保留旧快照直到新文本到达，`hash` 相同就什么都不换；读不到（文件被删）才把页眉写成 `文件不在了`，正文区只留一句错误。切会话、新建对话会关掉文件；移除项目会关掉属于它的文件和弹出层。旧的文档会话在 `openSession()` 里先读它那份文件，读到了才 `openFile()`，读不出来就停在对话。
 
-`walk()` 的分叉点只读 `anchor`：消息锚点把父线程截在那条消息上，正文锚点不截。每条线程按自己的锚点选首问的旁注（消息锚点用 `BRANCH_PROMPT`，正文锚点用 `DOC_ASIDE_PROMPT`），文档旁问里再开的分支仍然拿分支旁注。`threadsForkedAt()` 也只认 `anchor.kind === 'node'`；`threadOutline()` / `threadLabel()` 只看 `parentThreadId` 和 `nodeIds`，没有改。`forkDocThread()` 和 `forkThread()` 摆在一起，是正文旁问的建线程入口，今天只有测试调用。
+### 中栏：FileView
 
-### 读时映射，写时镜像
+中栏只有两样：页眉和纸面。页眉上行是目录（在项目根时写项目名），下行是文件名，右侧同一行是编码、`已截断`、`对话`、`复制`、`✕`；标题和纸面内文对齐。纸面是一张抬起的纸（`--paper-raise` + `--shadow-sheet` + `--r-md`，内边距 28 / 32），正文宽度仍是读者在设置里选的 `--col`，纸面至少和窗格一样高，短的代码文件也读成一份文档而不是一张卡片。页眉在滚动区外面，内容在它下面用 `.page-head::after` 的渐变淡出，不画分隔线。
 
-`Session.schema` 升到 2（`SESSION_SCHEMA`，和设置自己的 `SCHEMA = 4` 是两套数），磁盘上的旧文件不批量升级，三件事分工：
+Markdown 文件走 `DocMarkdown`：回答的组件和插件链（公式映射、图示、表格、相对链接），加上 `markdownSource.ts` 的位置映射和标记。代码和纯文本走 `SourceCode`：每行两格，行号在 `.doc-ln`、正文在带 `data-src` 的 `.doc-line`，行号必须在 `data-src` 外面（`spanOf()` 读 `textContent`，行号进去就会让每行退化成整行快照，选区偏移全丢）。每行是一个行高的盒子，行号和正文顶对齐；空行用 `:empty::after` 补一个零宽字符，空行和代码行的节奏才一样。长行不折，横向滚动，行号 sticky 在左边，右边缘用一段渐隐接住被裁掉的字。
 
-- **读**：`loadSession()` 在交给界面之前过 `normalizeSession()`（`src/shared/sessionSchema.ts`）。有合法的 `anchor` 就用它，没有就从 `forkFromNodeId` 映射成 `{ kind: 'node', nodeId }`，映射完把 `forkFromNodeId` 从内存对象里删掉；`doc` 过 `normalizeDocRef()`，坏值丢弃；缺 `schema` 当 1。节点原样带过，`parts` / `processMs` / `timing` / `wire` / `usage` 一个都不碰。
-- **写**：`saveSession()` 写出之前过 `storedSession()`，写 `schema: 2` 和每个线程的 `anchor`，再按 `anchor` 派生一份 `forkFromNodeId` 镜像（正文锚点写 `null`），装回旧版本还能找到消息分叉点；镜像只在写时派生、读时忽略，两者不会不一致。非法 `doc` 直接抛错，不静默丢掉。`data:export` 也走 `storedSession()`，导出的文件和磁盘上的新格式同形。
-- **磁盘**：不改文件，除非它本来就要被保存。一场会话在第一次保存时自然升级，只读不改的会话永远保持旧结构，两种都能读。索引不走 `normalizeSession()`，它在 `sessionIndex.ts` 的 `reconcile()` 里自己解析文件、只取列表要用的字段，所以一个坏锚点不会连累列表。
+选一段文字，选区末尾出现 `⑂ 旁问`，点它以这段文本为锚点开一条旁问（见下）。问过的段落在正文里用 `--aside-wash` 打底（`docMarkers()` / `mergeRanges()`），点标记聚焦最新那条旁问，并把右栏的对话层叫开。状态：读文件中（纸面空着）、`文件不在了`、读取错误只写一句、`已截断` 在页眉、空文件纸面为空。
 
 ### 从选区到位置
 
-`src/renderer/src/anchor.ts` 是两个纯函数，今天只有测试调用，第二阶段把 DOM 选区接进来：
+`src/renderer/src/anchor.ts` 是选区与文件位置之间的纯函数：
 
 - `buildTextLocator({ text, start, end, docHash })` 把一次选区变成 `DocLocator`：算行号、取前后各 48 个字符、把过长的选区截到 4000 字符。`thread.quote` 和 `locator.text` 用同一份截断后的文本，右栏的引文和重新定位要搜的文本从写入那一刻起就一致。空选区或越界选区返回 `{ kind: 'whole' }`。
-- `resolveAnchor(locator, { text, hash })` 返回 `exact` / `moved` / `lost`，规则按「越确定越先」：`whole` 是 `exact`；`docHash` 没变是 `exact`；原偏移处的切片仍是原文是 `exact`；否则全文找 `locator.text`，用去掉空白差异的 `before` / `after` 筛掉重复出现，筛到一处、几处（或一处不剩但原句还在全文里）都取离原 `start` 最近的一处，给 `moved`；原句全篇不出现才是 `lost`。结果不写回：同一个 locator 在同一份正文上每次算出同样的结果，一次错的启发式不该被固化。
+- `resolveAnchor(locator, { text, hash })` 返回 `exact` / `moved` / `lost`，规则按「越确定越先」：`whole` 是 `exact`；`docHash` 没变是 `exact`；原偏移处的切片仍是原文是 `exact`；否则全文找 `locator.text`，用去掉空白差异的 `before` / `after` 筛掉重复出现，筛到一处、几处（或一处不剩但原句还在全文里）都取离原 `start` 最近的一处，给 `moved`；原句全篇不出现才是 `lost`。结果不写回：同一个 locator 在同一份文本上每次算出同样的结果，一次错的启发式不该被固化。
 
-### 正文进请求
+DOM 一侧在 `docSelection.ts`：`sourceElements()` / `spansFromDom()` 把渲染出来的 `[data-src]` 片段按顺序摊平，`boundaryOf()` 和 `resolveSelection()` 把选区两端换算成文件偏移。行内代码、公式、围栏这些由语法渲染出来、读者看不到语法的结构带着整段的区间（快照），选区落在上面就整段引用。`selection.ts` 负责浮出的按钮和位置，`markdownSource.ts` 负责 Markdown 的偏移映射。
 
-正文不进 `messages`，进系统提示词。`systemPromptFor({ root, prompts, document })` 在 `PLAIN_RULES` 之后、项目沙箱之前插入 `documentSectionText(document)`。`DocumentSection` 只有 `title` / `text` / `mode` 三样，`mode` 是 `whole`（全文）、`outline`（markdown 标题行，没有标题时取每 100 行的第一行）或 `title`（窗口连一行正文都放不下，只剩标题一句）。
+标记的反向过程在 `docSource.ts`：`sourceLines()` 切行、`mergeRanges()` 合并重叠的区间、`splitByRanges()` 切分文本节点、`asideIds()` 写 `data-aside`、`docMarkers()` 把每条旁问的锚点解析成当前文本里的区间并按 `session.threads` / 文件 / hash 缓存，`linesOf()` 给引文和文件行算 `L42–45`。标记按 `docKey(anchor.doc)` 过滤：一份文件只画它自己那些旁问，旁问里再开的分支共用最近的 doc 锚点。
 
-`planDocumentContext()`（`src/renderer/src/documentContext.ts`）按预算挑一种：先扣掉系统提示词的成本，正文最多占剩下的 `DOC_SHARE = 0.6`；没有窗口时按 `DOC_WHOLE_MAX = 48000` 封顶；整篇放不下就换成提纲，并给正文锚点配一段 `WINDOW_LINES = 120` / `WINDOW_TOKENS = 2000` 的窗口，随首问发出；连 `DOC_MIN_TOKENS = 200` 都放不下就只剩标题，引文照发。正文段只由文本、标题、mode 和预算决定，不由锚点决定：同一篇文档上两个不同锚点得到逐字节相同的 `section`，引文、窗口、线程 id、时间都不进系统提示词。这就是同一篇文档上所有旁问共享的那段缓存前缀，也是分支继承历史能命中缓存的同一个道理。
+### 旁问的锚点
 
-`ChatRequest.document` 把渲染层计划好的这段交给主进程，`runTurn()` 转给同一个 `systemPromptFor()`。正文不在主进程读：第三、四阶段的正文不是文件，而且渲染层本来就要有这份文本才能显示和定位。`promptReserve({ document })` 把这段算进固定成本，裁剪先给正文让路；`requestContext()` 让附件闸门和真正发出的请求用同一份 reserve、旁注和窗口。
+`Thread.anchor?: Anchor` 同时回答「从哪儿长出来」和「继承到哪儿」：
 
-### 工具
+- `{ kind: 'node', nodeId }`：从某条消息分出来，父线程继承到这条消息（含）；
+- `{ kind: 'doc', doc, locator, after? }`：从文件里的一处（或整篇）分出来。`doc` 放在锚点里，一场对话可以碰过好几份文件；`after` 是创建那一刻父线程的最后一条消息（`null` 表示当时父线程还没有消息，什么都不继承；缺省只出现在旧文件里，表示父线程整个继承）。
 
-文档旁问只读：`runTurn()` 在项目根下按 `req.document` 是否存在调用 `toolSchemas({ readOnly })`，只发 `ls` / `read` / `grep` / `find`。模型从记忆里点名 `write` / `edit` 时 `mutates()` 会把它拦下，不开审批，直接返回「只读旁问」。根目录和普通项目对话完全一样，工具只在项目里。正文是打开时读到的快照，外部改动不会在请求中途进来。
+`DocLocator` 有两种：`{ kind: 'whole' }` 问整篇，`{ kind: 'text', start, end, lineStart, lineEnd, text, before, after, docHash }` 指一段。偏移是解码、统一换行（CRLF → LF）之后的 UTF-16 码元，行号从 1 开始；`before` / `after` 各最多 48 个字符，`text` 截到 4000（再长是整节，不是「这一段」）。以后还会加 `page` 和结构化 markdown 的 kind，`resolveAnchor()` 认不出的 `kind` 一律当 `lost`。
 
-### 中栏与 view
+`cutOf()` 按锚点截父线程：消息锚点截在那条消息上，文件锚点截在 `after`；`after` 缺失时整个继承，`after` 指向的消息不在了也退回整个继承（手改过的文件不致命）。`after` 让一条旁问的上下文在它诞生时定下来：父线程后来再长，旧旁问的请求前缀不变，供应商的缓存一直命中，模型也不会突然「记得」读者之后说的别的事。
 
-`view` 是 store 的一份状态，`{ kind: 'conversation' } | { kind: 'document', doc: DocRef }`，不落盘。`viewFor(session)`（`src/renderer/src/view.ts`）由 `openSession()` 调用：会话有 `doc` 就是文档，`newSession()` 回到对话。`App.tsx` 只留一个 switch：`ConversationView`（页眉 + `<Conversation>`）或第二阶段的 `DocumentView`；`Notebook` / `Margin` 留在外壳里，两个视图共用。第一阶段没有创建文档会话的入口，所以 `document` 这一支还是空的中栏，`tests/panes.test.mjs` 钉的是 `ConversationView.tsx` 和 `Margin.tsx` 走 `<Conversation>`、`App.tsx` 走 `<ConversationView>`。
+`threadsForkedAt()` 只认消息锚点（文件位置不是一条消息）。`threadOutline()` 的根行一律 `主对话`，`session.doc` 只保留「根行不标空分支」这一条旧规则。`threadLabel()` 没消息时先取引文的第一行，再退到 `新分支`。`docAnchorOf()` 给一条线程最近的 doc 锚点（请求、标记、文件行共用），`asidesForDoc()` 按 `docKey(anchor.doc)` 过滤一份文件的旁问。`forkDocThread()` 和 `forkThread()` 摆在一起，前者收一个完整的文件锚点。
 
-### 第二阶段的接缝
+### 首问带的文件文字
 
-`documentSource()`（`src/renderer/src/store/stream.ts`）今天返回 `undefined`，所以没有请求会带上正文。第二阶段让它返回打开着的正文快照和这条线程的正文锚点，`requestContext()` 就会开始计划正文段。`StatsLine` 也还只算不含正文的 `promptReserve()`，圆环没把正文算进去；第二阶段给它同一份 `document`，圆环和裁剪才是同一个量。
+文件不进系统提示词，它随旁问的首问发出，并且在创建旁问时就算好、存在线程上：
 
-其余部分已经就位但没有界面入口：`Session.doc` 没有创建方，`forkDocThread()`、`asidesForDoc()`、`docKey()` / `docSessionMeta()`、`buildTextLocator()` / `resolveAnchor()` 只有测试调用。`DocumentView`、`askAside()`、`doc:read` 都还没有实现。
+```ts
+export interface DocumentExcerpt {
+  title: string
+  text: string
+  mode: 'whole' | 'lines'
+  fromLine?: number
+  toLine?: number
+}
+```
+
+`planExcerpt({ title, text, locator })`（`src/renderer/src/documentContext.ts`）：空文件 `undefined`；整份（含 `文件：…` 那一行）不超过 `EXCERPT_TOKENS = 2000` 就给整份；否则只给锚点前后 `WINDOW_LINES = 120` 行、靠近标题时吸附到标题边界、总价不超过 `WINDOW_TOKENS = 2000`，再硬截到 `EXCERPT_MAX_CHARS = 12000`。`excerptText()`（`src/shared/docExcerpt.ts`）和类型、校验放在一起。`withQuote()` 拼出的首问是：旁注 → `文件：src/a.ts` / `第 120–239 行：` / 正文 → `针对这段：> …` → 问题。
+
+存下来而不是每次重算，是因为首问的字节必须稳定：`retry` 的同一问题、`StatsLine` 的圆环和真正发出的请求看到的是同一份。文件后来改了，旁问仍按当时的原文回答（和引文、`retry` 的快照规则一致）；模型手上有 `read`，摘录里也带着路径。`entryCost()` 用同一份摘录计价，所以上下文圆环和裁剪把它算进去了；`walk()` 从线程行读摘录，调用方不能改。
+
+### 请求计划
+
+`requestPlan({ root, prompts })` 返回 `{ base, reserve, options }`，`reserve === base`，只算系统提示 + 工具 schema；附件闸门、真正发出的请求和 `StatsLine` 的圆环都调它，`contextMessages()` 用它给的 reserve。没有「发送那一刻的正文快照」：请求只由会话决定，闸门和请求之间没有第二次读盘，也就没有两次计划漂开的风险。
+
+### 右栏：rightPane
+
+右栏显示哪条线程是一个纯函数（`src/renderer/src/rightPane.ts`）：
+
+| 情况 | 右栏 |
+|---|---|
+| 有焦点（任意视图） | 那条旁问（`layer: 'aside'`）——今天的行为 |
+| 没焦点，中栏是文件，`convoOpen` | 主对话（`layer: 'conversation'`） |
+| 没焦点，其余 | 收起——今天的行为 |
+
+`convoOpen` 是 store 的状态，`openFile()` 按窗口宽度（≥ 1040）设默认值；文件页眉的 `对话`（只在右栏真的不在时出现）把它叫回来，`✕` 在对话层把它关掉。焦点只由读者自己的动作改变：面包屑、`⑂` 树、正文里的标记、`旁问`。输入框跟着层走：对话层是 `问点什么…`、主预设、`send(mainThreadId, …)`；旁问层是 `追问…`、那条线程自己的预设。`⑂ n` 在两层都有（树根行写 `主对话`）。`✕` 关掉当前这一层：旁问层退回对话层，对话层把右栏收起来；中栏是对话时没有对话层，右栏只有焦点旁问。
+
+旁问层在引文上面多一行文件：`src/main/turn.ts · L42–45`（`--mono`、`--fs-2xs`，行号是数据），点它把那份文件开回中栏；锚点的段落回找成 `lost` 时，这一行末尾写 `原文已改动`（危险色）。这一行是按钮；整篇锚点没有行号，只写路径。
+
+新旁问挂在右栏此刻显示的那条线程下：显示主对话就挂主对话，显示某条旁问就挂在那条旁问下；`after` 取那条线程在创建那一刻的最后一条消息。右栏收起、屏幕上没有线程时回到主对话。
+
+右栏宽度可拖（330–800），按窗口宽度钳制：文件开着时先给文件留出一页 480 的宽度，右栏让路，窗口再窄就由 `convoOpen` 的默认值把它整个收起；左栏 220 固定不动。
+
+### 右栏的分支树
+
+`threadOutline()` 深度优先列出整棵树，每行带 `last`（自己是不是最后一个孩子）和 `guides`（每一级祖先是否还有后面的兄弟）。界面把 `guides` 画成格子：竖线用 `--rule-2`，末位画 `└`、其余画 `├`，当前线程高亮。深度超过 8 时只画前 7 格祖先，再深的层级共用最后一格。树在对话层和旁问层都能打开，打开时焦点落在当前行，点一行跳过去，上下键移动，Esc 或点外面关闭。
+
+### 浏览：左栏弹出层与 ⌘P
+
+左栏的项目名打开一份弹出层（`RailBrowser`，`createPortal` 到 `document.body`）：项目名、搜索框、`最近`（最多 6 条）和目录内容；目录在前、文件在后，`localeCompare` 排序；搜索只过滤当前目录（递归是 ⌘P 的事），没有搜索词时 `Backspace` 返回上一层。`doc:list` 一次 300 项，超出写 `300 / 1234`；项目文件夹不在了写一句错误。`fileBrowser.ts` 是纯规则（`filterEntries()` / `joinPath()` / `parentOf()` / `crumbsOf()` / `rankFiles()`）。
+
+⌘P（`QuickOpen`）只在当前会话有项目时响应：打开即 `doc:index`（复用 `walkFiles()`，忽略规则和 `find` 一字不差，上限 4000），同时读最近文件；空搜索词先列最近 8 条，有词用 `rankFiles()` 排序；↑↓ 移动、Enter 打开、Esc 关闭。两个入口都走 `openProjectPath()`：`doc:probe` 说目录就开弹出层，说文件就先读再 `openFile()`，`missing` 报 `文件不在了`。
+
+### 旧文档会话
+
+旧文件会话仍出现在左栏，标题是文件名，没有 `file` 图标；点开是一场对话，同时把它那份文件读回中栏（读不出来就停在对话）。它的旁问照常读、照常发，首问里已经没有整份文件，只有引文和旁注；段落标记仍按 `anchor.doc` 画出来。工具根和正文里可点的路径仍靠 `session.doc`。它下次保存时，读进来的锚点已经补好了 `doc`，写出去自然升级；没有 `doc` 又没有 `session.doc` 的锚点直接丢弃（线程留下，引文还在）。
+
+### 读时映射，写时镜像
+
+`Session.schema` 现在写到 3（`SESSION_SCHEMA`，和设置自己的 `SCHEMA = 4` 是两套数），磁盘上的旧文件不批量升级，三件事分工：
+
+- **读**：`loadSession()` 在交给界面之前过 `normalizeSession()`（`src/shared/sessionSchema.ts`）。`anchorFrom()`：`kind: 'node'` 不变；`kind: 'doc'` 的 `locator` 按字段校验，`doc` 缺失时回落到会话自己的 `session.doc`，两者都没有就丢锚点；`after` 是字符串就是它，`null` 就是 `null`，没有这个字段是旧文件（整个继承）。`excerpt` 超长或类型不对就丢掉，线程其余部分照常。缺 `schema` 当 1。节点原样带过，`parts` / `processMs` / `timing` / `wire` / `usage` 一个都不碰。
+- **写**：`saveSession()` 写出之前过 `storedSession()`，写 `schema: 3` 和每个线程的 `anchor`，再按锚点派生一份 `forkFromNodeId` 镜像（文件锚点写 `null`），装回旧版本还能找到消息分叉点；镜像只在写时派生、读时忽略，两者不会不一致。非法 `doc` 直接抛错，不静默丢掉。`data:export` 也走 `storedSession()`，导出的文件和磁盘上的新格式同形。
+- **磁盘**：不改文件，除非它本来就要被保存。一场会话在第一次保存时自然升级，只读不改的会话永远保持旧结构，两种都能读。索引 `INDEX_VERSION` 不动（2），条目字段没变；`sessionIndex.ts` 仍然只读 `doc`，不解析锚点，所以一个坏锚点不会连累列表。
 
 ## 附件
 
@@ -389,7 +460,7 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 
 ## 项目与文件工具
 
-项目根目录加入时先做 `realpath`，聊天请求还会再次确认它仍在 `projects.json` 中；模型只能看到这个根目录内的文件。现有工具是 `ls`、`read`、`grep`、`find`、`write`、`edit`，没有 `bash`。文档旁问只发前四个（`toolSchemas({ readOnly })`），`write` / `edit` 不进 schema，见「正文与锚点」。schema 在 `src/shared/toolSchemas.ts`：主进程据此发送，界面用同一份算出工具块占多少 token（`src/shared/tokens.ts`），不再维护手写常数。
+项目根目录加入时先做 `realpath`，聊天请求还会再次确认它仍在 `projects.json` 中；模型只能看到这个根目录内的文件。现有工具是 `ls`、`read`、`grep`、`find`、`write`、`edit`，没有 `bash`。文件旁问用的是这场会话的工具（`toolSchemas()` 不再分只读版），写入仍要读者批准：旁问继承了主对话的历史，历史里可能已经有写入的审批记录，工具集必须和主对话完全一致。schema 在 `src/shared/toolSchemas.ts`：主进程据此发送，界面用同一份算出工具块占多少 token（`src/shared/tokens.ts`），不再维护手写常数。
 
 - `ls` 列目录；`read` 按行号和 `offset` / `limit` 读取文本；`grep` 用大小写不敏感正则搜索内容；`find` 按 glob 找文件名 / 路径。`grep` 与 `find` 共用 `fileWalk.ts`：跳过 `.git`、`node_modules` 和常见构建目录，不跟符号链接，并限制访问文件数与结果数，到上限时在结果里说明不完整。`grep` 默认不进隐藏目录，还跳过二进制和超过 1MB 的文件；`find` 默认连隐藏文件也跳过，`hidden` 打开两者。
 - `find` 的匹配无依赖（`glob.ts`）：`*` 只在同一段内，`**` 跨目录（`**/` 也可以为零层），`?` 一个字符，其余按字面量；大小写不敏感。不含 `/` 的模式匹配任意层级的文件名，含 `/` 的按项目根相对路径匹配。结果排序后以根目录相对路径返回。
@@ -425,11 +496,10 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 - **模型相关的留在预设里**，不进全局默认。同一件事只有一个地方能改，否则两处必然打架。
 - **其余都进 `settings.preferences`**，每个字段可选，缺省就是内置默认值，所以旧 profile 不需要迁移代码，只是读起来像默认。
 
-阅读四项是 `--read`、`--reader-scale`、`--reader-leading`、`--col` 几个 CSS 变量，由 `App.tsx` 写进 `:root`，两个面板同时生效，不需要重渲染散文。主进程读取时做范围钳制（字号 0.85–1.25、行距 1.5–2.1、栏宽 560–880、字体必须是已知的一项），手改坏的文件不会把正文变成 2px。分支面板的字号是 `calc(14.7px * var(--reader-scale))`，行高在 `--reader-leading` 上加 0.07。
+阅读四项是 `--read`、`--reader-scale`、`--reader-leading`、`--col` 几个 CSS 变量，由 `App.tsx` 写进 `:root`，中栏和右栏同时生效，不需要重渲染散文。主进程读取时做范围钳制（字号 0.85–1.25、行距 1.5–2.1、栏宽 560–880、字体必须是已知的一项），手改坏的文件不会把正文变成 2px。右栏的字号是 `calc(14.7px * var(--reader-scale))`，行高在 `--reader-leading` 上加 0.07。
 
 页面里没有卡片：一个 section 是「小标题 + 一组行」，行之间一条 hairline；每个设置项是左边一行字、右边一个控件，代价或说明作为第二行灰字。输入框是无边框的填充块。设置面板高度固定，切换分页时外框不动。预设是两行：上行是名字、供应商、模型和删除，下行是温度、上下文、思考这些带小标签的行内字段；七列挤一行时思考控件的刷新按钮会溢出到删除按钮那一格——这不是样式问题，是放不下。完整规则见 [`design.md`](design.md)。
 
-**深色主题没有做**：读起来不是加一组变量，KaTeX、shiki、图示里允许的 `style`、`#` / `data:` 图片都要逐个过对比度，工作量接近其余所有设置之和。阅读页因此没有留一个死控件。
 
 ## 界面与渲染
 
@@ -449,21 +519,22 @@ KaTeX 的 `trust` 只放行 `\htmlData` 和 `\htmlClass`——这两个命令让
 
 两个例外：刚发出问题时强制贴底（发送是一个动作，不是漂移的滚动）；新消息流开始时不重新测量，以免拽走正在读历史的视角。思考区有自己的 40vh 滚动条，跟着自己的 `stick` 走，主滚动区够不到它。
 
-### 分支面板
+### 右栏
 
-`Margin.tsx` 负责右侧面板：
+`Margin.tsx` 负责右侧面板，显示什么由 `rightPane()` 决定（见「右栏：rightPane」）：
 
-- 宽度可拖拽（330–800，按窗口宽度钳制），存在 `localStorage`；
-- 顶部是面包屑（从主对话到当前分支）和 `⑂ n` 分支树按钮；
-- 分支树是整棵树的深度优先列表（按分叉时间排序、当前条目高亮、空分支带一个小圆点、右侧是消息数），点一行就跳过去，上下方向键移动，Esc 关闭，打开时焦点落在当前分支上；
-- 引文在顶部（4 行截断），继承条可以展开看继承来的消息；
-- 关闭按钮把 `focusThreadId` 置空。
+- 宽度可拖拽（330–800，按窗口宽度钳制），存在 `localStorage`；文件开着时先给文件留出 480 的一页，右栏让路；
+- 对话层顶部是面包屑（只有 `主对话` 一格）和 `⑂ n` 分支树按钮；旁问层是从主对话到当前旁问的面包屑；
+- 分支树是整棵树的深度优先列表（按分叉时间排序、当前条目高亮、空分支带一个小圆点、右侧是消息数），行间的 `├ └ │` 用 `--rule-2` 画，点一行就跳过去，上下方向键移动，Esc 关闭，打开时焦点落在当前行上；
+- 旁问层顶部是文件行（`src/a.ts · L42–45`，点它开回中栏，回找成 `lost` 时写 `原文已改动`）和引文（4 行截断），继承条可以展开看继承来的消息；
+- 输入框跟着层走：对话层 `问点什么…`、主预设，旁问层 `追问…`、线程自己的预设；
+- 关闭按钮关掉当前这一层：旁问层退回对话层（`focus(null)`），对话层把右栏收起来（`convoOpen = false`）。
 
-选择一段回答里的文字后，选区末尾会浮出 `⑂ 分支`；点它就是从这个节点开一条分支，选中的那段话作为出处留在面板顶部。每条回答右侧的 `⑂` 按钮是整条开分支的快捷方式。引用来自回答的 DOM（包括图里的文字），所以划选图示文字和划选正文没有区别。
+选择一段回答里的文字后，选区末尾会浮出 `⑂ 分支`；点它就是从这个节点开一条分支，选中的那段话作为出处留在面板顶部。每条回答右侧的 `⑂` 按钮是整条开分支的快捷方式。引用来自回答的 DOM（包括图里的文字），所以划选图示文字和划选正文没有区别。文件正文里选一段走的是另一个按钮（`旁问`），它把新旁问挂在右栏此刻显示的那条线程下。
 
 ### 跳转栏与统计行
 
-`JumpRail` 在主栏和分支栏都有，锚在 `.pane-frame` 上，不随消息滚动。每一轮对话对应一道短横，悬停或聚焦时出现卡片显示这一轮的问题，当前所在的一轮颜色加深；少于两轮时不显示。跳转只滚动面板自己的 `.pane-scroll`，窗口不动。
+`JumpRail` 在中栏的对话和右栏的每一层都有，锚在 `.pane-frame` 上，不随消息滚动。每一轮对话对应一道短横，悬停或聚焦时出现卡片显示这一轮的问题，当前所在的一轮颜色加深；少于两轮时不显示。跳转只滚动面板自己的 `.pane-scroll`，窗口不动。
 
 `StatsLine` 在输入框下方居中，分三组：本线程的轮数与 tok/s、整场对话的 token 与缓存命中、本线程的上下文圆环和百分比。哪一组没有数据就不显示；行高固定，内容变化时输入框不上下跳。
 

@@ -6,7 +6,7 @@ import { decodeBytes } from './textEncoding.ts'
 import { MAX_BYTES, MAX_FILES, ToolError, existingInside } from './tools.ts'
 
 /**
- * Reading a project file for the document view. The bounds are the tools' own
+ * Reading a project file for the file view. The bounds are the tools' own
  * (`resolveInside` / `existingInside`): nothing outside the project is
  * reachable, symlinks are resolved before the check, and a file too large to
  * decode is refused here rather than after a wasted read. No Electron: the
@@ -68,10 +68,10 @@ export async function readProjectFile(root: string, path: string): Promise<DocFi
 }
 
 /**
- * One directory of a project, for the project page. Hidden names and the
+ * One directory of a project, for the rail's file popover. Hidden names and the
  * folders every project has but nobody browses are not listed, symlinks are not
  * either (the walk never follows one), and `total` counts what survives the
- * filter so the page can say `300 / 1234` without a second call.
+ * filter so the popover can say `300 / 1234` without a second call.
  */
 export async function listProjectDir(root: string, path: string): Promise<DocListing> {
   const resolved = await existingInside(root, path)

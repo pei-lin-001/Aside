@@ -2069,26 +2069,37 @@ button.branch-doc:hover {
      that carries the line's offsets. The number is sticky on the sheet, so a
      long line scrolls under it; it is never part of the line's text.
 
-     Both cells take the row's leading as an absolute length, and the row is
-     exactly one of those boxes high. A numeric line-height would shrink the
-     number's box with its `--fs-2xs` font size, and a blank line's `data-src`
-     span has no text to give it a baseline — the row would then be the number's
-     height, so blank lines came out shorter than the code around them. */
+     Every cell is exactly one line box tall: the leading is an absolute length,
+     the row's height is that length, and both cells are its full height. The
+     cells are top-aligned, not baseline-aligned — an empty line's `data-src`
+     span has no text to give it a baseline, so baseline alignment would drop
+     its number down into the next row and blank rows would read unevenly. The
+     empty line gets a zero-width character (a pseudo-element, so `textContent`
+     and every selection offset stay the file's own) to keep its line box. */
   .doc-scroll {
     --doc-line: calc(var(--fs-sm) * 1.7);
+    display: grid;
+    /* One column as wide as the widest line: every row stretches to it, so a
+       number stays stuck at the left even while a short row is scrolled away
+       (a flex row is only as wide as its own text, and its sticky number
+       cannot leave it). */
+    grid-template-columns: max-content;
     font-family: var(--mono);
     font-size: var(--fs-sm);
     line-height: var(--doc-line);
     overflow-x: auto;
+    /* Air after the longest line, so its end can scroll clear of the sheet's
+       right-edge fade instead of stopping under it. */
+    padding-right: 24px;
   }
   .doc-line-row {
     display: flex;
-    align-items: baseline;
+    align-items: flex-start;
     height: var(--doc-line);
-    min-width: max-content;
   }
   .doc-ln {
     flex: 0 0 auto;
+    height: var(--doc-line);
     padding-right: 16px;
     text-align: right;
     font-size: var(--fs-2xs);
@@ -2102,8 +2113,11 @@ button.branch-doc:hover {
     background: var(--paper-raise);
   }
   .doc-line {
-    min-height: var(--doc-line);
+    height: var(--doc-line);
     white-space: pre;
+  }
+  .doc-line:empty::after {
+    content: '\200b';
   }
   .doc-line span {
     color: var(--shiki-light, inherit);
@@ -2447,13 +2461,6 @@ button.branch-doc:hover {
 
 .attach-viewer-close:hover {
   color: var(--ink);
-}
-
-.model-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
 }
 
 .composer-picks {
@@ -2822,9 +2829,6 @@ button.branch-doc:hover {
   background: var(--fill-active);
   box-shadow: none;
   color: var(--ink);
-}
-.model-pick .select {
-  max-width: 30ch;
 }
 
 /* --- margin panel --------------------------------------------------------- */
@@ -5883,6 +5887,25 @@ button.crumb:hover {
   /* The same sheet shadow the note card and the settings panel use: a page laid
      on the desk, not a dialog floating over it. */
   box-shadow: var(--shadow-sheet);
+}
+
+/* Code wider than the sheet scrolls, so its right edge is where a line is cut.
+   The fade is the panes' own way of ending content (docs/design.md §五): the
+   line runs out in the sheet's tone instead of stopping on a half-drawn glyph.
+   `.doc-scroll` keeps 24px of end padding so the last character can scroll
+   clear of it. */
+.file-code {
+  position: relative;
+}
+.file-code::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 32px;
+  bottom: 0;
+  width: 24px;
+  background: linear-gradient(to right, transparent, var(--paper-raise));
+  pointer-events: none;
 }
 
 /* The head ends here; the sheet starts just under it, at the foot of the fade,

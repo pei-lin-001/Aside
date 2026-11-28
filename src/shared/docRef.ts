@@ -1,4 +1,4 @@
-import type { DocRef, Session, SessionMeta } from './types'
+import type { DocRef, Session } from './types'
 
 const filled = (value: unknown): value is string => typeof value === 'string' && value !== ''
 
@@ -52,9 +52,9 @@ export function docKey(doc: DocRef): string {
 }
 
 /**
- * The name a document session is titled with. A file gives its name without
- * the last extension; a paper or a draft has no title in its ref yet, so its
- * id is the only thing that says which document it is.
+ * The name a document is written under. A file gives its name without the last
+ * extension; a paper or a draft has no title in its ref yet, so its id is the
+ * only thing that says which document it is.
  */
 export function docLabel(doc: DocRef): string {
   if (doc.kind === 'paper') return doc.paperId
@@ -81,47 +81,3 @@ export function sessionProjectId(
   return filled(session.projectId) ? session.projectId : undefined
 }
 
-/**
- * The session already opened on this document, if there is one. A `DocRef` is
- * one session; when two files claim the same document anyway (a copy made by
- * hand, or a bug in an older build) the newest save wins. Nothing is merged
- * and nothing is migrated — the other file stays where it is, unopened.
- */
-export function docSessionMeta(
-  sessions: readonly SessionMeta[],
-  doc: DocRef
-): SessionMeta | undefined {
-  const key = docKey(doc)
-  let newest: SessionMeta | undefined
-  for (const meta of sessions) {
-    if (!meta.doc || docKey(meta.doc) !== key) continue
-    if (!newest || meta.updatedAt > newest.updatedAt) newest = meta
-  }
-  return newest
-}
-
-/**
- * The files this project was read from most recently, one row per file for the
- * project page. A document opened twice has one row — the newest session speaks
- * for it — and papers and drafts are not files on this page. The order is the
- * last save, newest first, because that is when the reader was there.
- */
-export function recentDocs(
-  sessions: readonly SessionMeta[],
-  projectId: string,
-  limit = 5
-): DocRef[] {
-  const newest = new Map<string, { doc: DocRef; updatedAt: number }>()
-  for (const meta of sessions) {
-    if (meta.doc?.kind !== 'file') continue
-    if (sessionProjectId(meta) !== projectId) continue
-    const key = docKey(meta.doc)
-    const seen = newest.get(key)
-    if (!seen || meta.updatedAt > seen.updatedAt)
-      newest.set(key, { doc: meta.doc, updatedAt: meta.updatedAt })
-  }
-  return [...newest.values()]
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, Math.max(0, limit))
-    .map((row) => row.doc)
-}

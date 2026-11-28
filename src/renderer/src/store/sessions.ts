@@ -1,8 +1,31 @@
+import type { DocRef } from '../../../shared/types'
 import * as tree from '../session'
 import { openFirst } from './boot'
 import { reportError, textNotice } from './notice'
 import { cancelSessionSave, persist } from './persist'
-import type { SessionsSlice, SliceCreator } from './types'
+import type { SessionsSlice, SliceCreator, StoreGet } from './types'
+
+/**
+ * The file a legacy document session was opened on, read back before it is
+ * shown: the reader's old asides point into that text, and the wash in it is
+ * how they find them again (revision §3.3). The read comes first so a file that
+ * is gone, binary or unreadable leaves the conversation where it is instead of
+ * flashing an error page at someone who only wanted their old conversation.
+ */
+async function reopenDocument(
+  get: StoreGet,
+  sessionId: string,
+  doc: Extract<DocRef, { kind: 'file' }>
+): Promise<void> {
+  try {
+    const file = await window.api.readDoc({ projectId: doc.projectId, path: doc.path })
+    // The reader may have opened another conversation while the file was read.
+    if (get().session?.id !== sessionId) return
+    await get().openFile(doc, file)
+  } catch {
+    // The conversation is the session; there is nothing to report.
+  }
+}
 
 export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
   /** One shot per session: name it with the fast preset, then leave it alone. */
@@ -54,8 +77,11 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       settingsOpen: false,
       view: { kind: 'conversation' },
       // A new conversation is a new destination, not somewhere the reader
-      // arrived from: whatever file was open is left behind.
-      openDoc: null
+      // arrived from: whatever file was open is left behind, and so is any
+      // picker that was only there to choose one.
+      openDoc: null,
+      browser: null,
+      quickOpen: false
     })
     if (!(await persist(session, true))) return
     try {
@@ -77,16 +103,22 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       // A quit while waiting for approval leaves a row whose buttons can only
       // reach a request that no longer exists; settle it on the way in.
       const session = tree.settleStoppedTools(stored)
-      // A legacy document session opens as a conversation. Step 7 opens its
-      // file beside it; until then the middle column is the conversation, as
-      // it is for every other session (3.3).
+      // A legacy document session opens as a conversation, with the file it was
+      // opened on read back into the middle column: the asides the reader took
+      // in it still point into that text, and the wash in it is how they find
+      // them again (3.3). The read comes first, so a file that is gone or is not
+      // text leaves the conversation in the middle column instead of flashing
+      // an error page.
       set({
         session,
         focusThreadId: null,
         view: { kind: 'conversation' },
-        openDoc: null
+        openDoc: null,
+        browser: null,
+        quickOpen: false
       })
       get().updateSettings({ activeSessionId: id })
+      if (session.doc?.kind === 'file') void reopenDocument(get, session.id, session.doc)
       return true
     } catch (error) {
       if (!options?.quiet) reportError(error, { what: '打开对话' })

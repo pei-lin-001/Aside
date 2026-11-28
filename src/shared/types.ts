@@ -417,7 +417,7 @@ export interface SessionMeta {
   title: string
   updatedAt: number
   projectId?: string
-  /** The file a legacy document session was about; the rail opens it by `docKey()`. */
+  /** The file a legacy document session was about; opening it reopens that file. */
   doc?: DocRef
   usage?: Usage
 }
@@ -589,7 +589,7 @@ export interface Api {
   probeDocPaths(request: { projectId: string; paths: string[] }): Promise<DocProbe[]>
   /** Watches one file's folder; null stops watching. Best effort, no error when it fails. */
   watchDoc(target: { projectId: string; path: string } | null): Promise<void>
-  /** The file a document view watches changed; one subscriber, like onChatEvent. */
+  /** The file the file view has open changed; one subscriber, like onChatEvent. */
   onDocChanged(
     listener: (change: { projectId: string; path: string }) => void
   ): () => void
