@@ -8,6 +8,7 @@ import { settingsSlice } from './settings'
 import { streamSlice } from './stream'
 import { threadsSlice } from './threads'
 import type { Store } from './types'
+import { viewSlice } from './view'
 
 const initialState = {
   ready: false,
@@ -17,6 +18,7 @@ const initialState = {
   projects: [],
   session: null,
   focusThreadId: null,
+  view: { kind: 'conversation' } as const,
   stream: null,
   settingsOpen: false,
   settingsTarget: null,
@@ -37,6 +39,7 @@ export const useChat = create<Store>()((set, get, api) => ({
   ...sessionsSlice(set, get, api),
   ...streamSlice(set, get, api),
   ...threadsSlice(set, get, api),
+  ...viewSlice(set, get, api),
   ...settingsSlice(set, get, api),
   ...modelsSlice(set, get, api),
   ...projectsSlice(set, get, api)

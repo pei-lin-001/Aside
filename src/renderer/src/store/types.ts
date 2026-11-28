@@ -4,6 +4,7 @@ import type { Notice, NoticeKind } from '../../../shared/notice'
 import type {
   AttachmentRef,
   CloudAccount,
+  DocRef,
   KeyStatus,
   ModelInfo,
   ModelMeta,
@@ -12,6 +13,9 @@ import type {
   SessionMeta,
   Settings
 } from '../../../shared/types'
+
+/** What the main column shows. Follows the open session, never persisted. */
+type View = { kind: 'conversation' } | { kind: 'document'; doc: DocRef }
 
 interface ChatStream {
   requestId: string
@@ -29,6 +33,7 @@ interface Store {
   session: Session | null
   /** Thread shown in the margin, null when the margin is closed. */
   focusThreadId: string | null
+  view: View
   stream: ChatStream | null
   settingsOpen: boolean
   /** Provider the settings sheet was asked to open, from the composer's 设置档位. */
@@ -64,6 +69,7 @@ interface Store {
   stop(): void
   fork(parentThreadId: string, nodeId: string, quote?: string): void
   focus(threadId: string | null): void
+  setView(view: View): void
   setPreset(threadId: string, presetId: string): void
   setThinking(threadId: string, thinking: string): void
   ensureModelMeta(
@@ -89,7 +95,7 @@ interface Store {
   dismissNotice(): void
 }
 
-export type { ChatStream, Store }
+export type { ChatStream, Store, View }
 
 /** The store's setter and getter, for helpers that cannot import `useChat`. */
 export type StoreSet = StoreApi<Store>['setState']
@@ -109,6 +115,8 @@ export type SessionsSlice = Pick<
   Store,
   'newSession' | 'openSession' | 'removeSession' | 'nameSession' | 'focus'
 >
+
+export type ViewSlice = Pick<Store, 'setView'>
 
 export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool'>
 

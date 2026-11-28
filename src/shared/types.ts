@@ -270,6 +270,15 @@ export interface NoteSummary {
   updatedAt: number
 }
 
+/**
+ * The text a session is about. `file` is the only kind with a code path today;
+ * `paper` and `draft` are reserved so the type does not shift under them later.
+ */
+export type DocRef =
+  | { kind: 'file'; projectId: string; path: string } // relative to the project root, '/'-separated
+  | { kind: 'paper'; paperId: string }
+  | { kind: 'draft'; draftId: string }
+
 export interface Session {
   id: string
   title: string

@@ -9,13 +9,21 @@ const read = (name) => readFile(join(src, name), 'utf8')
 
 // Both panes are the same shell, so a fix cannot land in one and miss the other.
 test('主对话与分支面板都通过 Conversation 渲染', async () => {
-  for (const pane of ['App.tsx', 'Margin.tsx']) {
+  for (const pane of ['ConversationView.tsx', 'Margin.tsx']) {
     const source = await read(pane)
     assert.match(source, /from '\.\/Conversation'/, `${pane} 没有 import Conversation`)
     assert.match(source, /<Conversation\b/, `${pane} 没有用 <Conversation>`)
     assert.doesNotMatch(source, /<Composer\b/, `${pane} 自己渲染了 Composer`)
     assert.doesNotMatch(source, /<Thread\b/, `${pane} 自己渲染了 Thread`)
   }
+})
+
+// The shell switches on `view`; the conversation column is one of the views.
+test('App 通过 ConversationView 渲染主栏', async () => {
+  const app = await read('App.tsx')
+  assert.match(app, /from '\.\/ConversationView'/, 'App 没有 import ConversationView')
+  assert.match(app, /<ConversationView\b/, 'App 没有用 <ConversationView>')
+  assert.doesNotMatch(app, /<Conversation\b/, 'App 绕过 ConversationView 直接渲染了 Conversation')
 })
 
 test('滚动容器只有一个类名，不在各面板里重复列出', async () => {

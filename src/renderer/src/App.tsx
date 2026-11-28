@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ConfirmHost } from './Confirm'
-import { Conversation } from './Conversation'
+import { ConversationView } from './ConversationView'
 import { Margin } from './Margin'
 import { Notebook } from './Notebook'
 import { HoverNames } from './HoverNames'
@@ -20,16 +20,7 @@ export function App() {
   const boot = useChat((s) => s.boot)
   const sessionId = useChat((s) => s.session?.id)
   const mainThreadId = useChat((s) => s.session?.mainThreadId)
-  // What the shell itself shows: a title, and whether the column is still
-  // blank. Selected apart from the session so a streamed delta (a new session
-  // object every frame) does not re-render the rail, the notebook and the
-  // margin, none of which read it.
-  const title = useChat((s) => s.session?.title)
-  const blank = useChat((s) => {
-    const session = s.session
-    const main = session ? session.threads[session.mainThreadId] : undefined
-    return !main || main.nodeIds.length === 0
-  })
+  const view = useChat((s) => s.view)
   const bootError = useChat((s) => s.bootError)
   const settings = useChat((s) => s.settings)
 
@@ -84,30 +75,17 @@ export function App() {
     <div className={`shell ${rail ? '' : 'rail-folded'}`}>
       <Rail onFold={toggleRail} folded={!rail} />
       <main className="page">
-        <Conversation
-          threadId={mainThreadId}
-          voice="page"
-          placeholder="问点什么…"
-          head={
-            <header className="page-head">
-              {!rail && (
-                <button
-                  type="button"
-                  className="rail-unfold"
-                  onClick={toggleRail}
-                  aria-label="展开对话列表"
-                  aria-expanded={rail}
-                  data-name="展开对话列表"
-                >
-                  <Icon name="panel" />
-                </button>
-              )}
-              {!blank && (
-                <h1 className="page-title">{title || '未命名的钻研'}</h1>
-              )}
-            </header>
-          }
-        />
+        {view.kind === 'conversation' ? (
+          <ConversationView
+            threadId={mainThreadId}
+            rail={rail}
+            onToggleRail={toggleRail}
+          />
+        ) : (
+          // A document session is stage-two work; its column stays empty until
+          // <DocumentView doc={view.doc} /> exists.
+          null
+        )}
         <Notebook />
       </main>
       <Margin />

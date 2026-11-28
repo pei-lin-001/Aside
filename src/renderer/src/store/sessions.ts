@@ -1,4 +1,5 @@
 import * as tree from '../session'
+import { viewFor } from '../view'
 import { openFirst } from './boot'
 import { reportError, textNotice } from './notice'
 import { cancelSessionSave, persist } from './persist'
@@ -48,7 +49,12 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     // Same rule as openSession: never leave a stream pointing into another session.
     if (get().stream) get().stop()
     const session = tree.createSession(projectId)
-    set({ session, focusThreadId: null, settingsOpen: false })
+    set({
+      session,
+      focusThreadId: null,
+      settingsOpen: false,
+      view: { kind: 'conversation' }
+    })
     if (!(await persist(session, true))) return
     try {
       set({ sessions: await window.api.listSessions() })
@@ -68,7 +74,9 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       }
       // A quit while waiting for approval leaves a row whose buttons can only
       // reach a request that no longer exists; settle it on the way in.
-      set({ session: tree.settleStoppedTools(stored), focusThreadId: null })
+      const session = tree.settleStoppedTools(stored)
+      // The session decides the column: a document session opens its document.
+      set({ session, focusThreadId: null, view: viewFor(session) })
       get().updateSettings({ activeSessionId: id })
       return true
     } catch (error) {
