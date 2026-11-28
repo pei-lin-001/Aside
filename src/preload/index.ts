@@ -38,6 +38,22 @@ const api: Api = {
   listProjects: () => ipcRenderer.invoke('project:list'),
   openProject: () => ipcRenderer.invoke('project:add'),
   removeProject: (id: string) => ipcRenderer.invoke('project:remove', id),
+  readDoc: (request: { projectId: string; path: string }) =>
+    ipcRenderer.invoke('doc:read', request),
+  listDocDir: (request: { projectId: string; path: string }) =>
+    ipcRenderer.invoke('doc:list', request),
+  probeDocPaths: (request: { projectId: string; paths: string[] }) =>
+    ipcRenderer.invoke('doc:probe', request),
+  watchDoc: (target: { projectId: string; path: string } | null) =>
+    ipcRenderer.invoke('doc:watch', target),
+  onDocChanged: (listener: (change: { projectId: string; path: string }) => void) => {
+    const handler = (_e: unknown, payload: { projectId: string; path: string }) => listener(payload)
+    // One subscriber, ever: a re-created store would otherwise apply every
+    // change twice. Same rule as onChatEvent.
+    ipcRenderer.removeAllListeners('doc:changed')
+    ipcRenderer.on('doc:changed', handler)
+    return () => ipcRenderer.off('doc:changed', handler)
+  },
   suggestTitle: (request: { provider: Provider; model: string; text: string }) =>
     ipcRenderer.invoke('session:title', request),
   abort: (requestId: string) => ipcRenderer.send('chat:abort', requestId),

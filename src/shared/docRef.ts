@@ -31,7 +31,7 @@ export function normalizeDocRef(value: unknown): DocRef | undefined {
  * Case and Unicode are left alone: a case-sensitive volume has two files where
  * macOS would fold them, and the path is the reader's own text.
  */
-function docPath(path: string): string {
+export function normalizeDocPath(path: string): string {
   // Merging first makes `.//a` the same as `a`; stripping first would leave the
   // slash behind.
   let out = path.replace(/\/{2,}/g, '/')
@@ -43,7 +43,7 @@ function docPath(path: string): string {
 export function docKey(doc: DocRef): string {
   switch (doc.kind) {
     case 'file':
-      return `file:${doc.projectId}:${docPath(doc.path)}`
+      return `file:${doc.projectId}:${normalizeDocPath(doc.path)}`
     case 'paper':
       return `paper:${doc.paperId}`
     case 'draft':
@@ -59,7 +59,7 @@ export function docKey(doc: DocRef): string {
 export function docLabel(doc: DocRef): string {
   if (doc.kind === 'paper') return doc.paperId
   if (doc.kind === 'draft') return doc.draftId
-  const path = docPath(doc.path)
+  const path = normalizeDocPath(doc.path)
   const name = path.slice(path.lastIndexOf('/') + 1)
   const dot = name.lastIndexOf('.')
   // A leading dot starts a hidden name, not an extension: `.env` stays `.env`.
@@ -98,4 +98,30 @@ export function docSessionMeta(
     if (!newest || meta.updatedAt > newest.updatedAt) newest = meta
   }
   return newest
+}
+
+/**
+ * The files this project was read from most recently, one row per file for the
+ * project page. A document opened twice has one row — the newest session speaks
+ * for it — and papers and drafts are not files on this page. The order is the
+ * last save, newest first, because that is when the reader was there.
+ */
+export function recentDocs(
+  sessions: readonly SessionMeta[],
+  projectId: string,
+  limit = 5
+): DocRef[] {
+  const newest = new Map<string, { doc: DocRef; updatedAt: number }>()
+  for (const meta of sessions) {
+    if (meta.doc?.kind !== 'file') continue
+    if (sessionProjectId(meta) !== projectId) continue
+    const key = docKey(meta.doc)
+    const seen = newest.get(key)
+    if (!seen || meta.updatedAt > seen.updatedAt)
+      newest.set(key, { doc: meta.doc, updatedAt: meta.updatedAt })
+  }
+  return [...newest.values()]
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, Math.max(0, limit))
+    .map((row) => row.doc)
 }

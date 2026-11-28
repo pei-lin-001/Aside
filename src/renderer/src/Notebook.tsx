@@ -52,7 +52,13 @@ function enqueueWrite(work: () => Promise<void>): Promise<void> {
   writes = operation
   return operation
 }
-const writeNote = (note: Note) => enqueueWrite(() => window.api.saveNote(note))
+const writeNote = (note: Note) =>
+  enqueueWrite(async () => {
+    // A note names the conversation it was written in; that conversation has
+    // to exist on disk first, even a document session with nothing asked yet.
+    await useChat.getState().pinSession()
+    await window.api.saveNote(note)
+  })
 const dropNote = (id: string) => enqueueWrite(() => window.api.deleteNote(id))
 
 function storedRect(): PanelRect | null {

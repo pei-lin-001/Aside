@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import {
+  listProjectDir,
+  probeProjectPaths,
+  projectRootOf,
+  readProjectFile
+} from '../src/main/docRead.ts'
+import { encodeText } from '../src/main/textEncoding.ts'
+
+async function workspace(t) {
+  const base = await mkdtemp(join(tmpdir(), 'study-chat-docRead-'))
+  const root = join(base, 'project')
+  const outside = join(base, 'outside')
+  await mkdir(root)
+  await mkdir(outside)
+  t.after(async () => {
+    await rm(base, { recursive: true, force: true })
+  })
+  return { base, root, outside }
+}
+
+const sha256 = (text) => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex')
+
+test('读 UTF-8 / GB18030 / UTF-16：解码、换行归一、字节数与文本哈希', async (t) => {
+  const { root } = await workspace(t)
+  const raw = '第一行\r\n第二行 · 中文\r\n'
+  const text = '第一行\n第二行 · 中文\n'
+
+  await writeFile(join(root, 'utf8.txt'), Buffer.from(raw, 'utf8'))
+  const utf8 = await readProjectFile(root, 'utf8.txt')
+  assert.equal(utf8.text, text)
+  assert.equal(utf8.encoding, 'utf-8')
+  // Bytes on disk, not characters, and not the normalised length.
+  assert.equal(utf8.bytes, Buffer.byteLength(raw, 'utf8'))
+  assert.equal(utf8.truncated, false)
+  // The hash names the text the view shows, so the same words hash alike.
+  assert.equal(utf8.hash, sha256(text))
+
+  await writeFile(join(root, 'gbk.txt'), encodeText(raw, 'gb18030'))
+  const gbk = await readProjectFile(root, './gbk.txt')
+  assert.equal(gbk.text, text)
+  assert.equal(gbk.encoding, 'gb18030')
+  assert.equal(gbk.hash, utf8.hash)
+
+  await writeFile(join(root, 'le.txt'), encodeText(raw, 'utf-16le'))
+  assert.equal((await readProjectFile(root, 'le.txt')).encoding, 'utf-16le')
+  await writeFile(join(root, 'be.txt'), encodeText(raw, 'utf-16be'))
+  assert.equal((await readProjectFile(root, 'be.txt')).encoding, 'utf-16be')
+  assert.equal((await readProjectFile(root, 'be.txt')).text, text)
+})
+
+test('空文件是空文本，不是错误', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(join(root, 'empty.txt'), Buffer.alloc(0))
+  assert.deepEqual(await readProjectFile(root, 'empty.txt'), {
+    text: '',
+    encoding: 'utf-8',
+    hash: sha256(''),
+    bytes: 0,
+    truncated: false
+  })
+})
+
+test('超过 240 000 字符截断，正文里没有提示句', async (t) => {
+  const { root } = await workspace(t)
+  const long = 'a'.repeat(240_001)
+  await writeFile(join(root, 'long.txt'), long)
+  const file = await readProjectFile(root, 'long.txt')
+  assert.equal(file.text.length, 240_000)
+  assert.equal(file.truncated, true)
+  assert.equal(file.bytes, 240_001)
+  // The cut is not written into the text: it would become part of the request.
+  assert.equal(file.text.includes('…（已截断）'), false)
+  assert.equal(file.hash, sha256(file.text))
+
+  // Exactly the cap is not truncated.
+  await writeFile(join(root, 'exact.txt'), 'a'.repeat(240_000))
+  assert.equal((await readProjectFile(root, 'exact.txt')).truncated, false)
+})
+
+test('二进制、文件夹和不存在的路径各自拒绝', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(join(root, 'bin.dat'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]))
+  await assert.rejects(readProjectFile(root, 'bin.dat'), /这不是文本文件：bin\.dat/)
+  await mkdir(join(root, 'folder'))
+  await assert.rejects(readProjectFile(root, 'folder'), /这不是文件：folder/)
+  await assert.rejects(readProjectFile(root, 'gone.txt'), /没有这个路径或链接已失效：gone\.txt/)
+})
+
+test('项目外、绝对路径与指向外面的符号链接都拒绝', async (t) => {
+  const { root, outside } = await workspace(t)
+  await writeFile(join(outside, 'secret.txt'), 'secret')
+  await assert.rejects(
+    readProjectFile(root, '../outside/secret.txt'),
+    /路径跑到项目外面了/
+  )
+  await assert.rejects(readProjectFile(root, '/etc/hosts'), /只接受项目内的相对路径/)
+  await symlink(join(outside, 'secret.txt'), join(root, 'link.txt'))
+  await assert.rejects(readProjectFile(root, 'link.txt'), /链接到了项目外面/)
+})
+
+test('超过 2 MB 的文件在读之前就拒绝', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(join(root, 'big.txt'), Buffer.alloc(2_000_001, 0x61))
+  await assert.rejects(readProjectFile(root, 'big.txt'), /文件太大，换个小一点的/)
+})
+
+test('listProjectDir：目录在前，隐藏项、依赖目录和符号链接不列', async (t) => {
+  const { root, outside } = await workspace(t)
+  await mkdir(join(root, 'alpha'))
+  await writeFile(join(root, 'alpha', 'inner.md'), '# 一')
+  await mkdir(join(root, 'beta'))
+  await mkdir(join(root, 'node_modules'))
+  await mkdir(join(root, 'build'))
+  await mkdir(join(root, '.hidden'))
+  await writeFile(join(root, '.env'), 'A=1')
+  await writeFile(join(root, 'a.txt'), 'a')
+  await writeFile(join(root, 'b.txt'), 'b')
+  await writeFile(join(outside, 'out.txt'), 'x')
+  await symlink(join(outside, 'out.txt'), join(root, 'link.txt'))
+
+  const listing = await listProjectDir(root, '')
+  assert.equal(listing.path, '')
+  assert.deepEqual(listing.entries, [
+    { name: 'alpha', kind: 'dir' },
+    { name: 'beta', kind: 'dir' },
+    { name: 'a.txt', kind: 'file' },
+    { name: 'b.txt', kind: 'file' }
+  ])
+  // `total` counts what survived the filter, not the raw readdir.
+  assert.equal(listing.total, 4)
+
+  const inner = await listProjectDir(root, './alpha/')
+  assert.equal(inner.path, 'alpha')
+  assert.deepEqual(inner.entries, [{ name: 'inner.md', kind: 'file' }])
+  assert.equal(inner.total, 1)
+
+  await assert.rejects(listProjectDir(root, 'a.txt'), /这不是文件夹：a\.txt/)
+})
+
+test('listProjectDir：一次最多 300 项，总数仍是过滤后的数目', async (t) => {
+  const { root } = await workspace(t)
+  // Sequential on purpose: 305 concurrent opens can hit the file-descriptor cap.
+  for (let index = 0; index < 305; index += 1)
+    await writeFile(join(root, `f${String(index).padStart(3, '0')}.txt`), 'x')
+  const listing = await listProjectDir(root, '')
+  assert.equal(listing.entries.length, 300)
+  assert.equal(listing.total, 305)
+  assert.equal(listing.entries[0].name, 'f000.txt')
+  assert.equal(listing.entries.at(-1).name, 'f299.txt')
+})
+
+test('probeProjectPaths：按入参顺序回答，越界和不存在的都算 missing', async (t) => {
+  const { root, outside } = await workspace(t)
+  await mkdir(join(root, 'sub'))
+  await writeFile(join(root, 'a.txt'), 'a')
+  await symlink(join(outside), join(root, 'outside-link'))
+
+  assert.deepEqual(
+    await probeProjectPaths(root, [
+      'a.txt',
+      'sub',
+      'nope',
+      '../outside',
+      '/etc/hosts',
+      'outside-link'
+    ]),
+    [
+      { path: 'a.txt', kind: 'file' },
+      { path: 'sub', kind: 'dir' },
+      { path: 'nope', kind: 'missing' },
+      { path: '../outside', kind: 'missing' },
+      { path: '/etc/hosts', kind: 'missing' },
+      { path: 'outside-link', kind: 'missing' }
+    ]
+  )
+})
+
+test('projectRootOf：从项目列表取根，未知项目或不在的文件夹都拒绝', async (t) => {
+  const { base, root } = await workspace(t)
+  const projects = [{ id: 'p1', name: '项目', root, createdAt: 1 }]
+  assert.equal(await projectRootOf(projects, 'p1'), await realpath(root))
+  await assert.rejects(projectRootOf(projects, 'p2'), /不在项目列表里/)
+
+  const gone = join(base, 'gone')
+  await mkdir(gone)
+  const missing = [{ id: 'p2', name: '旧项目', root: gone, createdAt: 1 }]
+  await rm(gone, { recursive: true, force: true })
+  await assert.rejects(projectRootOf(missing, 'p2'), /项目文件夹不在了/)
+})

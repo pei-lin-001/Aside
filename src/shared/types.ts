@@ -1,5 +1,6 @@
 import type { DocumentSection, PromptOverrides } from './prompts'
 import type { ThemePreference } from './theme'
+import type { TextEncoding } from './textEncoding'
 
 export type ProviderKind = 'openai' | 'openai-responses' | 'anthropic' | 'google' | 'ollama'
 
@@ -310,6 +311,39 @@ export type DocRef =
   | { kind: 'paper'; paperId: string }
   | { kind: 'draft'; draftId: string }
 
+/** One read of a project file; offsets and the hash both describe `text`. */
+export interface DocFile {
+  /** Decoded text with CRLF folded to `\n`, never longer than the reader's cap. */
+  text: string
+  encoding: TextEncoding
+  /** SHA-256 of `text`, so a locator can tell whether the file changed. */
+  hash: string
+  /** Bytes on disk, not characters. */
+  bytes: number
+  /** The file was longer than the 240 000-character cap; `text` is its prefix. */
+  truncated: boolean
+}
+
+/** One row of a project directory listing. */
+export interface DocEntry {
+  name: string
+  kind: 'dir' | 'file'
+}
+
+export interface DocListing {
+  /** Project-relative, '/'-separated; '' is the project root. */
+  path: string
+  /** At most 300 rows; `total` says how many there were after filtering. */
+  entries: DocEntry[]
+  total: number
+}
+
+/** What a click-time existence check answers. */
+export interface DocProbe {
+  path: string
+  kind: 'file' | 'dir' | 'missing'
+}
+
 export interface Session {
   id: string
   title: string
@@ -519,6 +553,18 @@ export interface Api {
   /** Opens the native folder picker; null when the reader cancels. */
   openProject(): Promise<Project | null>
   removeProject(id: string): Promise<void>
+  /** One project file as text; refuses binary, oversized and out-of-project paths. */
+  readDoc(request: { projectId: string; path: string }): Promise<DocFile>
+  /** One directory of a project, filtered and capped at 300 rows. */
+  listDocDir(request: { projectId: string; path: string }): Promise<DocListing>
+  /** Existence for up to 64 paths, in the order asked; out-of-project paths read missing. */
+  probeDocPaths(request: { projectId: string; paths: string[] }): Promise<DocProbe[]>
+  /** Watches one file's folder; null stops watching. Best effort, no error when it fails. */
+  watchDoc(target: { projectId: string; path: string } | null): Promise<void>
+  /** The file a document view watches changed; one subscriber, like onChatEvent. */
+  onDocChanged(
+    listener: (change: { projectId: string; path: string }) => void
+  ): () => void
   suggestTitle(request: { provider: Provider; model: string; text: string }): Promise<string>
   /** Set refresh to bypass a persisted result after the reader requests it. */
   modelMeta(provider: Provider, model: string, refresh?: boolean): Promise<ModelMeta | null>

@@ -1,6 +1,16 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeTheme,
+  safeStorage,
+  shell,
+  type WebContents
+} from 'electron'
+import { watch, type FSWatcher } from 'node:fs'
 import { open, realpath, rm } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import type {
   AttachmentRef,
   AttachmentUpload,
@@ -26,8 +36,10 @@ import {
   settleAttachments
 } from './attachmentStore'
 import { readJSONFile } from './atomicJson'
+import { listProjectDir, probeProjectPaths, projectRootOf, readProjectFile } from './docRead'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
+import { existingInside } from './tools'
 import { LAUNCH_BACKGROUND, normalizeTheme } from '../shared/theme'
 import { storedSession } from '../shared/sessionSchema'
 import {
@@ -109,6 +121,15 @@ async function trustedProjectRoot(raw?: string): Promise<string | undefined> {
 }
 
 /**
+ * The document channels name a project by id, and its folder comes from the
+ * project list — a renderer-supplied absolute path never becomes a root, the
+ * same rule `chat:start` follows.
+ */
+async function documentRoot(projectId: string): Promise<string> {
+  return projectRootOf(await listProjects(), projectId)
+}
+
+/**
  * The schemes a link in an answer may reach. A link is a place to read, not a
  * document this renderer loads: everything else (`javascript:`, `data:`, `file:`,
  * a bare `//host`) dies here, before the OS ever sees it.
@@ -126,6 +147,74 @@ function openExternally(url: string) {
   }
   if (!EXTERNAL_PROTOCOLS.has(protocol)) return
   void shell.openExternal(url)
+}
+
+// --- document watchers ------------------------------------------------------
+
+/** One batch is what a click needs; a longer list is a caller bug, not a load. */
+const MAX_PROBE_PATHS = 64
+
+/**
+ * The one file the window is watching. Editors save by writing a temp file and
+ * renaming it, which breaks a watch on the file itself, so the folder is
+ * watched and the name filtered. Events are coalesced for 250 ms: one save
+ * often lands as several.
+ */
+interface DocWatch {
+  watcher: FSWatcher
+  timer: NodeJS.Timeout | null
+  owner: WebContents
+  /** Ignores an event from a watcher a newer one has already replaced. */
+  stop: () => void
+}
+
+let docWatch: DocWatch | null = null
+/** Bumped whenever the watch changes, so a slow setup cannot claim the file back. */
+let docWatchGeneration = 0
+
+function stopDocWatch(): void {
+  docWatchGeneration += 1
+  const current = docWatch
+  if (!current) return
+  docWatch = null
+  if (current.timer) clearTimeout(current.timer)
+  current.owner.removeListener('destroyed', current.stop)
+  current.watcher.close()
+}
+
+async function watchDocument(owner: WebContents, projectId: string, path: string): Promise<void> {
+  const generation = docWatchGeneration
+  const root = await documentRoot(projectId)
+  const file = (await existingInside(root, path)).full
+  if (generation !== docWatchGeneration) return
+  const name = basename(file)
+  const watcher = watch(dirname(file))
+  const entry: DocWatch = {
+    watcher,
+    timer: null,
+    owner,
+    stop: () => {
+      if (docWatch === entry) stopDocWatch()
+    }
+  }
+  const onChange = (_event: string, changed: string | Buffer | null) => {
+    // Some platforms report no name at all; then any change in this folder may
+    // be the file's and the reload decides.
+    if (changed && changed.toString() !== name) return
+    if (entry.timer) clearTimeout(entry.timer)
+    entry.timer = setTimeout(() => {
+      entry.timer = null
+      if (owner.isDestroyed()) entry.stop()
+      else owner.send('doc:changed', { projectId, path })
+    }, 250)
+  }
+  watcher.on('change', onChange)
+  // A deletion or an atomic save arrives as `rename`, not `change`.
+  watcher.on('rename', onChange)
+  watcher.on('error', entry.stop)
+  // A closed window must not leave a watcher behind.
+  owner.once('destroyed', entry.stop)
+  docWatch = entry
 }
 
 function createWindow() {
@@ -344,6 +433,37 @@ app.whenReady().then(async () => {
     await deleteSessions(doomed)
     await updateProjects((projects) => projects.filter((project) => project.id !== id))
     await gcAttachments().catch(() => undefined)
+  })
+
+  // --- documents ------------------------------------------------------------
+
+  ipcMain.handle('doc:read', async (_e, request: { projectId: string; path: string }) => {
+    return readProjectFile(await documentRoot(request.projectId), request.path)
+  })
+
+  ipcMain.handle('doc:list', async (_e, request: { projectId: string; path: string }) => {
+    return listProjectDir(await documentRoot(request.projectId), request.path)
+  })
+
+  ipcMain.handle(
+    'doc:probe',
+    async (_e, request: { projectId: string; paths: string[] }) => {
+      const paths = Array.isArray(request?.paths) ? request.paths : []
+      if (paths.length > MAX_PROBE_PATHS)
+        throw new Error(`一次最多确认 ${MAX_PROBE_PATHS} 个路径`)
+      if (paths.some((path) => typeof path !== 'string'))
+        throw new Error('路径必须是字符串')
+      return probeProjectPaths(await documentRoot(request.projectId), paths)
+    }
+  )
+
+  // A document view watches one file while it is open; null stops watching.
+  // Watching is an optimisation, so a project whose folder is gone has nothing
+  // to report here — reading the file already says so.
+  ipcMain.handle('doc:watch', async (event, target: { projectId: string; path: string } | null) => {
+    stopDocWatch()
+    if (!target) return
+    await watchDocument(event.sender, target.projectId, target.path).catch(() => undefined)
   })
 
   // What the settings page needs to describe the store without guessing: how

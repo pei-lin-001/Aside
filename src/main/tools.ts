@@ -41,7 +41,8 @@ const MAX_FILES = 4000
 const MAX_HITS = 80
 const MAX_FIND = 300
 const MAX_LINES = 400
-const MAX_BYTES = 240_000
+/** The most a tool result carries; the document reader truncates at the same count. */
+export const MAX_BYTES = 240_000
 const MAX_MUTATION_BYTES = 2_000_000
 const MAX_GREP_FILE_BYTES = 1_000_000
 
@@ -102,7 +103,7 @@ function assertInside(canonicalRoot: string, full: string, target: string): void
 }
 
 /** Resolves existing targets through every symlink before checking containment. */
-async function existingInside(root: string, target: string): Promise<{ root: string; full: string }> {
+export async function existingInside(root: string, target: string): Promise<{ root: string; full: string }> {
   const canonicalRoot = await projectRoot(root)
   const lexical = resolveInside(canonicalRoot, target)
   let canonical: string

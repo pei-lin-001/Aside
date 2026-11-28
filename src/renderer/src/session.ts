@@ -9,12 +9,14 @@ import {
   isLocalEndpoint,
   requestKind
 } from '../../shared/providerConfig.ts'
+import { docLabel } from '../../shared/docRef.ts'
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
 import { attachmentsTokens } from '../../shared/attachments.ts'
 import type {
   Anchor,
   ChatMessage,
   DocLocator,
+  DocRef,
   MessageNode,
   Provider,
   Session,
@@ -46,6 +48,28 @@ export function createSession(projectId?: string): Session {
     mainThreadId,
     ...(projectId ? { projectId } : {})
   }
+}
+
+/**
+ * A session whose subject is a document rather than a conversation. The root
+ * thread is the text itself and stays empty forever; every question is an
+ * aside anchored in it. `named` is already true because the file's name is the
+ * title — no naming request is worth spending on it.
+ */
+export function createDocumentSession(doc: DocRef): Session {
+  return { ...createSession(), doc, title: docLabel(doc), named: true }
+}
+
+/**
+ * A document session with nothing asked yet: no message and no aside at all.
+ * That is the one state worth skipping on save — opening a file and leaving
+ * must not leave an empty conversation file behind. An empty aside still
+ * counts, because a reader who selected a passage and left made it.
+ */
+export function blankDocumentSession(session: Session): boolean {
+  if (!session.doc) return false
+  if (Object.keys(session.nodes).length) return false
+  return Object.keys(session.threads).every((id) => id === session.mainThreadId)
 }
 
 /** Root-first list of threads: [main, ..., threadId]. */
@@ -681,12 +705,22 @@ export function threadOutline(session: Session): ThreadRow[] {
     const thread = session.threads[id]
     if (!thread || seen.has(id)) return
     seen.add(id)
+    const root = id === session.mainThreadId
+    // A document session's root is the text itself, so it is named after the
+    // file rather than after a conversation that never existed there.
+    const label = !root
+      ? threadLabel(session, thread)
+      : session.doc
+        ? docLabel(session.doc)
+        : '主对话'
     rows.push({
       id,
       depth,
-      label: depth === 0 ? '主对话' : threadLabel(session, thread),
+      label,
       nodeCount: thread.nodeIds.length,
-      empty: thread.nodeIds.length === 0
+      // The root of a document session never takes messages; it is not an
+      // unfinished branch and must not be marked like one.
+      empty: !(root && session.doc) && thread.nodeIds.length === 0
     })
     for (const child of children.get(id) ?? []) descend(child.id, depth + 1)
   }
@@ -738,6 +772,45 @@ export function asidesForDoc(session: Session): Thread[] {
     return a.createdAt - b.createdAt
   })
   return rows.map((row) => row.thread)
+}
+
+/**
+ * The document anchor a thread inherits: the last one on its chain, root first.
+ * A branch opened inside an aside keeps pointing at the aside's passage, so the
+ * request knows which text the whole chain is about. The root has none.
+ */
+export function docAnchorOf(session: Session, threadId: string): DocLocator | undefined {
+  const chain = threadChain(session, threadId)
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    const anchor = chain[index].anchor
+    if (anchor?.kind === 'doc') return anchor.locator
+  }
+  return undefined
+}
+
+/**
+ * The aside that holds a document's whole-text questions, if one was started.
+ * Only a thread forked straight from the root counts: a branch inside an aside
+ * is a different conversation about the same text. Older files may hold more
+ * than one whole aside, and the newest is the one still being asked.
+ */
+export function wholeAside(session: Session): Thread | undefined {
+  let newest: Thread | undefined
+  for (const thread of Object.values(session.threads)) {
+    if (thread.parentThreadId !== session.mainThreadId) continue
+    if (thread.anchor?.kind !== 'doc' || thread.anchor.locator.kind !== 'whole') continue
+    if (!newest || thread.createdAt > newest.createdAt) newest = thread
+  }
+  return newest
+}
+
+/**
+ * The thread a document view's composer writes to: the whole aside once the
+ * reader asked something, and the root until then (where the preset and the
+ * thinking level chosen before the first question are waiting to be copied).
+ */
+export function docComposerThreadId(session: Session): string {
+  return wholeAside(session)?.id ?? session.mainThreadId
 }
 
 export function depthOf(session: Session, threadId: string): number {

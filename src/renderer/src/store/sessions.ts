@@ -53,7 +53,12 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       session,
       focusThreadId: null,
       settingsOpen: false,
-      view: { kind: 'conversation' }
+      view: { kind: 'conversation' },
+      // A new conversation is a new destination, not somewhere the reader
+      // arrived from: whatever document or page was open is left behind.
+      openDoc: null,
+      viewStack: [],
+      asidesOpen: false
     })
     if (!(await persist(session, true))) return
     try {
@@ -76,7 +81,18 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       // reach a request that no longer exists; settle it on the way in.
       const session = tree.settleStoppedTools(stored)
       // The session decides the column: a document session opens its document.
-      set({ session, focusThreadId: null, view: viewFor(session) })
+      // The snapshot is cleared so DocumentView's ensureDoc reads it fresh; a
+      // direct open from the rail is a new destination, so the stack goes too.
+      set({
+        session,
+        focusThreadId: null,
+        view: viewFor(session),
+        openDoc: null,
+        viewStack: [],
+        asidesOpen: session.doc
+          ? window.innerWidth >= 1040 && tree.asidesForDoc(session).length > 0
+          : false
+      })
       get().updateSettings({ activeSessionId: id })
       return true
     } catch (error) {

@@ -4,6 +4,8 @@ import type { Notice, NoticeKind } from '../../../shared/notice'
 import type {
   AttachmentRef,
   CloudAccount,
+  DocEntry,
+  DocFile,
   DocRef,
   KeyStatus,
   ModelInfo,
@@ -15,7 +17,40 @@ import type {
 } from '../../../shared/types'
 
 /** What the main column shows. Follows the open session, never persisted. */
-type View = { kind: 'conversation' } | { kind: 'document'; doc: DocRef }
+type View =
+  | { kind: 'conversation' }
+  | { kind: 'document'; doc: DocRef }
+  | { kind: 'project'; projectId: string; path: string } // path '' is the project root
+
+/** One step back: where the reader was, and the conversation that was open. */
+interface ViewEntry {
+  view: View
+  /** Only a conversation view has one; a document is found again by its key. */
+  sessionId?: string
+}
+
+/** The document a document view is showing; null outside that view. */
+interface OpenDoc {
+  doc: DocRef
+  /** docKey(doc); a snapshot with another key belongs to another file. */
+  key: string
+  status: 'loading' | 'ready' | 'missing' | 'error'
+  /** Present only when status is 'ready'. */
+  file?: DocFile
+  /** The translated reason for status 'error'. */
+  error?: string
+}
+
+/** One project directory, as the project page (or a click) asked for it. */
+interface OpenDir {
+  projectId: string
+  path: string
+  status: 'loading' | 'ready' | 'error'
+  entries?: DocEntry[]
+  /** Entries after filtering, before the 300-row cap. */
+  total?: number
+  error?: string
+}
 
 interface ChatStream {
   requestId: string
@@ -34,6 +69,14 @@ interface Store {
   /** Thread shown in the margin, null when the margin is closed. */
   focusThreadId: string | null
   view: View
+  /** The open document's snapshot; null outside a document view. */
+  openDoc: OpenDoc | null
+  /** The project directory the project page is showing. */
+  openDir: OpenDir | null
+  /** Places the reader came from, newest last; never persisted. */
+  viewStack: ViewEntry[]
+  /** Whether the document view's aside list is showing. */
+  asidesOpen: boolean
   stream: ChatStream | null
   settingsOpen: boolean
   /** Provider the settings sheet was asked to open, from the composer's 设置档位. */
@@ -70,6 +113,20 @@ interface Store {
   fork(parentThreadId: string, nodeId: string, quote?: string): void
   focus(threadId: string | null): void
   setView(view: View): void
+  /** Opens a document, finding its one session or creating one that is not saved until asked. */
+  openDocument(doc: DocRef, file?: DocFile): Promise<void>
+  /** Opens a project page at one directory; the conversation stays as it was. */
+  openProject(projectId: string, path?: string): void
+  /** Probes a path, then opens it as a directory or (after reading it) as a file. */
+  openProjectPath(projectId: string, path: string): Promise<void>
+  /** Returns to the previous view, or does nothing when the stack is empty. */
+  back(): Promise<void>
+  /** Reads the open document if the snapshot is not already for this file. */
+  ensureDoc(doc: DocRef): Promise<void>
+  /** Lists a project directory if the page is not already showing it. */
+  ensureDir(projectId: string, path: string): Promise<void>
+  /** Saves the open session even if it is a document session with nothing asked. */
+  pinSession(): Promise<void>
   setPreset(threadId: string, presetId: string): void
   setThinking(threadId: string, thinking: string): void
   ensureModelMeta(
@@ -95,7 +152,7 @@ interface Store {
   dismissNotice(): void
 }
 
-export type { ChatStream, Store, View }
+export type { ChatStream, OpenDir, OpenDoc, Store, View, ViewEntry }
 
 /** The store's setter and getter, for helpers that cannot import `useChat`. */
 export type StoreSet = StoreApi<Store>['setState']
@@ -121,6 +178,17 @@ export type ViewSlice = Pick<Store, 'setView'>
 export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool'>
 
 export type ThreadsSlice = Pick<Store, 'fork' | 'setPreset' | 'setThinking'>
+
+export type DocSlice = Pick<
+  Store,
+  | 'openDocument'
+  | 'openProject'
+  | 'openProjectPath'
+  | 'back'
+  | 'ensureDoc'
+  | 'ensureDir'
+  | 'pinSession'
+>
 
 export type SettingsSlice = Pick<
   Store,
