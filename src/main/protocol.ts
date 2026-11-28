@@ -7,6 +7,7 @@ import type {
 } from '../shared/types'
 import {
   defaultThinkingFormat,
+  isDeepSeekEndpoint,
   joinProviderURL,
   validateProviderKind
 } from '../shared/providerConfig.ts'
@@ -19,14 +20,27 @@ export function clampTemperature(kind: ProviderKind, raw: number): number {
   return Math.max(0, Math.min(upper, finite))
 }
 
-export function openAIMessages(messages: ChatMessage[]) {
-  return messages.map((message) => {
+/**
+ * DeepSeek's thinking mode wants the reasoning of a tool round handed back while
+ * the same question is still being worked on, and ignores it (or refuses it)
+ * once a newer user message has started. So only assistant messages after the
+ * last user message carry it, and only when the endpoint asks for it.
+ */
+export function openAIMessages(messages: ChatMessage[], options: { echoReasoning: boolean }) {
+  let lastUser = -1
+  messages.forEach((message, index) => {
+    if (message.role === 'user') lastUser = index
+  })
+  return messages.map((message, index) => {
     if (message.role === 'tool')
       return { role: 'tool', tool_call_id: message.toolCallId, content: message.content }
     if (message.role === 'assistant' && message.toolCalls?.length)
       return {
         role: 'assistant',
         content: message.content,
+        ...(options.echoReasoning && index > lastUser && message.reasoning
+          ? { reasoning_content: message.reasoning }
+          : {}),
         tool_calls: message.toolCalls.map((call) => ({
           id: call.id,
           type: 'function',
@@ -37,31 +51,98 @@ export function openAIMessages(messages: ChatMessage[]) {
   })
 }
 
-export function anthropicMessages(messages: ChatMessage[]) {
-  return messages
-    .filter((message) => message.role !== 'system')
-    .map((message) => {
-      if (message.role === 'tool')
-        return {
-          role: 'user',
-          content: [{ type: 'tool_result', tool_use_id: message.toolCallId, content: message.content }]
-        }
-      if (message.role === 'assistant' && message.toolCalls?.length) {
-        const blocks: Record<string, unknown>[] = []
-        if (message.content.trim()) blocks.push({ type: 'text', text: message.content })
-        for (const call of message.toolCalls) {
-          let input: unknown = {}
-          try {
-            input = JSON.parse(call.args || '{}')
-          } catch {
-            input = {}
-          }
-          blocks.push({ type: 'tool_use', id: call.id, name: call.name, input })
-        }
-        return { role: 'assistant', content: blocks }
+type AnthropicBlock = Record<string, unknown>
+export interface AnthropicMessage {
+  role: 'user' | 'assistant'
+  content: string | AnthropicBlock[]
+}
+
+/**
+ * Anthropic wants alternating turns: the results of parallel tool calls all sit
+ * in ONE user message, and an empty text block is rejected outright.
+ */
+export function anthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
+  const out: AnthropicMessage[] = []
+  for (const message of messages) {
+    if (message.role === 'system') continue
+    if (message.role === 'tool') {
+      const block = {
+        type: 'tool_result',
+        tool_use_id: message.toolCallId,
+        content: message.content
       }
-      return { role: message.role, content: message.content }
-    })
+      const previous = out[out.length - 1]
+      // Only a message made of tool results can absorb the next one; a user
+      // message of plain text must stay separate.
+      if (
+        previous?.role === 'user' &&
+        Array.isArray(previous.content) &&
+        previous.content.every((item) => item.type === 'tool_result')
+      )
+        previous.content.push(block)
+      else out.push({ role: 'user', content: [block] })
+      continue
+    }
+    if (message.role === 'assistant' && message.toolCalls?.length) {
+      const blocks: AnthropicBlock[] = []
+      if (message.content.trim()) blocks.push({ type: 'text', text: message.content })
+      for (const call of message.toolCalls) {
+        let input: unknown = {}
+        try {
+          input = JSON.parse(call.args || '{}')
+        } catch {
+          input = {}
+        }
+        blocks.push({ type: 'tool_use', id: call.id, name: call.name, input })
+      }
+      out.push({ role: 'assistant', content: blocks })
+      continue
+    }
+    if (!message.content.trim()) continue
+    out.push({ role: message.role, content: message.content })
+  }
+  return out
+}
+
+const EPHEMERAL = { type: 'ephemeral' } as const
+
+/**
+ * Puts a cache breakpoint on the very last block, so everything the request
+ * shares with the previous round is read from cache instead of billed again.
+ */
+function cacheLastBlock(messages: AnthropicMessage[]): AnthropicMessage[] {
+  const last = messages[messages.length - 1]
+  if (!last) return messages
+  const blocks: AnthropicBlock[] =
+    typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : [...last.content]
+  if (!blocks.length) return messages
+  blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: EPHEMERAL }
+  return [...messages.slice(0, -1), { ...last, content: blocks }]
+}
+
+/** True when an Anthropic body carries any cache breakpoint. */
+export function hasCacheControl(body: Record<string, unknown>): boolean {
+  const blocks: unknown[] = []
+  if (Array.isArray(body.system)) blocks.push(...body.system)
+  for (const message of (body.messages as AnthropicMessage[] | undefined) ?? [])
+    if (Array.isArray(message.content)) blocks.push(...message.content)
+  return blocks.some((block) => !!block && typeof block === 'object' && 'cache_control' in block)
+}
+
+/** For a relay that rejects breakpoints: the same request, caching left out. */
+export function stripCacheControl(body: Record<string, unknown>): void {
+  const strip = (block: AnthropicBlock) => {
+    const { cache_control: _dropped, ...rest } = block
+    return rest
+  }
+  if (Array.isArray(body.system))
+    body.system = (body.system as { text: string }[]).map((block) => block.text).join('\n\n')
+  if (Array.isArray(body.messages))
+    body.messages = (body.messages as AnthropicMessage[]).map((message) =>
+      Array.isArray(message.content)
+        ? { ...message, content: message.content.map(strip) }
+        : message
+    )
 }
 
 export function ollamaMessages(messages: ChatMessage[]) {
@@ -141,6 +222,10 @@ export function buildProtocolBody(input: {
   messages: ChatMessage[]
   think?: string
   tools?: ToolSchema[]
+  /** Context window to request; only Ollama reads it. */
+  contextLimit?: number
+  /** Endpoint the request goes to; only the OpenAI branch looks at its host. */
+  baseURL?: string
 }): Record<string, unknown> {
   const kind = validateProviderKind(input.kind)
   const temperature = clampTemperature(kind, input.temperature)
@@ -156,11 +241,10 @@ export function buildProtocolBody(input: {
       model: input.model,
       max_tokens: ANSWER_TOKENS,
       temperature,
-      // Anthropic caches nothing unless a breakpoint says so. The block is the
-      // whole prompt plus the tool schemas that precede it, and it is identical
-      // on every round of a conversation — exactly the prefix worth keeping.
-      // shortcut: one breakpoint on the system block; history caching would need
-      // more, and four are allowed.
+      // Anthropic caches nothing unless a breakpoint says so. Two are set: the
+      // system block (prompt plus the tool schemas before it, identical on every
+      // round) and the last block of the history. The tool loop resends the whole
+      // history each round, so the second one is where most of the saving is.
       ...(system
         ? {
             system: [
@@ -168,7 +252,7 @@ export function buildProtocolBody(input: {
             ]
           }
         : {}),
-      messages: anthropicMessages(input.messages),
+      messages: cacheLastBlock(anthropicMessages(input.messages)),
       stream: true,
       // Anthropic expresses thinking as `thinking: {type, budget_tokens}`, which
       // this app does not offer yet; a declared level is not sent as a bare field.
@@ -183,17 +267,29 @@ export function buildProtocolBody(input: {
       messages: ollamaMessages(input.messages),
       stream: true,
       ...thinkField,
-      options: { temperature },
+      // Ollama's own default window is a few thousand tokens, less than this
+      // app's system prompt: without num_ctx the oldest turns vanish silently.
+      options: {
+        temperature,
+        ...(Number.isFinite(input.contextLimit) && (input.contextLimit as number) > 0
+          ? { num_ctx: Math.floor(input.contextLimit as number) }
+          : {})
+      },
       // A local model is unloaded after five idle minutes by default; reloading
       // a 20GB file mid-conversation costs more than holding it.
       keep_alive: '10m',
       ...tools
     }
 
+  // A provider left on the default thinking format still speaks DeepSeek's
+  // dialect against DeepSeek itself: that API rejects a tool loop whose
+  // assistant tool calls lost the reasoning that produced them.
+  const echoReasoning = format === 'deepseek' || isDeepSeekEndpoint(input.baseURL ?? '')
+
   return {
     model: input.model,
     temperature,
-    messages: openAIMessages(input.messages),
+    messages: openAIMessages(input.messages, { echoReasoning }),
     stream: true,
     // Without this the stream never reports tokens. A server that does not know
     // the field is retried once without it (see providers.ts).

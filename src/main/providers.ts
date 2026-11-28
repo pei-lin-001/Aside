@@ -4,7 +4,7 @@ import {
   providerAuthHeaders,
   thinkingFormatOf
 } from '../shared/providerConfig.ts'
-import { buildProtocolBody, chatEndpoint } from './protocol.ts'
+import { buildProtocolBody, chatEndpoint, hasCacheControl, stripCacheControl } from './protocol.ts'
 import { readNDJSON, readSSE } from './streamParsers.ts'
 
 export type Channel = 'answer' | 'thinking'
@@ -16,7 +16,7 @@ export interface StreamResult {
 }
 
 /** Sums of whatever fields both sides reported; a field nobody sent stays out. */
-function mergeUsage(a: Usage | undefined, b: Usage | undefined): Usage | undefined {
+export function mergeUsage(a: Usage | undefined, b: Usage | undefined): Usage | undefined {
   if (!a) return b
   if (!b) return a
   const out: Usage = {}
@@ -27,6 +27,40 @@ function mergeUsage(a: Usage | undefined, b: Usage | undefined): Usage | undefin
   add('input')
   add('output')
   add('cached')
+  add('cacheWrite')
+  return Object.keys(out).length ? out : undefined
+}
+
+/**
+ * Anthropic's `input_tokens` excludes whatever was read from or written to the
+ * cache, while every other protocol's prompt count includes it. Folding the
+ * three together keeps "input" meaning "the whole prompt" everywhere.
+ * Counts are cumulative within a message, so a later report replaces an earlier
+ * one field by field.
+ */
+export interface AnthropicCounts {
+  fresh?: number
+  read?: number
+  write?: number
+  output?: number
+}
+
+export function foldAnthropicUsage(counts: AnthropicCounts, reported: any): Usage | undefined {
+  const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+  const fresh = num(reported?.input_tokens)
+  const read = num(reported?.cache_read_input_tokens)
+  const write = num(reported?.cache_creation_input_tokens)
+  const output = num(reported?.output_tokens)
+  if (fresh !== undefined) counts.fresh = fresh
+  if (read !== undefined) counts.read = read
+  if (write !== undefined) counts.write = write
+  if (output !== undefined) counts.output = output
+  const out: Usage = {}
+  if (counts.fresh !== undefined || counts.read !== undefined || counts.write !== undefined)
+    out.input = (counts.fresh ?? 0) + (counts.read ?? 0) + (counts.write ?? 0)
+  if (counts.output !== undefined) out.output = counts.output
+  if (counts.read !== undefined) out.cached = counts.read
+  if (counts.write !== undefined) out.cacheWrite = counts.write
   return Object.keys(out).length ? out : undefined
 }
 
@@ -64,7 +98,9 @@ export async function streamChat(
     temperature,
     messages,
     think,
-    tools
+    tools,
+    contextLimit: req.contextLimit,
+    baseURL: provider.baseURL
   })
 
   let delivered = false
@@ -76,6 +112,7 @@ export async function streamChat(
   const run = async (): Promise<StreamResult> => {
     // A retry starts from zero: the first attempt delivered nothing.
     let usage: Usage | undefined
+    const anthropicCounts: AnthropicCounts = {}
     const res = await fetch(url, {
       method: 'POST',
       headers,
@@ -99,17 +136,13 @@ export async function streamChat(
         (field) => field in (body as Record<string, unknown>) && detail.includes(field)
       )
       // A compatible relay may not know Anthropic's cache breakpoints; fall back
-      // to a plain system string rather than failing the turn.
+      // to plain text — in the system prompt and in the messages — rather than
+      // failing the turn.
       const cacheRejected =
-        detail.includes('cache_control') && Array.isArray((body as { system?: unknown }).system)
+        detail.includes('cache_control') && hasCacheControl(body as Record<string, unknown>)
       if (res.status === 400 && (rejected.length || cacheRejected)) {
         for (const field of rejected) delete (body as Record<string, unknown>)[field]
-        if (cacheRejected)
-          (body as Record<string, unknown>).system = (
-            (body as { system: { text: string }[] }).system
-          )
-            .map((block) => block.text)
-            .join('\n\n')
+        if (cacheRejected) stripCacheControl(body as Record<string, unknown>)
         return run()
       }
       throw new Error(`${provider.name} ${res.status}: ${detail || res.statusText}`)
@@ -122,9 +155,14 @@ export async function streamChat(
         delivered = true
         if (json.error) throw new Error(String(json.error))
         // Ollama reports the counts on its final object, after the last token.
+        // The cache hit is its own field, already inside prompt_eval_count — the
+        // same convention `input` keeps here — so it is copied, not added.
         if (json.done)
           usage = mergeUsage(usage, {
             ...(Number.isFinite(json.prompt_eval_count) ? { input: json.prompt_eval_count } : {}),
+            ...(Number.isFinite(json.prompt_eval_cached_count)
+              ? { cached: json.prompt_eval_cached_count }
+              : {}),
             ...(Number.isFinite(json.eval_count) ? { output: json.eval_count } : {})
           })
         const message = json.message
@@ -163,18 +201,11 @@ export async function streamChat(
 
       if (anthropic) {
         if (json.type === 'message_start') {
-          const reported = json.message?.usage ?? {}
-          usage = mergeUsage(usage, {
-            ...(Number.isFinite(reported.input_tokens) ? { input: reported.input_tokens } : {}),
-            ...(Number.isFinite(reported.output_tokens) ? { output: reported.output_tokens } : {}),
-            ...(Number.isFinite(reported.cache_read_input_tokens)
-              ? { cached: reported.cache_read_input_tokens }
-              : {})
-          })
+          usage = foldAnthropicUsage(anthropicCounts, json.message?.usage)
         } else if (json.type === 'message_delta' && json.usage) {
-          // Output tokens are cumulative here, not deltas: replace, don't add.
-          if (Number.isFinite(json.usage.output_tokens))
-            usage = { ...usage, output: json.usage.output_tokens }
+          // Cumulative within the message, not deltas: replace, don't add. Newer
+          // API versions repeat the input and cache counts here too.
+          usage = foldAnthropicUsage(anthropicCounts, json.usage) ?? usage
         } else if (json.type === 'content_block_start' && json.content_block?.type === 'tool_use') {
           partial.set(json.index, {
             id: String(json.content_block.id ?? `tool_${json.index}`),

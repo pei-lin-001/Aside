@@ -43,6 +43,42 @@ export function isLoopbackBaseURL(raw: string): boolean {
   }
 }
 
+/**
+ * True for an address on this machine or its own network: loopback, and the
+ * private IPv4 ranges (10/8, 172.16/12, 192.168/16). Used to tell a GPU the
+ * reader owns from a cloud endpoint, where protecting local memory is moot.
+ * A hostname that is not a literal IP (a public DNS name) is never local.
+ */
+export function isLocalEndpoint(raw: string): boolean {
+  let host: string
+  try {
+    host = new URL(normalizeProviderBaseURL(raw)).hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  if (LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost')) return true
+  const octets = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (!octets) return false
+  const [a, b, c, d] = octets.slice(1).map(Number)
+  if ([a, b, c, d].some((part) => part > 255)) return false
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
+}
+
+/**
+ * DeepSeek's own API insists that every assistant tool call carries the
+ * reasoning that produced it, and a relay mirroring its wire format sits on a
+ * subdomain. Used to echo reasoning on hosts, not only on providers labelled
+ * `deepseek`, so a provider left on the default thinking format still works.
+ */
+export function isDeepSeekEndpoint(raw: string): boolean {
+  try {
+    const host = new URL(normalizeProviderBaseURL(raw)).hostname.toLowerCase()
+    return host === 'api.deepseek.com' || host.endsWith('.deepseek.com')
+  } catch {
+    return false
+  }
+}
+
 /** Ollama and Anthropic have one dialect each; OpenAI-compatible servers vary. */
 export function defaultThinkingFormat(kind: ProviderKind): ThinkingFormat {
   if (kind === 'ollama') return 'think'

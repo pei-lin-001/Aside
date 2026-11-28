@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { RetryIcon } from './Icons'
 import { Select } from './Select'
+import { failureIsMissingKey } from './settings/providerView'
 import { useChat } from './store'
 
 const LABELS: Record<string, string> = { true: '开', false: '关' }
@@ -15,6 +16,8 @@ interface Props {
   label?: string
   /** Composer: disappear entirely instead of showing a placeholder. */
   hideWhenUnavailable?: boolean
+  /** Preset editor: the model field right above already says the key is missing. */
+  hideMissingKeyHint?: boolean
 }
 
 /**
@@ -28,10 +31,13 @@ export function ThinkSelect({
   onChange,
   variant = 'field',
   label,
-  hideWhenUnavailable
+  hideWhenUnavailable,
+  hideMissingKeyHint
 }: Props) {
   const meta = useChat((s) => s.modelMeta[`${providerId}:${model}`])
   const error = useChat((s) => s.modelMetaError[`${providerId}:${model}`])
+  const provider = useChat((s) => s.settings?.providers.find((item) => item.id === providerId))
+  const keyStatus = useChat((s) => s.keyStatus[providerId])
   const cacheVersion = useChat((s) => s.cacheVersion)
   const ensure = useChat((s) => s.ensureModelMeta)
   const refresh = useChat((s) => s.refreshModelMeta)
@@ -76,6 +82,11 @@ export function ThinkSelect({
           </button>
         )}
       </div>
+    )
+  } else if (error && !hideWhenUnavailable && failureIsMissingKey(provider, keyStatus)) {
+    // The preset editor's model field sits right above and says this already.
+    control = hideMissingKeyHint ? null : (
+      <span className="model-hint">先在供应商里保存 Key</span>
     )
   } else if (error && !hideWhenUnavailable) {
     control = (

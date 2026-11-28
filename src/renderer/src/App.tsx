@@ -5,7 +5,8 @@ import { Margin } from './Margin'
 import { PanelIcon } from './Icons'
 import { Rail } from './Rail'
 import { Settings } from './Settings'
-import { contextSize, effectiveContextLimit, promptReserve } from './session'
+import { capEndpoint, contextSize, effectiveContextLimit, promptReserve } from './session'
+import { branchNote } from '../../shared/prompts'
 import { resolvePreset, useChat } from './store'
 
 export function App() {
@@ -42,6 +43,9 @@ export function App() {
 
   // Whatever the current model publishes about itself, fetched once per model.
   const preset = session && settings ? resolvePreset(session, settings, session.mainThreadId) : null
+  const presetProvider = preset
+    ? settings?.providers.find((item) => item.id === preset.providerId)
+    : undefined
   const meta = useChat((s) => (preset ? s.modelMeta[`${preset.providerId}:${preset.model}`] : null))
   const cacheVersion = useChat((s) => s.cacheVersion)
   const ensureModelMeta = useChat((s) => s.ensureModelMeta)
@@ -69,16 +73,25 @@ export function App() {
   // A brand-new conversation has no title and no counts worth showing.
   const blank = main.nodeIds.length === 0
   // A preset's own ceiling wins; otherwise the model's own window.
-  const limit = preset ? effectiveContextLimit(preset.contextLimit, meta?.contextLength) : 0
+  const limit = preset
+    ? effectiveContextLimit(
+        preset.contextLimit,
+        meta?.contextLength,
+        presetProvider ? capEndpoint(presetProvider) : undefined
+      )
+    : 0
   const root = session.projectId
     ? projects.find((project) => project.id === session.projectId)?.root
     : undefined
   const reserve = promptReserve({
-    voice: 'main',
     ...(root ? { root } : {}),
     ...(settings?.preferences?.prompt ? { prompts: settings.preferences.prompt } : {})
   })
-  const used = contextSize(session, session.mainThreadId, limit, undefined, reserve)
+  // Costed the way the send path builds the request; the main column carries no
+  // note itself, so for it this argument changes nothing.
+  const used = contextSize(session, session.mainThreadId, limit, undefined, reserve, {
+    note: branchNote(settings?.preferences?.prompt)
+  })
   const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
 
   return (

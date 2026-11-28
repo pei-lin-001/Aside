@@ -2,17 +2,19 @@ import { useEffect, useState } from 'react'
 import { useChat } from './store'
 import { DataPage } from './settings/Data'
 import { InstructionPage } from './settings/Instruction'
-import { ModelsPage } from './settings/Models'
+import { PresetsPage } from './settings/Presets'
+import { ProvidersPage } from './settings/Providers'
 import { ReadingPage } from './settings/Reading'
 import { UsagePage } from './settings/Usage'
 
 /**
- * Settings is a set of pages, not one long scroll: the model choices, the words
- * the model is told, how the page reads, and what is on disk. The frame stays
- * put; only the right column scrolls.
+ * Settings is a set of pages, not one long scroll: which models, where they
+ * come from, the words the model is told, how the page reads, what it cost and
+ * what is on disk. The frame stays put; only the right column scrolls.
  */
 const PAGES = [
-  { id: 'models', label: '模型', Page: ModelsPage },
+  { id: 'presets', label: '模型预设', Page: PresetsPage },
+  { id: 'providers', label: '供应商', Page: ProvidersPage },
   { id: 'instruction', label: '指令', Page: InstructionPage },
   { id: 'reading', label: '阅读', Page: ReadingPage },
   { id: 'usage', label: '用量', Page: UsagePage },
@@ -25,7 +27,7 @@ export function Settings() {
   const open = useChat((s) => s.settingsOpen)
   const setOpen = useChat((s) => s.setSettingsOpen)
   const settings = useChat((s) => s.settings)
-  const [page, setPage] = useState<PageId>('models')
+  const [page, setPage] = useState<PageId>('presets')
   const current = PAGES.find((item) => item.id === page) ?? PAGES[0]
 
   // Declared before the early return: a hook after it changes the hook count
@@ -71,7 +73,9 @@ export function Settings() {
             ))}
           </nav>
           <div className="sheet-scroll" key={page}>
-            <current.Page />
+            <div className="sheet-page">
+              <current.Page />
+            </div>
           </div>
         </div>
       </div>

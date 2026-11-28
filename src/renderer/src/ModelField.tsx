@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { Select } from './Select'
+import { failureIsMissingKey } from './settings/providerView'
 import { useChat } from './store'
 
 interface Props {
@@ -13,6 +14,8 @@ interface Props {
 export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
   const catalog = useChat((s) => s.catalogs[providerId])
   const error = useChat((s) => s.catalogError[providerId])
+  const provider = useChat((s) => s.settings?.providers.find((item) => item.id === providerId))
+  const keyStatus = useChat((s) => s.keyStatus[providerId])
   const cacheVersion = useChat((s) => s.cacheVersion)
   const ensure = useChat((s) => s.ensureCatalog)
   const refresh = useChat((s) => s.refreshCatalog)
@@ -32,7 +35,11 @@ export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
           aria-label={ariaLabel}
           onChange={(event) => onChange(event.target.value)}
         />
-        {error && (
+        {/* No key yet is the expected reason a list is missing: say what to do, not "failed". */}
+        {error && failureIsMissingKey(provider, keyStatus) && (
+          <span className="model-hint">先在供应商里保存 Key</span>
+        )}
+        {error && !failureIsMissingKey(provider, keyStatus) && (
           <button
             type="button"
             className="model-error"

@@ -16,6 +16,7 @@ const api: Api = {
   setKey: (provider: Provider, key: string) => ipcRenderer.invoke('key:set', provider, key),
   secretAvailable: () => ipcRenderer.invoke('secret:available'),
   listSessions: () => ipcRenderer.invoke('session:list'),
+  usageHistory: () => ipcRenderer.invoke('usage:history'),
   loadSession: (id: string) => ipcRenderer.invoke('session:load', id),
   saveSession: (session: Session) => ipcRenderer.invoke('session:save', session),
   deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
@@ -39,6 +40,10 @@ const api: Api = {
   clearSessions: () => ipcRenderer.invoke('session:clear'),
   onChatEvent: (listener: (event: ChatEvent) => void) => {
     const handler = (_e: unknown, payload: ChatEvent) => listener(payload)
+    // One subscriber, ever. boot() subscribes and can run again (the retry
+    // button, a dev hot reload re-running App's effect, a re-created store);
+    // a second listener would apply every delta twice and garble the answer.
+    ipcRenderer.removeAllListeners('chat:event')
     ipcRenderer.on('chat:event', handler)
     return () => ipcRenderer.off('chat:event', handler)
   }

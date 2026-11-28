@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   ProviderConfigError,
+  isLocalEndpoint,
   isLoopbackBaseURL,
   joinProviderURL,
   normalizeProvider,
@@ -134,4 +135,30 @@ test('协议类型只接受三个明确值', () => {
   assert.equal(validateProviderKind('anthropic'), 'anthropic')
   assert.equal(validateProviderKind('ollama'), 'ollama')
   assert.throws(() => validateProviderKind('OpenAI'), /供应商协议无效/)
+})
+
+test('isLocalEndpoint: 回环与私网地址是本地，云端与公网不是', () => {
+  for (const url of [
+    'http://localhost:11434',
+    'http://127.0.0.1:11434',
+    'http://127.3.4.5',
+    'http://[::1]:11434',
+    'http://10.0.0.8:11434',
+    'http://192.168.1.20:11434',
+    'http://172.16.0.1',
+    'http://172.31.255.255'
+  ])
+    assert.equal(isLocalEndpoint(url), true, url)
+  for (const url of [
+    'https://ollama.com',
+    'https://api.openai.com/v1',
+    'http://172.15.0.1',
+    'http://172.32.0.1',
+    'http://192.169.1.1',
+    'http://8.8.8.8',
+    'http://10.example.com',
+    'not a url',
+    ''
+  ])
+    assert.equal(isLocalEndpoint(url), false, url)
 })

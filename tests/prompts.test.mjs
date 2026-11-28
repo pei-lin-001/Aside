@@ -1,40 +1,63 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { FIGURE_RULES, systemPromptFor } from '../src/shared/prompts.ts'
+import { FIGURE_RULES, branchNote, systemPromptFor } from '../src/shared/prompts.ts'
 
-test('主对话与分支是两套说法，不是同一段的改写', () => {
-  const main = systemPromptFor({ voice: 'main' })
-  const branch = systemPromptFor({ voice: 'branch' })
+test('主对话与分支拿到同一份系统提示词，分支的说明另放', () => {
+  const prompts = { main: '正文怎么讲。', branch: '这是分支的说明。', figure: '图示怎么画。' }
+  const plain = systemPromptFor({ prompts })
+  const withRoot = systemPromptFor({ prompts, root: '/tmp/demo' })
 
-  assert.notEqual(main, branch)
-  assert.match(main, /先给直觉/)
-  assert.match(branch, /已经读过主回答/)
-  // The branch voice exists to stop the model re-explaining what it just read.
-  assert.match(branch, /不要重新介绍话题/)
-  assert.match(branch, /不要复述/)
-  // The main voice never mentions that branches exist; the reader is in one column.
-  assert.doesNotMatch(main, /主回答/)
+  for (const prompt of [plain, withRoot]) {
+    // The branch slot is not part of it: a branch must send the same bytes as
+    // the main column, or the history it inherits is never a cache hit.
+    assert.doesNotMatch(prompt, /这是分支的说明/)
+    assert.match(prompt, /正文怎么讲。/)
+    assert.match(prompt, /图示怎么画。/)
+  }
+  assert.match(withRoot, /\/tmp\/demo/)
+  assert.equal(systemPromptFor({ prompts, root: '/tmp/demo' }), withRoot)
+  assert.ok(!plain.includes(branchNote(prompts)), '分支的说明不进系统提示词')
+
+  // The role opens the one system prompt; the main column never mentions branches.
+  const builtin = systemPromptFor({})
+  assert.ok(builtin.startsWith('你是坐在读者身边的一位导师。'))
+  assert.match(builtin, /卡在哪一块/)
+  assert.doesNotMatch(builtin, /主回答/)
 })
 
-test('两个声音都带同一份图形契约', () => {
-  for (const voice of ['main', 'branch']) {
-    const prompt = systemPromptFor({ voice })
-    assert.ok(prompt.includes(FIGURE_RULES), `${voice} 缺图示契约`)
-    // HTML is the default fence; widget is the script-only exception.
-    assert.match(prompt, /```html/)
-    assert.match(prompt, /```widget/)
-    assert.match(prompt, /viewBox/)
-    // The anti-seam rules: inherit by default, no chrome, no pointing at "the figure below".
-    assert.match(prompt, /继承正文的/)
-    assert.match(prompt, /外框/)
-    assert.match(prompt, /不是插图/)
-    assert.match(prompt, /如下图所示/)
-    // Palette, not invented colours.
-    assert.match(prompt, /--accent/)
-    assert.match(prompt, /--tone-1/)
-    assert.match(prompt, /position: fixed/)
-  }
+test('分支的说明是一段随首问发出的旁注，不是第二个系统提示词', () => {
+  const note = branchNote()
+  assert.match(note, /已经读过主回答/)
+  assert.match(note, /上下文里/)
+  // The branch voice exists to stop the model re-explaining what it just read.
+  assert.match(note, /不要重新介绍话题/)
+  assert.match(note, /不要复述/)
+  assert.match(note, /不要用同样的术语再说一遍/)
+  // The role already sits in the system prompt; repeating it here would read as
+  // a second speaker.
+  assert.ok(!note.includes('你是坐在读者身边的一位导师。'))
+  // Written as an aside, because it is placed before the reader's question.
+  assert.ok(note.startsWith('（'))
+  assert.match(note.split('\n')[0], /）$/)
+})
+
+test('系统提示词带同一份图形契约', () => {
+  const prompt = systemPromptFor({})
+  assert.ok(prompt.includes(FIGURE_RULES), '系统提示词缺图示契约')
+  // HTML is the default fence; widget is the script-only exception.
+  assert.match(prompt, /```html/)
+  assert.match(prompt, /```widget/)
+  assert.match(prompt, /viewBox/)
+  // The anti-seam rules: inherit by default, no chrome, no pointing at "the figure below".
+  assert.match(prompt, /继承正文的/)
+  assert.match(prompt, /外框/)
+  assert.match(prompt, /不是插图/)
+  assert.match(prompt, /如下图所示/)
+  // Palette, not invented colours.
+  assert.match(prompt, /--accent/)
+  assert.match(prompt, /--tone-1/)
+  assert.match(prompt, /position: fixed/)
 })
 
 test('图形契约列出了全部可用的东西', () => {
@@ -66,10 +89,10 @@ test('图形契约自带三个短例子，总长受控', () => {
 })
 
 test('项目只在给了根目录时出现', () => {
-  const plain = systemPromptFor({ voice: 'main' })
+  const plain = systemPromptFor({})
   assert.doesNotMatch(plain, /项目文件夹/)
 
-  const withRoot = systemPromptFor({ voice: 'branch', root: '/tmp/demo' })
+  const withRoot = systemPromptFor({ root: '/tmp/demo' })
   assert.match(withRoot, /\/tmp\/demo/)
   assert.match(withRoot, /写入要用户点允许/)
   // The figure contract survives the project section.
@@ -77,53 +100,63 @@ test('项目只在给了根目录时出现', () => {
 })
 
 test('提示词不带旧产品名，也不对模型谈这个应用', () => {
-  for (const voice of ['main', 'branch']) {
-    const prompt = systemPromptFor({ voice, root: '/tmp/x' })
+  for (const prompt of [systemPromptFor({ root: '/tmp/x' }), branchNote()]) {
     assert.doesNotMatch(prompt, /边注/)
     assert.doesNotMatch(prompt, /对位/)
   }
 })
 
-test('两个声音都带同一份「说人话」规则，分支另有换说法的要求', async () => {
+test('系统提示词带「怎么讲才能让人懂」，分支说明另有换说法的要求', async () => {
   const { PLAIN_RULES } = await import('../src/shared/prompts.ts')
-  for (const voice of ['main', 'branch']) {
-    const prompt = systemPromptFor({ voice })
-    assert.ok(prompt.includes(PLAIN_RULES), `${voice} 缺说人话规则`)
-  }
-  // The failure modes it exists for: undefined jargon, no example, crammed formulas, hidden steps.
-  assert.match(PLAIN_RULES, /术语第一次出现/)
-  assert.match(PLAIN_RULES, /具体的例子/)
-  assert.match(PLAIN_RULES, /不要把一串公式塞进同一段/)
-  assert.match(PLAIN_RULES, /显然/)
-  assert.match(systemPromptFor({ voice: 'branch' }), /不要用同样的术语再说一遍/)
+  const prompt = systemPromptFor({})
+  assert.ok(prompt.includes(PLAIN_RULES), '系统提示词缺讲解规则')
+  // The three ways readers get lost, each named with its cause.
+  assert.match(PLAIN_RULES, /逻辑跳步/)
+  assert.match(PLAIN_RULES, /信息不全/)
+  assert.match(PLAIN_RULES, /太抽象/)
+  assert.match(PLAIN_RULES, /"所以"/)
+  assert.match(PLAIN_RULES, /小到能手算的例子/)
+  // Goals, not a fixed order of moves: the recipe is what made answers read like forms.
+  assert.match(PLAIN_RULES, /是目标，不是套路/)
+  for (const recipe of [/先给直觉/, /先举一个具体的例子/, /每个符号一句/, /并说清楚它在哪里不成立/])
+    assert.doesNotMatch(systemPromptFor({}), recipe)
+  // No formula closings.
+  assert.match(PLAIN_RULES, /讲完就停/)
+  assert.match(PLAIN_RULES, /诚实地说/)
+  assert.match(branchNote(), /不要用同样的术语再说一遍/)
 })
 
 test('独立公式要求 $$ 各自单独成行', () => {
   assert.match(FIGURE_RULES, /\$\$ 各自单独占一行/)
 })
 
-const MAIN_PROMPT_PLACEHOLDER = '先给直觉，再给精确表述'
+const ROLE_OPENING = '你是坐在读者身边的一位导师。'
 
 test('读者改写的一段替换内置的一段，其余照旧', async () => {
   const { DEFAULT_PROMPTS, PLAIN_RULES } = await import('../src/shared/prompts.ts')
   const custom = systemPromptFor({
-    voice: 'branch',
-    prompts: { branch: '只说一句话。', figure: '不画图。' }
+    prompts: { main: '只说一句话。', figure: '不画图。' }
   })
 
   assert.match(custom, /只说一句话。/)
-  assert.doesNotMatch(custom, /读者已经读过主回答/)
+  assert.doesNotMatch(custom, /卡在哪一块/)
   // The shared contract is not the personality: it stays.
   assert.ok(custom.includes(PLAIN_RULES))
-  // A slot left blank falls back to the built-in text, not to nothing.
-  assert.ok(custom.includes(MAIN_PROMPT_PLACEHOLDER) === false)
+  // The role belongs to the main slot: rewriting it rewrites who speaks.
+  assert.ok(!custom.includes(ROLE_OPENING))
   assert.doesNotMatch(custom, /图示是讲解的一部分/)
   assert.match(DEFAULT_PROMPTS.figure, /图示是讲解的一部分/)
+
+  // The branch slot replaces the note a branch's first question opens with.
+  assert.equal(branchNote({ branch: '只说一句话。' }), '只说一句话。')
+  assert.equal(branchNote(), DEFAULT_PROMPTS.branch)
+  assert.equal(systemPromptFor({ prompts: { branch: '只说一句话。' } }), systemPromptFor({}))
 })
 
 test('空白覆盖等于内置：删光文本框不会删掉规矩', async () => {
   const { DEFAULT_PROMPTS } = await import('../src/shared/prompts.ts')
-  const blank = systemPromptFor({ voice: 'main', prompts: { main: '   ', figure: '' } })
+  const blank = systemPromptFor({ prompts: { main: '   ', figure: '' } })
   assert.ok(blank.includes(DEFAULT_PROMPTS.main.trim()))
   assert.ok(blank.includes(DEFAULT_PROMPTS.figure))
+  assert.equal(branchNote({ branch: '   ' }), DEFAULT_PROMPTS.branch)
 })

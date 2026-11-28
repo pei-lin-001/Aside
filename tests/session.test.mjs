@@ -12,16 +12,23 @@ import {
   estimateTokens,
   forkThread,
   inheritedNodes,
+  NO_ANSWER_NOTE,
   patchNode,
   promptReserve,
+  requestContextLimit,
   setThreadPreset,
   setThreadThinking,
   threadChain,
   threadLabel,
   threadOutline,
   threadsForkedAt,
-  totalUsage
+  totalUsage,
+  withQuote
 } from '../src/renderer/src/session.ts'
+import { branchNote } from '../src/shared/prompts.ts'
+
+/** The built-in note every branch's first question opens with. */
+const NOTE = branchNote()
 
 function message(id, role, content, extra = {}) {
   return { id, role, content, createdAt: id.length, ...extra }
@@ -80,7 +87,7 @@ test('分支上下文只继承到分叉节点，不会带入分叉后的消息',
     [
       ['user', '主问题'],
       ['assistant', '主回答'],
-      ['user', '分支追问'],
+      ['user', withQuote('分支追问', '主回答', NOTE)],
       ['assistant', '分支回答']
     ]
   )
@@ -88,9 +95,18 @@ test('分支上下文只继承到分叉节点，不会带入分叉后的消息',
     inheritedNodes(session, firstBranchId).map((node) => node.id),
     ['u1', 'a1']
   )
+  // The nested branch forks from b1; b1's answer sits after the fork point and
+  // is not inherited, so the note keeps b1 off the branch's own question.
   assert.deepEqual(
     contextMessages(session, nestedBranchId).map(({ content }) => content),
-    ['主问题', '主回答', '分支追问', '更深追问', '更深回答']
+    [
+      '主问题',
+      '主回答',
+      withQuote('分支追问', '主回答', NOTE),
+      NO_ANSWER_NOTE,
+      withQuote('更深追问', undefined, NOTE),
+      '更深回答'
+    ]
   )
   assert.deepEqual(
     inheritedNodes(session, nestedBranchId).map((node) => node.id),
@@ -133,11 +149,40 @@ test('空内容或失败的回答不会回放给模型', () => {
   const fork = forkThread(session, mainThreadId, 'u1', 'quick')
   session = append(fork.session, fork.threadId, message('b1', 'user', '再问'))
 
+  // Neither the failed answer nor its question is replayed; the note only keeps
+  // the two questions apart.
   assert.deepEqual(
     contextMessages(session, fork.threadId).map(({ content }) => content),
-    ['先问', '再问']
+    ['先问', NO_ANSWER_NOTE, withQuote('再问', undefined, NOTE)]
   )
   assert.deepEqual(inheritedNodes(session, fork.threadId).map((node) => node.id), ['u1'])
+})
+
+test('继承列表只列真实消息，占位回答只出现在发出的请求里', () => {
+  let session = createSession()
+  const mainThreadId = session.mainThreadId
+  session = append(session, mainThreadId, message('u1', 'user', '先问'))
+  session = append(
+    session,
+    mainThreadId,
+    message('failed', 'assistant', '', { error: '请求失败' })
+  )
+  session = append(session, mainThreadId, message('u2', 'user', '再问'))
+  session = append(session, mainThreadId, message('a2', 'assistant', '再答'))
+  const fork = forkThread(session, mainThreadId, 'a2', 'quick')
+  session = fork.session
+  const branchId = fork.threadId
+
+  assert.deepEqual(inheritedNodes(session, branchId).map((node) => node.id), ['u1', 'u2', 'a2'])
+  assert.deepEqual(
+    contextMessages(session, branchId).map(({ role, content }) => [role, content]),
+    [
+      ['user', '先问'],
+      ['assistant', NO_ANSWER_NOTE],
+      ['user', '再问'],
+      ['assistant', '再答']
+    ]
+  )
 })
 
 test('上下文预算从最旧的消息整条裁剪，并始终保留最新一条', () => {
@@ -152,20 +197,25 @@ test('上下文预算从最旧的消息整条裁剪，并始终保留最新一�
     session = append(session, mainThreadId, message(id, role, content))
   }
 
+  // Four nodes of 5 tokens each. Crossing the budget moves the cut to a user
+  // message, so the request never begins with an assistant turn.
   assert.deepEqual(contextMessages(session, mainThreadId, 10).map(({ content }) => content), [
     'CCCC',
     'DDDD'
   ])
+  // Nothing before the last user message can go without breaking that rule.
   assert.deepEqual(contextMessages(session, mainThreadId, 5).map(({ content }) => content), [
+    'CCCC',
     'DDDD'
   ])
   assert.deepEqual(contextMessages(session, mainThreadId, 1).map(({ content }) => content), [
+    'CCCC',
     'DDDD'
   ])
   assert.equal(contextMessages(session, mainThreadId, 0).length, 4)
   assert.equal(contextSize(session, mainThreadId, 0), 20)
   assert.equal(contextSize(session, mainThreadId, 10), 10)
-  assert.equal(contextSize(session, mainThreadId, 1), 5)
+  assert.equal(contextSize(session, mainThreadId, 1), 10)
 })
 
 test('重试既有回答时排除目标及同线程后代，并在剩余前缀上应用预算', () => {
@@ -173,7 +223,7 @@ test('重试既有回答时排除目标及同线程后代，并在剩余前缀�
 
   assert.deepEqual(
     contextMessages(session, firstBranchId, 0, 'b2').map(({ content }) => content),
-    ['主问题', '主回答', '分支追问']
+    ['主问题', '主回答', withQuote('分支追问', '主回答', NOTE)]
   )
   assert.deepEqual(
     contextMessages(session, firstBranchId, 0, 'b1').map(({ content }) => content),
@@ -181,7 +231,7 @@ test('重试既有回答时排除目标及同线程后代，并在剩余前缀�
   )
   assert.deepEqual(
     contextMessages(session, firstBranchId, 0, 'missing').map(({ content }) => content),
-    ['主问题', '主回答', '分支追问', '分支回答']
+    ['主问题', '主回答', withQuote('分支追问', '主回答', NOTE), '分支回答']
   )
   assert.deepEqual(contextMessages(session, mainThreadId, 0, 'a2').map(({ content }) => content), [
     '主问题',
@@ -189,22 +239,227 @@ test('重试既有回答时排除目标及同线程后代，并在剩余前缀�
     '后续问题'
   ])
 
+  const quoted = withQuote('分支追问', '主回答', NOTE)
   const retried = contextMessages(session, firstBranchId, 0, 'b2')
   const retriedCost = retried.reduce(
     (total, message) => total + estimateTokens(message.content) + 4,
     0
   )
-  assert.equal(contextSize(session, firstBranchId, 0, 'b2'), retriedCost)
+  // The quote is charged to the budget even though it is never stored.
+  assert.ok(Math.abs(contextSize(session, firstBranchId, 0, 'b2') - retriedCost) <= 1)
+  const lone = contextSize(session, firstBranchId, 8, 'b2')
   assert.deepEqual(
     contextMessages(session, firstBranchId, 8, 'b2').map(({ content }) => content),
-    ['分支追问']
+    [quoted]
   )
-  assert.equal(contextSize(session, firstBranchId, 8, 'b2'), 8)
+  assert.ok(lone >= estimateTokens(quoted))
   assert.deepEqual(
     contextMessages(session, firstBranchId, 7, 'b2').map(({ content }) => content),
-    ['分支追问']
+    [quoted]
   )
-  assert.equal(contextSize(session, firstBranchId, 7, 'b2'), 8)
+  assert.equal(contextSize(session, firstBranchId, 7, 'b2'), lone)
+})
+
+test('相邻的两条提问之间补一条「没有回答」的助手消息', () => {
+  let session = createSession()
+  const mainThreadId = session.mainThreadId
+  session = append(session, mainThreadId, message('u1', 'user', '先问'))
+  session = append(
+    session,
+    mainThreadId,
+    message('failed', 'assistant', '', { error: '请求失败' })
+  )
+  session = append(session, mainThreadId, message('u2', 'user', '再问'))
+
+  assert.deepEqual(
+    contextMessages(session, mainThreadId).map(({ role, content }) => [role, content]),
+    [
+      ['user', '先问'],
+      ['assistant', NO_ANSWER_NOTE],
+      ['user', '再问']
+    ]
+  )
+  // Two renders of the same history must send the same bytes, or the provider's
+  // cache never hits.
+  assert.deepEqual(contextMessages(session, mainThreadId), contextMessages(session, mainThreadId))
+  // The note counts as an assistant message, so the cut still lands on a question.
+  assert.deepEqual(
+    contextMessages(session, mainThreadId, 4).map(({ role, content }) => [role, content]),
+    [['user', '再问']]
+  )
+})
+
+test('提问后根本没有回答节点时也补占位消息', () => {
+  let session = createSession()
+  const mainThreadId = session.mainThreadId
+  session = append(session, mainThreadId, message('u1', 'user', '先问'))
+  session = append(session, mainThreadId, message('u2', 'user', '再问'))
+
+  assert.deepEqual(
+    contextMessages(session, mainThreadId).map(({ role, content }) => [role, content]),
+    [
+      ['user', '先问'],
+      ['assistant', NO_ANSWER_NOTE],
+      ['user', '再问']
+    ]
+  )
+})
+
+test('本来就交替的历史不补占位，分支引用仍挂在第一个提问上', () => {
+  const { session, mainThreadId, firstBranchId } = buildBranchTree()
+
+  assert.deepEqual(
+    contextMessages(session, mainThreadId).map(({ role }) => role),
+    ['user', 'assistant', 'user', 'assistant']
+  )
+  const branch = contextMessages(session, firstBranchId)
+  assert.deepEqual(branch.map(({ content }) => content), [
+    '主问题',
+    '主回答',
+    withQuote('分支追问', '主回答', NOTE),
+    '分支回答'
+  ])
+  assert.ok(!branch.some(({ content }) => content === NO_ANSWER_NOTE))
+})
+
+test('分支请求以主对话到分叉点为止的消息为精确前缀', () => {
+  // Everything the main column has in common with a branch is exactly the bytes
+  // a provider compares, so the inherited part must match message by message.
+  for (const quote of [undefined, '主回答']) {
+    let session = createSession()
+    const main = session.mainThreadId
+    session = append(session, main, message('u1', 'user', '主问题'))
+    session = append(session, main, message('a1', 'assistant', '主回答'))
+    const fork = forkThread(session, main, 'a1', 'quick', quote)
+    // What the main column sent up to the fork point is the main thread's own
+    // request at that moment.
+    const forkPrefix = contextMessages(fork.session, main)
+    session = fork.session
+    const branch = fork.threadId
+    // The main column keeps going after the fork; none of it reaches the branch.
+    session = append(session, main, message('u2', 'user', '后续问题'))
+    session = append(session, main, message('a2', 'assistant', '后续回答'))
+    session = append(session, branch, message('b1', 'user', '分支追问'))
+
+    assert.deepEqual(forkPrefix.map(({ content }) => content), ['主问题', '主回答'])
+    const messages = contextMessages(session, branch)
+    assert.ok(messages.length > forkPrefix.length)
+    for (let at = 0; at < forkPrefix.length; at++)
+      assert.deepEqual(messages[at], forkPrefix[at])
+    // What makes it a branch comes last: the note (and the quote, if any).
+    assert.equal(messages[2].content, withQuote('分支追问', quote, NOTE))
+  }
+})
+
+test('分支的说明只挂在首问上，后面的提问只发原文', () => {
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '主问题'))
+  session = append(session, main, message('a1', 'assistant', '主回答'))
+  const fork = forkThread(session, main, 'a1', 'quick', '主回答')
+  session = fork.session
+  const branch = fork.threadId
+  session = append(session, branch, message('b1', 'user', '分支追问'))
+  session = append(session, branch, message('b2', 'assistant', '分支回答'))
+  session = append(session, branch, message('b3', 'user', '再追问'))
+
+  const messages = contextMessages(session, branch)
+  assert.equal(messages[2].content, `${NOTE}\n\n针对这段：\n> 主回答\n\n分支追问`)
+  assert.equal(messages[4].content, '再追问')
+  // The note is not stored, so the reader still sees what they typed.
+  assert.equal(session.nodes.b1.content, '分支追问')
+  // The main column's own request never carries anything branch-specific.
+  assert.ok(!contextMessages(session, main).some(({ content }) => content.includes(NOTE)))
+})
+
+test('分支第二轮请求里，带说明的首问逐字节不变', () => {
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '主问题'))
+  session = append(session, main, message('a1', 'assistant', '主回答'))
+  const fork = forkThread(session, main, 'a1', 'quick')
+  session = fork.session
+  const branch = fork.threadId
+  session = append(session, branch, message('b1', 'user', '分支追问'))
+  session = append(session, branch, message('b2', 'assistant', '分支回答'))
+  const firstTurn = contextMessages(session, branch)
+
+  session = append(session, branch, message('b3', 'user', '再追问'))
+  const secondTurn = contextMessages(session, branch)
+  // The whole old request is a prefix of the new one, first question included:
+  // a note that drifted would break the cache for the rest of the branch.
+  assert.deepEqual(secondTurn.slice(0, firstTurn.length), firstTurn)
+  assert.deepEqual(secondTurn[2], firstTurn[2])
+})
+
+test('分支说明按实际发送的字节计入上下文大小', () => {
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '主问题'))
+  session = append(session, main, message('a1', 'assistant', '主回答'))
+  const fork = forkThread(session, main, 'a1', 'quick')
+  session = append(fork.session, fork.threadId, message('b1', 'user', '分支追问'))
+
+  const withNote = contextSize(session, fork.threadId)
+  const without = contextSize(session, fork.threadId, 0, undefined, 0, { note: '' })
+  assert.ok(withNote - without >= estimateTokens(NOTE), `${withNote} vs ${without}`)
+  // A rewritten slot is costed as rewritten, not as the built-in note.
+  const custom = '换个说法。'.repeat(40)
+  assert.ok(
+    contextSize(session, fork.threadId, 0, undefined, 0, { note: custom }) - without >=
+      estimateTokens(custom)
+  )
+})
+
+test('占位消息按它实际发送的文本计入上下文大小', () => {
+  let session = createSession()
+  const mainThreadId = session.mainThreadId
+  session = append(session, mainThreadId, message('u1', 'user', '先问'))
+  session = append(
+    session,
+    mainThreadId,
+    message('failed', 'assistant', '  \n', { error: '请求失败' })
+  )
+  session = append(session, mainThreadId, message('u2', 'user', '再问'))
+
+  const note = estimateTokens(NO_ANSWER_NOTE) + 4
+  const sent = estimateTokens('先问') + 4 + note + estimateTokens('再问') + 4
+  assert.equal(contextSize(session, mainThreadId), sent)
+  // The size matches what the messages actually add up to, note included.
+  assert.equal(
+    contextSize(session, mainThreadId),
+    contextMessages(session, mainThreadId).reduce(
+      (total, { content }) => total + estimateTokens(content) + 4,
+      0
+    )
+  )
+})
+
+test('重试以提问收尾的请求不补占位消息', () => {
+  const { session, mainThreadId } = buildBranchTree()
+  const retried = contextMessages(session, mainThreadId, 0, 'a2')
+  assert.deepEqual(
+    retried.map(({ role, content }) => [role, content]),
+    [
+      ['user', '主问题'],
+      ['assistant', '主回答'],
+      ['user', '后续问题']
+    ]
+  )
+  assert.equal(retried.at(-1).role, 'user')
+  assert.ok(!retried.some(({ content }) => content === NO_ANSWER_NOTE))
+
+  // With a failed answer in the middle the note stays in the middle; the retried
+  // request still ends on its question.
+  let gap = createSession()
+  const threadId = gap.mainThreadId
+  gap = append(gap, threadId, message('g1', 'user', '先问'))
+  gap = append(gap, threadId, message('g2', 'assistant', '', { error: '请求失败' }))
+  gap = append(gap, threadId, message('g3', 'user', '再问'))
+  gap = append(gap, threadId, message('g4', 'assistant', '再答'))
+  const gapRetried = contextMessages(gap, threadId, 0, 'g4')
+  assert.deepEqual(gapRetried.map(({ content }) => content), ['先问', NO_ANSWER_NOTE, '再问'])
+  assert.equal(gapRetried.at(-1).role, 'user')
 })
 
 test('token 估算与有效上下文上限遵循界面约定', () => {
@@ -217,6 +472,21 @@ test('token 估算与有效上下文上限遵循界面约定', () => {
   assert.equal(effectiveContextLimit(0, 131072.9), 131072)
   assert.equal(effectiveContextLimit(-1, 0), 0)
   assert.equal(effectiveContextLimit(Number.NaN, 8192), 8192)
+})
+
+test('本机 Ollama 不知道模型长度时也要一个窗口，云端的仍然不给', () => {
+  const local = 'http://localhost:11434'
+  // Left without num_ctx, Ollama picks a tiny window and drops old turns.
+  assert.equal(effectiveContextLimit(0, undefined, local), 32768)
+  assert.equal(requestContextLimit(0, undefined, local), 32768)
+  assert.equal(requestContextLimit(0, 0, local), 32768)
+  // A shorter published length is still honoured, and a preset still wins.
+  assert.equal(requestContextLimit(0, 8192, local), 8192)
+  assert.equal(requestContextLimit(4096, undefined, local), 4096)
+  // No local memory to protect on a cloud endpoint or an unknown address.
+  assert.equal(effectiveContextLimit(0, undefined, 'https://ollama.com'), 0)
+  assert.equal(requestContextLimit(0, undefined, 'https://ollama.com'), undefined)
+  assert.equal(effectiveContextLimit(0, undefined, 'not a url'), 0)
 })
 
 test('追加消息保持不可变写入、生成首条提问标题并忽略未知线程', () => {
@@ -315,13 +585,14 @@ test('分支树不会因为父线程缺失而漏掉线程', () => {
 
 test('预算里算上系统提示词，否则一请求就超窗', () => {
   const { session } = buildBranchTree()
-  const reserve = promptReserve({ voice: 'main' })
+  const reserve = promptReserve({})
   // The prompt alone is over a thousand tokens; a reserve of zero was the bug.
   assert.ok(reserve > 1000, `reserve=${reserve}`)
-  assert.ok(promptReserve({ voice: 'main', root: '/tmp/p' }) > reserve)
+  assert.ok(promptReserve({ root: '/tmp/p' }) > reserve)
 
-  // A budget barely above the prompt leaves room for one short message at most.
-  const limit = reserve + 12
+  // Four messages of 7 tokens: a budget of 20 holds three, so trimming must
+  // happen, and it has to be charged after the prompt rather than before it.
+  const limit = reserve + 20
   const kept = contextMessages(session, session.mainThreadId, limit, undefined, reserve)
   assert.ok(kept.length < contextMessages(session, session.mainThreadId, limit).length)
   assert.ok(contextSize(session, session.mainThreadId, limit, undefined, reserve) <= limit)

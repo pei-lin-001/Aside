@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Composer } from './Composer'
+import { JumpRail } from './JumpRail'
 import { Thread } from './Thread'
 
 /**
@@ -10,6 +11,9 @@ import { Thread } from './Thread'
  * differ only in what they pass in: the head, the inherited-context prefix, and
  * the placeholder. Anything that needs `voice` asks the same question twice
  * (`.pane-scroll` carries it for CSS, `voice` for the component tree).
+ *
+ * The scroller sits in a frame so the jump rail can be anchored to the pane
+ * instead of scrolling away with the messages.
  */
 export function Conversation({
   threadId,
@@ -28,9 +32,12 @@ export function Conversation({
   return (
     <>
       {head}
-      <div className={`pane-scroll ${voice}-scroll`}>
-        {prefix}
-        <Thread threadId={threadId} voice={voice} />
+      <div className="pane-frame">
+        <div className={`pane-scroll ${voice}-scroll`}>
+          {prefix}
+          <Thread threadId={threadId} voice={voice} />
+        </div>
+        <JumpRail threadId={threadId} voice={voice} />
       </div>
       <Composer threadId={threadId} voice={voice} placeholder={placeholder} />
     </>

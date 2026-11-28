@@ -274,9 +274,12 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
       if (!selection || selection.isCollapsed || selection.rangeCount === 0)
         return setPicked(null)
       const range = selection.getRangeAt(0)
-      const text = selectionText(range)
+      // Every settled reply listens, so the cheap test comes first: cloning the
+      // selection is only worth it for the one reply it actually sits in.
       // Figures are plain DOM in the reply now, so containment is enough.
-      if (!text || !body.current?.contains(range.commonAncestorContainer)) return setPicked(null)
+      if (!body.current?.contains(range.commonAncestorContainer)) return setPicked(null)
+      const text = selectionText(range)
+      if (!text) return setPicked(null)
       const rects = range.getClientRects()
       const rect = rects[rects.length - 1] ?? range.getBoundingClientRect()
       setPicked({
@@ -301,6 +304,8 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
       className={`msg ${isUser ? 'msg-ask' : 'msg-reply'} voice-${voice}`}
       // The extent of `data-link` highlighting: twins are only twins within one message.
       data-msg=""
+      // The jump rail finds a round's question by this, never by content.
+      data-node-id={node.id}
     >
       <div className="msg-body" ref={body}>
         {/* Reasoning now travels inside `parts`; older nodes kept it in one blob. */}

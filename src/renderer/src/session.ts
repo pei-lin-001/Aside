@@ -1,5 +1,6 @@
-import { systemPromptFor, type PromptOverrides } from '../../shared/prompts.ts'
-import type { MessageNode, Session, Thread, Usage } from '../../shared/types'
+import { branchNote, systemPromptFor, type PromptOverrides } from '../../shared/prompts.ts'
+import { isLocalEndpoint } from '../../shared/providerConfig.ts'
+import type { ChatMessage, MessageNode, Session, Thread, Usage } from '../../shared/types'
 
 export const uid = () =>
   Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4)
@@ -38,18 +39,32 @@ export function threadChain(session: Session, threadId: string): Thread[] {
   return chain
 }
 
+/** A node on the way into a request, with what a branch's first question adds. */
+interface Entry {
+  node: MessageNode
+  /** Set on a branch's first question: the passage that question is about. */
+  quote?: string
+  /** Set on a branch's first question: the note that says it is a branch. */
+  note?: string
+}
+
 /**
  * Walks every ancestor thread, taking the messages up to and including the
  * node the next thread forked from, then the thread's own messages.
+ *
+ * `note` rides on the first question of every branch and never on the main
+ * thread: the branch's own voice has to sit after the inherited history, or the
+ * request diverges from the main column's cache prefix at its first token.
  */
 function walk(
   session: Session,
   threadId: string,
   includeOwn: boolean,
-  excludeNodeId?: string
-): MessageNode[] {
+  excludeNodeId?: string,
+  note?: string
+): Entry[] {
   const chain = threadChain(session, threadId)
-  const out: MessageNode[] = []
+  const out: Entry[] = []
   chain.forEach((thread, index) => {
     if (index === chain.length - 1 && !includeOwn) return
     const forkPoint = chain[index + 1]?.forkFromNodeId
@@ -57,13 +72,115 @@ function walk(
     let ids = stopAt >= 0 ? thread.nodeIds.slice(0, stopAt + 1) : thread.nodeIds
     const excludedAt = excludeNodeId ? ids.indexOf(excludeNodeId) : -1
     if (excludedAt >= 0) ids = ids.slice(0, excludedAt)
+    // A branch says what it is and what it was opened on in its first question:
+    // both have to come after the inherited history, never before it.
+    const firstUser =
+      index > 0
+        ? thread.nodeIds.find((id) => session.nodes[id]?.role === 'user')
+        : undefined
     for (const id of ids) {
       const node = session.nodes[id]
-      // An interrupted or failed answer is not worth replaying to the model.
-      if (node && node.content.trim()) out.push(node)
+      // An interrupted or failed answer is not worth replaying to the model, but
+      // one that ran tools before failing still has results worth keeping.
+      if (node && (node.content.trim() || node.wire?.length))
+        out.push(
+          id === firstUser
+            ? {
+                node,
+                ...(thread.quote ? { quote: thread.quote } : {}),
+                ...(note?.trim() ? { note } : {})
+              }
+            : { node }
+        )
     }
   })
-  return out
+  // Dropping a failed answer leaves its question right before the next one, and
+  // a question with no answer node at all does the same. Providers refuse two
+  // user messages in a row (DeepSeek's reasoning models answer 400), so the gap
+  // is filled here rather than after flattening: the note costs what it sends.
+  const spaced: Entry[] = []
+  for (const entry of out) {
+    const previous = spaced[spaced.length - 1]
+    if (previous?.node.role === 'user' && entry.node.role === 'user')
+      spaced.push({ node: noAnswerNode(previous.node) })
+    spaced.push(entry)
+  }
+  return spaced
+}
+
+/** What a branch's first question opens with: its note, then the passage. */
+export function withQuote(content: string, quote?: string, note?: string): string {
+  const head: string[] = []
+  if (note?.trim()) head.push(note.trim())
+  if (quote?.trim()) {
+    const quoted = quote
+      .trim()
+      .split('\n')
+      .map((line) => `> ${line}`)
+      .join('\n')
+    head.push(`针对这段：\n${quoted}`)
+  }
+  return head.length ? `${head.join('\n\n')}\n\n${content}` : content
+}
+
+/**
+ * Rounds are joined in `content` (`parts` keep them apart already). Without a
+ * break, one round's last sentence runs into the next round's first.
+ */
+export function roundJoiner(content: string, next: string, afterTool: boolean): string {
+  return afterTool && content && !content.endsWith('\n') && !next.startsWith('\n') ? '\n\n' : ''
+}
+
+/**
+ * A stored round that ended on a tool result has no closing message. That can
+ * be a stop or the model simply writing nothing more, so the note names
+ * neither: it only keeps the next user message off a bare tool result.
+ */
+export const INTERRUPTED_NOTE = '（这一轮没有收尾。）'
+
+/**
+ * Stands in for an answer that failed or was never asked. Consecutive user
+ * messages are refused by some providers (DeepSeek's reasoning models with a
+ * 400), and a synthetic entry keeps `contextSize` and the trimming counting the
+ * note exactly as it is sent.
+ */
+export const NO_ANSWER_NOTE = '（这一轮没有回答。）'
+
+/**
+ * One note object per unanswered question: `nodeCosts` is keyed by object, and
+ * a fresh node every render would be measured again every time.
+ */
+const noAnswerNodes = new WeakMap<MessageNode, MessageNode>()
+
+/** Notes are not stored messages, so the reader must never be shown them. */
+const syntheticNodes = new WeakSet<MessageNode>()
+
+function noAnswerNode(unanswered: MessageNode): MessageNode {
+  const hit = noAnswerNodes.get(unanswered)
+  if (hit) return hit
+  const note: MessageNode = {
+    id: `no-answer:${unanswered.id}`,
+    role: 'assistant',
+    content: NO_ANSWER_NOTE,
+    createdAt: unanswered.createdAt
+  }
+  noAnswerNodes.set(unanswered, note)
+  syntheticNodes.add(note)
+  return note
+}
+
+/** What one settled node becomes on the wire. */
+function nodeMessages(entry: Entry): ChatMessage[] {
+  const { node } = entry
+  if (node.role === 'user')
+    return [{ role: 'user', content: withQuote(node.content, entry.quote, entry.note) }]
+  if (!node.wire?.length) return [{ role: 'assistant', content: node.content }]
+  const wire = node.wire
+  // An answer that stopped right after its tools would leave the next user
+  // message directly after a tool result, which several protocols refuse.
+  return wire[wire.length - 1].role === 'tool'
+    ? [...wire, { role: 'assistant', content: INTERRUPTED_NOTE }]
+    : wire
 }
 
 /** Sums the fields both sides reported; a field nobody reported stays out. */
@@ -71,7 +188,7 @@ export function addUsage(a: Usage | undefined, b: Usage | undefined): Usage | un
   if (!a) return b
   if (!b) return a
   const out: Usage = {}
-  for (const key of ['input', 'output', 'cached'] as const) {
+  for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) {
     const sum = (a[key] ?? 0) + (b[key] ?? 0)
     if (sum) out[key] = sum
   }
@@ -99,11 +216,6 @@ export function estimateTokens(text: string): number {
 }
 
 /**
- * With a context budget set, the oldest messages are dropped until the rest
- * fits. The newest message always survives, even if it alone overflows.
- * shortcut: whole-message trimming, no summary of what was dropped.
- */
-/**
  * Nodes are immutable and replaced on every patch, so the cost of a settled
  * message is computed once no matter how often a stream re-renders the header.
  */
@@ -112,34 +224,83 @@ const nodeCosts = new WeakMap<MessageNode, number>()
 function nodeCost(node: MessageNode): number {
   const hit = nodeCosts.get(node)
   if (hit !== undefined) return hit
-  const cost = estimateTokens(node.content) + 4
+  let cost = 0
+  if (node.wire?.length) {
+    // What is replayed is the wire, not the prose the reader sees.
+    for (const message of node.wire) {
+      cost += estimateTokens(message.content) + 4
+      if (message.role === 'assistant')
+        for (const call of message.toolCalls ?? [])
+          cost += estimateTokens(call.args) + estimateTokens(call.name) + 4
+    }
+    if (node.wire[node.wire.length - 1].role === 'tool')
+      cost += estimateTokens(INTERRUPTED_NOTE) + 4
+  } else cost = estimateTokens(node.content) + 4
   nodeCosts.set(node, cost)
   return cost
 }
 
-function keptNodes(
+function entryCost(entry: Entry): number {
+  const base = nodeCost(entry.node)
+  if (!entry.quote && !entry.note) return base
+  return base + estimateTokens(withQuote('', entry.quote, entry.note))
+}
+
+/** What `contextMessages`/`contextSize` add before a branch's first question. */
+export interface ContextOptions {
+  /**
+   * A branch's note, as the reader's branch slot now reads. Defaults to the
+   * built-in text so a caller that forgets it still sends a branch its voice.
+   */
+  note?: string
+}
+
+/** Where trimming settles once the budget is crossed, as a share of the budget. */
+export const TRIM_TARGET = 0.6
+
+/**
+ * With a context budget set, the oldest messages are dropped to fit. The
+ * newest message always survives, even if it alone overflows.
+ *
+ * Dropping "one more from the front" every turn would change the prefix on
+ * every turn and the provider's cache would never hit. So the cut is a
+ * function of the whole history instead: replay it growing, and when the
+ * window overflows move the cut forward until the rest is down to
+ * TRIM_TARGET of the budget. The cut then moves once per ~40% of growth, and
+ * between moves the prefix is identical. It needs no stored state, so retries
+ * and branches land on the same cut as the original run did. The cut sits on a
+ * user message so the request still starts with one.
+ * shortcut: whole-message trimming, no summary of what was dropped.
+ */
+function keptEntries(
   session: Session,
   threadId: string,
   limitTokens: number,
   excludeNodeId?: string,
-  reserveTokens = 0
-): MessageNode[] {
-  const all = walk(session, threadId, true, excludeNodeId)
+  reserveTokens = 0,
+  note?: string
+): Entry[] {
+  const all = walk(session, threadId, true, excludeNodeId, note)
   // The prompt is charged to the same budget as the messages: trimming that
   // ignores it overshoots the window by whatever the prompt costs.
   const budget = limitTokens > 0 ? Math.max(1, limitTokens - reserveTokens) : 0
   if (budget <= 0) return all
 
-  let used = 0
-  let index = all.length
-  while (index > 0) {
-    const cost = nodeCost(all[index - 1])
-    // The newest message always survives, even if it alone overflows.
-    if (index < all.length && used + cost > budget) break
-    used += cost
-    index -= 1
+  const costs = all.map(entryCost)
+  let cut = 0
+  let sum = 0
+  for (let at = 0; at < all.length; at++) {
+    sum += costs[at]
+    if (sum <= budget) continue
+    while (sum > budget * TRIM_TARGET) {
+      let next = cut + 1
+      while (next <= at && all[next].node.role !== 'user') next += 1
+      if (next > at) break
+      for (let drop = cut; drop < next; drop++) sum -= costs[drop]
+      cut = next
+    }
   }
-  return all.slice(index)
+  return all.slice(cut)
 }
 
 /**
@@ -147,16 +308,8 @@ function keptNodes(
  * is a promise the request cannot keep: the system prompt alone is over a
  * thousand tokens.
  */
-export function promptReserve(input: {
-  voice: 'main' | 'branch'
-  root?: string
-  prompts?: PromptOverrides
-}): number {
-  const system = systemPromptFor({
-    voice: input.voice,
-    root: input.root,
-    prompts: input.prompts
-  })
+export function promptReserve(input: { root?: string; prompts?: PromptOverrides }): number {
+  const system = systemPromptFor({ root: input.root, prompts: input.prompts })
   // `TOOL_SCHEMA_TOKENS` is the measured JSON size of the project tool block.
   return estimateTokens(system) + (input.root ? TOOL_SCHEMA_TOKENS : 0)
 }
@@ -166,10 +319,12 @@ export function contextMessages(
   threadId: string,
   limitTokens = 0,
   excludeNodeId?: string,
-  reserveTokens = 0
-): { role: 'user' | 'assistant'; content: string }[] {
-  return keptNodes(session, threadId, limitTokens, excludeNodeId, reserveTokens).map(
-    ({ role, content }) => ({ role, content })
+  reserveTokens = 0,
+  options?: ContextOptions
+): ChatMessage[] {
+  const note = options?.note ?? branchNote()
+  return keptEntries(session, threadId, limitTokens, excludeNodeId, reserveTokens, note).flatMap(
+    nodeMessages
   )
 }
 
@@ -179,30 +334,108 @@ export function contextSize(
   threadId: string,
   limitTokens = 0,
   excludeNodeId?: string,
-  reserveTokens = 0
+  reserveTokens = 0,
+  options?: ContextOptions
 ): number {
+  const note = options?.note ?? branchNote()
   return (
     reserveTokens +
-    keptNodes(session, threadId, limitTokens, excludeNodeId, reserveTokens).reduce(
-      (total, node) => total + nodeCost(node),
+    keptEntries(session, threadId, limitTokens, excludeNodeId, reserveTokens, note).reduce(
+      (total, entry) => total + entryCost(entry),
       0
     )
   )
 }
 
-/** The same ceiling is used by the header and by the next request. */
-export function effectiveContextLimit(presetLimit: number, modelLength?: number): number {
+/**
+ * Ollama's window as requested. The model's own length can be 128k or more,
+ * which would not fit in memory on most machines; this is what we ask for.
+ */
+export const OLLAMA_CTX_CAP = 32768
+
+/**
+ * The window the next request may fill. A preset's own ceiling wins, otherwise
+ * the model's published length. The cap protects the reader's own GPU, so it
+ * applies only when `baseURL` is a local address: a cloud endpoint allocates
+ * on its side, and capping it would trim history for nothing. A local Ollama
+ * that published no length still gets the cap instead of 0 — left to itself it
+ * picks a window of a few thousand tokens and drops the oldest turns silently.
+ */
+export function effectiveContextLimit(
+  presetLimit: number,
+  modelLength?: number,
+  baseURL?: string
+): number {
   const configured = Number.isFinite(presetLimit) && presetLimit > 0 ? Math.floor(presetLimit) : 0
   const published =
     modelLength !== undefined && Number.isFinite(modelLength) && modelLength > 0
       ? Math.floor(modelLength)
       : 0
-  return configured || published
+  if (configured) return configured
+  if (baseURL && isLocalEndpoint(baseURL))
+    return published ? Math.min(published, OLLAMA_CTX_CAP) : OLLAMA_CTX_CAP
+  return published
+}
+
+/**
+ * What goes into `ChatRequest.contextLimit`. It must depend only on the preset,
+ * the model and the address, never on the messages: Ollama reloads the model
+ * whenever num_ctx changes between requests.
+ */
+export function requestContextLimit(
+  presetLimit: number,
+  modelLength?: number,
+  baseURL?: string
+): number | undefined {
+  const limit = effectiveContextLimit(presetLimit, modelLength, baseURL)
+  return limit > 0 ? limit : undefined
+}
+
+/**
+ * Only an Ollama server is told a window size (num_ctx), so only there does
+ * the local cap mean anything; other protocols get no cap whatever the address.
+ */
+export const capEndpoint = (provider: { kind: string; baseURL: string }): string | undefined =>
+  provider.kind === 'ollama' ? provider.baseURL : undefined
+
+/**
+ * Which stored conversations to try on start, in order. The remembered one
+ * goes first, but its file may be gone (deleted by hand, or by another build),
+ * so the rest follow, most recent first. An empty result means "start fresh".
+ */
+export function startupCandidates(activeId: string | null | undefined, listed: string[]): string[] {
+  const rest = listed.filter((id) => id !== activeId)
+  return activeId ? [activeId, ...rest] : rest
+}
+
+/**
+ * Clears everything a previous attempt left on an answer, so the new one is
+ * counted alone: its usage, its stored wire and its tool rows. The session
+ * total is derived again for the same reason.
+ */
+export function resetAnswer(session: Session, nodeId: string): Session {
+  const next = patchNode(session, nodeId, {
+    content: '',
+    reasoning: '',
+    // The old transcript belongs to the old attempt; keep it and the new
+    // tool rows would stack underneath it.
+    parts: [],
+    tools: [],
+    wire: undefined,
+    usage: undefined,
+    error: undefined,
+    createdAt: Date.now()
+  })
+  return { ...next, usage: totalUsage(next) }
 }
 
 /** Context minus the thread's own messages — what the margin inherits. */
 export function inheritedNodes(session: Session, threadId: string): MessageNode[] {
+  // The pane lists these as messages the reader inherited; a synthetic note is
+  // part of the request, not history, and would read as a fake reply.
   return walk(session, threadId, false)
+    .map((entry) => entry.node)
+    .filter((node) => !syntheticNodes.has(node))
 }
 
 

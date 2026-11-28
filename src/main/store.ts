@@ -1,7 +1,17 @@
 import { app, safeStorage } from 'electron'
 import { readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { KeyStatus, Preset, Project, Provider, Session, SessionMeta, Settings } from '../shared/types'
+import type {
+  KeyStatus,
+  Preset,
+  Project,
+  Provider,
+  Session,
+  SessionMeta,
+  Settings,
+  UsageRecord
+} from '../shared/types'
+import { collectUsageRecords } from '../shared/usageRecords'
 import {
   isLoopbackBaseURL,
   normalizeProvider,
@@ -234,6 +244,33 @@ export async function listSessions(): Promise<SessionMeta[]> {
       })
   )
   return metas.filter((m): m is SessionMeta => m !== null).sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+/**
+ * Every answer on disk that reported usage. A file that will not read or parse
+ * is skipped: one damaged session must not blank the whole chart.
+ */
+export async function usageHistory(): Promise<UsageRecord[]> {
+  let files: string[]
+  try {
+    files = await readdir(sessionsDir())
+  } catch {
+    return []
+  }
+  const perFile = await Promise.all(
+    files
+      .filter((f) => f.endsWith('.json'))
+      .map(async (f) => {
+        try {
+          const session = await readJSONFile<Session | null>(join(sessionsDir(), f), null)
+          // Same rule as listSessions: a copy under another name is not this session.
+          return session && session.id === f.slice(0, -5) ? collectUsageRecords(session) : []
+        } catch {
+          return []
+        }
+      })
+  )
+  return perFile.flat().sort((a, b) => a.at - b.at)
 }
 
 function sessionPath(id: string): string {

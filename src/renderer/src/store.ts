@@ -12,6 +12,7 @@ import type {
   Settings
 } from '../../shared/types'
 import { belongsToActiveStream } from '../../shared/streamEvent'
+import { branchNote } from '../../shared/prompts'
 import * as tree from './session'
 import { uid } from './session'
 
@@ -52,7 +53,8 @@ interface Store {
   addProject(): Promise<void>
   removeProject(id: string): Promise<void>
   approveTool(callId: string, allow: boolean): void
-  openSession(id: string): Promise<void>
+  /** Resolves false when the file could not be opened; `quiet` skips the notice. */
+  openSession(id: string, options?: { quiet?: boolean }): Promise<boolean>
   removeSession(id: string): Promise<void>
   /** Resolves false when nothing was sent, so the composer keeps the draft. */
   send(threadId: string, text: string): Promise<boolean>
@@ -154,6 +156,8 @@ function scheduleSettingsSave(settings: Settings) {
 // Deltas arrive far faster than React should repaint; coalesce per frame.
 let deltaBuffer = { answer: '', thinking: '' }
 let deltaFrame = 0
+/** A tool ran since the last prose, so the next prose starts a new paragraph. */
+let proseAfterTool = false
 
 function flushDelta() {
   if (deltaFrame) {
@@ -170,9 +174,11 @@ function flushDelta() {
   let parts = node.parts
   if (chunk.thinking) parts = appendPart(parts, 'reasoning', chunk.thinking)
   if (chunk.answer) parts = appendPart(parts, 'text', chunk.answer)
+  const joiner = chunk.answer ? tree.roundJoiner(node.content, chunk.answer, proseAfterTool) : ''
+  if (chunk.answer) proseAfterTool = false
   useChat.setState({
     session: tree.patchNode(session, stream.nodeId, {
-      content: node.content + chunk.answer,
+      content: node.content + joiner + chunk.answer,
       reasoning: (node.reasoning ?? '') + chunk.thinking,
       ...(parts ? { parts } : {})
     })
@@ -185,26 +191,44 @@ async function streamInto(threadId: string, nodeId: string) {
   if (!session || !settings) return
   const preset = resolvePreset(session, settings, threadId)
   const provider = preset && settings.providers.find((item) => item.id === preset.providerId)
-  if (!preset || !provider) return
+  if (!preset || !provider) {
+    // send and retry refuse before this, so this is a preset or provider deleted
+    // in between. Returning silently would leave an empty answer with no reason.
+    const next = tree.patchNode(session, nodeId, {
+      error: '这条对话的预设或供应商已不存在。'
+    })
+    useChat.setState({ session: next })
+    await persist(next, true)
+    return
+  }
   const requestId = uid()
   const root = session.projectId
     ? useChat.getState().projects.find((project) => project.id === session.projectId)?.root
     : undefined
+  proseAfterTool = false
   useChat.setState({ stream: { requestId, nodeId }, notice: null })
   const meta = await useChat.getState().ensureModelMeta(preset.providerId, preset.model)
-  const limit = tree.effectiveContextLimit(preset.contextLimit, meta?.contextLength)
+  const limit = tree.effectiveContextLimit(
+    preset.contextLimit,
+    meta?.contextLength,
+    tree.capEndpoint(provider)
+  )
   // The probe can take seconds. Everything the request is built from is read
   // after it, so a level picked during the wait is the one that gets sent.
   const live = useChat.getState()
   if (!live.session || live.stream?.requestId !== requestId) return
   const selectedThinking = resolveThinking(live.session, live.settings ?? settings, threadId)
   const think = meta?.values?.includes(selectedThinking) ? selectedThinking : ''
-  const voice = threadId === live.session.mainThreadId ? 'main' : 'branch'
+  const prompts = live.settings?.preferences?.prompt
   const reserve = tree.promptReserve({
-    voice,
     ...(root ? { root } : {}),
-    ...(live.settings?.preferences?.prompt ? { prompts: live.settings.preferences.prompt } : {})
+    ...(prompts ? { prompts } : {})
   })
+  const contextLimit = tree.requestContextLimit(
+    preset.contextLimit,
+    meta?.contextLength,
+    tree.capEndpoint(provider)
+  )
   try {
     if (useChat.getState().stream?.requestId !== requestId) return
     await window.api.chat({
@@ -214,19 +238,23 @@ async function streamInto(threadId: string, nodeId: string) {
       temperature: preset.temperature,
       ...(think ? { think } : {}),
       ...(root ? { root } : {}),
-      // A branch answers a pulled-out passage; the main column explains.
-      voice,
-      ...(live.settings?.preferences?.prompt ? { prompts: live.settings.preferences.prompt } : {}),
-      messages: tree.contextMessages(live.session, threadId, limit, nodeId, reserve)
+      ...(contextLimit ? { contextLimit } : {}),
+      ...(prompts ? { prompts } : {}),
+      // A branch says what it is inside its first question, not in the system
+      // prompt, so the inherited prefix stays a cache hit.
+      messages: tree.contextMessages(live.session, threadId, limit, nodeId, reserve, {
+        note: branchNote(prompts)
+      })
     })
   } catch (error) {
     const live = useChat.getState()
     if (!live.session || live.stream?.requestId !== requestId) return
-    useChat.setState({
-      session: tree.patchNode(live.session, nodeId, { error: errorText(error) }),
-      stream: null
-    })
+    const next = tree.patchNode(live.session, nodeId, { error: errorText(error) })
+    useChat.setState({ session: next, stream: null })
     reportError('发送请求失败', error)
+    // The error is only on screen otherwise; reopening the conversation would
+    // bring back the empty node without it.
+    await persist(next, true)
   }
 }
 
@@ -246,6 +274,12 @@ function appendPart(
 function queueDelta(channel: 'answer' | 'thinking', text: string) {
   deltaBuffer[channel] += text
   if (!deltaFrame) deltaFrame = requestAnimationFrame(flushDelta)
+}
+
+/** Opens the first conversation in the list that actually loads. */
+async function openFirst(ids: string[]): Promise<boolean> {
+  for (const id of ids) if (await useChat.getState().openSession(id, { quiet: true })) return true
+  return false
 }
 
 export const useChat = create<Store>((set, get) => ({
@@ -302,6 +336,14 @@ export const useChat = create<Store>((set, get) => ({
         persist(get().session ?? next)
         return
       }
+      if (event.type === 'wire') {
+        const { session: live, stream: active } = get()
+        if (!live || !active || !live.nodes[active.nodeId]) return
+        // Cumulative, so each report replaces the last.
+        set({ session: tree.patchNode(live, active.nodeId, { wire: event.messages }) })
+        persist(get().session ?? live)
+        return
+      }
       if (event.type === 'tool') {
         // Queued prose belongs to the round that just called the tool; land it
         // first, or the row jumps above its own narration.
@@ -310,6 +352,7 @@ export const useChat = create<Store>((set, get) => ({
         if (!live || !active || !belongsToActiveStream(active, event)) return
         const node = live.nodes[active.nodeId]
         if (!node) return
+        proseAfterTool = true
         // The call sits where it happened: between the prose before it and after.
         const parts = node.parts ?? []
         const index = parts.findIndex((part) => part.kind === 'tool' && part.call.id === event.call.id)
@@ -347,9 +390,13 @@ export const useChat = create<Store>((set, get) => ({
       }
     })
 
-    const target = settings.activeSessionId ?? sessions[0]?.id
-    if (target) await get().openSession(target)
-    else await get().newSession()
+    // The remembered conversation may be gone; falling back here is what keeps
+    // the splash from waiting on a session that will never arrive.
+    const ids = tree.startupCandidates(
+      settings.activeSessionId,
+      sessions.map((meta) => meta.id)
+    )
+    if (!(await openFirst(ids))) await get().newSession()
   },
 
   /** One shot per session: name it with the fast preset, then leave it alone. */
@@ -425,9 +472,7 @@ export const useChat = create<Store>((set, get) => ({
     set({ projects, sessions })
     // The open conversation may have just been deleted with it.
     if (doomed.some((session) => session.id === get().session?.id)) {
-      const next = sessions[0]
-      if (next) await get().openSession(next.id)
-      else await get().newSession()
+      if (!(await openFirst(sessions.map((meta) => meta.id)))) await get().newSession()
     }
   },
 
@@ -436,18 +481,20 @@ export const useChat = create<Store>((set, get) => ({
     if (stream) window.api.approveTool(stream.requestId, callId, allow)
   },
 
-  async openSession(id) {
+  async openSession(id, options) {
     if (get().stream) get().stop()
     try {
       const session = await window.api.loadSession(id)
       if (!session) {
-        set({ notice: '这个对话文件不存在。' })
-        return
+        if (!options?.quiet) set({ notice: '这个对话文件不存在。' })
+        return false
       }
       set({ session, focusThreadId: null })
       get().updateSettings({ activeSessionId: id })
+      return true
     } catch (error) {
-      reportError('打开对话失败', error)
+      if (!options?.quiet) reportError('打开对话失败', error)
+      return false
     }
   },
 
@@ -462,8 +509,7 @@ export const useChat = create<Store>((set, get) => ({
       const sessions = await window.api.listSessions()
       set({ sessions })
       if (get().session?.id !== id) return
-      if (sessions[0]) await get().openSession(sessions[0].id)
-      else await get().newSession()
+      if (!(await openFirst(sessions.map((meta) => meta.id)))) await get().newSession()
     } catch (error) {
       reportError('删除对话失败', error)
     }
@@ -474,25 +520,13 @@ export const useChat = create<Store>((set, get) => ({
     const { session, settings, stream } = get()
     if (!session || !settings || stream || !text.trim()) return false
 
-    // A deleted preset must not silently fall back to presets[0]: that would
-    // send this branch's transcript to a different, possibly paid, provider.
-    const chosen = session.threads[threadId]?.presetId
-    if (chosen && !settings.presets.some((preset) => preset.id === chosen)) {
-      set({ notice: '这条对话使用的预设已被删除，重新选一个再发。', settingsOpen: true })
+    const blocked = sendBlocker(session, settings, threadId)
+    if (blocked) {
+      set({ notice: blocked.notice, ...(blocked.openSettings ? { settingsOpen: true } : {}) })
       return false
     }
-
-    const preset = resolvePreset(session, settings, threadId)
-    if (!preset) {
-      set({ notice: '没有可用的模型预设。' })
-      set({ settingsOpen: true })
-      return false
-    }
-    const provider = settings.providers.find((p) => p.id === preset.providerId)
-    if (!provider) {
-      set({ notice: `预设「${preset.name}」的供应商已被删除。`, settingsOpen: true })
-      return false
-    }
+    // The blocker just proved this thread has a preset behind a live provider.
+    const preset = resolvePreset(session, settings, threadId)!
 
     const userId = uid()
     const nodeId = uid()
@@ -508,6 +542,8 @@ export const useChat = create<Store>((set, get) => ({
       content: '',
       reasoning: '',
       presetId: preset.id,
+      model: preset.model,
+      providerId: preset.providerId,
       createdAt: Date.now()
     })
 
@@ -531,15 +567,22 @@ export const useChat = create<Store>((set, get) => ({
       })
       return
     }
-    const next = tree.patchNode(session, node.id, {
-      content: '',
-      reasoning: '',
-      // The old transcript belongs to the old attempt; keep it and the new
-      // tool rows would stack underneath it.
-      parts: [],
-      tools: [],
-      error: undefined,
-      createdAt: Date.now()
+    const { settings } = get()
+    if (!settings) return
+    // Checked before resetAnswer: a deleted preset would otherwise clear a good
+    // answer, send nothing, and show no reason.
+    const blocked = sendBlocker(session, settings, threadId)
+    if (blocked) {
+      set({ notice: blocked.notice, ...(blocked.openSettings ? { settingsOpen: true } : {}) })
+      return
+    }
+    // The answer is regenerated by whatever preset is current now, so the
+    // record of who answered is overwritten rather than kept from the first try.
+    const preset = resolvePreset(session, settings, threadId)!
+    const next = tree.patchNode(tree.resetAnswer(session, node.id), node.id, {
+      presetId: preset.id,
+      model: preset.model,
+      providerId: preset.providerId
     })
     set({ session: next, notice: null })
     await streamInto(threadId, node.id)
@@ -827,6 +870,27 @@ export function resolveThinking(
 ): string {
   const thread = session.threads[threadId]
   return thread?.thinking ?? resolvePreset(session, settings, threadId)?.thinking ?? ''
+}
+
+/**
+ * Why this thread cannot send right now, or null when it can. A deleted preset
+ * must not silently fall back to presets[0]: that would send this branch's
+ * transcript to a different, possibly paid, provider. Retry uses this too, so
+ * it can refuse before it clears the answer it was about to replace.
+ */
+export function sendBlocker(
+  session: Session,
+  settings: Settings,
+  threadId: string
+): { notice: string; openSettings: boolean } | null {
+  const chosen = session.threads[threadId]?.presetId
+  if (chosen && !settings.presets.some((preset) => preset.id === chosen))
+    return { notice: '这条对话使用的预设已被删除，重新选一个再发。', openSettings: true }
+  const preset = resolvePreset(session, settings, threadId)
+  if (!preset) return { notice: '没有可用的模型预设。', openSettings: true }
+  const provider = settings.providers.find((item) => item.id === preset.providerId)
+  if (!provider) return { notice: `预设「${preset.name}」的供应商已被删除。`, openSettings: true }
+  return null
 }
 
 export function resolvePreset(

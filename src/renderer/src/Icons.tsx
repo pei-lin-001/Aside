@@ -161,3 +161,20 @@ export function StopIcon() {
     </svg>
   )
 }
+
+/** A small chevron that points down when closed and turns up when open. */
+export function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+      style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform var(--fast) var(--ease)' }}
+    >
+      <path d="M6 9.5l6 6 6-6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}

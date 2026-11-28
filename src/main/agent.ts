@@ -3,6 +3,7 @@ import { streamChat } from './providers'
 import { keyForProvider } from './store'
 import { systemPromptFor } from '../shared/prompts'
 import { TOOL_SPECS, mutates, previewMutation, runTool } from './tools'
+import { clipToolResult, toolRowId } from './turn'
 
 /** How many tool round-trips one answer may take before we stop it. */
 const MAX_ROUNDS = 24
@@ -45,26 +46,28 @@ export async function runTurn(
   const tools: ToolSchema[] | undefined = root
     ? TOOL_SPECS.map(({ name, description, parameters }) => ({ name, description, parameters }))
     : undefined
-  // Every turn carries its voice: the main column explains, a branch continues
-  // from context the reader already has.
+  // One system prompt for main and branch alike: a branch inherits the main
+  // column's messages, and providers only cache a prefix they have seen whole.
   const system: ChatMessage = {
     role: 'system',
-    content: systemPromptFor({
-      voice: req.voice === 'branch' ? 'branch' : 'main',
-      root,
-      prompts: req.prompts
-    })
+    content: systemPromptFor({ root, prompts: req.prompts })
   }
   const history: ChatMessage[] = [system, ...req.messages]
-  let settled = false
+  // What this turn added to the conversation, in the order it was sent. Reported
+  // whole rounds at a time so the renderer can replay it verbatim next turn.
+  const added: ChatMessage[] = []
+  const reportWire = () =>
+    hooks.onEvent({ requestId, type: 'wire', messages: [...added] })
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let text = ''
-    const round = await streamChat(
+    let thinking = ''
+    const result = await streamChat(
       { ...req, messages: history },
       await keyForProvider(req.provider),
       (channel, chunk) => {
         if (channel === 'answer') text += chunk
+        else thinking += chunk
         hooks.onEvent({ requestId, type: 'delta', channel, text: chunk })
       },
       signal,
@@ -73,29 +76,50 @@ export async function runTurn(
 
     // Cost is reported before the round is judged: a turn that calls tools
     // was still paid for.
-    if (round.usage) hooks.onEvent({ requestId, type: 'usage', usage: round.usage })
+    if (result.usage) hooks.onEvent({ requestId, type: 'usage', usage: result.usage })
 
-    const calls = round.calls
+    const calls = result.calls
     if (!calls.length) {
-      settled = true
+      // An empty closing message would be an invalid turn on some protocols.
+      if (text.trim()) {
+        added.push({ role: 'assistant', content: text })
+        reportWire()
+      }
       return
     }
     if (!root) throw new Error('这个模型要求调用工具，但当前对话不在项目里。')
 
-    history.push({ role: 'assistant', content: text, toolCalls: calls })
+    const assistant: ChatMessage = {
+      role: 'assistant',
+      content: text,
+      toolCalls: calls,
+      ...(thinking ? { reasoning: thinking } : {})
+    }
+    history.push(assistant)
+    const answers: ChatMessage[] = []
+    const answer = (call: { id: string; name: string }, content: string) => {
+      const message: ChatMessage = {
+        role: 'tool',
+        toolCallId: call.id,
+        name: call.name,
+        content: clipToolResult(content)
+      }
+      history.push(message)
+      answers.push(message)
+    }
 
-    for (const call of calls) {
+    for (const [index, call] of calls.entries()) {
       // Stop means stop: never park on an approval nobody will answer.
       if (signal.aborted) return
       const args = parseArgs(call.args)
       const row: ToolCall = {
-        id: `r${round}_${call.id}`,
+        id: toolRowId(round, index, call.id),
         name: call.name,
         args: describeArgs(call.name, args),
         status: mutates(call.name) ? 'pending' : 'running'
       }
 
-      let result = { ok: false, text: '' }
+      let outcome = { ok: false, text: '' }
       if (row.status === 'pending') {
         let previewFingerprint: string
         try {
@@ -106,12 +130,7 @@ export async function runTurn(
           const message = error instanceof Error ? error.message : String(error)
           const failed: ToolCall = { ...row, status: 'error', output: message }
           hooks.onEvent({ requestId, type: 'tool', call: failed })
-          history.push({
-            role: 'tool',
-            toolCallId: call.id,
-            name: call.name,
-            content: `工具参数未通过安全校验：${message}`
-          })
+          answer(call, `工具参数未通过安全校验：${message}`)
           continue
         }
         hooks.onEvent({ requestId, type: 'tool', call: row })
@@ -119,45 +138,39 @@ export async function runTurn(
         if (!allow) {
           const denied = { ...row, status: 'denied' as const, output: '已拒绝' }
           hooks.onEvent({ requestId, type: 'tool', call: denied })
-          history.push({
-            role: 'tool',
-            toolCallId: call.id,
-            name: call.name,
-            content: '用户拒绝了这次写入，文件没有改动。'
-          })
+          answer(call, '用户拒绝了这次写入，文件没有改动。')
           continue
         }
         row.status = 'running'
         hooks.onEvent({ requestId, type: 'tool', call: row })
-        result = await runTool(root, call.name, args, previewFingerprint)
+        outcome = await runTool(root, call.name, args, previewFingerprint)
       } else {
         hooks.onEvent({ requestId, type: 'tool', call: row })
-        result = await runTool(root, call.name, args)
+        outcome = await runTool(root, call.name, args)
       }
 
       const done: ToolCall = {
         ...row,
-        status: result.ok ? 'ok' : 'error',
-        // Kept whole-ish so the row can expand; the model already has the full text.
-        output: result.text.split('\n').slice(0, 24).join('\n').slice(0, 4000)
+        status: outcome.ok ? 'ok' : 'error',
+        // Kept whole-ish so the row can expand; the model gets the clipped text.
+        output: outcome.text.split('\n').slice(0, 24).join('\n').slice(0, 4000)
       }
       hooks.onEvent({ requestId, type: 'tool', call: done })
-      history.push({
-        role: 'tool',
-        toolCallId: call.id,
-        name: call.name,
-        content: result.text
-      })
+      answer(call, outcome.text)
       if (signal.aborted) return
     }
+
+    // Only a round with every result in hand is a valid thing to replay; an
+    // interrupted one is dropped rather than half-kept.
+    added.push(assistant, ...answers)
+    reportWire()
   }
 
   // Out of rounds: say so, rather than leaving the last narration as the answer.
-  if (!settled)
-    hooks.onEvent({
-      requestId,
-      type: 'delta',
-      channel: 'answer',
-      text: `\n\n> 工具调用到了 ${MAX_ROUNDS} 轮上限，这一轮没有收尾。`
-    })
+  hooks.onEvent({
+    requestId,
+    type: 'delta',
+    channel: 'answer',
+    text: `\n\n> 工具调用到了 ${MAX_ROUNDS} 轮上限，这一轮没有收尾。`
+  })
 }

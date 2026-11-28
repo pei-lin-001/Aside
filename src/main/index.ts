@@ -17,7 +17,8 @@ import {
   saveSession,
   saveSettings,
   setKey,
-  updateProjects
+  updateProjects,
+  usageHistory
 } from './store'
 
 // Without this, dev runs write to Application Support/Electron while a packaged
@@ -158,7 +159,8 @@ app.whenReady().then(() => {
         },
         controller.signal
       )
-      send({ requestId: req.requestId, type: 'done' })
+      // The agent returns quietly when stopped; that is an abort, not a finish.
+      send({ requestId: req.requestId, type: controller.signal.aborted ? 'aborted' : 'done' })
     } catch (error) {
       send(
         controller.signal.aborted
@@ -195,6 +197,8 @@ app.whenReady().then(() => {
   })
 
   // --- projects -------------------------------------------------------------
+
+  ipcMain.handle('usage:history', () => usageHistory())
 
   ipcMain.handle('project:list', () => listProjects())
 

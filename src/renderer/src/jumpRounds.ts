@@ -1,0 +1,134 @@
+import type { MessageNode, Session } from '../../shared/types'
+
+/** One tick of the rail: a question, the first line of it, the start of its answer. */
+export interface Round {
+  /** The user node id; also the anchor of the question in the thread. */
+  id: string
+  title: string
+  /** Plain text of the answer. Empty while it streams and when it failed. */
+  snippet: string
+}
+
+/** A card shows three clamped lines, so the text beyond that is wasted work. */
+export const SNIPPET_CHARS = 180
+
+/** The first line that says something; a question may open with a blank one. */
+function firstLine(text: string): string {
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim()
+    if (trimmed) return trimmed
+  }
+  return ''
+}
+
+/**
+ * Markdown reduced to what reads as prose. Only the shape matters here: a
+ * snippet is a hint, so code, figures and markup go rather than being shown
+ * as their source. Math keeps its body, which is short and still recognisable.
+ */
+export function plainText(markdown: string, maxChars: number): string {
+  if (!markdown || maxChars <= 0) return ''
+  const text = markdown
+    // Fenced blocks (code, html figures, widgets) read as noise; their body is
+    // dropped with the fence instead of leaking between the surrounding words.
+    .replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gm, ' ')
+    // A fence still arriving has no partner yet; without this its code would
+    // be shown as prose until the answer finishes.
+    .replace(/^[ \t]*(?:`{3,}|~{3,})[^\n]*\n[\s\S]*/m, ' ')
+    // A figure carries its own markup, ids and styles; none of it is a word.
+    .replace(/<(figure|style|script|svg|iframe|object|table)\b[\s\S]*?<\/\1>/gi, ' ')
+    // Math delimiters come off, the expression stays: `E=mc^2` reads, `$$` does not.
+    .replace(/\$\$([\s\S]*?)\$\$/g, '$1')
+    .replace(/\\\[([\s\S]*?)\\\]/g, '$1')
+    .replace(/\\\(([\s\S]*?)\\\)/g, '$1')
+    .replace(/\$([^$\n]+)\$/g, '$1')
+    // A bare URL in angle brackets would otherwise be taken for an html tag.
+    .replace(/<((?:https?|mailto):[^>\s]+)>/g, '$1')
+    .replace(/<[^>\n]+>/g, ' ')
+    // Models escape punctuation; the backslash is not something to read.
+    .replace(/\\([\\`*_{}[\]()#+\-.!>~|])/g, '$1')
+    // Images and links keep their words, never their target.
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
+    // Block quotes, list markers, then headings: a quote can hold either.
+    .replace(/^[ \t]{0,3}>[ \t]?/gm, '')
+    .replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, '')
+    .replace(/^[ \t]*\[[ xX]\][ \t]+/gm, '')
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]*/gm, '')
+    .replace(/^[ \t]{0,3}([-*_])[ \t]*(?:\1[ \t]*){2,}$/gm, '')
+    // Emphasis markers. Underscores are left alone: they are far more often
+    // part of an identifier than an italic in what this app answers.
+    .replace(/[*~]/g, '')
+    .replace(/__/g, '')
+    .replace(/`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (text.length <= maxChars) return text
+  // The ellipsis is the mark of the cut, not one of the kept characters.
+  return `${text.slice(0, maxChars).trimEnd()}…`
+}
+
+interface CachedRound {
+  answerId: string | undefined
+  answerText: string | undefined
+  round: Round
+}
+
+/**
+ * Nodes are immutable and replaced on every patch, so a settled round is
+ * derived once. The streaming answer is a new object on every frame, which is
+ * why its content is compared as well: an unchanged text means no new work,
+ * and only the answer that actually moved is parsed again.
+ */
+const cache = new WeakMap<MessageNode, CachedRound>()
+
+function roundOf(question: MessageNode, answer: MessageNode | undefined): Round {
+  const hit = cache.get(question)
+  if (hit && hit.answerId === answer?.id && hit.answerText === answer?.content) return hit.round
+  const round: Round = {
+    id: question.id,
+    title: firstLine(question.content),
+    // A failed or still-streaming answer has nothing to summarise yet.
+    snippet: answer ? plainText(answer.content, SNIPPET_CHARS) : ''
+  }
+  cache.set(question, { answerId: answer?.id, answerText: answer?.content, round })
+  return round
+}
+
+/**
+ * One round per question in this thread's own messages. A branch inherits its
+ * parent's prefix through `walk`, not through `nodeIds`, so its inherited
+ * questions are not on the rail: they belong to the pane that asked them.
+ */
+export function threadRounds(session: Session, threadId: string): Round[] {
+  const thread = session.threads[threadId]
+  if (!thread) return []
+  const rounds: Round[] = []
+  for (let index = 0; index < thread.nodeIds.length; index++) {
+    const question = session.nodes[thread.nodeIds[index]]
+    if (question?.role !== 'user') continue
+    // The answer is stored right after its question; anything else (a second
+    // question, the still-arriving node) means there is no answer to show.
+    const next = session.nodes[thread.nodeIds[index + 1]]
+    rounds.push(roundOf(question, next?.role === 'assistant' ? next : undefined))
+  }
+  return rounds
+}
+
+/**
+ * Which round is in view: the last question whose top has reached the pane's
+ * top area, or the first when the pane is above every question. `tops` are
+ * content offsets in thread order and `viewportTop` is the scroller's
+ * `scrollTop` plus whatever slack counts as "at the top".
+ */
+export function activeRound(tops: number[], viewportTop: number): number {
+  if (!tops.length) return -1
+  let active = 0
+  // No `break`: a round whose element could not be measured is passed over as
+  // `Infinity` without hiding the ones after it.
+  for (let index = 0; index < tops.length; index++) {
+    if (tops[index] <= viewportTop) active = index
+  }
+  return active
+}

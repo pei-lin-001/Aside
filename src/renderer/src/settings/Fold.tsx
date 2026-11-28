@@ -1,0 +1,70 @@
+import { useId, type ReactNode } from 'react'
+import { ChevronIcon } from '../Icons'
+
+/**
+ * A row that unfolds into its own form. The summary is what the reader scans
+ * when nothing needs changing; the body is only mounted while open, so a long
+ * list of providers does not mount a long list of inputs.
+ */
+export function Fold({
+  summary,
+  open,
+  onToggle,
+  children
+}: {
+  summary: ReactNode
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  const bodyId = useId()
+  return (
+    <div className={`fold${open ? ' is-open' : ''}`}>
+      <button
+        type="button"
+        className="fold-head"
+        aria-expanded={open}
+        aria-controls={open ? bodyId : undefined}
+        onClick={onToggle}
+      >
+        <span className="fold-summary">{summary}</span>
+        <span className="fold-chevron">
+          <ChevronIcon open={open} />
+        </span>
+      </button>
+      {open && (
+        <div className="fold-body" id={bodyId}>
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A labelled form control. Text inputs sit inside a <label> so clicking the
+ * words focuses the box; custom controls (the select, the thinking picker)
+ * would turn that click into "open the popup", so they get a plain group.
+ */
+export function Field({
+  label,
+  hint,
+  wide,
+  plain,
+  children
+}: {
+  label: string
+  hint?: ReactNode
+  wide?: boolean
+  plain?: boolean
+  children: ReactNode
+}) {
+  const Tag = plain ? 'div' : 'label'
+  return (
+    <Tag className={`form-field${wide ? ' is-wide' : ''}`}>
+      <span className="form-label">{label}</span>
+      {children}
+      {hint && <span className="form-hint">{hint}</span>}
+    </Tag>
+  )
+}

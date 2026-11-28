@@ -100,10 +100,23 @@ export interface MessageNode {
   role: 'user' | 'assistant'
   content: string
   presetId?: string
+  /**
+   * The model and provider that actually answered, copied from the preset at
+   * send time. A preset can be renamed, retargeted or deleted later, and the
+   * usage page must still say which model the tokens went to.
+   */
+  model?: string
+  providerId?: string
   /** The model's visible reasoning, when the provider streams one. */
   reasoning?: string
   /** Text and tool calls in the order they happened. */
   parts?: Part[]
+  /**
+   * What this answer put on the wire during its tool loop: the assistant and
+   * tool messages, byte for byte as they were sent. `parts` is only what the
+   * reader sees; replaying it would change the prefix and lose the tool results.
+   */
+  wire?: ChatMessage[]
   /** Older sessions kept every tool call in one list; still read for display. */
   tools?: ToolCall[]
   error?: string
@@ -160,12 +173,15 @@ export interface Thread {
 /**
  * What the provider says the request cost. Fields are whatever that protocol
  * reports: a server that reports nothing leaves them out rather than guessing.
+ * `input` is the whole prompt, cached part included, on every protocol.
  */
 export interface Usage {
   input?: number
   output?: number
   /** Prefix tokens served from the vendor's own prompt cache, when reported. */
   cached?: number
+  /** Tokens written to the vendor's prompt cache (Anthropic bills these apart). */
+  cacheWrite?: number
 }
 
 export interface Session {
@@ -182,6 +198,20 @@ export interface Session {
   named?: boolean
   /** Running total over every node, recomputed when a node's usage changes. */
   usage?: Usage
+}
+
+/** One answer that reported usage, flattened for the usage page. */
+export interface UsageRecord {
+  /** The answer's createdAt (ms since epoch). */
+  at: number
+  sessionId: string
+  model?: string
+  providerId?: string
+  presetId?: string
+  input?: number
+  output?: number
+  cached?: number
+  cacheWrite?: number
 }
 
 export interface SessionMeta {
@@ -203,7 +233,13 @@ export interface WireToolCall {
 export type ChatMessage =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string }
-  | { role: 'assistant'; content: string; toolCalls?: WireToolCall[] }
+  | {
+      role: 'assistant'
+      content: string
+      toolCalls?: WireToolCall[]
+      /** Thinking from the same round; only DeepSeek wants it echoed back. */
+      reasoning?: string
+    }
   | { role: 'tool'; toolCallId: string; name: string; content: string }
 
 export interface ToolSchema {
@@ -221,10 +257,14 @@ export interface ChatRequest {
   think?: string
   /** Absolute project root; when set, the model gets the filesystem tools. */
   root?: string
-  /** Which voice answers: the main column explains, a branch continues. */
-  voice?: 'main' | 'branch'
   /** The reader's replacements for the built-in prompts; blank means built-in. */
   prompts?: PromptOverrides
+  /**
+   * The context window to ask the server for. Only Ollama needs it (its default
+   * is a few thousand tokens). It must stay constant across requests: a changed
+   * value makes Ollama reload the model.
+   */
+  contextLimit?: number
   messages: ChatMessage[]
 }
 
@@ -234,6 +274,8 @@ export type ChatEvent =
   | { requestId: string; type: 'tool'; call: ToolCall }
   /** What one round cost, as the provider reported it. */
   | { requestId: string; type: 'usage'; usage: Usage }
+  /** Everything this turn has added to the history so far (cumulative, whole rounds only). */
+  | { requestId: string; type: 'wire'; messages: ChatMessage[] }
   | { requestId: string; type: 'done' }
   | { requestId: string; type: 'aborted' }
   | { requestId: string; type: 'error'; message: string }
@@ -246,6 +288,8 @@ export interface Api {
   setKey(provider: Provider, key: string): Promise<void>
   secretAvailable(): Promise<boolean>
   listSessions(): Promise<SessionMeta[]>
+  /** Every answer on disk that reported usage; unreadable files are skipped. */
+  usageHistory(): Promise<UsageRecord[]>
   loadSession(id: string): Promise<Session | null>
   saveSession(session: Session): Promise<void>
   deleteSession(id: string): Promise<void>
