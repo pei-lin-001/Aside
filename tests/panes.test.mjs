@@ -74,3 +74,34 @@ test('空对话保持空的，两个面板都不摆示例问题', async () => {
     '空对话又在教人怎么用了'
   )
 })
+
+// 2.5/五: a file session has no projectId of its own, so the root comes from
+// the file's project; and the attachment gate, the request and the stats line
+// must price one plan, or the ring measures a request that was not sent.
+test('工具根从 sessionProjectId 取，统计行与请求共用 requestPlan', async () => {
+  for (const file of ['store/stream.ts', 'StatsLine.tsx']) {
+    const source = await read(file)
+    assert.match(source, /sessionProjectId\(/, `${file} 没有用 sessionProjectId`)
+    assert.doesNotMatch(source, /session\??\.projectId/, `${file} 还在读 session.projectId`)
+    assert.match(source, /requestPlan\(/, `${file} 没有用 requestPlan`)
+    assert.doesNotMatch(source, /planDocumentContext|promptReserve\(/, `${file} 自己算了一份请求计划`)
+  }
+
+  // The document is read from the store in exactly the places that can capture
+  // it for a send; the gate and the request receive the captured copy instead,
+  // so they cannot price two versions of the same file.
+  const stream = await read('store/stream.ts')
+  assert.match(stream, /export function documentSource\(/, 'stream.ts 没有填 documentSource')
+  assert.match(stream, /streamInto\(threadId, nodeId, snapshot\)/, 'streamInto 没有接上快照')
+
+  const gate = stream.slice(stream.indexOf('function requestAttachments'))
+  assert.match(gate, /input\.snapshot/, 'requestAttachments 没有用发送时的快照')
+  assert.doesNotMatch(gate, /documentSource\(/, 'requestAttachments 又读了一次 store')
+
+  const request = stream.slice(
+    stream.indexOf('async function streamInto'),
+    stream.indexOf('async function admit')
+  )
+  assert.match(request, /snapshot/, 'streamInto 没有收快照')
+  assert.doesNotMatch(request, /documentSource\(/, 'streamInto 又读了一次 store')
+})

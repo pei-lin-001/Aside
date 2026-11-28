@@ -8,6 +8,7 @@ import test from 'node:test'
 
 import { buildTextLocator } from '../src/renderer/src/anchor.ts'
 import {
+  asideIds,
   docMarkers,
   linesOf,
   mergeRanges,
@@ -228,4 +229,23 @@ test('旁问里的分支共用同一条正文位置', () => {
   // One passage, one mark; both asides ride on it.
   const [range] = mergeRanges(marks)
   assert.deepEqual(range.threadIds.slice().sort(), [aside.threadId, branch.threadId].sort())
+})
+
+// A whole file is drawn one line per span; the same splitting marks a run in
+// the middle of a line, and the line's own offsets are what it starts from.
+test('splitByRanges 在整文件代码的一行里切出要标记的一段', () => {
+  const text = 'const a = 1\nconst bb = 22\n'
+  const start = text.indexOf('bb')
+  const ranges = mergeRanges([mark('t1', 1, start, start + 4)])
+  // The second line starts after the first newline; only the marked run is
+  // covered, and the line's own bounds clip everything else.
+  const line = sourceLines(text)[1]
+  assert.deepEqual(splitByRanges(line.text, line.start, ranges), [
+    { text: 'const ', start: 12, end: 18 },
+    { text: 'bb =', start: 18, end: 22, range: ranges[0] },
+    { text: ' 22', start: 22, end: 25 }
+  ])
+  // A mark carried by the piece is the same `data-aside` list the markdown pass
+  // writes, so one click handler opens a mark in either renderer.
+  assert.equal(asideIds([ranges[0]]), 't1')
 })

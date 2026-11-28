@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '../../shared/types'
-import { branchNote } from '../../shared/prompts'
+import { docKey, sessionProjectId } from '../../shared/docRef'
 import { collectUsageRecords } from '../../shared/usageRecords'
 import {
   answerSpeed,
@@ -12,18 +12,19 @@ import {
   streamedTokens,
   usageSummary
 } from './composerStats'
+import { requestPlan, type RequestPlan } from './documentContext'
 import { Icon } from './icons/Icon'
 import {
   capEndpoint,
   contextSize,
   effectiveContextLimit,
   nodeCost,
-  onlyLiveChanged,
-  promptReserve
+  onlyLiveChanged
 } from './session'
 import { fmtPct, fmtTokens } from './settings/charts/scale'
 import { resolvePreset } from './presets'
 import { useChat } from './store'
+import { documentSource } from './store/stream'
 
 /** How often the live estimate is re-rendered while output arrives. */
 const LIVE_TICK_MS = 250
@@ -62,6 +63,7 @@ export function StatsLine({ threadId }: { threadId: string }) {
   const session = useChat((s) => s.session)
   const settings = useChat((s) => s.settings)
   const projects = useChat((s) => s.projects)
+  const openDoc = useChat((s) => s.openDoc)
   const stream = useChat((s) => s.stream)
   const modelMeta = useChat((s) => s.modelMeta)
   const cacheVersion = useChat((s) => s.cacheVersion)
@@ -99,18 +101,11 @@ export function StatsLine({ threadId }: { threadId: string }) {
     [session?.id, session?.usage]
   )
 
-  const root = session?.projectId
-    ? projects.find((project) => project.id === session.projectId)?.root
+  const projectId = session ? sessionProjectId(session) : undefined
+  const root = projectId
+    ? projects.find((project) => project.id === projectId)?.root
     : undefined
   const prompts = settings?.preferences?.prompt
-  const reserve = useMemo(
-    () =>
-      promptReserve({
-        ...(root ? { root } : {}),
-        ...(prompts ? { prompts } : {})
-      }),
-    [root, prompts]
-  )
 
   // Same computation the page meta used: the next request's size against the
   // window, with the system prompt and a branch's note already charged.
@@ -124,18 +119,29 @@ export function StatsLine({ threadId }: { threadId: string }) {
         provider ? capEndpoint(provider, preset.model) : undefined
       )
     : 0
+  // The next request's fixed cost, from the same function the request itself
+  // uses. It is memoized because a 240k-character split and estimate must not
+  // run every frame; the snapshot is read from the store, so its key (the file)
+  // and hash (the text) are the dependencies that can change it.
+  const plan = useMemo(() => {
+    const snapshot = session ? documentSource(session, openDoc, threadId) : undefined
+    return requestPlan({
+      ...(root ? { root } : {}),
+      ...(prompts ? { prompts } : {}),
+      limit,
+      ...(snapshot ? { snapshot } : {})
+    })
+    // `session.threads` identity is what moves a thread's document anchor.
+  }, [root, prompts, openDoc?.key, openDoc?.file?.hash, limit, threadId, session?.threads])
   // The answer that is arriving is charged by length below, never by re-walking
   // the conversation: the walk is kept across frames and rerun only when the
   // settled part, the window or the prompt really moved. The live node is left
   // out even when another pane is streaming it; a reply this pane inherited from
   // a live stream is charged when it settles.
-  const note = branchNote(prompts)
   const usedRef = useRef<{
     session: Session
     threadId: string
-    limit: number
-    reserve: number
-    note: string
+    plan: RequestPlan
     used: number
   } | null>(null)
   let used = 0
@@ -144,13 +150,13 @@ export function StatsLine({ threadId }: { threadId: string }) {
     used =
       cached &&
       cached.threadId === threadId &&
-      cached.limit === limit &&
-      cached.reserve === reserve &&
-      cached.note === note &&
+      // A new plan means another reserve, another note or another window: the
+      // settled walk has to be priced again against it.
+      cached.plan === plan &&
       onlyLiveChanged(cached.session, session, stream?.nodeId)
         ? cached.used
-        : contextSize(session, threadId, limit, stream?.nodeId, reserve, { note })
-    usedRef.current = { session, threadId, limit, reserve, note, used }
+        : contextSize(session, threadId, limit, stream?.nodeId, plan.reserve, plan.options)
+    usedRef.current = { session, threadId, plan, used }
   }
   // What the live node itself would add, priced the same way the walk prices it
   // (a reply that ran tools is charged by its wire, one that did not by text).
@@ -165,7 +171,12 @@ export function StatsLine({ threadId }: { threadId: string }) {
   // Nothing beyond the system prompt has been sent: a ring would measure the
   // prompt itself and read as usage the reader has not made.
   const total = used + tail
-  const percent = limit > 0 && total > reserve ? (total / limit) * 100 : undefined
+  const percent = limit > 0 && total > plan.reserve ? (total / limit) * 100 : undefined
+  const truncated =
+    session?.doc !== undefined &&
+    openDoc?.key === docKey(session.doc) &&
+    openDoc.status === 'ready' &&
+    openDoc.file?.truncated === true
 
   return (
     <div className="stats-line">
@@ -195,6 +206,11 @@ export function StatsLine({ threadId }: { threadId: string }) {
         <span className="stats-group" title={`${fmtContext(total)} / ${fmtContext(limit)}`}>
           <ProgressRing fraction={percent / 100} />
           <span className="stats-item">{Math.max(0, Math.round(percent))}%</span>
+        </span>
+      ) : null}
+      {truncated ? (
+        <span className="stats-group stats-truncated">
+          <span className="stats-item">已截断</span>
         </span>
       ) : null}
     </div>

@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { codeToTokensWithThemes, type ThemedTokenWithVariants } from 'shiki'
-import { sourceLines, type SourceLine } from './docSource'
+import { asideIds, sourceLines, splitByRanges, type AsideRange, type SourceLine } from './docSource'
 import { Icon } from './icons/Icon'
 import { codeLang } from './projectFiles'
 
@@ -20,6 +20,9 @@ export const HIGHLIGHT_MAX = 120_000
 
 const THEMES = { light: 'github-light', dark: 'github-dark-default' } as const
 
+/** No asides on this file: one stable empty list, so the memo is not defeated. */
+const NO_RANGES: readonly AsideRange[] = []
+
 /** A shiki token as two inline colours; the page picks one through CSS variables. */
 function tokenStyle(token: ThemedTokenWithVariants): CSSProperties | undefined {
   const light = token.variants.light?.color
@@ -30,11 +33,14 @@ function tokenStyle(token: ThemedTokenWithVariants): CSSProperties | undefined {
 
 export const SourceCode = memo(function SourceCode({
   text,
-  path
+  path,
+  ranges = NO_RANGES
 }: {
   text: string
   /** Only used to choose the language; the header shows the path. */
   path?: string
+  /** Merged asides from `mergeRanges(docMarkers(...))`; a covered run takes the wash. */
+  ranges?: readonly AsideRange[]
 }) {
   const lang = codeLang(path ?? '')
   const lines = useMemo(() => sourceLines(text), [text])
@@ -93,21 +99,66 @@ export const SourceCode = memo(function SourceCode({
     window.setTimeout(() => setCopied(false), 1400)
   }
 
-  const content = (line: SourceLine, index: number): ReactNode => {
+  /** The line's tokens, or undefined when they do not join back to its text. */
+  const lineRow = (line: SourceLine, index: number): ThemedTokenWithVariants[] | undefined => {
     const row = tokens?.[index]
     // The tokens of a line always join back to the line itself; if a grammar
     // ever disagrees, the plain text is the truth.
-    if (!row || row.map((token) => token.content).join('') !== line.text) return line.text
-    return row.map((token, tokenIndex) => {
-      const style = tokenStyle(token)
-      return style ? (
-        <span key={tokenIndex} style={style}>
-          {token.content}
-        </span>
-      ) : (
-        token.content
+    return row && row.map((token) => token.content).join('') === line.text ? row : undefined
+  }
+
+  const content = (
+    line: SourceLine,
+    row: ThemedTokenWithVariants[] | undefined,
+    from: number,
+    to: number
+  ): ReactNode => {
+    const plain = line.text.slice(from - line.start, to - line.start)
+    if (!row) return plain
+    const out: ReactNode[] = []
+    let at = line.start
+    for (const [tokenIndex, token] of row.entries()) {
+      const start = at
+      at += token.content.length
+      if (at <= from || start >= to) continue
+      const piece = token.content.slice(
+        Math.max(from - start, 0),
+        Math.min(to - start, token.content.length)
       )
-    })
+      if (!piece) continue
+      const style = tokenStyle(token)
+      out.push(
+        style ? (
+          <span key={tokenIndex} style={style}>
+            {piece}
+          </span>
+        ) : (
+          piece
+        )
+      )
+    }
+    return out
+  }
+
+  // A marked run is a `mark` inside the line's own span, so its text stays the
+  // file's text: the offsets and the selection do not move. The same
+  // `data-aside` string as a markdown mark, so one click handler opens both.
+  const lineBody = (line: SourceLine, index: number): ReactNode => {
+    const row = lineRow(line, index)
+    if (!ranges.length) return content(line, row, line.start, line.end)
+    return splitByRanges(line.text, line.start, ranges).map((piece) =>
+      piece.range ? (
+        <mark
+          key={piece.start}
+          className="aside-mark"
+          data-aside={asideIds([piece.range])}
+        >
+          {content(line, row, piece.start, piece.end)}
+        </mark>
+      ) : (
+        <Fragment key={piece.start}>{content(line, row, piece.start, piece.end)}</Fragment>
+      )
+    )
   }
 
   return (
@@ -127,7 +178,7 @@ export const SourceCode = memo(function SourceCode({
       <div className="code-body doc-code-body" ref={body}>
         {lines.map((line, index) => (
           <span className="doc-line" data-src={`${line.start}:${line.end}`} key={line.start}>
-            {content(line, index)}
+            {lineBody(line, index)}
           </span>
         ))}
       </div>

@@ -16,8 +16,7 @@
  * whole code block) cannot hold a `mark` and takes `data-aside` itself.
  */
 
-import type { AsideRange } from './docSource.ts'
-import { splitByRanges } from './docSource.ts'
+import { asideIds, splitByRanges, type AsideRange } from './docSource.ts'
 import type { SourceEdits } from './mathRender.ts'
 
 interface Position {
@@ -165,22 +164,6 @@ export function sourceSpans(options: SpanOptions) {
 export interface AsideMarksOptions {
   /** Merged ranges from `mergeRanges(docMarkers(...))`. */
   ranges: readonly AsideRange[]
-}
-
-/** `data-aside` for a construct covered by one or more merged ranges. */
-function asideIds(ranges: readonly AsideRange[]): string {
-  const ids: string[] = []
-  for (const range of ranges) {
-    for (const id of range.threadIds) if (!ids.includes(id)) ids.push(id)
-  }
-  // The newest aside is what a click opens; the reader's marks carry it last.
-  const newest = ranges[ranges.length - 1]?.newest
-  if (newest && ids[ids.length - 1] !== newest) {
-    const at = ids.indexOf(newest)
-    if (at >= 0) ids.splice(at, 1)
-    ids.push(newest)
-  }
-  return ids.join(' ')
 }
 
 /**

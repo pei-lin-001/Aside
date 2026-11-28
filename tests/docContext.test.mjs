@@ -8,10 +8,21 @@ import {
   OUTLINE_MAX_LINES,
   WINDOW_LINES,
   WINDOW_TOKENS,
-  planDocumentContext
+  planDocumentContext,
+  requestPlan
 } from '../src/renderer/src/documentContext.ts'
-import { TOOL_SCHEMA_TOKENS, promptReserve } from '../src/renderer/src/session.ts'
-import { documentSectionText, systemPromptFor } from '../src/shared/prompts.ts'
+import {
+  TOOL_SCHEMA_TOKENS,
+  createDocumentSession,
+  promptReserve
+} from '../src/renderer/src/session.ts'
+import { sessionProjectId } from '../src/shared/docRef.ts'
+import {
+  branchNote,
+  docAsideNote,
+  documentSectionText,
+  systemPromptFor
+} from '../src/shared/prompts.ts'
 import { estimateTokens } from '../src/shared/tokens.ts'
 
 /** The two numbers a document may spend, pinned so a tuning pass is deliberate. */
@@ -202,4 +213,126 @@ test('promptReserve 把正文段算进固定成本，没有正文时与今天相
     promptReserve({ root }),
     estimateTokens(systemPromptFor({ root })) + TOOL_SCHEMA_TOKENS
   )
+})
+
+// A snapshot with no document must price exactly what the request priced before
+// documents existed: the same base, the same note, and nothing else.
+test('requestPlan 没有快照时与今天的请求逐字节相同', () => {
+  const root = '/tmp/project'
+  const prompts = { branch: '我自己的旁问口径' }
+  for (const input of [{ limit: 0 }, { root, limit: 0 }, { prompts, limit: 4000 }]) {
+    const plan = requestPlan(input)
+    const system = {
+      ...(input.root ? { root: input.root } : {}),
+      ...(input.prompts ? { prompts: input.prompts } : {})
+    }
+    assert.equal(plan.base, promptReserve(system))
+    assert.equal(plan.reserve, plan.base)
+    assert.deepEqual(plan.options, {
+      note: branchNote(input.prompts),
+      documentNote: docAsideNote()
+    })
+    assert.equal(plan.document, undefined)
+  }
+})
+
+test('requestPlan 有快照时 reserve 含正文段，窗口与 planDocumentContext 一致', () => {
+  const text = markdownDoc()
+  const root = '/tmp/project'
+  const anchor = at(160, 161)
+  const base = promptReserve({ root })
+  const planned = planDocumentContext({
+    title: 'notes/optimize.md',
+    text,
+    anchor,
+    base,
+    limit: 20000
+  })
+  const request = requestPlan({
+    root,
+    limit: 20000,
+    snapshot: { title: 'notes/optimize.md', text, anchor }
+  })
+
+  assert.equal(request.base, base)
+  // The section is part of the fixed cost, so trimming makes room for it.
+  assert.equal(request.reserve, promptReserve({ root, document: planned.section }))
+  assert.ok(request.reserve > request.base, '正文段没有进 reserve')
+  assert.deepEqual(request.document, planned.section)
+  assert.deepEqual(request.options.documentWindow, planned.window)
+  assert.equal(request.options.documentNote, docAsideNote())
+})
+
+test('整篇放得下时请求带全文，不附窗口', () => {
+  const text = '# 优化笔记\n\n每一步都往低处走。'
+  const plan = requestPlan({ limit: 10000, snapshot: { title: 'notes.md', text } })
+
+  assert.equal(plan.document.mode, 'whole')
+  assert.equal(plan.document.text, text)
+  assert.equal(plan.options.documentWindow, undefined)
+  assert.equal(plan.reserve, promptReserve({ document: plan.document }))
+})
+
+test('同一份正文上两条旁问得到相同的系统提示词，窗口各自不同', () => {
+  const text = markdownDoc()
+  const first = requestPlan({
+    limit: 4000,
+    snapshot: { title: 'notes.md', text, anchor: at(160, 161) }
+  })
+  const second = requestPlan({
+    limit: 4000,
+    snapshot: { title: 'notes.md', text, anchor: at(260, 261) }
+  })
+
+  // The section is the shared prefix of every aside on the document; only the
+  // window around the passage may move from one aside to another.
+  assert.deepEqual(first.document, second.document)
+  assert.equal(
+    systemPromptFor({ document: first.document }),
+    systemPromptFor({ document: second.document })
+  )
+  assert.equal(first.reserve, second.reserve)
+  assert.notDeepEqual(first.options.documentWindow, second.options.documentWindow)
+})
+
+test('附件闸门与真正请求用同一份快照得到同一份正文字节', () => {
+  const text = markdownDoc()
+  // One snapshot, handed to both places, exactly as `send` threads it: a
+  // second read of the store between the gate and the request is what the plan
+  // must not depend on.
+  const snapshot = { title: 'notes.md', text, anchor: at(160, 161) }
+  const gate = requestPlan({ root: '/tmp/project', limit: 20000, snapshot })
+  const request = requestPlan({ root: '/tmp/project', limit: 20000, snapshot })
+
+  assert.equal(gate.reserve, request.reserve)
+  assert.deepEqual(gate.options, request.options)
+  assert.deepEqual(gate.document, request.document)
+  assert.equal(documentSectionText(gate.document), documentSectionText(request.document))
+
+  // The text really is what travels: a different version of the file would
+  // give the request another prefix, which is why the snapshot is fixed early.
+  const edited = requestPlan({
+    root: '/tmp/project',
+    limit: 20000,
+    snapshot: { title: 'notes.md', text: `改了第一行\n${text}`, anchor: at(161, 162) }
+  })
+  assert.notEqual(documentSectionText(edited.document), documentSectionText(gate.document))
+})
+
+test('文件会话的工具根来自 doc.projectId', () => {
+  const session = createDocumentSession({ kind: 'file', projectId: 'p1', path: 'src/a.ts' })
+  // A document session names no project of its own; the file's project is the
+  // one its tools and sandbox come from.
+  assert.equal(session.projectId, undefined)
+  const projectId = sessionProjectId(session)
+  assert.equal(projectId, 'p1')
+
+  const root = '/tmp/p1'
+  const plan = requestPlan({
+    root,
+    limit: 12000,
+    snapshot: { title: 'src/a.ts', text: 'const a = 1\n' }
+  })
+  assert.equal(plan.base, promptReserve({ root }))
+  assert.equal(plan.base, estimateTokens(systemPromptFor({ root })) + TOOL_SCHEMA_TOKENS)
 })

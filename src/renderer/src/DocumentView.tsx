@@ -164,7 +164,7 @@ export function DocumentView({
         markdownFile(path) ? (
           <DocMarkdown source={file.text} ranges={ranges} scope={key} />
         ) : (
-          <SourceCode text={file.text} path={path} />
+          <SourceCode text={file.text} path={path} ranges={ranges} />
         )
       ) : null}
     </div>

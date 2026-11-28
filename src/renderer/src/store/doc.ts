@@ -3,6 +3,7 @@ import { describeError } from '../../../shared/errors'
 import type { DocFile, DocProbe, DocRef, Session } from '../../../shared/types'
 import * as tree from '../session'
 import { popView, pushView } from '../view'
+import { reportError } from './notice'
 import { persist } from './persist'
 import type { DocSlice, SliceCreator, View, ViewEntry } from './types'
 
@@ -250,7 +251,19 @@ export const docSlice: SliceCreator<DocSlice> = (set, get) => ({
     // The margin follows the reader to the new aside; the wash in the text comes
     // with it, because the marks are recomputed from the same thread table.
     set({ session: next, focusThreadId: threadId, asidesOpen: true })
-    persist(next)
+    // A fork is enough to put a file session on disk, but a document session is
+    // `named`, so no title request lists it afterwards. Without this refresh the
+    // file exists on disk while the rail still does not know it, and reopening
+    // the file would start a second session instead of finding this one.
+    void persist(next).then(async (saved) => {
+      if (!saved) return
+      if (get().sessions.some((meta) => meta.id === next.id)) return
+      try {
+        set({ sessions: await window.api.listSessions() })
+      } catch (error) {
+        reportError(error, { what: '读取对话列表' })
+      }
+    })
   },
 
   setAsidesOpen(open) {

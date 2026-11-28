@@ -1,6 +1,13 @@
-import { documentSectionText, type DocumentSection } from '../../shared/prompts.ts'
+import {
+  branchNote,
+  docAsideNote,
+  documentSectionText,
+  type DocumentSection,
+  type PromptOverrides
+} from '../../shared/prompts.ts'
 import { estimateTokens } from '../../shared/tokens.ts'
 import type { DocLocator } from '../../shared/types'
+import { promptReserve, type ContextOptions } from './session.ts'
 
 /**
  * How much of the document goes into a request.
@@ -48,6 +55,73 @@ export interface DocumentPlan {
   window?: DocumentWindow
   /** What the section itself costs; the prompt's own cost is priced elsewhere. */
   tokens: number
+}
+
+/** The open document as one request needs it, captured when the reader sends. */
+export interface OpenDocument {
+  /** The file's path inside the project: `docLabel` would drop what names it. */
+  title: string
+  text: string
+  /** The locator of the aside this thread belongs to, when it has one. */
+  anchor?: DocLocator
+}
+
+/** Everything a request spends or says before its messages are walked. */
+export interface RequestPlan {
+  /** The system prompt and tools alone, without the document section. */
+  base: number
+  /** The whole fixed cost, document section included. */
+  reserve: number
+  /** What `contextMessages`/`contextSize` add around the history. */
+  options: ContextOptions
+  /** The section the main process puts in the system prompt, when there is one. */
+  document?: DocumentSection
+}
+
+/**
+ * One request's fixed cost, shared by the attachment gate, the request itself
+ * and the stats line.
+ *
+ * The three must not price the document apart: a reserve or a note computed
+ * differently would let the gate pass a file the request then trims away, and
+ * the ring under the composer would measure a request other than the one sent.
+ * `snapshot` is the text read when the reader pressed send, not the store's
+ * current one: a re-read between the gate and the request would change the
+ * bytes the two sides agreed on.
+ */
+export function requestPlan(input: {
+  root?: string
+  prompts?: PromptOverrides
+  /** The preset's window; 0 means the model published none. */
+  limit: number
+  /** The document captured at send time; absent for a conversation. */
+  snapshot?: OpenDocument
+}): RequestPlan {
+  const system = {
+    ...(input.root ? { root: input.root } : {}),
+    ...(input.prompts ? { prompts: input.prompts } : {})
+  }
+  const base = promptReserve(system)
+  const source = input.snapshot
+  const plan = source
+    ? planDocumentContext({
+        title: source.title,
+        text: source.text,
+        ...(source.anchor ? { anchor: source.anchor } : {}),
+        base,
+        limit: input.limit
+      })
+    : undefined
+  return {
+    base,
+    reserve: plan ? promptReserve({ ...system, document: plan.section }) : base,
+    options: {
+      note: branchNote(input.prompts),
+      documentNote: docAsideNote(),
+      ...(plan?.window ? { documentWindow: plan.window } : {})
+    },
+    ...(plan ? { document: plan.section } : {})
+  }
 }
 
 export function planDocumentContext(input: {

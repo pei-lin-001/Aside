@@ -1981,9 +1981,11 @@
 
   /* A passage that was asked about: the wash is the whole mark, no border, no
      icon, no label (docs/design.md §三). A formula or a fence cannot hold a
-     `mark`, so it takes the same wash itself. */
+     `mark`, so it takes the same wash itself; a code line marks the same way
+     from inside its own span. */
   .prose mark.aside-mark,
-  .prose [data-aside] {
+  .prose [data-aside],
+  .doc-code mark.aside-mark {
     background: var(--aside-wash);
     color: inherit;
     border-radius: var(--r-xs);
@@ -2502,6 +2504,12 @@
 
 .stats-sep {
   opacity: 0.55;
+}
+
+/* A file the request carries only the first 240 000 characters of: a state on
+   the same line, not a note of its own. */
+.stats-truncated {
+  color: var(--ink-3);
 }
 
 @container (max-width: 380px) {

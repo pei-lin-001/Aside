@@ -1,15 +1,8 @@
 import { attachmentGate, attachmentRefusal } from '../../../shared/attachments'
-import { docKey } from '../../../shared/docRef'
+import { docKey, normalizeDocPath, sessionProjectId } from '../../../shared/docRef'
 import type { Notice } from '../../../shared/notice'
-import {
-  branchNote,
-  docAsideNote,
-  type DocumentSection,
-  type PromptOverrides
-} from '../../../shared/prompts'
 import type {
   AttachmentRef,
-  DocLocator,
   ModelMeta,
   Part,
   Preset,
@@ -19,13 +12,13 @@ import type {
   Settings
 } from '../../../shared/types'
 import { processDuration } from '../answerParts'
-import { planDocumentContext } from '../documentContext'
+import { requestPlan, type OpenDocument } from '../documentContext'
 import { resolvePreset, resolveThinking, sendBlocker } from '../presets'
 import * as tree from '../session'
 import { uid } from '../session'
 import { rawErrorText, reportError, textNotice } from './notice'
 import { persist } from './persist'
-import type { SliceCreator, StoreGet, StoreSet, StreamSlice } from './types'
+import type { OpenDoc, SliceCreator, StoreGet, StoreSet, StreamSlice } from './types'
 
 /**
  * Requests the reader stopped: the turn is closed in the UI, but the main
@@ -107,7 +100,11 @@ export function queueDelta(
 
 export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
   /** Fires one request into an existing assistant node — shared by send and retry. */
-  async function streamInto(threadId: string, nodeId: string) {
+  async function streamInto(
+    threadId: string,
+    nodeId: string,
+    snapshot: OpenDocument | undefined
+  ) {
     const { session, settings } = get()
     if (!session || !settings) return
     const preset = resolvePreset(session, settings, threadId)
@@ -123,8 +120,11 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       return
     }
     const requestId = uid()
-    const root = session.projectId
-      ? get().projects.find((project) => project.id === session.projectId)?.root
+    // A document session has no `projectId` of its own; the file's project is
+    // where its tools run, so the sandbox and tool schemas come from there.
+    const projectId = sessionProjectId(session)
+    const root = projectId
+      ? get().projects.find((project) => project.id === projectId)?.root
       : undefined
     proseAfterTool = false
     set({ stream: { requestId, nodeId }, notice: null })
@@ -141,12 +141,11 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
     const selectedThinking = resolveThinking(live.session, live.settings ?? settings, threadId)
     const think = meta?.values?.includes(selectedThinking) ? selectedThinking : ''
     const prompts = live.settings?.preferences?.prompt
-    const built = requestContext({
-      session: live.session,
+    const built = requestPlan({
       ...(prompts ? { prompts } : {}),
-      threadId,
       ...(root ? { root } : {}),
-      limit
+      limit,
+      ...(snapshot ? { snapshot } : {})
     })
     const contextLimit = tree.requestContextLimit(
       preset.contextLimit,
@@ -193,7 +192,8 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
   async function admit(
     threadId: string,
     text: string,
-    attachments: AttachmentRef[] | undefined
+    attachments: AttachmentRef[] | undefined,
+    snapshot: OpenDocument | undefined
   ): Promise<{ ok: true } | { ok: false; notice?: Notice }> {
     const { session, settings, stream, openDoc } = get()
     if (!session || !settings || stream) return { ok: false }
@@ -240,7 +240,8 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
           threadId,
           preset,
           provider,
-          meta
+          meta,
+          ...(snapshot ? { snapshot } : {})
         }),
         ...(attachments ?? [])
       ]
@@ -264,7 +265,8 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
   async function writeTurn(
     threadId: string,
     text: string,
-    attachments: AttachmentRef[] | undefined
+    attachments: AttachmentRef[] | undefined,
+    snapshot: OpenDocument | undefined
   ): Promise<boolean> {
     // The capability probe can take seconds; a preset picked meanwhile belongs
     // to the question that is about to be written, not to the snapshot the
@@ -308,7 +310,7 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       }
     }
     void persist(next).then((saved) => (saved ? listIfNew() : undefined))
-    await streamInto(threadId, nodeId)
+    await streamInto(threadId, nodeId, snapshot)
     // A later save can clear the debounce this first one was waiting on, and
     // its promise would never settle; the turn's own saves have landed by now.
     void listIfNew()
@@ -317,18 +319,24 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
 
   return {
     async send(threadId, text, attachments) {
-      const gate = await admit(threadId, text, attachments)
+      // Fixed before the probe inside `admit`: the attachment gate and the
+      // request itself then plan against the same text the reader sent.
+      const session = get().session
+      const snapshot = session ? documentSource(session, get().openDoc, threadId) : undefined
+      const gate = await admit(threadId, text, attachments, snapshot)
       if (!gate.ok) {
         if (gate.notice) set({ notice: gate.notice })
         return false
       }
-      return writeTurn(threadId, text, attachments)
+      return writeTurn(threadId, text, attachments, snapshot)
     },
 
     async askAside(text, attachments) {
       const session = get().session
       if (!session?.doc) return false
-      const gate = await admit(tree.docComposerThreadId(session), text, attachments)
+      const composer = tree.docComposerThreadId(session)
+      const snapshot = documentSource(session, get().openDoc, composer)
+      const gate = await admit(composer, text, attachments, snapshot)
       if (!gate.ok) {
         if (gate.notice) set({ notice: gate.notice })
         return false
@@ -359,12 +367,15 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
         set({ session: base, focusThreadId: threadId, asidesOpen: true })
         void persist(base)
       }
-      return writeTurn(threadId, text, attachments)
+      return writeTurn(threadId, text, attachments, snapshot)
     },
 
     async retry(threadId) {
       const { session, stream } = get()
       if (!session || stream) return
+      // A retry is the same question asked again: it keeps the document the
+      // reader sent with it, not whatever the file reads as now.
+      const snapshot = documentSource(session, get().openDoc, threadId)
       const thread = session.threads[threadId]
       const last = thread?.nodeIds.at(-1)
       const node = last ? session.nodes[last] : undefined
@@ -405,7 +416,8 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
           preset,
           provider,
           meta,
-          excludeNodeId: node.id
+          excludeNodeId: node.id,
+          ...(snapshot ? { snapshot } : {})
         })
         if (allRefs.length) {
           const refusal = attachmentRefusal(
@@ -430,7 +442,7 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
         providerId: active.providerId
       })
       set({ session: next, notice: null })
-      await streamInto(threadId, node.id)
+      await streamInto(threadId, node.id, snapshot)
     },
 
     stop() {
@@ -467,61 +479,31 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
 }
 
 /**
- * Everything a request from this thread is built from. The attachment gate and
- * the request itself must ask with these same values: the gate's job is to know
- * which files survive trimming, and a reserve or note computed differently
- * would let a file through that the request then drops.
+ * The open document as the next request needs it, or undefined when it is not
+ * the session's own file.
+ *
+ * The snapshot is the file as the reader sees it, plus the document anchor of
+ * this thread's chain. A snapshot of another file, or a read still in flight,
+ * answers undefined: a request must never carry a text the reader is not
+ * looking at, and `admit` refuses the send rather than sending without it.
  */
-function requestContext(input: {
-  session: Session
-  prompts?: PromptOverrides
+export function documentSource(
+  session: Session,
+  openDoc: OpenDoc | null,
   threadId: string
-  root?: string
-  limit: number
-}): { reserve: number; options: tree.ContextOptions; document?: DocumentSection } {
-  const system = {
-    ...(input.root ? { root: input.root } : {}),
-    ...(input.prompts ? { prompts: input.prompts } : {})
-  }
-  const base = tree.promptReserve(system)
-  const source = documentSource(input.session, input.threadId)
-  const plan = source
-    ? planDocumentContext({
-        title: source.title,
-        text: source.text,
-        ...(source.anchor ? { anchor: source.anchor } : {}),
-        base,
-        limit: input.limit
-      })
-    : undefined
+): OpenDocument | undefined {
+  const doc = session.doc
+  if (doc?.kind !== 'file') return undefined
+  if (!openDoc || openDoc.status !== 'ready' || !openDoc.file) return undefined
+  if (openDoc.key !== docKey(doc)) return undefined
+  const anchor = tree.docAnchorOf(session, threadId)
   return {
-    reserve: plan ? tree.promptReserve({ ...system, document: plan.section }) : base,
-    options: {
-      note: branchNote(input.prompts),
-      documentNote: docAsideNote(),
-      ...(plan?.window ? { documentWindow: plan.window } : {})
-    },
-    ...(plan ? { document: plan.section } : {})
+    // The relative path: `docLabel` drops the extension and would leave the
+    // model guessing which file in the project it is reading.
+    title: normalizeDocPath(doc.path),
+    text: openDoc.file.text,
+    ...(anchor ? { anchor } : {})
   }
-}
-
-/** One open document, as a request needs it. */
-interface OpenDocument {
-  title: string
-  /** The snapshot read when the document was opened, never a fresh read. */
-  text: string
-  /** The locator of the aside this thread belongs to, when it has one. */
-  anchor?: DocLocator
-}
-
-/**
- * STAGE-2 SEAM. No session can carry a document until `DocumentView` exists, so
- * this answers undefined and every request is built exactly as it was before.
- * Stage 2 returns the open document's snapshot and this thread's document
- * anchor from the store here; nothing else in this file changes.
- */
-function documentSource(session: Session, threadId: string): OpenDocument | undefined {
-  return undefined
 }
 
 /**
@@ -538,9 +520,12 @@ function requestAttachments(input: {
   provider: Provider
   meta: ModelMeta | null
   excludeNodeId?: string
+  /** The document captured when the reader sent; never a fresh read. */
+  snapshot?: OpenDocument
 }): AttachmentRef[] {
-  const root = input.session.projectId
-    ? input.projects.find((project) => project.id === input.session.projectId)?.root
+  const projectId = sessionProjectId(input.session)
+  const root = projectId
+    ? input.projects.find((project) => project.id === projectId)?.root
     : undefined
   const prompts = input.settings.preferences?.prompt
   const limit = tree.effectiveContextLimit(
@@ -548,12 +533,11 @@ function requestAttachments(input: {
     input.meta?.contextLength,
     tree.capEndpoint(input.provider, input.preset.model)
   )
-  const built = requestContext({
-    session: input.session,
+  const built = requestPlan({
     ...(prompts ? { prompts } : {}),
-    threadId: input.threadId,
     ...(root ? { root } : {}),
-    limit
+    limit,
+    ...(input.snapshot ? { snapshot: input.snapshot } : {})
   })
   const refs: AttachmentRef[] = []
   for (const message of tree.contextMessages(

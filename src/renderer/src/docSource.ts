@@ -198,6 +198,28 @@ export function mergeRanges(marks: readonly DocMark[]): AsideRange[] {
 }
 
 /**
+ * The `data-aside` value for a marked passage.
+ *
+ * Every aside covering it, oldest first; the newest aside is what a click
+ * opens, so it is written last and read back from the end. The same string is
+ * written by both renderers, so a mark in markdown and one in a code line
+ * behave identically.
+ */
+export function asideIds(ranges: readonly AsideRange[]): string {
+  const ids: string[] = []
+  for (const range of ranges) {
+    for (const id of range.threadIds) if (!ids.includes(id)) ids.push(id)
+  }
+  const newest = ranges[ranges.length - 1]?.newest
+  if (newest && ids[ids.length - 1] !== newest) {
+    const at = ids.indexOf(newest)
+    if (at >= 0) ids.splice(at, 1)
+    ids.push(newest)
+  }
+  return ids.join(' ')
+}
+
+/**
  * Cuts a text node into the pieces a mark needs to draw.
  *
  * `start` is the node's offset in the document, and `ranges` are merged and
