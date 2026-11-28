@@ -174,8 +174,6 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         <button className="rail-add" onClick={() => void addProject()}>
           ＋ 打开文件夹
         </button>
-
-        {sessions.length === 0 && projects.length === 0 && <p className="rail-empty">还没有对话</p>}
       </div>
       <div className="rail-foot">
         <button className="ghost ghost-icon" onClick={() => setSettingsOpen(true)}>

@@ -489,7 +489,7 @@ export async function keyStatus(providers: Provider[]): Promise<Record<string, K
         result[provider.id] = {
           saved: true,
           usable: false,
-          reason: '接口协议或地址已变更，请为此地址重新保存 Key。'
+          reason: '接口协议或地址已变更，重新保存 Key。'
         }
         continue
       }
@@ -512,12 +512,7 @@ export async function keyStatus(providers: Provider[]): Promise<Record<string, K
           continue
         }
         result[provider.id] = opened.migrated
-          ? {
-              saved: true,
-              usable: true,
-              reason:
-                '检测到旧版 Key。它会在首次请求时绑定到当前接口地址；之后修改协议或地址需重新保存。'
-            }
+          ? { saved: true, usable: true, reason: '旧版 Key' }
           : { saved: true, usable: true }
       } catch (error) {
         result[provider.id] = {

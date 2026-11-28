@@ -81,10 +81,7 @@ export function ReadingPage() {
             </div>
           </div>
           <div className="set-row">
-            <div className="set-label">
-              字体
-              <span className="set-desc">回答、提问与标题共用的阅读字体</span>
-            </div>
+            <div className="set-label">字体</div>
             <div className="set-control">
               {/* Each label is set in the face it names: the choice is the sample. */}
               <div className="seg-picks">

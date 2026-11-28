@@ -158,7 +158,6 @@ export function ProvidersPage() {
     <>
       <section className="sheet-section">
         <h3>供应商</h3>
-        <p className="page-lede">模型从哪里来、用什么 Key 连。点一行展开修改。</p>
         {!secretAvailable && (
           <p className="settings-warning">
             系统安全存储不可用，当前不能保存 API key。请启用钥匙串或系统凭据存储。
@@ -230,9 +229,7 @@ export function ProvidersPage() {
                     label="地址"
                     wide
                     hint={
-                      hasAddressPlaceholder(provider.baseURL)
-                        ? '把 <…> 换成你自己的值才能保存。'
-                        : undefined
+                      hasAddressPlaceholder(provider.baseURL) ? '地址里还有 <…>' : undefined
                     }
                   >
                     <input
@@ -255,7 +252,7 @@ export function ProvidersPage() {
                     plain
                     hint={
                       !needsKey(provider)
-                        ? '本机 Ollama 不需要 Key。'
+                        ? '无需 Key'
                         : status?.reason && (
                             <span className={state === 'ok' ? '' : 'is-warn'}>{status.reason}</span>
                           )
@@ -270,9 +267,9 @@ export function ProvidersPage() {
                         value={drafts[provider.id] ?? ''}
                         placeholder={
                           state === 'ok'
-                            ? '已保存，粘贴新 Key 可替换'
+                            ? '已保存'
                             : state === 'stale'
-                              ? 'Key 不可用，请重新粘贴'
+                              ? 'Key 不可用'
                               : '粘贴 API key'
                         }
                         onChange={(event) =>
@@ -314,7 +311,7 @@ export function ProvidersPage() {
                     !catalogEntry(provider) && (
                       <>
                         {thinkingFormatEditable(provider.kind) && (
-                          <Field label="思考格式" plain hint="决定思考档位怎样写进请求">
+                          <Field label="思考格式" plain>
                             <Select
                               ariaLabel={`${provider.name} 的思考格式`}
                               value={thinkingFormatOf(provider)}
@@ -332,7 +329,7 @@ export function ProvidersPage() {
                             />
                           </Field>
                         )}
-                        <Field label="可选档位" hint="逗号分隔；留空则不显示思考选项">
+                        <Field label="可选档位">
                           <input
                             className="in"
                             aria-label={`${provider.name} 的可选档位`}

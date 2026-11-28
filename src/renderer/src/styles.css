@@ -619,12 +619,6 @@
   color: var(--danger);
 }
 
-.rail-empty {
-  margin: 12px 8px;
-  font-size: var(--fs-xs);
-  color: var(--ink-3);
-}
-
 .rail-foot {
   padding: 8px;
 }
@@ -2651,14 +2645,6 @@ button.crumb:hover {
   color: var(--ink);
 }
 
-/* One line of context under a section title; not a paragraph of help. */
-.page-lede {
-  margin: 0 0 12px;
-  font-size: var(--fs-xs);
-  line-height: 1.55;
-  color: var(--ink-3);
-}
-
 /* Filled, borderless fields. The fill has to be a real step down from the sheet
    or the field reads as a label: --margin is that step, --paper-raise is not. */
 .sheet .in,
@@ -2672,8 +2658,8 @@ button.crumb:hover {
   background: var(--margin-raise);
 }
 
-/* A labelled row: name (and one line of what it costs) on the left, control on
-   the right. */
+/* A labelled row: name on the left, the figure it holds beneath it, control on
+   the right. The second line is data (a count, a size), never a sentence. */
 .set-rows {
   display: flex;
   flex-direction: column;
@@ -2698,7 +2684,7 @@ button.crumb:hover {
   color: var(--ink);
 }
 
-.set-desc {
+.set-data {
   display: block;
   margin-top: 2px;
   overflow: hidden;
@@ -3778,22 +3764,6 @@ button.crumb:hover {
 /* --- settings pages ------------------------------------------------------- */
 
 /* 指令: the text the model is told, editable in place. */
-.prompt-hint {
-  margin: 0;
-  padding: 0 10px;
-  font-size: var(--fs-xs);
-  line-height: 1.5;
-  color: var(--ink-3);
-}
-
-.prompt-hint {
-  margin: 0 0 8px;
-  padding: 0;
-  font-size: var(--fs-xs);
-  line-height: 1.5;
-  color: var(--ink-3);
-}
-
 .prompt-box {
   display: block;
   width: 100%;
@@ -3815,21 +3785,6 @@ button.crumb:hover {
 .prompt-box:focus {
   outline: none;
   box-shadow: 0 0 0 3px var(--ring);
-}
-
-.usage-value {
-  flex: 0 0 auto;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-
-.usage-note {
-  margin: 6px 0 0;
-  font-size: var(--fs-2xs);
-  line-height: 1.5;
-  color: var(--ink-3);
 }
 
 .data-path {
@@ -3857,8 +3812,10 @@ button.crumb:hover {
 
 /* --- settings: folding rows and labelled forms ----------------------------- */
 
-/* A list of things you scan, not edit. Hairlines divide; nothing is boxed. */
+/* A list of things you scan, not edit. Hairlines divide; nothing is boxed.
+   The top gap keeps the first hairline off the section title. */
 .fold-list {
+  margin-top: 12px;
   border-top: 1px solid var(--rule);
 }
 
@@ -4149,7 +4106,7 @@ button.crumb:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 2px;
+  margin-bottom: 8px;
 }
 
 .slot-head h3 {
@@ -4189,6 +4146,7 @@ button.crumb:hover {
 
 /* --- usage: range, figures, charts ----------------------------------------- */
 
+/* Three pills on one line; the range is the only thing above the figures. */
 .range-row {
   display: flex;
   align-items: center;
@@ -4214,12 +4172,6 @@ button.crumb:hover {
   background: var(--fill-active);
   color: var(--ink);
   font-weight: 500;
-}
-
-.range-note {
-  margin-left: auto;
-  font-size: var(--fs-2xs);
-  color: var(--ink-3);
 }
 
 /* Four figures divided by hairlines. Proportional digits: tabular ones look
@@ -4256,38 +4208,18 @@ button.crumb:hover {
   letter-spacing: -0.02em;
 }
 
-.stat p {
-  margin: 6px 0 0;
-  font-size: var(--fs-2xs);
-  line-height: 1.45;
-  color: var(--ink-3);
-}
-
-.chart-note {
-  margin: 0 0 6px;
+.stat-unit {
+  margin-left: 4px;
   font-size: var(--fs-xs);
-  line-height: 1.55;
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--ink-3);
 }
 
+/* Nothing to draw: one word, in the same quiet ink as an axis label. */
 .chart-empty {
-  margin: 8px 0 0;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--rule);
+  margin: 12px 0 0;
   font-size: var(--fs-xs);
-  line-height: 1.6;
-  color: var(--ink-3);
-}
-
-.chart-empty.is-inline {
-  margin-top: 6px;
-  border-top: 1px solid var(--rule);
-}
-
-.chart-axis-note {
-  margin: 0;
-  font-size: var(--fs-2xs);
-  text-align: center;
   color: var(--ink-3);
 }
 

@@ -27,7 +27,7 @@ export function DataPage() {
   const clearAll = async () => {
     const yes = await askConfirm({
       title: `清空全部 ${sessions.length} 场对话？`,
-      detail: '磁盘上的会话文件会删除，项目文件夹不受影响。这一步不能撤销。',
+      detail: '会话文件会删除，项目文件夹不动，不能撤销。',
       confirmLabel: '全部删除'
     })
     if (!yes) return
@@ -56,9 +56,7 @@ export function DataPage() {
           <div className="set-row">
             <div className="set-label">
               对话
-              <span className="set-desc">
-                {sessions.length} 场，每场一个 JSON 文件；key 在系统钥匙串里
-              </span>
+              <span className="set-data">{sessions.length} 场</span>
             </div>
             <div className="set-control">
               <button className="btn btn-secondary" onClick={() => void exportAll()}>
@@ -69,9 +67,9 @@ export function DataPage() {
           <div className="set-row">
             <div className="set-label">
               附件
-              <span className="set-desc">
+              <span className="set-data">
                 {info
-                  ? `${info.attachmentCount} 个 · ${formatFileSize(info.attachmentsBytes)}，会话只存引用`
+                  ? `${info.attachmentCount} 个 · ${formatFileSize(info.attachmentsBytes)}`
                   : '…'}
               </span>
             </div>
@@ -83,10 +81,7 @@ export function DataPage() {
         <h3>危险</h3>
         <div className="set-rows">
           <div className="set-row is-danger">
-            <div className="set-label">
-              清空全部对话
-              <span className="set-desc">所有会话文件；项目文件夹不动，不能撤销</span>
-            </div>
+            <div className="set-label">清空全部对话</div>
             <div className="set-control">
               <button className="btn btn-danger-quiet" onClick={() => void clearAll()}>
                 清空
@@ -98,7 +93,7 @@ export function DataPage() {
 
       <section className="sheet-section">
         <h3>关于</h3>
-        <p className="set-desc">
+        <p className="set-data">
           旁问 {info?.version ?? '…'} · Electron {info?.electron ?? '…'}
         </p>
       </section>

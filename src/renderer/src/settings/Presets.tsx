@@ -69,10 +69,7 @@ export function PresetsPage() {
         <h3>默认</h3>
         <div className="set-rows">
           <div className="set-row">
-            <div className="set-label">
-              主对话
-              <span className="set-desc">正文这一列用哪个预设</span>
-            </div>
+            <div className="set-label">主对话</div>
             <div className="set-control">
               <Select
                 ariaLabel="主对话所用预设"
@@ -83,10 +80,7 @@ export function PresetsPage() {
             </div>
           </div>
           <div className="set-row">
-            <div className="set-label">
-              分支与命名
-              <span className="set-desc">边注回答、以及给对话取标题</span>
-            </div>
+            <div className="set-label">分支与命名</div>
             <div className="set-control">
               <Select
                 ariaLabel="新分支所用预设"
@@ -101,7 +95,6 @@ export function PresetsPage() {
 
       <section className="sheet-section">
         <h3>模型预设</h3>
-        <p className="page-lede">一个预设 = 供应商 + 模型 + 温度等参数。点一行展开修改。</p>
         <div className="fold-list">
           {settings.presets.map((preset) => {
             const open = openId === preset.id
@@ -149,7 +142,7 @@ export function PresetsPage() {
                       onChange={(model) => setPreset(preset.id, { model })}
                     />
                   </Field>
-                  <Field label="温度" hint="0 到 2，越高越发散">
+                  <Field label="温度" hint="0–2">
                     <input
                       className="in in-num"
                       type="text"
@@ -164,10 +157,7 @@ export function PresetsPage() {
                       }}
                     />
                   </Field>
-                  <Field
-                    label="上下文上限"
-                    hint="token；留空按模型长度，本机 Ollama 封顶 32k"
-                  >
+                  <Field label="上下文上限（token）">
                     <input
                       className="in in-num"
                       type="number"
@@ -181,7 +171,7 @@ export function PresetsPage() {
                       }
                     />
                   </Field>
-                  <Field label="思考" plain hint="档位由模型自己声明">
+                  <Field label="思考" plain>
                     <ThinkSelect
                       providerId={preset.providerId}
                       model={preset.model}

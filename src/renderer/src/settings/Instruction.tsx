@@ -10,21 +10,9 @@ import { fmtExact } from './charts/scale'
  * explanation of the difference between "empty" and "default".
  */
 const SLOTS = [
-  {
-    key: 'main',
-    label: '主对话',
-    hint: '正文这一列怎么讲：先给直觉，再给定义。'
-  },
-  {
-    key: 'branch',
-    label: '分支',
-    hint: '加在分支第一次追问前面的一段说明：已经从主对话接上了上下文，不从头讲。它跟着这条追问一起进上下文，不在系统提示词里。'
-  },
-  {
-    key: 'figure',
-    label: '图示',
-    hint: '什么时候画、怎么放、哪些写法和颜色不许用。'
-  }
+  { key: 'main', label: '主对话' },
+  { key: 'branch', label: '分支' },
+  { key: 'figure', label: '图示' }
 ] as const
 
 /** A box that is exactly as tall as its text, up to the CSS max-height, then scrolls. */
@@ -80,13 +68,7 @@ export function InstructionPage() {
 
   return (
     <>
-      <section className="sheet-section">
-        <h3>指令</h3>
-        <p className="page-lede">
-          这些话都会发进请求：主对话和图示进系统提示词，分支那一段加在分支第一次追问前面。改动后的第一次请求不会命中供应商的缓存（前缀变了），之后恢复正常。
-        </p>
-      </section>
-      {SLOTS.map(({ key, label, hint }) => {
+      {SLOTS.map(({ key, label }) => {
         // "Empty string" and "no override" must look different: one is a box the
         // reader just cleared, the other is the built-in text they have not seen.
         const stored = prompt[key]
@@ -109,7 +91,6 @@ export function InstructionPage() {
                 恢复内置
               </button>
             </div>
-            <p className="prompt-hint">{hint}</p>
             <GrowBox
               label={`${label}的提示词`}
               value={text}

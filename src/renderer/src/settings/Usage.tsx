@@ -25,6 +25,10 @@ import { fmtExact, fmtPct, fmtTokens } from './charts/scale'
  * own report, never an estimate, so a provider that stays silent leaves a gap
  * or a dash rather than a plausible lie.
  *
+ * Nothing here explains itself: a section is a title, a chart and its legend,
+ * and a stat is a name and a number. The meaning of a figure belongs in the
+ * README, not on the page.
+ *
  * Colors are the chart-only series inks in styles.css, chosen so neighbours in
  * the stack stay apart under color-vision deficiency.
  * They never carry meaning alone: the legend, tooltip and table all name them.
@@ -43,29 +47,22 @@ const shortDay = (ms: number) => {
   return `${d.getMonth() + 1}/${d.getDate()}`
 }
 
-function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
+function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
   return (
     <div className="stat">
       <dt>{label}</dt>
-      <dd>{value}</dd>
-      {note && <p>{note}</p>}
+      <dd>
+        {value}
+        {unit && <span className="stat-unit">{unit}</span>}
+      </dd>
     </div>
   )
 }
 
-function ChartSection({
-  title,
-  note,
-  children
-}: {
-  title: string
-  note?: string
-  children: React.ReactNode
-}) {
+function ChartSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="sheet-section">
       <h3>{title}</h3>
-      {note && <p className="chart-note">{note}</p>}
       {children}
     </section>
   )
@@ -127,12 +124,13 @@ export function UsagePage() {
     // The renderer keeps its own answers; drop them so the next question probes.
     for (const provider of providers) invalidateProvider(provider.id)
     setInfo(await window.api.appInfo().catch(() => null))
-    useChat.setState({ notice: '能力缓存已清除，下次用到模型时会重新探测' })
+    useChat.setState({ notice: '已清除' })
   }
 
   const loading = history === null
-  const empty = !loading && (history?.length ?? 0) === 0
-  const noneInRange = !loading && !empty && records.length === 0
+  // Nothing reported in this range: the figures below say so with a dash, which
+  // is a truer empty state than a sentence about what will appear here later.
+  const empty = !loading && records.length === 0
 
   const linePoints: LinePoint[] = points.map((point) => ({
     key: String(point.n),
@@ -142,7 +140,7 @@ export function UsagePage() {
       title: `第 ${point.n} 次回答`,
       rows:
         point.rate === undefined
-          ? [{ label: '供应商没有报告输入 token，算不出命中率', value: '—' }]
+          ? [{ label: '命中率', value: '—' }]
           : [
               { label: '命中率', value: fmtPct(point.rate), color: SERIES[0].color },
               { label: '缓存读取 / 输入', value: `${fmtExact(point.cached ?? 0)} / ${fmtExact(point.input ?? 0)}` },
@@ -165,34 +163,29 @@ export function UsagePage() {
             {item.label}
           </button>
         ))}
-        <span className="range-note">下面的图表都按这个范围统计</span>
       </div>
 
       <dl className="stats" aria-label="汇总">
-        <Stat label="总输入" value={records.length ? fmtTokens(sum.input) : '—'} note="token" />
-        <Stat label="总输出" value={records.length ? fmtTokens(sum.output) : '—'} note="token" />
+        <Stat
+          label="总输入"
+          value={records.length ? fmtTokens(sum.input) : '—'}
+          unit={records.length ? 'token' : undefined}
+        />
+        <Stat
+          label="总输出"
+          value={records.length ? fmtTokens(sum.output) : '—'}
+          unit={records.length ? 'token' : undefined}
+        />
         <Stat
           label="缓存命中率"
           value={sum.hitRate === undefined ? '—' : fmtPct(sum.hitRate)}
-          note="输入里有多少是供应商从缓存读的，越高越省"
         />
-        <Stat label="回答次数" value={records.length ? fmtExact(sum.answers) : '—'} note="带用量的回答" />
+        <Stat label="回答次数" value={records.length ? fmtExact(sum.answers) : '—'} />
       </dl>
-
-      {(empty || noneInRange) && (
-        <p className="chart-empty">
-          {empty
-            ? '还没有带用量的回答。发一条消息后，这里会出现图表；供应商不报告 token 时则一直为空。'
-            : '这个范围内没有带用量的回答，换个范围看看。'}
-        </p>
-      )}
 
       {!empty && (
         <>
-          <ChartSection
-            title="每日输入 token"
-            note="一天里发出去的输入，按供应商怎么处理它分成三段。缓存命中的部分更便宜。"
-          >
+          <ChartSection title="每日输入 token">
             <Legend items={SERIES.map(({ label, color }) => ({ label, color }))} />
             <StackedBars
               ariaLabel="每日输入 token，按缓存命中、写入缓存、未缓存堆叠"
@@ -237,16 +230,9 @@ export function UsagePage() {
             />
           </ChartSection>
 
-          <ChartSection
-            title="本对话每次回答的缓存命中率"
-            note="看缓存优化有没有生效就看这条线：同一段对话里，越往后命中率应该越高。"
-          >
+          <ChartSection title="本对话每次回答的缓存命中率">
             {points.length === 0 ? (
-              <p className="chart-empty is-inline">
-                {mine.length === 0 && (session ? collectUsageRecords(session).length : 0) > 0
-                  ? '本对话在这个范围内没有回答，换个范围看看。'
-                  : '本对话还没有带用量的回答。多问几轮，这里会画出每次回答的命中率。'}
-              </p>
+              <p className="chart-empty">暂无</p>
             ) : (
               <>
                 <DotLine
@@ -255,7 +241,6 @@ export function UsagePage() {
                   ariaLabel={`本对话 ${points.length} 次回答的缓存命中率`}
                   points={linePoints}
                 />
-                <p className="chart-axis-note">横轴：本对话第几次回答</p>
                 <ChartTable
                   caption="本对话每次回答的缓存命中率"
                   head={['回答', '命中率', '缓存读取', '输入', '模型']}
@@ -271,53 +256,50 @@ export function UsagePage() {
             )}
           </ChartSection>
 
-          {!noneInRange && (
-            <ChartSection title="按模型" note="输入加输出的总量，最多列 6 个，其余并入「其他」。">
-              <HBar
-                ariaLabel="各模型 token 总量"
-                color="var(--ink-3)"
-                rows={models.map((row) => ({
-                  key: row.model,
-                  label: row.model,
-                  value: row.total,
-                  valueLabel: fmtTokens(row.total),
-                  tip: {
-                    title: row.model,
-                    rows: [
-                      { label: '输入', value: fmtExact(row.input) },
-                      { label: '输出', value: fmtExact(row.output) },
-                      { label: '缓存命中率', value: fmtPct(hitRate(row.cached, row.input) ?? Number.NaN) },
-                      { label: '回答', value: String(row.answers) }
-                    ]
-                  }
-                }))}
-              />
-              <ChartTable
-                caption="各模型 token 总量"
-                head={['模型', '输入', '输出', '合计', '回答']}
-                rows={models.map((row) => [
-                  row.model,
-                  fmtExact(row.input),
-                  fmtExact(row.output),
-                  fmtExact(row.total),
-                  row.answers
-                ])}
-              />
-            </ChartSection>
-          )}
+          <ChartSection title="按模型">
+            <HBar
+              ariaLabel="各模型 token 总量"
+              color="var(--ink-3)"
+              rows={models.map((row) => ({
+                key: row.model,
+                label: row.model,
+                value: row.total,
+                valueLabel: fmtTokens(row.total),
+                tip: {
+                  title: row.model,
+                  rows: [
+                    { label: '输入', value: fmtExact(row.input) },
+                    { label: '输出', value: fmtExact(row.output) },
+                    { label: '缓存命中率', value: fmtPct(hitRate(row.cached, row.input) ?? Number.NaN) },
+                    { label: '回答', value: String(row.answers) }
+                  ]
+                }
+              }))}
+            />
+            <ChartTable
+              caption="各模型 token 总量"
+              head={['模型', '输入', '输出', '合计', '回答']}
+              rows={models.map((row) => [
+                row.model,
+                fmtExact(row.input),
+                fmtExact(row.output),
+                fmtExact(row.total),
+                row.answers
+              ])}
+            />
+          </ChartSection>
         </>
       )}
 
       <section className="sheet-section">
         <h3>本地缓存</h3>
-        <p className="chart-note">这是本机存的文件，和上面供应商那边的 prompt 缓存不是一回事。</p>
         <div className="set-rows">
           <div className="set-row">
             <div className="set-label">
               模型能力
-              <span className="set-desc">
+              <span className="set-data">
                 {info
-                  ? `${info.capabilityEntries} 条 · ${info.capabilityBytes ? bytes(info.capabilityBytes) : '0 KB'}；探到的上下文长度与思考档位`
+                  ? `${info.capabilityEntries} 条 · ${info.capabilityBytes ? bytes(info.capabilityBytes) : '0 KB'}`
                   : '…'}
               </span>
             </div>
@@ -329,35 +311,23 @@ export function UsagePage() {
           </div>
           <div className="set-row">
             <div className="set-label">
-              模型列表
-              <span className="set-desc">打开设置时按供应商取一次，改地址或 key 后作废</span>
-            </div>
-            <div className="set-control">
-              <span className="usage-value">{providers.length} 个供应商</span>
-            </div>
-          </div>
-          <div className="set-row">
-            <div className="set-label">
               会话文件
-              <span className="set-desc">
-                {info
-                  ? `${info.sessionCount} 场 · ${bytes(info.sessionsBytes)}，启动时读一遍列表`
-                  : '…'}
+              <span className="set-data">
+                {info ? `${info.sessionCount} 场 · ${bytes(info.sessionsBytes)}` : '…'}
               </span>
             </div>
           </div>
           <div className="set-row">
             <div className="set-label">
               附件
-              <span className="set-desc">
+              <span className="set-data">
                 {info
-                  ? `${info.attachmentCount} 个 · ${bytes(info.attachmentsBytes)}，图片、PDF 与文本文件`
+                  ? `${info.attachmentCount} 个 · ${bytes(info.attachmentsBytes)}`
                   : '…'}
               </span>
             </div>
           </div>
         </div>
-        <p className="usage-note">上下文每轮整段重发；前缀不变时由供应商命中 prompt 缓存。</p>
       </section>
     </>
   )

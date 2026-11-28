@@ -666,7 +666,7 @@ export const useChat = create<Store>((set, get) => ({
     if (!node || node.role !== 'assistant') return
     if (tree.threadsForkedAt(session, node.id).length) {
       set({
-        notice: '这条回答已有分支。原地重试会改变分支继承的上下文，请从当前分支新开一条对话。'
+        notice: '这条回答已有分支，请在分支里重试。'
       })
       return
     }
@@ -962,7 +962,7 @@ export const useChat = create<Store>((set, get) => ({
             keyStatus[id] = {
               ...status,
               usable: false,
-              reason: '接口协议或地址已变更，请为此地址重新保存 Key。'
+              reason: '接口协议或地址已变更，重新保存 Key。'
             }
         }
         return { keyStatus }
