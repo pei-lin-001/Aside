@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { presetFor, resolvePreset, resolveThinking } from '../src/renderer/src/presets.ts'
+import {
+  presetFor,
+  resolvePreset,
+  resolveThinking,
+  sendBlocker
+} from '../src/renderer/src/presets.ts'
 
 const preset = (id, extra = {}) => ({
   id,
@@ -63,4 +68,38 @@ test('resolvePreset 对未知线程按主线/分支的默认取值', () => {
   const session = { mainThreadId: 'main', threads: {} }
   assert.equal(resolvePreset(session, settings, 'main').id, 'main')
   assert.equal(resolvePreset(session, settings, 'other').id, 'branch')
+})
+
+const provider = { id: 'p1', name: 'P1', kind: 'openai', baseURL: 'http://localhost:11434/v1' }
+const withProvider = { ...settings, providers: [provider] }
+const threadSession = (presetId) => ({
+  mainThreadId: 'main',
+  threads: { main: { id: 'main', presetId } }
+})
+const goToSettings = { label: '去设置', target: { kind: 'settings' } }
+
+test('sendBlocker：预设和供应商都还在时放行', () => {
+  assert.equal(sendBlocker(threadSession(undefined), withProvider, 'main'), null)
+  assert.equal(sendBlocker(threadSession('custom'), withProvider, 'main'), null)
+})
+
+test('sendBlocker：线程选过的预设被删除时拒绝，不退回第一个', () => {
+  const blocked = sendBlocker(threadSession('gone'), withProvider, 'main')
+  assert.equal(blocked.kind, 'error')
+  assert.equal(blocked.text, '这条对话使用的预设已被删除，重新选一个再发')
+  assert.deepEqual(blocked.action, goToSettings)
+})
+
+test('sendBlocker：预设的供应商被删除时拒绝', () => {
+  const blocked = sendBlocker(threadSession(undefined), { ...settings, providers: [] }, 'main')
+  assert.equal(blocked.kind, 'error')
+  assert.equal(blocked.text, '预设「main」的供应商已被删除，重新选一个')
+  assert.deepEqual(blocked.action, goToSettings)
+})
+
+test('sendBlocker：一个预设都没有时拒绝', () => {
+  const blocked = sendBlocker(threadSession(undefined), { ...withProvider, presets: [] }, 'main')
+  assert.equal(blocked.kind, 'error')
+  assert.equal(blocked.text, '没有可用的模型预设')
+  assert.deepEqual(blocked.action, goToSettings)
 })

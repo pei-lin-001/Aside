@@ -1,0 +1,399 @@
+import { attachmentGate, attachmentRefusal } from '../../../shared/attachments'
+import { branchNote } from '../../../shared/prompts'
+import type {
+  AttachmentRef,
+  ModelMeta,
+  Part,
+  Preset,
+  Project,
+  Provider,
+  Session,
+  Settings
+} from '../../../shared/types'
+import { processDuration } from '../answerParts'
+import { resolvePreset, resolveThinking, sendBlocker } from '../presets'
+import * as tree from '../session'
+import { uid } from '../session'
+import { rawErrorText, textNotice } from './notice'
+import { persist } from './persist'
+import type { SliceCreator, StoreGet, StoreSet, StreamSlice } from './types'
+
+/**
+ * Requests the reader stopped: the turn is closed in the UI, but the main
+ * process still has to report the final state of a tool it was running and the
+ * wire of a round that ran before the stop. Those events land on the node.
+ */
+export const settling = new Map<string, { sessionId: string; nodeId: string }>()
+
+// Deltas arrive far faster than React should repaint; coalesce per frame.
+let deltaBuffer = { answer: '', thinking: '' }
+let deltaFrame = 0
+/** A tool ran since the last prose, so the next prose starts a new paragraph. */
+let proseAfterTool = false
+
+/** A tool ran between two prose runs; the next prose starts a new paragraph. */
+export function noteToolCall(): void {
+  proseAfterTool = true
+}
+
+export function flushDelta(set: StoreSet, get: StoreGet) {
+  if (deltaFrame) {
+    cancelAnimationFrame(deltaFrame)
+    deltaFrame = 0
+  }
+  const chunk = deltaBuffer
+  deltaBuffer = { answer: '', thinking: '' }
+  const { session, stream } = get()
+  if (!session || !stream || (!chunk.answer && !chunk.thinking)) return
+  const node = session.nodes[stream.nodeId]
+  if (!node) return
+  // Within one frame: the thinking that produced this prose comes first.
+  let parts = node.parts
+  if (chunk.thinking) parts = appendPart(parts, 'reasoning', chunk.thinking)
+  if (chunk.answer) parts = appendPart(parts, 'text', chunk.answer)
+  const joiner = chunk.answer ? tree.roundJoiner(node.content, chunk.answer, proseAfterTool) : ''
+  if (chunk.answer) proseAfterTool = false
+  // The first prose after the process ends the clock the header was showing;
+  // write it once so a settled message keeps its 用时.
+  const processMs = chunk.answer
+    ? processDuration({ createdAt: node.createdAt, parts, processMs: node.processMs }, Date.now())
+    : undefined
+  set({
+    session: tree.patchNode(session, stream.nodeId, {
+      content: node.content + joiner + chunk.answer,
+      reasoning: (node.reasoning ?? '') + chunk.thinking,
+      ...(parts ? { parts } : {}),
+      ...(processMs !== undefined ? { processMs } : {})
+    })
+  })
+}
+
+/** A stream keeps flowing into whichever part of its own kind is currently last. */
+function appendPart(
+  parts: Part[] | undefined,
+  kind: 'text' | 'reasoning',
+  text: string
+): Part[] {
+  const list = parts ?? []
+  if (!text) return list
+  const last = list[list.length - 1]
+  if (last?.kind === kind) return [...list.slice(0, -1), { kind, text: last.text + text }]
+  return [...list, { kind, text }]
+}
+
+export function queueDelta(
+  set: StoreSet,
+  get: StoreGet,
+  channel: 'answer' | 'thinking',
+  text: string
+) {
+  // Stamp the first token as it arrives, not when the frame flushes: the live
+  // estimate divides by the time since this moment.
+  const { stream } = get()
+  if (text && stream && stream.firstTokenAt === undefined)
+    set({ stream: { ...stream, firstTokenAt: Date.now() } })
+  deltaBuffer[channel] += text
+  if (!deltaFrame) deltaFrame = requestAnimationFrame(() => flushDelta(set, get))
+}
+
+export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
+  /** Fires one request into an existing assistant node — shared by send and retry. */
+  async function streamInto(threadId: string, nodeId: string) {
+    const { session, settings } = get()
+    if (!session || !settings) return
+    const preset = resolvePreset(session, settings, threadId)
+    const provider = preset && settings.providers.find((item) => item.id === preset.providerId)
+    if (!preset || !provider) {
+      // send and retry refuse before this, so this is a preset or provider deleted
+      // in between. Returning silently would leave an empty answer with no reason.
+      const next = tree.patchNode(session, nodeId, {
+        error: '预设或供应商不在了，重新选一个'
+      })
+      set({ session: next })
+      await persist(next, true)
+      return
+    }
+    const requestId = uid()
+    const root = session.projectId
+      ? get().projects.find((project) => project.id === session.projectId)?.root
+      : undefined
+    proseAfterTool = false
+    set({ stream: { requestId, nodeId }, notice: null })
+    const meta = await get().ensureModelMeta(preset.providerId, preset.model)
+    const limit = tree.effectiveContextLimit(
+      preset.contextLimit,
+      meta?.contextLength,
+      tree.capEndpoint(provider, preset.model)
+    )
+    // The probe can take seconds. Everything the request is built from is read
+    // after it, so a level picked during the wait is the one that gets sent.
+    const live = get()
+    if (!live.session || live.stream?.requestId !== requestId) return
+    const selectedThinking = resolveThinking(live.session, live.settings ?? settings, threadId)
+    const think = meta?.values?.includes(selectedThinking) ? selectedThinking : ''
+    const prompts = live.settings?.preferences?.prompt
+    const reserve = tree.promptReserve({
+      ...(root ? { root } : {}),
+      ...(prompts ? { prompts } : {})
+    })
+    const contextLimit = tree.requestContextLimit(
+      preset.contextLimit,
+      meta?.contextLength,
+      tree.capEndpoint(provider, preset.model)
+    )
+    try {
+      if (get().stream?.requestId !== requestId) return
+      await window.api.chat({
+        requestId,
+        provider,
+        model: preset.model,
+        temperature: preset.temperature,
+        ...(think ? { think } : {}),
+        ...(root ? { root } : {}),
+        ...(contextLimit ? { contextLimit } : {}),
+        ...(prompts ? { prompts } : {}),
+        // A branch says what it is inside its first question, not in the system
+        // prompt, so the inherited prefix stays a cache hit.
+        messages: tree.contextMessages(live.session, threadId, limit, nodeId, reserve, {
+          note: branchNote(prompts)
+        })
+      })
+    } catch (error) {
+      const live = get()
+      if (!live.session || live.stream?.requestId !== requestId) return
+      const next = tree.patchNode(live.session, nodeId, { error: rawErrorText(error) })
+      set({ session: next, stream: null })
+      // The error is only on screen otherwise; reopening the conversation would
+      // bring back the empty node without it.
+      await persist(next, true)
+    }
+  }
+
+  return {
+    async send(threadId, text, attachments) {
+      const { session, settings, stream } = get()
+      if (!session || !settings || stream || (!text.trim() && !attachments?.length)) return false
+
+      const blocked = sendBlocker(session, settings, threadId)
+      if (blocked) {
+        set({ notice: blocked })
+        return false
+      }
+      // The blocker just proved this thread has a preset behind a live provider.
+      const preset = resolvePreset(session, settings, threadId)!
+      const provider = settings.providers.find((item) => item.id === preset.providerId)!
+
+      // Capability is read before anything is written: a known text-only model
+      // must refuse an image here, not after a node and a request exist. Unknown
+      // models (and custom endpoints) pass and let the server answer. The check
+      // covers inherited and earlier questions too: they are replayed in this
+      // request just like the files in the tray.
+      const hasContextRefs = tree
+        .contextMessages(session, threadId)
+        .some((message) => message.role === 'user' && message.attachments?.length)
+      if (attachments?.length || hasContextRefs) {
+        const meta = await get().ensureModelMeta(preset.providerId, preset.model)
+        const live = get()
+        if (!live.session || live.session.id !== session.id || live.stream) return false
+        const allRefs = [
+          ...requestAttachments({
+            session,
+            settings,
+            projects: live.projects,
+            threadId,
+            preset,
+            provider,
+            meta
+          }),
+          ...(attachments ?? [])
+        ]
+        if (allRefs.length) {
+          const refusal = attachmentRefusal(
+            allRefs,
+            attachmentGate(provider, preset.model, meta?.vision)
+          )
+          if (refusal) {
+            set({ notice: textNotice(refusal) })
+            return false
+          }
+        }
+      }
+
+      // The capability probe can take seconds; a preset picked meanwhile belongs to
+      // the question that is about to be written, not to the snapshot send() began with.
+      const live = get()
+      if (!live.session || !live.settings || live.session.id !== session.id || live.stream)
+        return false
+      const base = live.session
+      const active = resolvePreset(base, live.settings, threadId)!
+
+      const userId = uid()
+      const nodeId = uid()
+      let next = tree.appendNode(base, threadId, {
+        id: userId,
+        role: 'user',
+        content: text.trim(),
+        ...(attachments?.length ? { attachments } : {}),
+        createdAt: Date.now()
+      })
+      next = tree.appendNode(next, threadId, {
+        id: nodeId,
+        role: 'assistant',
+        content: '',
+        reasoning: '',
+        presetId: active.id,
+        model: active.model,
+        providerId: active.providerId,
+        createdAt: Date.now()
+      })
+
+      set({ session: next, notice: null })
+      persist(next)
+      await streamInto(threadId, nodeId)
+      return true
+    },
+
+    async retry(threadId) {
+      const { session, stream } = get()
+      if (!session || stream) return
+      const thread = session.threads[threadId]
+      const last = thread?.nodeIds.at(-1)
+      const node = last ? session.nodes[last] : undefined
+      // Only an answer can be regenerated; a dangling question is a deleted answer.
+      if (!node || node.role !== 'assistant') return
+      if (tree.threadsForkedAt(session, node.id).length) {
+        set({ notice: textNotice('这条回答已有分支，在分支里重试') })
+        return
+      }
+      const { settings } = get()
+      if (!settings) return
+      // Checked before resetAnswer: a deleted preset would otherwise clear a good
+      // answer, send nothing, and show no reason.
+      const blocked = sendBlocker(session, settings, threadId)
+      if (blocked) {
+        set({ notice: blocked })
+        return
+      }
+      // The answer is regenerated by whatever preset is current now, so the
+      // record of who answered is overwritten rather than kept from the first try.
+      const preset = resolvePreset(session, settings, threadId)!
+      const provider = settings.providers.find((item) => item.id === preset.providerId)
+      // Retry keeps the question's files, and the inherited history's files are
+      // replayed too. If the preset changed to a model that cannot take them,
+      // refuse before clearing the answer it was about to replace.
+      const hasContextRefs = tree
+        .contextMessages(session, threadId, 0, node.id)
+        .some((message) => message.role === 'user' && message.attachments?.length)
+      if (provider && hasContextRefs) {
+        const meta = await get().ensureModelMeta(preset.providerId, preset.model)
+        const live = get()
+        if (!live.session || live.session.id !== session.id || live.stream) return
+        const allRefs = requestAttachments({
+          session,
+          settings,
+          projects: live.projects,
+          threadId,
+          preset,
+          provider,
+          meta,
+          excludeNodeId: node.id
+        })
+        if (allRefs.length) {
+          const refusal = attachmentRefusal(
+            allRefs,
+            attachmentGate(provider, preset.model, meta?.vision)
+          )
+          if (refusal) {
+            set({ notice: textNotice(refusal) })
+            return
+          }
+        }
+      }
+      // The probe above can take seconds; the preset picked meanwhile is the one
+      // that will answer this retry.
+      const live = get()
+      if (!live.session || !live.settings || live.session.id !== session.id || live.stream) return
+      const base = live.session
+      const active = resolvePreset(base, live.settings, threadId)!
+      const next = tree.patchNode(tree.resetAnswer(base, node.id), node.id, {
+        presetId: active.id,
+        model: active.model,
+        providerId: active.providerId
+      })
+      set({ session: next, notice: null })
+      await streamInto(threadId, node.id)
+    },
+
+    stop() {
+      const { stream } = get()
+      if (!stream) return
+      flushDelta(set, get)
+      const session = get().session
+      // Listen for the final rows and wire the main process still owes this turn.
+      if (session) settling.set(stream.requestId, { sessionId: session.id, nodeId: stream.nodeId })
+      window.api.abort(stream.requestId)
+      // A write parked on approval is never executed once the turn is aborted;
+      // leaving the row pending would keep two buttons that answer nothing.
+      const settled = session ? tree.settleStoppedTools(session) : session
+      const node = settled?.nodes[stream.nodeId]
+      // A stop before the answer began still ends the process clock.
+      const processMs = node ? processDuration(node, Date.now()) : undefined
+      const timed =
+        settled && processMs !== undefined
+          ? tree.patchNode(settled, stream.nodeId, { processMs })
+          : settled
+      const next =
+        timed && node && !node.content.trim()
+          ? tree.patchNode(timed, stream.nodeId, { error: '已停止生成' })
+          : timed
+      set({ session: next, stream: null })
+      if (next) persist(next, true)
+    },
+
+    approveTool(callId, allow) {
+      const stream = get().stream
+      if (stream) window.api.approveTool(stream.requestId, callId, allow)
+    }
+  }
+}
+
+/**
+ * Every attachment the next request will actually replay. It uses the same
+ * trim as `streamInto`: a file in a message the context window drops is not
+ * sent and must not block the send. The tray's new refs are added by the caller.
+ */
+function requestAttachments(input: {
+  session: Session
+  settings: Settings
+  projects: Project[]
+  threadId: string
+  preset: Preset
+  provider: Provider
+  meta: ModelMeta | null
+  excludeNodeId?: string
+}): AttachmentRef[] {
+  const root = input.session.projectId
+    ? input.projects.find((project) => project.id === input.session.projectId)?.root
+    : undefined
+  const prompts = input.settings.preferences?.prompt
+  const limit = tree.effectiveContextLimit(
+    input.preset.contextLimit,
+    input.meta?.contextLength,
+    tree.capEndpoint(input.provider, input.preset.model)
+  )
+  const reserve = tree.promptReserve({
+    ...(root ? { root } : {}),
+    ...(prompts ? { prompts } : {})
+  })
+  const refs: AttachmentRef[] = []
+  for (const message of tree.contextMessages(
+    input.session,
+    input.threadId,
+    limit,
+    input.excludeNodeId,
+    reserve,
+    { note: branchNote(prompts) }
+  ))
+    if (message.role === 'user') refs.push(...(message.attachments ?? []))
+  return refs
+}

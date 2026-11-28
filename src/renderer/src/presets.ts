@@ -1,3 +1,5 @@
+import type { ErrorAction } from '../../shared/errors'
+import type { Notice } from '../../shared/notice'
 import type { Preset, Session, Settings, Thread } from '../../shared/types'
 
 /**
@@ -31,4 +33,35 @@ export function resolveThinking(
 ): string {
   const thread = session.threads[threadId]
   return thread?.thinking ?? resolvePreset(session, settings, threadId)?.thinking ?? ''
+}
+
+/**
+ * Why this thread cannot send right now, or null when it can. A deleted preset
+ * must not silently fall back to presets[0]: that would send this branch's
+ * transcript to a different, possibly paid, provider. Retry uses this too, so
+ * it can refuse before it clears the answer it was about to replace.
+ */
+export function sendBlocker(
+  session: Session,
+  settings: Settings,
+  threadId: string
+): Notice | null {
+  const goToSettings: ErrorAction = { label: '去设置', target: { kind: 'settings' } }
+  const chosen = session.threads[threadId]?.presetId
+  if (chosen && !settings.presets.some((preset) => preset.id === chosen))
+    return {
+      kind: 'error',
+      text: '这条对话使用的预设已被删除，重新选一个再发',
+      action: goToSettings
+    }
+  const preset = resolvePreset(session, settings, threadId)
+  if (!preset) return { kind: 'error', text: '没有可用的模型预设', action: goToSettings }
+  const provider = settings.providers.find((item) => item.id === preset.providerId)
+  if (!provider)
+    return {
+      kind: 'error',
+      text: `预设「${preset.name}」的供应商已被删除，重新选一个`,
+      action: goToSettings
+    }
+  return null
 }
