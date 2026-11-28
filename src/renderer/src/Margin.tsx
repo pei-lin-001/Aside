@@ -138,7 +138,7 @@ export function Margin() {
       <Conversation
         threadId={focusId}
         voice="margin"
-        placeholder="在这条分支里追问…"
+        placeholder="追问…"
         head={
           <header className="margin-head">
             <nav className="crumbs" aria-label="分支层级">

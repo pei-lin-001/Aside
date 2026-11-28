@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { RetryIcon } from './Icons'
 import { Select } from './Select'
 import { failureIsMissingKey } from './settings/providerView'
@@ -12,8 +13,12 @@ interface Props {
   value: string
   onChange: (value: string) => void
   variant?: 'field' | 'quiet'
-  /** Rendered before the control when given (composer). */
+  /** Rendered before the control when given. */
   label?: string
+  /** Composer: a glyph in place of the label, so the picker stays compact. */
+  icon?: ReactNode
+  /** Names the control when no visible label is rendered. */
+  ariaLabel?: string
   /** Composer: disappear entirely instead of showing a placeholder. */
   hideWhenUnavailable?: boolean
   /** Preset editor: the model field right above already says the key is missing. */
@@ -31,6 +36,8 @@ export function ThinkSelect({
   onChange,
   variant = 'field',
   label,
+  icon,
+  ariaLabel,
   hideWhenUnavailable,
   hideMissingKeyHint
 }: Props) {
@@ -58,7 +65,7 @@ export function ThinkSelect({
       <div className="think-control">
         <Select
           variant={variant}
-          ariaLabel={label ?? '思考等级'}
+          ariaLabel={ariaLabel ?? label ?? '思考等级'}
           value={value}
           options={values.map((item) => ({
             value: item,
@@ -104,6 +111,16 @@ export function ThinkSelect({
   }
 
   if (!control) return null
+
+  if (icon)
+    return (
+      <div className="think-pick">
+        <span className="think-glyph" title={ariaLabel ?? label ?? '思考等级'} aria-hidden="true">
+          {icon}
+        </span>
+        {control}
+      </div>
+    )
 
   return label ? (
     <div className="think-pick">

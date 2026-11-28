@@ -162,6 +162,23 @@ export function StopIcon() {
   )
 }
 
+/** Thinking: a bulb, small enough to stand in for the word beside a level. */
+export function ThinkIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5a6 6 0 0 0-12 0c0 1.3.5 2.6 1.5 3.5.8.8 1.3 1.5 1.5 2.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M9 18h6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M10 21.5h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 /** A small chevron that points down when closed and turns up when open. */
 export function ChevronIcon({ open }: { open: boolean }) {
   return (

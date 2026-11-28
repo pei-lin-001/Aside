@@ -3,6 +3,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 export interface SelectOption {
   value: string
   label: string
+  /** Secondary text, muted and right-aligned in the popup only. */
+  hint?: string
 }
 
 interface Props {
@@ -169,11 +171,12 @@ export function Select({ value, options, onChange, ariaLabel, variant = 'field' 
               onClick={() => commit(index)}
             >
               <span className="select-option-label">{option.label}</span>
-              {option.value === value && (
-                <span className="select-check" aria-hidden="true">
-                  ✓
-                </span>
-              )}
+              {/* A hint right-aligns against the check, so the check reserves
+                  its slot even when the row is not the chosen one. */}
+              {option.hint && <span className="select-option-hint">{option.hint}</span>}
+              <span className="select-check" data-on={option.value === value} aria-hidden="true">
+                ✓
+              </span>
             </button>
           ))}
         </div>

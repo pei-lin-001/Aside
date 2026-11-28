@@ -101,7 +101,7 @@ export function App() {
         <Conversation
           threadId={session.mainThreadId}
           voice="page"
-          placeholder="这一句我看不懂，从哪里讲起？"
+          placeholder="问点什么…"
           head={
             <header className="page-head">
               {!rail && (
@@ -116,15 +116,15 @@ export function App() {
                   <PanelIcon open={false} />
                 </button>
               )}
-              <h1 className={`page-title ${blank ? 'is-placeholder' : ''}`}>
-                {session.title || '未命名的钻研'}
-              </h1>
               {!blank && (
-                <p className="page-meta">
-                  {main.nodeIds.length} 条消息
-                  {branches > 0 ? `，${branches} 条分支` : ''}
-                  {limit > 0 ? `，${k(used)} / ${k(limit)}` : ''}
-                </p>
+                <>
+                  <h1 className="page-title">{session.title || '未命名的钻研'}</h1>
+                  <p className="page-meta">
+                    {main.nodeIds.length} 条消息
+                    {branches > 0 ? `，${branches} 条分支` : ''}
+                    {limit > 0 ? `，${k(used)} / ${k(limit)}` : ''}
+                  </p>
+                </>
               )}
             </header>
           }

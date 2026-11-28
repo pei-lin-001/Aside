@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { SendIcon, StopIcon } from './Icons'
+import { SendIcon, StopIcon, ThinkIcon } from './Icons'
 import { Select } from './Select'
 import { ThinkSelect } from './ThinkSelect'
 import { resolvePreset, resolveThinking, useChat } from './store'
@@ -76,13 +76,17 @@ export function Composer({ threadId, voice, placeholder }: Props) {
                 value={preset?.id ?? ''}
                 options={settings.presets.map((item) => ({
                   value: item.id,
-                  label: `${item.name} · ${item.model}`
+                  // The trigger stays one word wide; the model is told apart in
+                  // the open menu, where there is room for it.
+                  label: item.name || item.model,
+                  ...(item.model ? { hint: item.model } : {})
                 }))}
                 onChange={(id) => setPreset(threadId, id)}
               />
               <ThinkSelect
                 variant="quiet"
-                label="思考"
+                icon={<ThinkIcon />}
+                ariaLabel="思考强度"
                 hideWhenUnavailable
                 providerId={preset?.providerId ?? ''}
                 model={preset?.model ?? ''}
@@ -94,9 +98,6 @@ export function Composer({ threadId, voice, placeholder }: Props) {
             <button type="button" className="ghost" onClick={() => openSettings(true)}>
               配置模型
             </button>
-          )}
-          {!text.trim() && !streaming && (
-            <span className="composer-hint">Enter 发送 · Shift+Enter 换行</span>
           )}
           {streaming ? (
             <button

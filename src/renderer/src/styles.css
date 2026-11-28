@@ -532,13 +532,6 @@
   letter-spacing: -0.01em;
 }
 
-.page-title.is-placeholder {
-  font-family: var(--sans);
-  font-size: 14px;
-  font-weight: 400;
-  color: var(--ink-3);
-}
-
 .page-meta {
   max-width: var(--col);
   margin: 6px auto 0;
@@ -1431,7 +1424,7 @@
 
 .composer-page {
   position: relative;
-  padding: 4px clamp(24px, 5vw, 56px) 16px;
+  padding: 6px clamp(24px, 5vw, 56px) 18px;
 }
 
 /* Scroll edge effect: content fades out under the composer instead of being cut. */
@@ -1454,22 +1447,27 @@
   background: var(--margin);
 }
 
+/* One border and a soft lift. On focus the border takes the accent; a second
+   ring on top of it made the box read as two frames. */
 .composer-box {
   max-width: var(--col);
   margin-inline: auto;
-  padding: 9px 10px 8px;
+  padding: 11px 13px 9px;
   border: 1px solid var(--rule-2);
-  border-radius: var(--r-md);
+  border-radius: var(--r-lg);
   background: var(--paper-raise);
+  box-shadow: var(--shadow-1), 0 10px 24px -18px rgba(12, 24, 18, 0.3);
   transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
 
 .composer-box:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--ring);
+  box-shadow: var(--shadow-1), 0 10px 26px -14px rgba(12, 24, 18, 0.34);
 }
 
 .composer-margin .composer-box {
+  padding: 9px 11px 8px;
+  border-radius: var(--r-md);
   background: var(--margin-raise);
 }
 
@@ -1502,7 +1500,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .model-pick {
@@ -1515,15 +1513,31 @@
 .composer-picks {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   min-width: 0;
 }
 
 .think-pick {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
+}
+
+/* The glyph already spaces itself from the level. */
+.think-pick .select-quiet .select-button {
+  padding-left: 4px;
+}
+
+/* Stands in for the word "思考": the select beside it already names the level. */
+.think-glyph {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--ink-3);
+  transition: color var(--fast) var(--ease);
+}
+.think-pick:hover .think-glyph {
+  color: var(--ink-2);
 }
 
 .think-control {
@@ -1589,7 +1603,8 @@
   border-radius: 50%;
   background: var(--accent);
   color: #f3f6f0;
-  transition: background var(--fast) var(--ease), opacity var(--fast) var(--ease);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease);
 }
 .send:hover:not(:disabled) {
   background: var(--accent-ink);
@@ -1598,7 +1613,9 @@
   background: var(--accent-ink);
 }
 .send:disabled {
-  opacity: 0.26;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--rule);
+  color: var(--ink-3);
   cursor: not-allowed;
 }
 
@@ -1684,8 +1701,7 @@
 .select-option {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 8px;
   width: 100%;
   height: 28px;
   padding: 0 8px;
@@ -1695,10 +1711,26 @@
   text-align: left;
 }
 .select-option-label {
+  /* The auto margin pins the hint and the check to the right edge as a group. */
+  margin-right: auto;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* The model behind a preset: only the open menu has room to say it. */
+.select-option-hint {
+  flex: 0 0 auto;
+  max-width: 28ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.select-option[data-active='true'] .select-option-hint {
+  color: var(--accent-ink);
+  opacity: 0.7;
 }
 /* The listbox is focused programmatically; the popup is not a focus ring target. */
 .select-pop:focus,
@@ -1715,19 +1747,31 @@
   font-size: 11px;
   color: var(--accent);
 }
+.select-check[data-on='false'] {
+  visibility: hidden;
+}
 
 /* quiet variant: the model picker that sits inside a composer */
 .select-quiet .select-button {
   height: var(--ctl-sm);
-  padding: 0 4px 0 6px;
+  padding: 0 6px 0 7px;
   border-color: transparent;
+  border-radius: 999px;
   background: transparent;
   font-size: 12px;
   color: var(--ink-2);
 }
 .select-quiet .select-button:hover {
-  border-color: var(--rule-2);
-  background: var(--paper);
+  border-color: transparent;
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+/* An open menu is a state of the chip, not a frame around it. */
+.select-quiet .select-button[aria-expanded='true'] {
+  border-color: transparent;
+  background: var(--fill-active);
+  box-shadow: none;
+  color: var(--ink);
 }
 .model-pick .select {
   max-width: 30ch;
@@ -2389,69 +2433,9 @@ button.crumb:hover {
 }
 
 /* --- empty conversation ---------------------------------------------------
-   The only screen where a sentence is allowed: nothing has been said yet, so
-   the examples are the content. One line of intent, then questions to start.
+   Nothing has been said yet, so the pane holds nothing: the composer below is
+   the whole of a new conversation.
 ------------------------------------------------------------------------- */
-
-.thread-empty {
-  max-width: var(--col);
-  margin: 8vh auto 0;
-}
-
-/* The branch panel is narrow and already carries quote + context above. */
-.thread-margin .thread-empty {
-  max-width: none;
-  margin: 16px 0 0;
-}
-.thread-margin .empty-ask {
-  padding: 6px 10px;
-  font-size: 13px;
-}
-
-.thread-empty-lead {
-  margin: 0 0 18px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--ink-3);
-}
-
-.thread-empty-asks {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-
-.empty-ask {
-  max-width: 100%;
-  padding: 7px 12px;
-  border: 1px solid var(--rule);
-  border-radius: var(--r-md);
-  background: var(--paper-raise);
-  font-size: 14px;
-  line-height: 1.5;
-  text-align: left;
-  color: var(--ink-2);
-  transition: border-color var(--fast) var(--ease), color var(--fast) var(--ease);
-}
-.empty-ask:hover {
-  border-color: var(--rule-2);
-  color: var(--ink);
-}
-
-.composer-hint {
-  margin-left: auto;
-  padding-right: 4px;
-  font-size: 11px;
-  color: var(--ink-3);
-  white-space: nowrap;
-  user-select: none;
-}
-
-/* A branch panel is too narrow for picks + hint + send on one line. */
-.composer-margin .composer-hint {
-  display: none;
-}
 
 /* --- branch tree ----------------------------------------------------------
    Breadcrumbs walk up a chain; they cannot reach a sibling. This lists every

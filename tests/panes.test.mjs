@@ -28,12 +28,12 @@ test('滚动容器只有一个类名，不在各面板里重复列出', async ()
   assert.doesNotMatch(thread, /page-scroll|margin-scroll/, 'Thread 里又出现了面板专属的滚动类名')
 })
 
-test('空状态属于两个面板，不是只给主对话', async () => {
+test('空对话保持空的，两个面板都不摆示例问题', async () => {
   const thread = await read('Thread.tsx')
-  assert.match(thread, /BRANCH_EXAMPLES/, '分支面板没有自己的空状态问题')
+  assert.match(thread, /thread\.nodeIds\.length === 0 && !stream/, '空对话没有单独的分支')
   assert.doesNotMatch(
     thread,
-    /voice === 'page' && !stream/,
-    '空状态又被限定成只给主对话了'
+    /EXAMPLES|empty-ask|thread-empty/,
+    '空对话又在教人怎么用了'
   )
 })
