@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  docKey,
+  docLabel,
+  docSessionMeta,
+  normalizeDocRef,
+  sessionProjectId
+} from '../src/shared/docRef.ts'
+import {
+  asidesForDoc,
+  createSession,
+  forkDocThread,
+  forkThread
+} from '../src/renderer/src/session.ts'
+
+const file = (path, projectId = 'p1') => ({ kind: 'file', projectId, path })
+const paper = (paperId) => ({ kind: 'paper', paperId })
+const draft = (draftId) => ({ kind: 'draft', draftId })
+
+const locator = (start, text) => ({
+  kind: 'text',
+  start,
+  end: start + text.length,
+  lineStart: 1,
+  lineEnd: 1,
+  text,
+  before: '',
+  after: '',
+  docHash: 'a'.repeat(64)
+})
+
+/** A createdAt the test chooses; the builders stamp Date.now() otherwise. */
+const stamp = (session, threadId, createdAt) => ({
+  ...session,
+  threads: {
+    ...session.threads,
+    [threadId]: { ...session.threads[threadId], createdAt }
+  }
+})
+
+test('docKey：路径的写法不改变键，大小写与 Unicode 不折叠', () => {
+  // A leading ./, doubled and trailing slashes are spelling, not location.
+  assert.equal(docKey(file('./a//b.md')), 'file:p1:a/b.md')
+  assert.equal(docKey(file('a/b.md')), docKey(file('./a//b.md')))
+  assert.equal(docKey(file('a/b.md/')), docKey(file('a/b.md')))
+  assert.equal(docKey(file('././a/b.md')), docKey(file('a/b.md')))
+  assert.equal(docKey(file('.//a/b.md')), docKey(file('a/b.md')))
+  assert.equal(docKey(file('a//b//')), 'file:p1:a/b')
+
+  // A case-sensitive volume has two files where macOS would fold them.
+  assert.notEqual(docKey(file('Notes/A.md')), docKey(file('notes/a.md')))
+  // `é` as one code point and as e + combining accent are two different paths.
+  assert.notEqual(docKey(file('caf\u00e9.md')), docKey(file('cafe\u0301.md')))
+
+  // The project is part of the key: the same relative path in two projects is
+  // two documents.
+  assert.notEqual(docKey(file('a.md', 'p1')), docKey(file('a.md', 'p2')))
+})
+
+test('docKey：三种正文各有前缀，互不相撞', () => {
+  assert.equal(docKey(paper('w1')), 'paper:w1')
+  assert.equal(docKey(draft('d1')), 'draft:d1')
+  assert.equal(docKey(file('w1', 'paper')), 'file:paper:w1')
+  assert.notEqual(docKey(paper('w1')), docKey(draft('w1')))
+  assert.notEqual(docKey(paper('w1')), docKey(file('w1', 'p1')))
+})
+
+test('normalizeDocRef 只认形状，不改写路径；从 docRef 里也能拿到', () => {
+  // The path stays as the reader wrote it; `docKey()` is what folds it.
+  assert.deepEqual(normalizeDocRef(file('./a//b.md')), file('./a//b.md'))
+  assert.deepEqual(normalizeDocRef(paper('w1')), paper('w1'))
+  assert.deepEqual(normalizeDocRef(draft('d1')), draft('d1'))
+  assert.equal(normalizeDocRef(undefined), undefined)
+  assert.equal(normalizeDocRef(file('')), undefined)
+  assert.equal(normalizeDocRef({ kind: 'page', page: 1 }), undefined)
+})
+
+test('docLabel：文件名去掉最后一个扩展名，隐藏名和目录原样', () => {
+  assert.equal(docLabel(file('./notes/a.md')), 'a')
+  assert.equal(docLabel(file('docs/plan/stage-1-documents.md')), 'stage-1-documents')
+  assert.equal(docLabel(file('a/b.tar.gz')), 'b.tar')
+  // A trailing slash still names the file before it.
+  assert.equal(docLabel(file('notes/a.md/')), 'a')
+  // A leading dot starts a hidden name, not an extension.
+  assert.equal(docLabel(file('.env')), '.env')
+  assert.equal(docLabel(file('README')), 'README')
+  // A paper or a draft has no title in its ref yet; the id names it.
+  assert.equal(docLabel(paper('w1')), 'w1')
+  assert.equal(docLabel(draft('d1')), 'd1')
+})
+
+test('sessionProjectId：文件正文给项目，其余看会话自己的 projectId', () => {
+  assert.equal(sessionProjectId({ projectId: 'p1' }), 'p1')
+  assert.equal(sessionProjectId({ doc: file('a.md', 'p2') }), 'p2')
+  // The document is the authority when both are set: the tools and the file
+  // have to agree on one root.
+  assert.equal(sessionProjectId({ projectId: 'p1', doc: file('a.md', 'p2') }), 'p2')
+  // A paper lives in no project; the conversation's own still counts.
+  assert.equal(sessionProjectId({ projectId: 'p1', doc: paper('w1') }), 'p1')
+  assert.equal(sessionProjectId({ doc: paper('w1') }), undefined)
+  assert.equal(sessionProjectId({}), undefined)
+  // Hand-edited files: a field that is not a non-empty string is no field.
+  assert.equal(sessionProjectId({ projectId: 42 }), undefined)
+  assert.equal(sessionProjectId({ projectId: 'p1', doc: file('a.md', '') }), 'p1')
+})
+
+test('docSessionMeta：同一份正文取最新保存的那一场', () => {
+  const key = file('./a//b.md')
+  const sessions = [
+    { id: 'old', title: '旧', updatedAt: 5, doc: file('a/b.md') },
+    { id: 'other', title: '别的', updatedAt: 99, doc: file('c.md') },
+    { id: 'plain', title: '对话', updatedAt: 100 },
+    { id: 'new', title: '新', updatedAt: 9, doc: key }
+  ]
+  assert.equal(docSessionMeta(sessions, file('a/b.md')).id, 'new')
+  assert.equal(docSessionMeta(sessions, key).id, 'new')
+  assert.equal(docSessionMeta(sessions, paper('w1')), undefined)
+  assert.equal(docSessionMeta([], key), undefined)
+  // The path is normalized for the match, not for the answer: a ref that is
+  // absent is not a document.
+  assert.equal(docSessionMeta([{ id: 'plain', title: '对话', updatedAt: 1 }], key), undefined)
+})
+
+test('asidesForDoc：正文里的位置排序，整篇的排最后，嵌套分支跟着来源', () => {
+  const doc = file('notes/a.md')
+  let session = { ...createSession(), doc }
+  const main = session.mainThreadId
+
+  // Forked in an order that is deliberately not the document order.
+  const whole = forkDocThread(session, main, { kind: 'whole' }, 'quick', '整篇')
+  session = whole.session
+  const late = forkDocThread(session, main, locator(400, '后半段'), 'quick', '后半段')
+  session = late.session
+  const early = forkDocThread(session, main, locator(10, '开头'), 'quick', '开头')
+  session = early.session
+  const lateNested = forkThread(session, late.threadId, 'answer-late', 'quick')
+  session = lateNested.session
+  const wholeNested = forkThread(session, whole.threadId, 'answer-whole', 'quick')
+  session = wholeNested.session
+  // A branch of the conversation, not of the text: it has no place in the list.
+  const outsider = forkThread(session, main, 'no-such-node', 'quick')
+  session = outsider.session
+
+  session = stamp(session, whole.threadId, 1)
+  session = stamp(session, late.threadId, 5)
+  session = stamp(session, lateNested.threadId, 6)
+  session = stamp(session, wholeNested.threadId, 8)
+  session = stamp(session, early.threadId, 9)
+  session = stamp(session, outsider.threadId, 3)
+
+  assert.deepEqual(
+    asidesForDoc(session).map((thread) => thread.id),
+    [early.threadId, late.threadId, lateNested.threadId, whole.threadId, wholeNested.threadId]
+  )
+  // The root is the text itself, never an aside.
+  assert.equal(asidesForDoc(session).some((thread) => thread.id === main), false)
+  assert.deepEqual(asidesForDoc(createSession()), [])
+})

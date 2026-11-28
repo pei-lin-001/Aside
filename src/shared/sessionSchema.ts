@@ -1,4 +1,9 @@
-import type { Anchor, DocLocator, DocRef, Session, Thread } from './types'
+import { normalizeDocRef } from './docRef.ts'
+import type { Anchor, DocLocator, Session, Thread } from './types'
+
+// Moved to `docRef.ts` with the key and the label; re-exported because the
+// session format is read through this module.
+export { normalizeDocRef }
 
 /**
  * The version of the session file structure. It is unrelated to settings' own
@@ -31,28 +36,6 @@ const filled = (value: unknown): value is string => typeof value === 'string' &&
 
 const finite = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value)
-
-/**
- * A DocRef read from disk, or undefined when it is not one. The three known
- * kinds keep their fields as the reader wrote them: `docKey()` does the path
- * normalization, not this. Unknown kinds are dropped like any other bad value,
- * because nobody can say what they point at.
- */
-export function normalizeDocRef(value: unknown): DocRef | undefined {
-  if (!isRecord(value)) return undefined
-  switch (value.kind) {
-    case 'file':
-      return filled(value.projectId) && filled(value.path)
-        ? { kind: 'file', projectId: value.projectId, path: value.path }
-        : undefined
-    case 'paper':
-      return filled(value.paperId) ? { kind: 'paper', paperId: value.paperId } : undefined
-    case 'draft':
-      return filled(value.draftId) ? { kind: 'draft', draftId: value.draftId } : undefined
-    default:
-      return undefined
-  }
-}
 
 /** A text locator, trusted field by field: arithmetic on a missing offset lies. */
 function textLocator(value: Record<string, unknown>): DocLocator | undefined {

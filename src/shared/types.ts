@@ -352,6 +352,8 @@ export interface SessionMeta {
   title: string
   updatedAt: number
   projectId?: string
+  /** The document this session is an aside about; the rail opens it by `docKey()`. */
+  doc?: DocRef
   usage?: Usage
 }
 

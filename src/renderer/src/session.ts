@@ -650,6 +650,50 @@ export function threadOutline(session: Session): ThreadRow[] {
   return rows
 }
 
+/** The thread itself or its nearest ancestor that is anchored in the document. */
+function docThreadOf(session: Session, thread: Thread): Thread | undefined {
+  let current: Thread | undefined = thread
+  // A hand-edited file may name a cycle, and this walk runs for every thread.
+  const seen = new Set<string>()
+  while (current && current.id !== session.mainThreadId && !seen.has(current.id)) {
+    if (current.anchor?.kind === 'doc') return current
+    seen.add(current.id)
+    current = current.parentThreadId ? session.threads[current.parentThreadId] : undefined
+  }
+  return undefined
+}
+
+/**
+ * Every aside on this document: the threads anchored in the text and the
+ * branches opened inside them. A line number is what the reader scrolls past,
+ * so it is also the order they read in; whole-document asides have no position
+ * and come last. A branch inside an aside follows the aside it grew from — it
+ * points into an answer, which sits beside the passage, not in the text.
+ */
+export function asidesForDoc(session: Session): Thread[] {
+  const rows: { thread: Thread; start: number | null; createdAt: number }[] = []
+  for (const thread of Object.values(session.threads)) {
+    if (thread.id === session.mainThreadId) continue
+    const root = docThreadOf(session, thread)
+    if (!root) continue
+    const locator = root.anchor?.kind === 'doc' ? root.anchor.locator : undefined
+    rows.push({
+      thread,
+      start: locator?.kind === 'text' ? locator.start : null,
+      createdAt: thread.createdAt
+    })
+  }
+  rows.sort((a, b) => {
+    if (a.start !== b.start) {
+      if (a.start === null) return 1
+      if (b.start === null) return -1
+      return a.start - b.start
+    }
+    return a.createdAt - b.createdAt
+  })
+  return rows.map((row) => row.thread)
+}
+
 export function depthOf(session: Session, threadId: string): number {
   return Math.max(0, threadChain(session, threadId).length - 1)
 }

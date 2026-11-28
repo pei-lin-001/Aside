@@ -1,7 +1,8 @@
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Session, SessionMeta, Usage, UsageRecord } from '../shared/types.ts'
+import type { DocRef, Session, SessionMeta, Usage, UsageRecord } from '../shared/types.ts'
 import { referencedAttachmentIds } from '../shared/attachments.ts'
+import { normalizeDocRef, sessionProjectId } from '../shared/docRef.ts'
 import { collectUsageEntries } from '../shared/usageRecords.ts'
 import { readJSONFile, writeJSONText } from './atomicJson.ts'
 import { mapLimit } from './limited.ts'
@@ -16,7 +17,10 @@ import { mapLimit } from './limited.ts'
  */
 
 export const INDEX_FILE = 'index.json'
-export const INDEX_VERSION = 1
+// Bumped from 1 when entries gained `doc`: an entry is re-parsed only when its
+// file's mtime or size changes, so an old row would otherwise never grow the
+// field. A new number is one full rebuild at start.
+export const INDEX_VERSION = 2
 /** The suffix a session file carries; the index file itself is not a session. */
 const SESSION_SUFFIX = '.json'
 const SESSION_ID = /^[A-Za-z0-9_-]+$/
@@ -31,6 +35,8 @@ export interface IndexedSession {
   title: string
   updatedAt: number
   projectId?: string
+  /** The document this session is an aside about, when it has one. */
+  doc?: DocRef
   usage?: Usage
   /**
    * Node id → that answer's usage. Keyed by node, not appended, so a retried
@@ -68,13 +74,18 @@ export function indexEntry(
     const { sessionId: _session, ...rest } = record
     usageRecords[nodeId] = rest
   }
+  // A file document carries its project, so the project cascade finds these
+  // sessions without the renderer having to copy the id onto them.
+  const projectId = sessionProjectId(session)
+  // Validated even though `saveSession()` already refuses a bad doc: this also
+  // runs over hand-edited files in `reconcile()`, before any read-back.
+  const doc = normalizeDocRef(session.doc)
   return {
     id: session.id,
     title: typeof session.title === 'string' ? session.title : '',
     updatedAt: finite(session.updatedAt) ? session.updatedAt : 0,
-    ...(typeof session.projectId === 'string' && session.projectId
-      ? { projectId: session.projectId }
-      : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(doc ? { doc } : {}),
     ...(session.usage ? { usage: session.usage } : {}),
     usageRecords,
     attachmentIds: [...referencedAttachmentIds(session)],
@@ -90,6 +101,7 @@ export function sessionMeta(entry: IndexedSession): SessionMeta {
     title: entry.title,
     updatedAt: entry.updatedAt,
     ...(entry.projectId ? { projectId: entry.projectId } : {}),
+    ...(entry.doc ? { doc: entry.doc } : {}),
     ...(entry.usage ? { usage: entry.usage } : {})
   }
 }
@@ -132,6 +144,8 @@ function cleanEntry(id: string, raw: unknown): IndexedSession | null {
     const clean = cleanRecord(record)
     if (clean && nodeId) usageRecords[nodeId] = clean
   }
+  // A damaged doc is dropped alone: the rest of the row is still the list's.
+  const doc = normalizeDocRef(value.doc)
   return {
     id,
     title: value.title,
@@ -139,6 +153,7 @@ function cleanEntry(id: string, raw: unknown): IndexedSession | null {
     ...(typeof value.projectId === 'string' && value.projectId
       ? { projectId: value.projectId }
       : {}),
+    ...(doc ? { doc } : {}),
     ...(value.usage && typeof value.usage === 'object' ? { usage: value.usage as Usage } : {}),
     usageRecords,
     attachmentIds: value.attachmentIds.filter(

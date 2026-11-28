@@ -451,3 +451,109 @@ test('indexEntry 只读会话对象一次，不读文件', () => {
   assert.equal(readIndexFile({ version: INDEX_VERSION, sessions: { s1: entry } }).size, 1)
   assert.equal(readIndexFile({ version: INDEX_VERSION + 1, sessions: {} }), null)
 })
+
+test('文件正文会话：doc 进索引和列表，projectId 由正文派生', async (t) => {
+  const dir = await workspace(t)
+  const doc = { kind: 'file', projectId: 'p7', path: './notes//a.md' }
+  await put(dir, { ...session('s1'), doc })
+  await put(dir, session('s2', { projectId: 'p2' }))
+
+  const indexer = new SessionIndexer(dir)
+  const { entries } = await indexer.load()
+  const entry = entries.get('s1')
+  // The ref is carried as the reader wrote it; only the key folds the path.
+  assert.deepEqual(entry.doc, doc)
+  const meta = sessionMeta(entry)
+  assert.deepEqual(meta.doc, doc)
+  assert.equal(meta.projectId, 'p7')
+  assert.equal(entries.get('s2').projectId, 'p2')
+
+  // `indexEntry()` works from the object in hand, so a save carries both.
+  const fromObject = indexEntry({ ...session('s3'), doc }, { mtimeMs: 1, size: 2 })
+  assert.deepEqual(fromObject.doc, doc)
+  assert.equal(fromObject.projectId, 'p7')
+
+  // A paper has no project of its own.
+  const stored = indexEntry({ ...session('s4'), doc: { kind: 'paper', paperId: 'w1' } }, {
+    mtimeMs: 1,
+    size: 2
+  })
+  assert.deepEqual(sessionMeta(stored).doc, { kind: 'paper', paperId: 'w1' })
+  assert.equal(stored.projectId, undefined)
+})
+
+test('索引里的坏 doc 单独丢掉：其余字段还在，文件不重读', async (t) => {
+  const dir = await workspace(t)
+  await put(dir, { ...session('s1'), doc: { kind: 'file', projectId: 'p1', path: 'a.md' } })
+  await put(dir, session('s2'))
+  const first = new SessionIndexer(dir)
+  await first.load()
+
+  const stored = JSON.parse(await readFile(join(dir, INDEX_FILE), 'utf8'))
+  stored.sessions.s1.doc = { kind: 'file', projectId: 'p1' } // no path
+  stored.sessions.s2.doc = { kind: 'page', page: 3 } // a kind this build cannot read
+  await writeFile(join(dir, INDEX_FILE), JSON.stringify(stored))
+
+  const second = new SessionIndexer(dir)
+  const { entries } = await second.load()
+  // The rows themselves are still valid, so nothing is parsed again.
+  assert.equal(second.parses, 0)
+  assert.equal(entries.get('s1').doc, undefined)
+  assert.equal('doc' in sessionMeta(entries.get('s1')), false)
+  // The rest of the row is untouched.
+  assert.equal(entries.get('s1').title, '会话 s1')
+  assert.equal(entries.get('s1').projectId, 'p1')
+  assert.deepEqual(Object.keys(entries.get('s1').usageRecords), ['a1'])
+  assert.equal('doc' in sessionMeta(entries.get('s2')), false)
+})
+
+test('旧版本索引整份丢弃：重建后 doc 从会话文件里回来', async (t) => {
+  const dir = await workspace(t)
+  const doc = { kind: 'file', projectId: 'p1', path: 'notes/a.md' }
+  await put(dir, { ...session('s1'), doc })
+  const info = await stat(join(dir, 's1.json'))
+  // A row as version 1 wrote it: every fact but the doc, and its mtime and
+  // size match the file exactly — the shape that would never be parsed again.
+  const old = indexEntry({ ...session('s1'), doc }, { mtimeMs: info.mtimeMs, size: info.size })
+  delete old.doc
+  delete old.projectId
+  await writeFile(
+    join(dir, INDEX_FILE),
+    JSON.stringify({ version: INDEX_VERSION, sessions: { s1: old } })
+  )
+
+  const same = new SessionIndexer(dir)
+  const kept = await same.load()
+  assert.equal(same.parses, 0)
+  assert.equal(kept.entries.get('s1').doc, undefined)
+
+  // The same row under the old version number: the whole file is rebuilt.
+  await writeFile(join(dir, INDEX_FILE), JSON.stringify({ version: 1, sessions: { s1: old } }))
+  const rebuilt = new SessionIndexer(dir)
+  const { entries } = await rebuilt.load()
+  assert.equal(rebuilt.parses, 1)
+  assert.deepEqual(entries.get('s1').doc, doc)
+  assert.equal(sessionMeta(entries.get('s1')).projectId, 'p1')
+  const stored = JSON.parse(await readFile(join(dir, INDEX_FILE), 'utf8'))
+  assert.equal(stored.version, INDEX_VERSION)
+  assert.deepEqual(stored.sessions.s1.doc, doc)
+})
+
+test('删掉项目时：文件正文会话按正文所在的项目被选中', async (t) => {
+  const dir = await workspace(t)
+  // What `project:remove` sees: listSessions() is the index mapped through
+  // sessionMeta(), then filtered by `meta.projectId === id`.
+  await put(dir, { ...session('plain'), projectId: 'p1' })
+  await put(dir, { ...session('doc'), doc: { kind: 'file', projectId: 'p1', path: 'a.md' } })
+  await put(dir, { ...session('elsewhere'), doc: { kind: 'file', projectId: 'p2', path: 'b.md' } })
+  await put(dir, { ...session('paper'), doc: { kind: 'paper', paperId: 'w1' } })
+
+  const indexer = new SessionIndexer(dir)
+  const { entries } = await indexer.load()
+  const doomed = [...entries.values()]
+    .map(sessionMeta)
+    .filter((meta) => meta.projectId === 'p1')
+    .map((meta) => meta.id)
+    .sort()
+  assert.deepEqual(doomed, ['doc', 'plain'])
+})
