@@ -183,24 +183,24 @@ export function formatFileSize(size: number): string {
 /** The refusal lines, kept beside the limits so a test can read the same text. */
 export function imageSizeError(name: string, size: number): string | undefined {
   return size > IMAGE_MAX_BYTES
-    ? `图片「${name}」超过 5 MB：换一张，或先压缩再发。`
+    ? `图片「${name}」超过 5 MB：换一张，或先压缩再发`
     : undefined
 }
 
 export function pdfSizeError(name: string, size: number): string | undefined {
   return size > ATTACHMENT_MAX_BYTES
-    ? `PDF「${name}」超过 20 MB：先截取需要的部分再发。`
+    ? `PDF「${name}」超过 20 MB：先截取需要的部分再发`
     : undefined
 }
 
 export function textSizeError(name: string, tokens: number): string | undefined {
   return tokens > TEXT_MAX_TOKENS
-    ? `「${name}」约 ${tokens} tokens，超过 5 万：先截取需要的部分再发。`
+    ? `「${name}」约 ${tokens} tokens，超过 5 万：先截取需要的部分再发`
     : undefined
 }
 
 export function notTextError(name: string): string {
-  return `「${name}」不是文本文件：可发图片、PDF 或文本文件。`
+  return `「${name}」不是文本文件：可发图片、PDF 或文本文件`
 }
 
 /** What the request knows about the model when deciding whether a file can go. */
@@ -253,13 +253,13 @@ export function attachmentBlocked(
 }
 
 export function unsupportedImageText(): string {
-  return '当前模型不支持图片：换个预设或去掉图片。'
+  return '当前模型不支持图片：换个预设或去掉图片'
 }
 
 export function unsupportedPdfText(gate: AttachmentGate): string {
   return gate.catalogId === 'commandcode'
-    ? 'Command Code 不接收 PDF：换个预设或去掉 PDF。'
-    : '当前预设不能发 PDF：换个预设，或去掉 PDF。'
+    ? 'Command Code 不接收 PDF：换个预设或去掉 PDF'
+    : '当前预设不能发 PDF：换个预设，或去掉 PDF'
 }
 
 /**
@@ -274,7 +274,7 @@ export function attachmentRefusal(
   if (!refs?.length) return undefined
   const bytes = attachmentsBytes(refs)
   if (bytes > ATTACHMENT_MAX_BYTES)
-    return `附件共 ${formatFileSize(bytes)}，超过单次 20 MB 上限：去掉一些再发。`
+    return `附件共 ${formatFileSize(bytes)}，超过单次 20 MB 上限：去掉一些再发`
   for (const ref of refs) {
     const tooLarge =
       ref.kind === 'image'
@@ -288,7 +288,7 @@ export function attachmentRefusal(
   }
   for (const ref of refs)
     if (ref.kind === 'text' && textTokens(ref) > TEXT_MAX_TOKENS)
-      return `「${attachmentLabel(ref)}」超过 5 万 tokens：先截取需要的部分再发。`
+      return `「${attachmentLabel(ref)}」超过 5 万 tokens：先截取需要的部分再发`
   return undefined
 }
 
@@ -342,7 +342,7 @@ export function dataBase64(
 ): string {
   const value = data?.[ref.id]?.base64
   if (typeof value !== 'string')
-    throw new Error(`附件「${attachmentLabel(ref)}」没有读到内容，去掉后重新添加。`)
+    throw new Error(`附件「${attachmentLabel(ref)}」没有读到内容，去掉后重新添加`)
   return value
 }
 

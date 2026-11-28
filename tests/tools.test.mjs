@@ -152,27 +152,27 @@ test('必需参数缺失或类型错误时报错，写入不会被截断或写�
   await writeFile(editPath, 'old\n')
 
   const missingContent = await runTool(root, 'write', { path: 'kept.txt' })
-  assert.deepEqual(missingContent, { ok: false, text: 'content 必须是字符串。' })
+  assert.deepEqual(missingContent, { ok: false, text: 'content 必须是字符串' })
   assert.equal(await readFile(writePath, 'utf8'), 'keep\n')
 
   const missingNew = await runTool(root, 'edit', {
     path: 'edit.txt',
     old: 'old'
   })
-  assert.deepEqual(missingNew, { ok: false, text: 'new 必须是字符串。' })
+  assert.deepEqual(missingNew, { ok: false, text: 'new 必须是字符串' })
   assert.equal(await readFile(editPath, 'utf8'), 'old\n')
 
   const wrongReadPath = await runTool(root, 'read', { path: 42 })
-  assert.deepEqual(wrongReadPath, { ok: false, text: 'path 必须是字符串。' })
+  assert.deepEqual(wrongReadPath, { ok: false, text: 'path 必须是字符串' })
 
   const missingPattern = await runTool(root, 'grep', {})
-  assert.deepEqual(missingPattern, { ok: false, text: 'pattern 必须是字符串。' })
+  assert.deepEqual(missingPattern, { ok: false, text: 'pattern 必须是字符串' })
 
   const wrongGlob = await runTool(root, 'grep', { pattern: 'old', glob: false })
-  assert.deepEqual(wrongGlob, { ok: false, text: 'glob 必须是字符串。' })
+  assert.deepEqual(wrongGlob, { ok: false, text: 'glob 必须是字符串' })
 
   const wrongLsPath = await runTool(root, 'ls', { path: 1 })
-  assert.deepEqual(wrongLsPath, { ok: false, text: 'path 必须是字符串。' })
+  assert.deepEqual(wrongLsPath, { ok: false, text: 'path 必须是字符串' })
 })
 
 test('写前预览同样拒绝缺失 content/new，且不改动目标文件', async (t) => {
@@ -256,7 +256,7 @@ test('审批后目标被修改、创建或删除时取消写入并保留审批�
   )
   assert.deepEqual(modifiedResult, {
     ok: false,
-    text: '文件在审批后发生变化，已取消写入。请重新读取并请求修改。'
+    text: '文件在审批后发生变化，已取消写入；重新读取后再改'
   })
   assert.equal(await readFile(modifiedPath, 'utf8'), 'concurrent edit\n')
 
@@ -273,7 +273,7 @@ test('审批后目标被修改、创建或删除时取消写入并保留审批�
   )
   assert.deepEqual(createdResult, {
     ok: false,
-    text: '文件在审批后发生变化，已取消写入。请重新读取并请求修改。'
+    text: '文件在审批后发生变化，已取消写入；重新读取后再改'
   })
   assert.equal(await readFile(createdPath, 'utf8'), 'created concurrently\n')
 
@@ -290,7 +290,7 @@ test('审批后目标被修改、创建或删除时取消写入并保留审批�
   )
   assert.deepEqual(deletedResult, {
     ok: false,
-    text: '文件在审批后发生变化，已取消写入。请重新读取并请求修改。'
+    text: '文件在审批后发生变化，已取消写入；重新读取后再改'
   })
   await expectMissing(deletedPath)
 })

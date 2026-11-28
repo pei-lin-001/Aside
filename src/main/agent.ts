@@ -93,7 +93,7 @@ export async function runTurn(
       }
       return
     }
-    if (!root) throw new Error('这个模型要求调用工具，但当前对话不在项目里。')
+    if (!root) throw new Error('这个模型要调用工具，在项目对话里再问')
 
     const assistant: ChatMessage = {
       role: 'assistant',
@@ -164,7 +164,7 @@ export async function runTurn(
           if (signal.aborted) break
           const denied = { ...row, status: 'denied' as const, output: '已拒绝' }
           hooks.onEvent({ requestId, type: 'tool', call: denied })
-          answer(call, budget.take('用户拒绝了这次写入，文件没有改动。', left))
+          answer(call, budget.take('用户拒绝了这次写入，文件没有改动', left))
           completed.push(call)
           continue
         }
@@ -176,7 +176,7 @@ export async function runTurn(
           hooks.onEvent({
             requestId,
             type: 'tool',
-            call: { ...row, status: 'error', output: '已停止，没有执行。' }
+            call: { ...row, status: 'error', output: '已停止，没有执行' }
           })
           break
         }

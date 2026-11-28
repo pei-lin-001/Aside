@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { describeError } from '../src/shared/errors.ts'
@@ -165,7 +166,7 @@ test('IPC 包装、Error 前缀和嵌套 Error 只剥一层', () => {
 test('我们自己的中文原样通过，过长才截断', () => {
   const tool = '没有这个路径或链接已失效：src/main.ts'
   assert.deepEqual(describeError(tool), { text: tool })
-  assert.equal(describeError('这条对话使用的预设已被删除，重新选一个再发。').text, '这条对话使用的预设已被删除，重新选一个再发。')
+  assert.equal(describeError('这条对话使用的预设已被删除，重新选一个再发').text, '这条对话使用的预设已被删除，重新选一个再发')
 
   const long = `路径跑到项目外面了：${'x'.repeat(200)}`
   const clipped = describeError(long)
@@ -201,7 +202,7 @@ test('供应商名和模型名过长时用省略号收住', () => {
   assert.ok(context.text.endsWith('的上限，调小上限或换模型'))
 })
 
-test('供应商信封：OpenAI / Anthropic / Gemini / Ollama / Command Code', () => {
+test('供应商信封：OpenAI / Anthropic / Gemini / Ollama', () => {
   // OpenAI: error.message + type + code.
   assert.equal(
     describeError(
@@ -221,10 +222,155 @@ test('供应商信封：OpenAI / Anthropic / Gemini / Ollama / Command Code', ()
       .text,
     '服务 限流了，稍后再试'
   )
-  // Command Code: the documented status is already Chinese, and has no envelope.
+  // A relay's own Chinese sentence passes through: it is already for the reader.
   assert.equal(
-    describeError('「gpt-nope」在这个供应商里不可用。', { provider: { id: 'c', name: 'Command Code' } })
-      .text,
-    '「gpt-nope」在这个供应商里不可用。'
+    describeError('「gpt-nope」在这个供应商里不可用', { provider: { id: 'c', name: '中转' } }).text,
+    '「gpt-nope」在这个供应商里不可用'
   )
+})
+
+test('通用规则：信封里的 code/type 决定说法，不认供应商', () => {
+  const relay = { provider: { id: 'p', name: '中转' }, model: 'gpt-nope' }
+  // A model the endpoint does not have, said with a code any gateway may send.
+  assert.equal(
+    describeError(
+      '中转 400: {"error":{"message":"unknown model","type":"invalid_request_error","code":"unsupported_model"}}',
+      relay
+    ).text,
+    '中转 没有模型 gpt-nope'
+  )
+  // Plan and billing meanings are quota, whichever word the gateway chose.
+  for (const error of [
+    { code: 'upgrade_required', type: 'permission_error' },
+    { code: 'payment_required' },
+    { code: 'billing_hard_limit_reached', type: 'invalid_request_error' }
+  ])
+    assert.equal(
+      describeError(`中转 403: ${JSON.stringify({ error })}`, relay).text,
+      '中转 额度不足',
+      error.code
+    )
+  // A 422 with no rule of its own is the provider turning the request down.
+  const zdr = describeError(
+    '中转 422: {"error":{"message":"no upstream","code":"cmd_zdr_no_providers"}}',
+    relay
+  )
+  assert.equal(zdr.text, '中转 拒绝了请求，检查设置')
+  assert.equal(zdr.detail, 'no upstream')
+  const body = describeError(
+    '中转 400: {"error":{"type":"invalid_request_error","message":"bad body"}}',
+    relay
+  )
+  assert.equal(body.text, '中转 拒绝了请求，检查设置')
+  assert.equal(body.detail, 'bad body')
+})
+
+test('同一种失败，五种协议信封、三个供应商名，说法只随名字变', () => {
+  const names = ['DeepSeek', '中转', 'Ollama']
+  const outcomes = {
+    auth: {
+      status: 401,
+      type: 'invalid_request_error',
+      code: 'invalid_api_key',
+      gemini: 'UNAUTHENTICATED',
+      message: 'Incorrect API key provided',
+      text: (name) => `${name} 拒绝了 Key`
+    },
+    model: {
+      status: 404,
+      type: 'not_found_error',
+      code: 'model_not_found',
+      gemini: 'NOT_FOUND',
+      message: "The model 'probe-model' does not exist",
+      text: (name) => `${name} 没有模型 probe-model`
+    },
+    rate: {
+      status: 429,
+      type: 'rate_limit_error',
+      code: 'rate_limit_exceeded',
+      gemini: 'RESOURCE_EXHAUSTED',
+      message: 'Rate limit reached for requests',
+      text: (name) => `${name} 限流了，稍后再试`
+    },
+    outage: {
+      status: 503,
+      type: 'api_error',
+      code: 'server_error',
+      gemini: 'UNAVAILABLE',
+      message: 'Service temporarily unavailable',
+      text: (name) => `${name} 暂时不可用，稍后再试`
+    },
+    context: {
+      status: 400,
+      type: 'invalid_request_error',
+      code: 'context_length_exceeded',
+      gemini: 'INVALID_ARGUMENT',
+      message: "This model's maximum context length is 8192 tokens",
+      text: () => '上下文超出 probe-model 的上限，调小上限或换模型'
+    }
+  }
+  const envelopes = {
+    // OpenAI: error.message + type + code.
+    openai: (spec) =>
+      JSON.stringify({
+        error: { message: spec.message, type: spec.type, code: spec.code }
+      }),
+    // Responses: the error event puts code/message at the top level.
+    responses: (spec) =>
+      JSON.stringify({ type: 'error', code: spec.code, message: spec.message }),
+    // Anthropic: type/error nested, message and code inside.
+    anthropic: (spec) =>
+      JSON.stringify({
+        type: 'error',
+        error: { type: spec.type, code: spec.code, message: spec.message }
+      }),
+    // Gemini: numeric error.code is the status; error.status is the reason.
+    gemini: (spec) =>
+      JSON.stringify({
+        error: { code: spec.status, message: spec.message, status: spec.gemini }
+      }),
+    // Ollama: one string, no fields; the transport line carries the status.
+    ollama: (spec) => JSON.stringify({ error: spec.message })
+  }
+
+  for (const [outcome, spec] of Object.entries(outcomes)) {
+    const byProvider = new Map(names.map((name) => [name, []]))
+    for (const [shape, envelope] of Object.entries(envelopes)) {
+      for (const name of names) {
+        const described = describeError(`${name} ${spec.status}: ${envelope(spec)}`, {
+          provider: { id: `p-${name}`, name },
+          model: 'probe-model'
+        })
+        assert.equal(described.text, spec.text(name), `${outcome} / ${shape} / ${name}`)
+        byProvider.get(name).push(described.text)
+      }
+    }
+    // All five envelopes say the same thing for one provider.
+    for (const [name, texts] of byProvider)
+      assert.equal(new Set(texts).size, 1, `${outcome} ${name}: ${texts.join(' | ')}`)
+    // And across providers only the name differs.
+    const actual = names.map((name) => byProvider.get(name)[0])
+    assert.equal(
+      new Set(actual.map((text, index) => text.replace(names[index], '{供应商}'))).size,
+      1,
+      actual.join(' | ')
+    )
+  }
+})
+
+test('错误规则里没有目录 id 或供应商名字面量', () => {
+  const files = ['src/shared/errors.ts', 'src/main/providers.ts']
+  const literals = [
+    'commandcode',
+    'Command Code',
+    'deepseek',
+    'DeepSeek',
+    'openrouter',
+    'OpenRouter'
+  ]
+  for (const file of files) {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    for (const literal of literals)
+      assert.ok(!source.includes(literal), `${file} 里出现了 ${literal}`)
+  }
 })

@@ -57,7 +57,11 @@ export function ThinkSelect({
   // includes a custom provider whose model id resolves in the catalog.
   const fromCatalog =
     !!catalogEntry(provider) ||
-    (provider?.kind === 'openai' && !!catalogModelMetaById(model, 'openai'))
+    (!!provider &&
+      (provider.kind === 'openai' ||
+        provider.kind === 'openai-responses' ||
+        provider.kind === 'google') &&
+      !!catalogModelMetaById(model, provider.kind))
 
   useEffect(() => {
     void ensure(providerId, model)

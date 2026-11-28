@@ -192,8 +192,8 @@ test('无法解析的 reasoning_effort 400 不会被当成无能力永久缓存'
       })
     )
 
-  await assert.rejects(run(), /无法确定 Compatible 的思考档位（400）/)
-  await assert.rejects(run(), /无法确定 Compatible 的思考档位（400）/)
+  await assert.rejects(run(), /Compatible 400: .*Invalid reasoning_effort/)
+  await assert.rejects(run(), /Compatible 400: .*Invalid reasoning_effort/)
   assert.equal(calls, 2)
 })
 
@@ -243,7 +243,7 @@ test('认证失败不会缓存成无能力，修正后可再次探测', async (t
       })
     )
 
-  await assert.rejects(run(), /无法确定 Compatible 的思考档位（401）/)
+  await assert.rejects(run(), /Compatible 401: .*Invalid API key/)
   assert.deepEqual(await run(), {
     values: ['low', 'medium', 'high'],
     default: 'medium'
@@ -315,7 +315,7 @@ test('供应商 503 是无法确认，不是无能力：不落盘，恢复后能
 
   await assert.rejects(run(), (error) => {
     assert.equal(error.name, 'CapabilityProbeInconclusiveError')
-    assert.match(error.message, /无法确认 Compatible 的思考档位（503）/)
+    assert.match(error.message, /Compatible 503: .*Service temporarily unavailable/)
     assert.match(error.message, /Service temporarily unavailable/)
     return true
   })
@@ -336,7 +336,7 @@ test('限流 429 也是无法确认，不是「不支持」', async (t) => {
 
   await assert.rejects(capability(baseURL), (error) => {
     assert.equal(error.name, 'CapabilityProbeInconclusiveError')
-    assert.match(error.message, /无法确认 Compatible 的思考档位（429）.*rate limit reached/)
+    assert.match(error.message, /Compatible 429: .*rate limit reached/)
     return true
   })
 })

@@ -33,21 +33,21 @@ export class ProviderConfigError extends Error {}
 /** Canonical endpoint forms are also used to bind API keys to one protocol. */
 export function normalizeProviderBaseURL(raw: string): string {
   const value = String(raw ?? '').trim()
-  if (!value) throw new ProviderConfigError('接口地址不能为空。')
+  if (!value) throw new ProviderConfigError('接口地址不能为空')
   if (hasAddressPlaceholder(value))
-    throw new ProviderConfigError('接口地址里的 <…> 要换成你自己的值。')
+    throw new ProviderConfigError('接口地址里的 <…> 要换成你自己的值')
 
   let url: URL
   try {
     url = new URL(value)
   } catch {
-    throw new ProviderConfigError('接口地址不是有效 URL。')
+    throw new ProviderConfigError('接口地址不是有效 URL')
   }
 
   if (url.protocol !== 'https:' && url.protocol !== 'http:')
-    throw new ProviderConfigError('接口地址只能使用 http:// 或 https://。')
-  if (url.username || url.password) throw new ProviderConfigError('接口地址不能包含用户名或密码。')
-  if (url.search || url.hash) throw new ProviderConfigError('接口地址不能包含查询参数或片段。')
+    throw new ProviderConfigError('接口地址只能使用 http:// 或 https://')
+  if (url.username || url.password) throw new ProviderConfigError('接口地址不能包含用户名或密码')
+  if (url.search || url.hash) throw new ProviderConfigError('接口地址不能包含查询参数或片段')
 
   const pathname = url.pathname.replace(/\/+$/, '')
   return `${url.origin}${pathname}`
@@ -172,7 +172,7 @@ export function requestThinkingFormat(
 function normalizeThinking(raw: Provider['thinking']): Provider['thinking'] {
   if (raw == null) return undefined
   if (typeof raw !== 'object' || !THINKING_FORMATS.includes(raw.format))
-    throw new ProviderConfigError('思考格式无效。')
+    throw new ProviderConfigError('思考格式无效')
   const levels = Array.isArray(raw.levels)
     ? [...new Set(raw.levels.map((level) => String(level).trim()).filter(Boolean))].slice(0, 32)
     : []
@@ -180,13 +180,13 @@ function normalizeThinking(raw: Provider['thinking']): Provider['thinking'] {
 }
 
 export function normalizeProvider(provider: Provider): Provider {
-  if (!provider || typeof provider !== 'object') throw new ProviderConfigError('供应商配置无效。')
+  if (!provider || typeof provider !== 'object') throw new ProviderConfigError('供应商配置无效')
   if (typeof provider.id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(provider.id))
-    throw new ProviderConfigError('供应商 id 只能包含字母、数字、下划线或连字符。')
+    throw new ProviderConfigError('供应商 id 只能包含字母、数字、下划线或连字符')
   if (typeof provider.name !== 'string' || !provider.name.trim())
-    throw new ProviderConfigError('供应商名不能为空。')
+    throw new ProviderConfigError('供应商名不能为空')
   if (!KINDS.includes(provider.kind))
-    throw new ProviderConfigError('供应商协议无效。')
+    throw new ProviderConfigError('供应商协议无效')
 
   const thinking = normalizeThinking(provider.thinking)
   // An unknown id is not an error: a settings file from a newer build (or a
@@ -236,5 +236,5 @@ export function providerAuthHeaders(
 
 export function validateProviderKind(kind: string): ProviderKind {
   if (KINDS.includes(kind as ProviderKind)) return kind as ProviderKind
-  throw new ProviderConfigError('供应商协议无效。')
+  throw new ProviderConfigError('供应商协议无效')
 }

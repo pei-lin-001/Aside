@@ -61,6 +61,37 @@ test('目录里的供应商行为不变：自己的清单优先，未知模型�
   assert.deepEqual(modelCapabilityPlan(deepseek, 'gpt-6.1-terra'), { source: 'openai-probe' })
 })
 
+test('自定义 Responses 与 Gemini：同协议的目录模型借出档位与窗口', () => {
+  assert.deepEqual(modelCapabilityPlan({ kind: 'openai-responses' }, 'gpt-6.1-terra'), {
+    source: 'answer',
+    meta: {
+      contextLength: 272000,
+      values: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+      vision: true
+    }
+  })
+  assert.deepEqual(modelCapabilityPlan({ kind: 'google' }, 'gemini-2.5-flash'), {
+    source: 'answer',
+    meta: {
+      contextLength: 1048576,
+      values: ['minimal', 'low', 'medium', 'high', 'false'],
+      vision: true
+    }
+  })
+  // An id the catalog does not carry keeps the old path: no probe, no control.
+  assert.deepEqual(modelCapabilityPlan({ kind: 'openai-responses' }, 'relay-model'), answer(null))
+  assert.deepEqual(modelCapabilityPlan({ kind: 'google' }, 'relay-model'), answer(null))
+  // A declaration still wins, and the other protocol's levels are not borrowed.
+  assert.deepEqual(
+    modelCapabilityPlan(
+      { kind: 'google', thinking: { format: 'google', levels: ['low', 'high'] } },
+      'gemini-2.5-flash'
+    ),
+    answer({ values: ['low', 'high'] })
+  )
+  assert.deepEqual(modelCapabilityPlan({ kind: 'google' }, 'gpt-6.1-terra'), answer(null))
+})
+
 test('Anthropic、Responses、Gemini、Ollama 的解析顺序与以前一致', () => {
   assert.deepEqual(
     modelCapabilityPlan({ kind: 'anthropic', catalogId: 'anthropic' }, 'claude-opus-5'),

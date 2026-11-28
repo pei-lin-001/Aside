@@ -16,7 +16,7 @@ src/main/       Electron 主进程
   attachmentStore.ts  附件的分类、内容寻址写入、按 id 读取、打开与 GC
   models.ts     模型能力解析、模型列表、Ollama Cloud 额度
   modelCapabilityCache.ts  能力的内存去重、刷新与磁盘缓存
-  openaiCapability.ts      OpenAI 兼容端点的档位探测与错误文案解析
+  openaiCapability.ts      OpenAI 兼容端点的档位探测与校验报错里的档位表
   secretRecord.ts  key 的加密记录与绑定校验
   tools.ts      项目内的文件工具、写前预览与安全边界
   fileWalk.ts   项目内遍历：忽略目录、隐藏目录、符号链接与文件数上限
@@ -160,7 +160,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 - 一条目录项 = `id`、显示名、分组（国内 / 国际 / 聚合与网关 / 本地）、`kind`、`baseURL`、认证方式、思考格式，以及模型清单。`baseURL` 只写到应用自己接路径的那一层：OpenAI 兼容接 `chat/completions`，Anthropic 接 `messages`，Responses 接 `responses`，Gemini 接 `models/<id>:streamGenerateContent`，所以 Anthropic 的地址一定以 `/v1` 结尾。
 - 地址可以是模板：Azure 的 `https://<resource>.openai.azure.com/openai/v1` 带一个只有读者知道的占位符（`needsAddress`）。新增流程把它原样填进地址框，`normalizeProviderBaseURL()` 见到 `<…>` 就拒绝保存，换掉之后才写盘。Azure 的模型 id 就是部署名，所以那一条还带 `freeModel`：模型清单只是建议，输入框始终可以自己填。地址形状照 pi 的 azure-openai-config.js：Azure 域名下只写了主机、`/openai` 甚至 `/openai/v1/responses` 时，请求前都补成 `/openai/v1`（`azureV1Base()`），其他域名不动。
 - 供应商记住自己来自哪一条（`Provider.catalogId`）。查表时再核对一次 `kind`：读者把协议改掉之后，目录对它不再发言，全部回落到手填字段。`catalogId` 只允许 `[a-z0-9-]`，坏值读取时丢弃而不是报错；没有这个字段的旧设置读回来也不会多出字段。
-- 模型清单和思考档位一次到位。`modelCatalog()` 直接返回目录里的模型（Ollama 自己发 `/api/tags`；Command Code 还会合并线上列表，见下）；`modelMeta()` 先查目录，命中就返回上下文窗口与档位，不发请求、不探测、不写能力缓存，也不需要 key。目录里没有的模型照旧走「声明 → 目录里同 id 的模型（仅自定义供应商）→ 探测 → 服务端」。
+- 模型清单和思考档位一次到位。`modelCatalog()` 直接返回目录里的模型（Ollama 自己发 `/api/tags`；Command Code 还会合并线上列表，见下）；`modelMeta()` 先查目录，命中就返回上下文窗口与档位，不发请求、不探测、不写能力缓存，也不需要 key。目录里没有的模型走「声明 → 目录里同 id 的模型（仅自定义供应商，且它的档位方言能被当前协议发出去：OpenAI 兼容、Responses、Gemini）→ 探测 → 服务端」。
 - 请求方言也按模型取（`requestThinkingFormat()`）。pi 的模型数据里，同一家供应商下的模型可以写不同字段：moonshotai 的 Kimi K2.6 发 `thinking:{type}`，Kimi K3 发 `reasoning_effort`。自定义供应商仍然只认自己声明的 `thinking.format`。模型级的协议覆盖会改变这条判断：覆盖到 Anthropic 时没有档位，覆盖到 Gemini / Ollama 时用那一种方言的默认写法，不再沿用条目的 `format`。
 - 目录记下三处会直接 400 的差异：模型拒绝 `temperature`（`noTemperature`，Claude 5.x 等）；输出上限比 `ANSWER_TOKENS` 小的模型（Anthropic 协议因此 `max_tokens = min(8192, 上限)`）；助手工具调用必须带回本轮思考的模型（`reasoningEcho`，Moonshot 的 Kimi K3 以及 Fireworks / OpenRouter 上的部分模型），这一条和 DeepSeek 方言一样走 `reasoning_content`。
 - 认证方式默认按协议（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余 Bearer），目录可以覆盖：MiniMax 与 Vercel AI Gateway 说 Anthropic 协议，但要 Bearer；Azure 用 `api-key`。头按供应商自己的 `kind` 选，不按模型级覆盖后的协议：一把 key 只有一种送法，Command Code 的 Claude 模型虽然走 `/messages`，key 仍然是 Bearer。
@@ -170,9 +170,9 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 快照会和线上列表合并（`CatalogProvider.liveModels`）：Command Code 的 `/models` 公开且会加新模型，设置页第一次打开时取一次（4 秒超时，比其余列表请求短，因为快照已经够渲染），快照里已有的 id 保留目录记下的怪癖，新 id 只补名字和窗口；取不到、超时或格式不对都静默退回快照，不显示「取不到模型列表」。快照之后才出现的 `claude-*` 按 `kindByPrefix` 仍走 `/messages`。
 
-两个请求细节也跟着条目走：`zdr` 表示端点接受 `x-cmd-zdr: 1`，设置里才出现「零数据保留」开关，打开后每个请求都带上它；`errorText` 把端点自己的状态码说成中文（Command Code 的 400 `unsupported_model`、403 `upgrade_required`、422 `cmd_zdr_no_providers`），未列出的状态码仍显示供应商原文。
+两个请求细节也跟着条目走：`zdr` 表示端点接受 `x-cmd-zdr: 1`，设置里才出现「零数据保留」开关，打开后每个请求都带上它；状态码的文案不归目录管，所有供应商走同一套 `describeError()`。
 
-加一条目录项：在 `providerCatalogData.ts` 里加一个对象，`format` 取 `ThinkingFormat` 里的值；模型至少要有 `id`、`context`、`maxOutput`。能思考的模型写 `levels`（原样写进请求的字符串，`[]` 表示不能思考，省略表示这个方言没有开关），和供应商方言不同的模型写 `format`，拒绝温度的写 `noTemperature`，要求回传思考的写 `reasoningEcho`，只在另一种协议上回答的写 `kind`，地址要读者填的写 `needsAddress`，模型 id 是读者自己的写 `freeModel`。`tests/providerCatalog.test.mjs` 检查 id 唯一、地址规范、窗口和输出上限为正；条目级的 `kindByPrefix` / `liveModels` / `zdr` / `errorText` 见上。
+加一条目录项：在 `providerCatalogData.ts` 里加一个对象，`format` 取 `ThinkingFormat` 里的值；模型至少要有 `id`、`context`、`maxOutput`。能思考的模型写 `levels`（原样写进请求的字符串，`[]` 表示不能思考，省略表示这个方言没有开关），和供应商方言不同的模型写 `format`，拒绝温度的写 `noTemperature`，要求回传思考的写 `reasoningEcho`，只在另一种协议上回答的写 `kind`，地址要读者填的写 `needsAddress`，模型 id 是读者自己的写 `freeModel`。`tests/providerCatalog.test.mjs` 检查 id 唯一、地址规范、窗口和输出上限为正；条目级的 `kindByPrefix` / `liveModels` / `zdr` 见上。
 
 ### 五种协议
 
@@ -263,7 +263,7 @@ SSE 支持 CRLF、一个事件内多行 `data:`、跨 chunk 的 UTF-8 和最后�
 - 400 且报错点名 `reasoning_effort` / `reasoning` / `enable_thinking` / `thinking` / `stream_options` 任一字段时，删掉这些字段重试一次（删 `reasoning` 时连同 `include` 一起去掉）；Anthropic 的请求若被拒 `cache_control`，退回纯文本、去掉断点再试一次；Gemini 的请求若被拒 `thinkingConfig` / `thinkingBudget` / `thinkingLevel` / `includeThoughts`，从 `generationConfig` 里去掉 `thinkingConfig` 再试。
 - OpenAI 兼容请求带 `stream_options.include_usage`，没有它流里不会报告 token；服务端不认识这个字段时按上面那条重试。
 - Responses 的流必须以 `response.completed` / `response.incomplete` / `response.failed` 收尾；没等到就报「结束事件之前中断」，`failed` 带错误码与原因，`incomplete` 除 `max_output_tokens` 外都当错误。工具参数在 `output_item.done` 之后必须是合法 JSON，断流切半的参数不会被当成空参数执行。
-- 端点自己写明的状态码先翻译成中文（Command Code 的 400 `unsupported_model`、403 `upgrade_required`、422 `cmd_zdr_no_providers`），没写明的仍显示供应商原文。
+- 状态码不按供应商写文案：非 2xx 一律抛出 `{供应商} {状态码}: {原始信息}`，显示前由 `describeError()` 按状态、信封里的 `code` / `type` 和正文统一翻译。
 - Gemini 的 `finishReason` 只认 `STOP` / `MAX_TOKENS` / `CONTINUATION`，安全拦截、参数错误等直接报出原因；流结束时没有 `finishReason` 按正常结束处理（中转可能省略）。
 - 并行工具调用按槽位累积；带新 id 的调用另起一槽，缺 id / index 的续片接回上一槽，不会并成非法 JSON，也不会把一段参数拆成两个调用。工具调用 id 会加上请求、轮次和位置，整场对话内唯一：Ollama 每轮每次请求都用同一个 id，换预设重放到 Anthropic 时不会出现重复的 `tool_use` id。Mistral 和 Responses 各自在拼请求时再改写一次（9 位字母数字 / 64 位安全字符），调用与结果始终成对。
 
@@ -327,7 +327,7 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 
 ## 报错与提示
 
-所有错误在显示前都经过 `src/shared/errors.ts` 的 `describeError()`：剥掉 Electron 的 IPC 包装和 `Error:` 前缀，解开 OpenAI / Anthropic / Gemini / Ollama 的错误信封，按 HTTP 状态和 Node / undici / fs 的 code 归成一句话（`{供应商} 拒绝了 Key`、`额度不足`、`没有模型 {model}`、`地址不对`、`限流了`、`暂时不可用`、`响应超时`、`连不上`、`上下文超出上限`、`拒绝了这条内容`、`找不到文件`、`没有权限读取`），原始文本放进 `detail`。401 / 403 和 404 地址错误带一个 `去设置` 动作，直接打开对应供应商那一行；供应商已删除时退回设置页。我们自己写的中文错误原样通过。提示的寿命、`详情` 和位置见 [`design.md`](design.md) 六；答案错误内联在那一轮消息里，不弹全局提示。
+所有供应商共用一套报错规则，没有按目录 id 或供应商名写的分支；所有错误在显示前都经过 `src/shared/errors.ts` 的 `describeError()`：剥掉 Electron 的 IPC 包装和 `Error:` 前缀，解开 OpenAI / Anthropic / Gemini / Ollama 的错误信封，按 HTTP 状态、Node / undici / fs 的 code 和信封里的 `code` / `type` 归成一句话（`model_not_found` / `unsupported_model` → 没有模型，`insufficient_quota` / `upgrade_required` / `billing_*` / `payment_required` → 额度不足，400 / 422 没有专门说法时是「拒绝了请求」；`{供应商} 拒绝了 Key`、`额度不足`、`没有模型 {model}`、`地址不对`、`限流了`、`暂时不可用`、`响应超时`、`连不上`、`上下文超出上限`、`拒绝了这条内容`、`找不到文件`、`没有权限读取`），原始文本放进 `detail`。401 / 403 和 404 地址错误带一个 `去设置` 动作，直接打开对应供应商那一行；供应商已删除时退回设置页。我们自己写的中文错误原样通过。提示的寿命、`详情` 和位置见 [`design.md`](design.md) 六；答案错误内联在那一轮消息里，不弹全局提示。
 
 ## 设置与偏好
 

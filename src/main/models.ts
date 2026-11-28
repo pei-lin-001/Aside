@@ -29,6 +29,12 @@ import {
  */
 let capabilityProbes: ModelCapabilityCache | null = null
 
+/** A non-OK answer in the app's one error shape; errors.ts says it in Chinese. */
+async function responseError(provider: Provider, res: Response): Promise<Error> {
+  const detail = (await res.text().catch(() => '')).slice(0, 2000)
+  return new Error(`${provider.name} ${res.status}: ${detail || res.statusText}`)
+}
+
 function reportCacheError(error: unknown) {
   console.warn(
     `模型能力缓存不可用：${error instanceof Error ? error.message : String(error)}`
@@ -98,7 +104,7 @@ export async function modelMeta(
         body: JSON.stringify({ model }),
         signal: AbortSignal.timeout(12000)
       })
-      if (!res.ok) throw new Error(`${res.status}: ${(await res.text()).slice(0, 200)}`)
+      if (!res.ok) throw await responseError(provider, res)
 
       const json = (await res.json()) as {
         thinking?: { values?: unknown[]; default?: unknown }
@@ -127,7 +133,7 @@ export async function modelMeta(
         if (declared?.length) return { ...meta, values: declared }
         if (meta.contextLength || meta.vision !== undefined) return meta
         throw new CapabilityProbeInconclusiveError(
-          `无法确认 ${provider.name} 的模型「${model}」是否支持思考：响应未声明 thinking.values。`
+          `无法确认 ${provider.name} 的模型「${model}」是否支持思考：响应未声明 thinking.values`
         )
       }
       const published = raw.map((value) => String(value))
@@ -143,7 +149,7 @@ export async function modelMeta(
 
       if (meta.contextLength || meta.vision !== undefined) return meta
       throw new CapabilityProbeInconclusiveError(
-        `无法确认 ${provider.name} 的模型「${model}」是否支持思考：thinking.values 为空。`
+        `无法确认 ${provider.name} 的模型「${model}」是否支持思考：thinking.values 为空`
       )
     },
     { refresh: refresh === true }
@@ -195,7 +201,7 @@ export async function modelCatalog(provider: Provider): Promise<ModelInfo[]> {
       : joinProviderURL(provider.baseURL, 'models')
 
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(12000) })
-  if (!res.ok) throw new Error(`${res.status}: ${(await res.text()).slice(0, 200)}`)
+  if (!res.ok) throw await responseError(provider, res)
 
   const json = (await res.json()) as any
   if (provider.kind === 'ollama') {
@@ -234,7 +240,7 @@ export async function cloudAccount(provider: Provider): Promise<CloudAccount | n
       signal: AbortSignal.timeout(12000)
     })
   ])
-  if (!balanceRes.ok) throw new Error(`${balanceRes.status}: ${(await balanceRes.text()).slice(0, 200)}`)
+  if (!balanceRes.ok) throw await responseError(provider, balanceRes)
 
   const balance = (await balanceRes.json()) as any
   const account: CloudAccount = {

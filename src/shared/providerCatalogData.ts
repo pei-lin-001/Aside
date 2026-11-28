@@ -96,11 +96,6 @@ export interface CatalogProvider {
   liveModels?: (payload: unknown) => ModelInfo[]
   /** Accepts `x-cmd-zdr: 1`, so settings offers 「零数据保留」 for this entry. */
   zdr?: boolean
-  /**
-   * Statuses this endpoint documents, said in the reader's language. `undefined`
-   * keeps the provider's own message.
-   */
-  errorText?: (status: number, body: string, model: string) => string | undefined
 }
 
 export const PROVIDER_CATALOG: readonly CatalogProvider[] = [

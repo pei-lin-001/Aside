@@ -475,9 +475,9 @@ export function settleStoppedTools(session: Session): Session {
   const open = (call: ToolCall) => call.status === 'pending' || call.status === 'running'
   const settle = (call: ToolCall): ToolCall => {
     if (call.status === 'pending')
-      return { ...call, status: 'denied', output: '已停止，没有执行。' }
+      return { ...call, status: 'denied', output: '已停止，没有执行' }
     if (call.status === 'running')
-      return { ...call, status: 'error', output: '已停止，结果没有返回。' }
+      return { ...call, status: 'error', output: '已停止，结果没有返回' }
     return call
   }
   let changed = false

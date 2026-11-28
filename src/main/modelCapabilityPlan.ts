@@ -37,16 +37,24 @@ export function modelCapabilityPlan(provider: Provider, model: string): ModelCap
   // Ollama still asks /api/show: the same response carries vision and the window.
   if (format === 'none' && kind !== 'ollama') return { source: 'answer', meta: null }
 
+  // The reader's own answer always wins, whatever the protocol.
+  if (kind !== 'ollama' && declared?.length)
+    return { source: 'answer', meta: { values: declared } }
+
+  // A custom endpoint may relay a model the catalog already carries (a
+  // gateway's copy of `gpt-*` or `gemini-*`, say). Its levels, window and
+  // modalities are a free answer: nothing is sent, and nothing enters the
+  // capability cache. The vendor's dialect is not borrowed — this provider
+  // keeps its own.
+  if (
+    !catalogEntry(provider) &&
+    (kind === 'openai' || kind === 'openai-responses' || kind === 'google')
+  ) {
+    const borrowed = catalogModelMetaById(model, kind)
+    if (borrowed) return { source: 'answer', meta: borrowed }
+  }
+
   if (kind === 'openai') {
-    if (declared?.length) return { source: 'answer', meta: { values: declared } }
-    // A custom endpoint may relay a model the catalog already carries (a
-    // gateway's copy of `gpt-*`, say). Its levels, window and modalities are a
-    // free answer: nothing is sent, and nothing enters the capability cache.
-    // The vendor's dialect is not borrowed — this provider keeps its own.
-    if (!catalogEntry(provider)) {
-      const borrowed = catalogModelMetaById(model, kind)
-      if (borrowed) return { source: 'answer', meta: borrowed }
-    }
     // The probe speaks `reasoning_effort`. In another dialect the server would
     // reject a field every real turn sends differently, and that rejection is
     // cached as "unsupported" — so those dialects are simply not probed.
@@ -58,10 +66,7 @@ export function modelCapabilityPlan(provider: Provider, model: string): ModelCap
   // Responses and Gemini publish nothing worth probing: the catalog's model
   // data, or what the reader declared, is the whole answer.
   if (kind === 'openai-responses' || kind === 'google')
-    return {
-      source: 'answer',
-      meta: declared?.length ? { values: declared } : null
-    }
+    return { source: 'answer', meta: null }
 
   if (kind === 'ollama') return { source: 'ollama-show' }
   return { source: 'answer', meta: null }

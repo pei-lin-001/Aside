@@ -156,7 +156,7 @@ let settingsSaveQueue: Promise<void> = Promise.resolve()
 export function saveSettings(settings: Settings): Promise<void> {
   const operation = settingsSaveQueue.catch(() => undefined).then(async () => {
     if (!settings || !Array.isArray(settings.providers) || !Array.isArray(settings.presets))
-      throw new Error('设置格式无效。')
+      throw new Error('设置格式无效')
     const ids = new Set<string>()
     const providers = settings.providers.map((provider) => {
       const clean = normalizeProvider(provider)
@@ -270,7 +270,7 @@ export async function usageHistory(): Promise<UsageRecord[]> {
 
 function sessionPath(id: string): string {
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id))
-    throw new Error('会话 id 格式无效。')
+    throw new Error('会话 id 格式无效')
   return join(sessionsDir(), `${id}.json`)
 }
 
@@ -287,7 +287,7 @@ export async function loadSession(id: string): Promise<Session | null> {
 }
 
 export async function saveSession(session: Session): Promise<void> {
-  if (!session || !session.nodes || !session.threads) throw new Error('会话格式无效。')
+  if (!session || !session.nodes || !session.threads) throw new Error('会话格式无效')
   await writeJSONFile(sessionPath(session.id), session)
 }
 
@@ -301,7 +301,7 @@ const notesDir = () => join(app.getPath('userData'), 'notes')
 
 function notePath(id: string): string {
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id))
-    throw new Error('笔记 id 格式无效。')
+    throw new Error('笔记 id 格式无效')
   return join(notesDir(), `${id}.json`)
 }
 
@@ -333,7 +333,7 @@ export async function listNotes(): Promise<Note[]> {
 
 export async function saveNote(note: Note): Promise<void> {
   const clean = normalizeNote(note)
-  if (!clean) throw new Error('笔记格式无效。')
+  if (!clean) throw new Error('笔记格式无效')
   await writeJSONFile(notePath(clean.id), clean)
 }
 
@@ -428,7 +428,7 @@ export function setKey(provider: Provider, key: string): Promise<void> {
   return mutateSecrets(async () => {
     const secrets = await readSecrets()
     const providerId = String(provider?.id ?? '').trim()
-    if (!providerId) throw new Error('供应商 id 不能为空。')
+    if (!providerId) throw new Error('供应商 id 不能为空')
     if (!key) {
       delete secrets[providerId]
       await writeSecrets(secrets)
@@ -437,7 +437,7 @@ export function setKey(provider: Provider, key: string): Promise<void> {
 
     const clean = normalizeProvider(provider)
     if (!safeStorage.isEncryptionAvailable())
-      throw new Error('系统安全存储不可用，未保存 API key。请启用钥匙串或系统凭据存储后重试。')
+      throw new Error('系统安全存储不可用，未保存 API key；启用钥匙串或系统凭据存储后重试')
     let encrypted: string
     try {
       encrypted = safeStorage.encryptString(key).toString('base64')
@@ -456,7 +456,7 @@ export function setKey(provider: Provider, key: string): Promise<void> {
 }
 
 export async function keyStatus(providers: Provider[]): Promise<Record<string, KeyStatus>> {
-  if (!Array.isArray(providers)) throw new Error('供应商列表格式无效。')
+  if (!Array.isArray(providers)) throw new Error('供应商列表格式无效')
   return mutateSecrets(async () => {
     const secrets = await readSecrets()
     const result: Record<string, KeyStatus> = {}
@@ -470,7 +470,7 @@ export async function keyStatus(providers: Provider[]): Promise<Record<string, K
         result[provider.id] = {
           saved: true,
           usable: false,
-          reason: '格式异常的 Key 记录已保留但不会发送，请重新保存。'
+          reason: '格式异常的 Key 记录已保留但不会发送，请重新保存'
         }
         continue
       }
@@ -489,7 +489,7 @@ export async function keyStatus(providers: Provider[]): Promise<Record<string, K
         result[provider.id] = {
           saved: true,
           usable: false,
-          reason: '接口协议或地址已变更，重新保存 Key。'
+          reason: '接口协议或地址已变更，重新保存 Key'
         }
         continue
       }
@@ -497,7 +497,7 @@ export async function keyStatus(providers: Provider[]): Promise<Record<string, K
         result[provider.id] = {
           saved: true,
           usable: false,
-          reason: '系统安全存储当前不可用，无法读取已保存的 Key。'
+          reason: '系统安全存储不可用，读不了已保存的 Key'
         }
         continue
       }
@@ -507,7 +507,7 @@ export async function keyStatus(providers: Provider[]): Promise<Record<string, K
           result[provider.id] = {
             saved: true,
             usable: false,
-            reason: '保存的 API key 为空，请重新保存。'
+            reason: '保存的 API key 为空，请重新保存'
           }
           continue
         }
@@ -547,13 +547,13 @@ export async function keyForProvider(provider: Provider): Promise<string> {
     if (!Object.prototype.hasOwnProperty.call(secrets, clean.id)) return ''
     const record = secrets[clean.id]
     if (!isBoundSecret(record) && typeof record !== 'string')
-      throw new Error(`${clean.name} 的 API key 记录格式异常，请重新保存。`)
+      throw new Error(`${clean.name} 的 API key 记录格式异常，请重新保存`)
 
     const binding = providerBinding(clean)
     if (isBoundSecret(record) && record.binding !== binding)
-      throw new Error(`${clean.name} 的接口协议或地址已变更，请重新保存 API key。`)
+      throw new Error(`${clean.name} 的接口协议或地址已变更，请重新保存 API key`)
     if (!safeStorage.isEncryptionAvailable())
-      throw new Error('系统安全存储当前不可用，无法读取 API key。')
+      throw new Error('系统安全存储不可用，读不了 API key；启用钥匙串或系统凭据存储后重试')
 
     let opened: OpenedSecret
     try {
@@ -564,7 +564,7 @@ export async function keyForProvider(provider: Provider): Promise<string> {
       )
     }
 
-    if (!opened.key) throw new Error(`${clean.name} 的 API key 为空，请重新保存。`)
+    if (!opened.key) throw new Error(`${clean.name} 的 API key 为空，请重新保存`)
     if (opened.migrated) {
       secrets[clean.id] = opened.migrated
       await writeSecrets(secrets)

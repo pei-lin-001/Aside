@@ -78,7 +78,7 @@ export function ProvidersPage() {
   const saveKey = async (provider: Provider) => {
     const key = drafts[provider.id]?.trim() ?? ''
     if (!key) {
-      notify('先输入 API key。', { kind: 'error' })
+      notify('先输入 API key', { kind: 'error' })
       return
     }
     try {

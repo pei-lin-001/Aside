@@ -126,12 +126,23 @@ const EFFORT_DIALECTS = new Set<ThinkingFormat>([
 ])
 
 /**
- * What a chat/completions request may borrow from the catalog for a model id it
- * does not ship itself: the levels, the window and the modalities in one answer.
+ * The catalog dialect each protocol may borrow levels from. A Gemini request
+ * sends Gemini's semantic names; the chat shapes send effort names; Anthropic
+ * and Ollama take no level from here at all.
+ */
+const LEVEL_DIALECTS: Partial<Record<ProviderKind, ReadonlySet<ThinkingFormat>>> = {
+  openai: EFFORT_DIALECTS,
+  'openai-responses': EFFORT_DIALECTS,
+  google: new Set<ThinkingFormat>(['google'])
+}
+
+/**
+ * What a custom request may borrow from the catalog for a model id it does not
+ * ship itself: the levels, the window and the modalities in one answer.
  *
- * Only a model whose catalog dialect writes effort levels counts: Gemini's
- * levels are semantic names this request cannot send, and a model with no
- * recorded levels has no answer to give — both fall through to the probe. The
+ * Only a model whose catalog dialect matches the request's protocol counts:
+ * Gemini's levels are semantic names a chat request cannot send, and a model
+ * with no recorded levels has no answer to give — both fall through. The
  * provider keeps its own declared dialect; the entry's `format` and `kind`
  * overrides are not applied to the request.
  */
@@ -144,7 +155,8 @@ export function catalogModelMetaById(
   const { entry, model } = match
   // A model the catalog pins to another endpoint never answers this protocol.
   if (model.kind && model.kind !== kind) return undefined
-  if (!EFFORT_DIALECTS.has(model.format ?? entry.format) || !model.levels) return undefined
+  const dialects = LEVEL_DIALECTS[kind]
+  if (!dialects || !dialects.has(model.format ?? entry.format) || !model.levels) return undefined
   return {
     contextLength: model.context,
     values: [...model.levels],
@@ -191,19 +203,6 @@ export function catalogAuthStyle(provider: ProviderRef): CatalogAuthStyle {
   // Gemini wants its key in a header of its own; every other endpoint here takes
   // a bearer token unless the catalog says otherwise.
   return provider.kind === 'google' ? 'x-goog-api-key' : 'bearer'
-}
-
-/**
- * A status code the entry documents, already in Chinese, or undefined to show
- * the provider's own message. Only the endpoint knows what its codes mean.
- */
-export function catalogErrorText(
-  provider: ProviderRef,
-  status: number,
-  body: string,
-  model: string
-): string | undefined {
-  return catalogEntry(provider)?.errorText?.(status, body, model)
 }
 
 /**

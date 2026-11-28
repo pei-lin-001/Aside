@@ -32,13 +32,6 @@ interface CommandCodeModel {
   supported_endpoints?: unknown
 }
 
-/** The OpenAI envelope; on `/messages` the same fields appear under `type`. */
-interface CommandCodeError {
-  code?: unknown
-  type?: unknown
-  message?: unknown
-}
-
 /**
  * The live model list, in the shape the picker wants. Decision models and rows
  * that answer on neither chat endpoint are dropped: this app only sends chat.
@@ -68,40 +61,6 @@ export function commandCodeModelList(payload: unknown): ModelInfo[] {
   return out
 }
 
-/**
- * Statuses Command Code documents, said in the reader's language: what happened
- * and what to do about it. Anything else keeps the provider's own message.
- */
-export function commandCodeErrorText(
-  status: number,
-  body: string,
-  model: string
-): string | undefined {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body)
-  } catch {
-    return undefined
-  }
-  const error = (parsed as { error?: CommandCodeError } | null)?.error
-  if (!error || typeof error !== 'object') return undefined
-  const code = typeof error.code === 'string' ? error.code : undefined
-  const type = typeof error.type === 'string' ? error.type : undefined
-  const reason = typeof error.message === 'string' ? error.message.trim().slice(0, 200) : ''
-
-  if (status === 400 && code === 'unsupported_model')
-    return `Command Code 的目录里没有「${model}」。刷新模型列表后重新选择一个。`
-  // Wrong endpoint, bad body and malformed JSON share this status; the endpoint
-  // names the real reason, so quote it instead of guessing which one it was.
-  if (status === 400 && type === 'invalid_request_error')
-    return `Command Code 拒绝了这次请求：${reason || '端点与模型不匹配，或请求体不合法'}。确认模型与协议是否对应，或换一个模型。`
-  if (status === 403 && code === 'upgrade_required')
-    return 'Go 套餐的额度不用于 Provider API。升级到 GOAT 及以上，或先加购额度。'
-  if (status === 422 && code === 'cmd_zdr_no_providers')
-    return `「${model}」没有可用的零数据保留上游。关掉「零数据保留」，或换一个模型后再发。`
-  return undefined
-}
-
 export const COMMAND_CODE_PROVIDER: CatalogProvider = {
   id: 'commandcode',
   name: 'Command Code',
@@ -115,7 +74,6 @@ export const COMMAND_CODE_PROVIDER: CatalogProvider = {
   liveModels: commandCodeModelList,
   /** `x-cmd-zdr: 1` is offered as a per-provider switch in settings. */
   zdr: true,
-  errorText: commandCodeErrorText,
   models: [
     { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', context: 1000000, maxOutput: 128000, input: ['text', 'image'], kind: 'anthropic', noTemperature: true },
     { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', context: 1000000, maxOutput: 128000, input: ['text', 'image'], kind: 'anthropic', noTemperature: true },

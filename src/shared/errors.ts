@@ -87,6 +87,9 @@ const FS_TEXT: Record<string, string> = {
 }
 
 const QUOTA = /insufficient[_ ]quota|quota|billing|balance|credit|payment|out of funds|余额|额度/i
+/** Envelope codes/type names any gateway may use for the same two meanings. */
+const MODEL_CODE = /^(?:model_not_found|unsupported_model)$/i
+const QUOTA_CODE = /insufficient_quota|upgrade_required|payment_required|^billing_/i
 const CONTEXT_LENGTH =
   /context[_ ]length|context window|maximum context|too many tokens|prompt is too long|reduce the length|token limit|max_tokens[^\n]*exceed/i
 const CONTENT_POLICY =
@@ -175,7 +178,11 @@ function causeDetail(input: unknown): string | undefined {
 
 interface Detected {
   status?: number
+  /** A Node/undici/fs code, when the error object carried one. */
   code?: string
+  /** The provider envelope's own `code` and `type`/`status`. */
+  errorCode?: string
+  errorType?: string
   /** The provider's own sentence, when the text carried one. */
   message?: string
   /** A name the text itself put in front of the status: `中转 503: …`. */
@@ -200,7 +207,12 @@ function jsonOf(text: string): unknown {
   return undefined
 }
 
-function envelopeOf(json: unknown): { message?: string; status?: number; code?: string } {
+function envelopeOf(json: unknown): {
+  message?: string
+  status?: number
+  code?: string
+  type?: string
+} {
   if (!json || typeof json !== 'object') return {}
   const root = json as Record<string, unknown>
   const error = root.error
@@ -217,13 +229,17 @@ function envelopeOf(json: unknown): { message?: string; status?: number; code?: 
   const numeric = [inner?.code, root.code, inner?.status_code, root.status_code].find(
     (value) => typeof value === 'number'
   )
-  const code = [inner?.status, inner?.type, inner?.code, root.type].find(
+  const code = [inner?.code, root.code].find(
+    (value) => typeof value === 'string' && value
+  )
+  const type = [inner?.type, inner?.status, root.type, root.status].find(
     (value) => typeof value === 'string' && value
   )
   return {
     ...(message && message.trim() ? { message: message.trim() } : {}),
     ...(typeof numeric === 'number' ? { status: numeric } : {}),
-    ...(typeof code === 'string' ? { code } : {})
+    ...(typeof code === 'string' ? { code } : {}),
+    ...(typeof type === 'string' ? { type } : {})
   }
 }
 
@@ -260,6 +276,8 @@ function detect(input: unknown, text: string): Detected {
   return {
     status,
     code: codeOf(input) ?? codeIn(text),
+    errorCode: shape.code,
+    errorType: shape.type,
     message: shape.message,
     provider: providerOf(text, status),
     model: modelOf(text)
@@ -332,7 +350,18 @@ export function describeError(input: unknown, context: ErrorContext = {}): Descr
     )
   if (CONTENT_POLICY.test(text))
     return withDetail({ text: `${name} 拒绝了这条内容` }, detail)
-  if (QUOTA.test(text) || detected.status === 402)
+  // Envelope codes name the meaning even when the provider's sentence does not.
+  if (MODEL_CODE.test(detected.errorCode ?? ''))
+    return withDetail(
+      { text: model ? `${name} 没有模型 ${model}` : `${name} 没有这个模型` },
+      detail
+    )
+  if (
+    QUOTA.test(text) ||
+    detected.status === 402 ||
+    QUOTA_CODE.test(detected.errorCode ?? '') ||
+    QUOTA_CODE.test(detected.errorType ?? '')
+  )
     return withDetail({ text: `${name} 额度不足` }, detail)
   // A stream error carries no status: `overloaded_error` mid-answer is still
   // an outage, not a failed request the reader can fix.
@@ -363,7 +392,8 @@ export function describeError(input: unknown, context: ErrorContext = {}): Descr
     return withDetail({ text: `${name} 限流了，稍后再试` }, detail)
   if (status !== undefined && status >= 500)
     return withDetail({ text: `${name} 暂时不可用，稍后再试` }, detail)
-  if (status === 400) return withDetail({ text: `${name} 拒绝了请求，检查设置` }, detail)
+  if (status === 400 || status === 422)
+    return withDetail({ text: `${name} 拒绝了请求，检查设置` }, detail)
 
   if (MODEL_MISSING.test(text))
     return withDetail(

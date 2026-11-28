@@ -10,7 +10,7 @@ export function compileGrep(pattern: string): RegExp {
   try {
     return new RegExp(pattern, 'i')
   } catch {
-    throw new Error('这个正则写不出来，换个简单点的。')
+    throw new Error('这个正则写不出来，换个简单点的')
   }
 }
 

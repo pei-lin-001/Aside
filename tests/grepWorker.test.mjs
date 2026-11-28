@@ -111,9 +111,9 @@ test('已经停止的回合不会启动工具，更不会搜整个项目', async
   controller.abort()
 
   const grep = await runTool(root, 'grep', { pattern: 'needle' }, { signal: controller.signal })
-  assert.deepEqual(grep, { ok: false, text: '已停止，没有执行。' })
+  assert.deepEqual(grep, { ok: false, text: '已停止，没有执行' })
   const find = await runTool(root, 'find', { pattern: '*.md' }, { signal: controller.signal })
-  assert.deepEqual(find, { ok: false, text: '已停止，没有执行。' })
+  assert.deepEqual(find, { ok: false, text: '已停止，没有执行' })
 })
 
 test('worker 起不来时返回错误，不把异常抛给对话', async () => {

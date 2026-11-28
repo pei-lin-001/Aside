@@ -107,7 +107,7 @@ export async function probeReasoningEffort(
   if (res.ok) {
     await res.body?.cancel().catch(() => undefined)
     throw new CapabilityProbeInconclusiveError(
-      `无法确认 ${request.providerName} 是否支持 reasoning_effort（HTTP 200）：服务可能忽略了无效探测值。`
+      `无法确认 ${request.providerName} 是否支持 reasoning_effort（HTTP 200）`
     )
   }
 
@@ -116,7 +116,7 @@ export async function probeReasoningEffort(
   // not a validation list, and retrying later may get a real answer.
   if (res.status >= 500 || res.status === 429)
     throw new CapabilityProbeInconclusiveError(
-      `无法确认 ${request.providerName} 的思考档位（${res.status}）：${detail || res.statusText}`
+      `${request.providerName} ${res.status}: ${detail || res.statusText}`
     )
 
   const values = parseReasoningEffortValues(detail)
@@ -127,8 +127,6 @@ export async function probeReasoningEffort(
     }
   if (UNSUPPORTED_PARAMETER.test(detail)) return null
 
-  throw new Error(
-    `无法确定 ${request.providerName} 的思考档位（${res.status}）：${detail || res.statusText}`
-  )
+  throw new Error(`${request.providerName} ${res.status}: ${detail || res.statusText}`)
 }
 

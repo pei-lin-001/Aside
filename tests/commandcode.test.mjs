@@ -14,16 +14,15 @@ import {
 import {
   catalogEntry,
   catalogEntryById,
-  catalogErrorText,
   catalogModels,
   mergeModelLists
 } from '../src/shared/providerCatalog.ts'
 import {
   COMMAND_CODE_BASE_URL,
   COMMAND_CODE_PROVIDER,
-  commandCodeErrorText,
   commandCodeModelList
 } from '../src/shared/providerCatalogCommandCode.ts'
+import { describeError } from '../src/shared/errors.ts'
 
 /** The provider the catalog entry creates, as the settings page makes it. */
 const provider = (extra = {}) => ({
@@ -278,41 +277,44 @@ test('/models 合并：快照已知的 id 用快照，新 id 补窗口，决策�
   assert.deepEqual(mergeModelLists(snapshot, []), snapshot)
 })
 
-test('错误：Command Code 的状态码说成发生了什么、接下来怎么办', () => {
+test('错误：Command Code 的响应走通用规则，没有专属文案', () => {
   const envelope = (error) => JSON.stringify({ error })
+  const describe = (status, body, model = 'm') =>
+    describeError(new Error(`Command Code ${status}: ${body}`), {
+      provider: { id: 'p-commandcode', name: 'Command Code' },
+      model
+    }).text
+  // The model is missing from the endpoint, said with a code any gateway may send.
   assert.equal(
-    catalogErrorText(
-      provider(),
+    describe(
       400,
       envelope({ type: 'invalid_request_error', code: 'unsupported_model', message: 'nope' }),
       'ghost-model'
     ),
-    'Command Code 的目录里没有「ghost-model」。刷新模型列表后重新选择一个。'
+    'Command Code 没有模型 ghost-model'
   )
   assert.equal(
-    catalogErrorText(provider(), 403, envelope({ code: 'upgrade_required' }), 'gpt-6-astra'),
-    'Go 套餐的额度不用于 Provider API。升级到 GOAT 及以上，或先加购额度。'
+    describe(403, envelope({ code: 'upgrade_required', message: 'upgrade' })),
+    'Command Code 额度不足'
   )
+  // A ZDR refusal has no rule of its own: it is a 422 the endpoint turned down.
   assert.equal(
-    catalogErrorText(provider(), 422, envelope({ code: 'cmd_zdr_no_providers' }), 'claude-opus-5'),
-    '「claude-opus-5」没有可用的零数据保留上游。关掉「零数据保留」，或换一个模型后再发。'
+    describe(
+      422,
+      envelope({ code: 'cmd_zdr_no_providers', message: 'zero data retention unavailable' })
+    ),
+    'Command Code 拒绝了请求，检查设置'
   )
   // Anthropic's envelope carries no code; the wrong-endpoint 400 still reads.
   assert.equal(
-    catalogErrorText(
-      provider(),
+    describe(
       400,
-      JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'bad' } }),
-      'claude-opus-5'
+      JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'bad' } })
     ),
-    'Command Code 拒绝了这次请求：bad。确认模型与协议是否对应，或换一个模型。'
+    'Command Code 拒绝了请求，检查设置'
   )
-  // Undocumented statuses keep the provider's own message.
-  assert.equal(catalogErrorText(provider(), 500, envelope({ type: 'server_error' }), 'm'), undefined)
-  assert.equal(catalogErrorText(provider(), 400, 'not json', 'm'), undefined)
-  assert.equal(commandCodeErrorText(404, envelope({ code: 'x' }), 'm'), undefined)
-  // Another entry maps nothing.
-  assert.equal(catalogErrorText({ kind: 'openai', catalogId: 'deepseek' }, 400, envelope({}), 'm'), undefined)
+  assert.equal(describe(500, envelope({ type: 'server_error', message: 'down' })), 'Command Code 暂时不可用，稍后再试')
+  assert.equal(describe(400, 'not json'), 'Command Code 拒绝了请求，检查设置')
 })
 
 test('错误：状态码的文案走到对话里，而不是只留在解析函数里', async (t) => {
@@ -333,7 +335,19 @@ test('错误：状态码的文案走到对话里，而不是只留在解析函�
       () => undefined,
       new AbortController().signal
     ),
-    /Go 套餐的额度不用于 Provider API/
+    (error) => {
+      // The endpoint's own HTTP failure keeps the one shape every provider
+      // throws; the Chinese sentence is made later, at display time.
+      assert.match(error.message, /^Command Code 403: \{/)
+      assert.equal(
+        describeError(error, {
+          provider: { id: 'p-commandcode', name: 'Command Code' },
+          model: 'gpt-6-astra'
+        }).text,
+        'Command Code 额度不足'
+      )
+      return true
+    }
   )
 })
 

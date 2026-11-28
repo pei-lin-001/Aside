@@ -42,13 +42,13 @@ export function openSecretRecord(
     return { key: crypto.decrypt(record.encrypted), migrated: null }
 
   if (typeof record !== 'string' || !record)
-    throw new Error('旧版或格式异常的 Key 记录无法读取。')
+    throw new Error('旧版或格式异常的 Key 记录无法读取')
 
   if (record.startsWith('plain:')) {
     const plaintext = record.slice('plain:'.length)
-    if (!plaintext) throw new Error('旧版明文 Key 记录为空。')
+    if (!plaintext) throw new Error('旧版明文 Key 记录为空')
     const key = Buffer.from(plaintext, 'base64').toString('utf8')
-    if (!key) throw new Error('旧版明文 Key 记录无法解码。')
+    if (!key) throw new Error('旧版明文 Key 记录无法解码')
     return {
       key,
       migrated: {

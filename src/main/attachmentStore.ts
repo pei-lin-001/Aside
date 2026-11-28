@@ -57,7 +57,7 @@ function cleanName(raw: string): string {
 }
 
 function attachmentPath(id: string, mime: string): string {
-  if (!SHA.test(id)) throw new Error('附件 id 格式无效。')
+  if (!SHA.test(id)) throw new Error('附件 id 格式无效')
   return join(attachmentsDir(), `${id}.${storedExtension(mime)}`)
 }
 
@@ -91,13 +91,13 @@ async function writeOnce(id: string, mime: string, bytes: Buffer): Promise<void>
  * do next.
  */
 export async function saveAttachment(file: AttachmentUpload): Promise<AttachmentRef> {
-  if (!file || typeof file !== 'object') throw new Error('附件格式无效。')
+  if (!file || typeof file !== 'object') throw new Error('附件格式无效')
   const name = cleanName(file.name)
   const mime = String(file.mime ?? '').toLowerCase()
   const bytes = Buffer.from(file.bytes ?? [])
 
   if (isImageMime(mime)) {
-    if (!bytes.length) throw new Error(`「${name}」是空文件：换一个再发。`)
+    if (!bytes.length) throw new Error(`「${name}」是空文件：换一个再发`)
     const tooLarge = imageSizeError(name, bytes.length)
     if (tooLarge) throw new Error(tooLarge)
     const id = createHash('sha256').update(bytes).digest('hex')
@@ -121,7 +121,7 @@ export async function saveAttachment(file: AttachmentUpload): Promise<Attachment
   // is a harmless misread compared with refusing a real paper.
   const pdf = mime === 'application/pdf' || bytes.subarray(0, 5).toString('latin1') === '%PDF-'
   if (pdf) {
-    if (!bytes.length) throw new Error(`「${name}」是空文件：换一个再发。`)
+    if (!bytes.length) throw new Error(`「${name}」是空文件：换一个再发`)
     const tooLarge = pdfSizeError(name, bytes.length)
     if (tooLarge) throw new Error(tooLarge)
     const id = createHash('sha256').update(bytes).digest('hex')
@@ -159,16 +159,16 @@ export async function pickAttachments(): Promise<PickedFile[]> {
     const size = await stat(path).then(
       (info) => info.size,
       () => {
-        throw new Error(`读不了「${name}」：换一个文件，或检查文件权限。`)
+        throw new Error(`读不了「${name}」：换一个文件，或检查文件权限`)
       }
     )
     if (size > MAX_PICK_BYTES)
-      throw new Error(`「${name}」超过 100 MB：先截取需要的部分再发。`)
+      throw new Error(`「${name}」超过 100 MB：先截取需要的部分再发`)
     let bytes: Buffer
     try {
       bytes = await readFile(path)
     } catch {
-      throw new Error(`读不了「${name}」：换一个文件，或检查文件权限。`)
+      throw new Error(`读不了「${name}」：换一个文件，或检查文件权限`)
     }
     out.push({ name, mime: mimeForName(name), bytes: new Uint8Array(bytes) })
   }
@@ -197,11 +197,11 @@ export async function loadAttachmentData(
     try {
       bytes = await readFile(refPath(ref))
     } catch {
-      throw new Error(`附件「${attachmentLabel(ref)}」已不在磁盘上：去掉后重新添加。`)
+      throw new Error(`附件「${attachmentLabel(ref)}」已不在磁盘上：去掉后重新添加`)
     }
     if (ref.kind === 'text') {
       const decoded = decodeBytes(bytes)
-      if (!decoded) throw new Error(`附件「${attachmentLabel(ref)}」已损坏：去掉后重新添加。`)
+      if (!decoded) throw new Error(`附件「${attachmentLabel(ref)}」已损坏：去掉后重新添加`)
       data[id] = { text: decoded.text }
     } else data[id] = { base64: bytes.toString('base64') }
   }
@@ -211,7 +211,7 @@ export async function loadAttachmentData(
 /** A data URL for a stored image: thumbnails and the full-size viewer. */
 export async function readAttachmentImage(ref: AttachmentRef): Promise<string> {
   if (!ref || ref.kind !== 'image' || !isImageMime(ref.mime))
-    throw new Error('这不是图片附件。')
+    throw new Error('这不是图片附件')
   const bytes = await readFile(refPath(ref))
   return `data:${ref.mime};base64,${bytes.toString('base64')}`
 }
@@ -224,7 +224,7 @@ export async function openAttachment(ref: AttachmentRef): Promise<void> {
     () => false
   )
   if (!exists)
-    throw new Error(`附件「${attachmentLabel(ref)}」已不在磁盘上：重新添加后再打开。`)
+    throw new Error(`附件「${attachmentLabel(ref)}」已不在磁盘上：重新添加后再打开`)
   const failure = await shell.openPath(path)
   if (failure) throw new Error(`打不开「${attachmentLabel(ref)}」：${failure}`)
 }

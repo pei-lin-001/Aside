@@ -24,7 +24,7 @@ function readAsDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result ?? ''))
-    reader.onerror = () => reject(reader.error ?? new Error('读不出这张图片。'))
+    reader.onerror = () => reject(reader.error ?? new Error('读不出这张图片，换一张试试'))
     reader.readAsDataURL(blob)
   })
 }
@@ -49,7 +49,7 @@ async function downscaleImage(
   try {
     bitmap = await createImageBitmap(file)
   } catch {
-    throw new Error(`「${name}」读不出来：换一张图片试试。`)
+    throw new Error(`「${name}」读不出来：换一张图片试试`)
   }
   const scale = Math.min(1, IMAGE_MAX_EDGE / Math.max(bitmap.width, bitmap.height))
   const width = Math.max(1, Math.round(bitmap.width * scale))
@@ -60,7 +60,7 @@ async function downscaleImage(
   const context = canvas.getContext('2d')
   if (!context) {
     bitmap.close()
-    throw new Error('这个窗口画不了图片：重启应用再试。')
+    throw new Error('这个窗口画不了图片：重启应用再试')
   }
   context.drawImage(bitmap, 0, 0, width, height)
   bitmap.close()
@@ -69,9 +69,9 @@ async function downscaleImage(
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, mime, IMAGE_JPEG_QUALITY)
   )
-  if (!blob) throw new Error(`「${name}」读不出来：换一张图片试试。`)
+  if (!blob) throw new Error(`「${name}」读不出来：换一张图片试试`)
   if (blob.size > IMAGE_MAX_BYTES)
-    throw new Error(`图片「${name}」压缩后仍超过 5 MB：换一张，或先裁剪。`)
+    throw new Error(`图片「${name}」压缩后仍超过 5 MB：换一张，或先裁剪`)
   return {
     bytes: new Uint8Array(await blob.arrayBuffer()),
     mime,
@@ -110,7 +110,7 @@ export async function prepareFiles(
       try {
         bytes = new Uint8Array(await file.arrayBuffer())
       } catch {
-        throw new Error(`「${name}」读不出来：换一个文件试试。`)
+        throw new Error(`「${name}」读不出来：换一个文件试试`)
       }
       const ref = await window.api.saveAttachment({
         name,

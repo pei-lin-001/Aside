@@ -248,7 +248,7 @@ export class ModelCapabilityCache {
     // Some Ollama responses publish only the window and the model's modalities.
     // That is partial truth, not evidence that discovered thinking levels vanished.
     const merged = mergePartialMeta(previous, meta)
-    if (!merged) throw new Error('模型能力探测没有返回可用信息。')
+    if (!merged) throw new Error('模型能力探测没有返回可用信息')
     this.cache.set(cacheKey, merged)
     const cleanMerged = normalizeMeta(merged)
     if (cleanMerged) await this.persist(cacheKey, cleanMerged)

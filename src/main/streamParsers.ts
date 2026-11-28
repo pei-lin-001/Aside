@@ -23,7 +23,7 @@ export async function readNDJSON(
       throw new Error(`Ollama 返回了无法解析的 NDJSON（第 ${lineNumber} 行）：${excerpt(trimmed)}`)
     }
     if (!value || typeof value !== 'object' || Array.isArray(value))
-      throw new Error(`Ollama 返回了非对象的 NDJSON（第 ${lineNumber} 行）。`)
+      throw new Error(`Ollama 返回了非对象的 NDJSON（第 ${lineNumber} 行）`)
     // Keep callback failures outside the parser's catch: `{ error: ... }` and
     // other protocol errors must reach the caller.
     onObject(value as StreamObject)

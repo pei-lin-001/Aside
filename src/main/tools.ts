@@ -55,21 +55,21 @@ function containsPath(root: string, full: string): boolean {
 
 function requiredString(args: Record<string, unknown>, key: string): string {
   const value = args[key]
-  if (typeof value !== 'string') throw new ToolError(`${key} 必须是字符串。`)
+  if (typeof value !== 'string') throw new ToolError(`${key} 必须是字符串`)
   return value
 }
 
 function optionalString(args: Record<string, unknown>, key: string): string | undefined {
   const value = args[key]
   if (value === undefined) return undefined
-  if (typeof value !== 'string') throw new ToolError(`${key} 必须是字符串。`)
+  if (typeof value !== 'string') throw new ToolError(`${key} 必须是字符串`)
   return value
 }
 
 function optionalBoolean(args: Record<string, unknown>, key: string): boolean | undefined {
   const value = args[key]
   if (value === undefined) return undefined
-  if (typeof value !== 'boolean') throw new ToolError(`${key} 必须是布尔值。`)
+  if (typeof value !== 'boolean') throw new ToolError(`${key} 必须是布尔值`)
   return value
 }
 
@@ -122,7 +122,7 @@ async function existingInside(root: string, target: string): Promise<{ root: str
 async function writableInside(root: string, target: string): Promise<{ root: string; full: string }> {
   const canonicalRoot = await projectRoot(root)
   const lexical = resolveInside(canonicalRoot, target)
-  if (lexical === canonicalRoot) throw new ToolError('不能用文件工具覆盖项目根目录。')
+  if (lexical === canonicalRoot) throw new ToolError('不能用文件工具覆盖项目根目录')
 
   let candidate = lexical
   for (;;) {
@@ -149,7 +149,7 @@ async function writableInside(root: string, target: string): Promise<{ root: str
       if (error instanceof ToolError) throw error
       const code = (error as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && code !== 'ENOTDIR')
-        throw new ToolError(`无法检查路径 ${target}：${error instanceof Error ? error.message : String(error)}`)
+        throw new ToolError(`无法检查路径 ${target}`)
       const parent = dirname(candidate)
       if (parent === candidate) throw new ToolError(`路径跑到项目外面了：${target}`)
       candidate = parent
@@ -182,7 +182,7 @@ async function read(root: string, args: { path: string; offset?: number; limit?:
   const file = resolved.full
   const info = await stat(file)
   if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
-  if (info.size > 2_000_000) throw new ToolError('文件太大，换个小一点的。')
+  if (info.size > 2_000_000) throw new ToolError('文件太大，换个小一点的')
   // The encoding is detected from the bytes; a binary file (or UTF-16 without
   // its BOM) comes back as null and is refused instead of shown as mojibake.
   const decoded = decodeBytes(await readFile(file))
@@ -190,10 +190,10 @@ async function read(root: string, args: { path: string; offset?: number; limit?:
   const lines = decoded.text.split('\n')
   const offset = Number(args.offset ?? 1)
   const limit = Number(args.limit ?? MAX_LINES)
-  if (!Number.isFinite(offset) || offset < 1) throw new ToolError('offset 必须是大于 0 的数字。')
-  if (!Number.isFinite(limit) || limit < 1) throw new ToolError('limit 必须是大于 0 的数字。')
+  if (!Number.isFinite(offset) || offset < 1) throw new ToolError('offset 必须是大于 0 的数字')
+  if (!Number.isFinite(limit) || limit < 1) throw new ToolError('limit 必须是大于 0 的数字')
   const start = Math.floor(offset)
-  if (start > lines.length) throw new ToolError(`文件只有 ${lines.length} 行，offset 超出范围。`)
+  if (start > lines.length) throw new ToolError(`文件只有 ${lines.length} 行，offset 超出范围`)
   const count = Math.min(Math.floor(limit), MAX_LINES)
   const slice = lines.slice(start - 1, start - 1 + count)
   const width = String(start + slice.length - 1).length
@@ -259,7 +259,7 @@ async function find(
   signal?: AbortSignal
 ) {
   const pattern = requiredString(args as Record<string, unknown>, 'pattern')
-  if (!pattern.trim()) throw new ToolError('pattern 不能为空。')
+  if (!pattern.trim()) throw new ToolError('pattern 不能为空')
   const target = optionalString(args as Record<string, unknown>, 'path')
   const hidden = optionalBoolean(args as Record<string, unknown>, 'hidden') ?? false
   const test = compileGlob(pattern)
@@ -332,7 +332,7 @@ function decodeForEdit(raw: Buffer, target: string): DecodedText {
   const decoded = decodeFile(raw, target)
   if (!isLossless(decoded.text, raw, decoded.encoding))
     throw new ToolError(
-      `${target} 里的字符不能按 ${ENCODING_LABEL[decoded.encoding]} 无损写回；先转成 UTF-8，或用 write 整体替换。`
+      `${target} 里的字符不能按 ${ENCODING_LABEL[decoded.encoding]} 无损写回；先转成 UTF-8，或用 write 整体替换`
     )
   return decoded
 }
@@ -342,7 +342,7 @@ function encodeFor(text: string, encoding: TextEncoding, target: string): Buffer
     return encodeText(text, encoding)
   } catch (error) {
     throw new ToolError(
-      `${target}：${error instanceof Error ? error.message : String(error)}。去掉这个字符，或先转成 UTF-8。`
+      `${target} 写不回去：${error instanceof Error ? error.message : String(error)}；去掉这个字符，或先转成 UTF-8`
     )
   }
 }
@@ -352,7 +352,7 @@ function uniqueAt(haystack: string, needle: string): number {
   const first = haystack.indexOf(needle)
   if (first < 0) return -1
   if (haystack.indexOf(needle, first + 1) >= 0)
-    throw new ToolError('这段原文出现了不止一次，改成更长的一段再试。')
+    throw new ToolError('这段原文出现了不止一次，改成更长的一段再试')
   return first
 }
 
@@ -374,7 +374,7 @@ function withLineEnding(content: string, offset: number, inserted: string): stri
 }
 
 function applyEdit(before: string, old: string, replacement: string): string {
-  if (!old) throw new ToolError('old 不能为空。')
+  if (!old) throw new ToolError('old 不能为空')
   const exact = uniqueAt(before, old)
   if (exact >= 0)
     return (
@@ -399,7 +399,7 @@ function applyEdit(before: string, old: string, replacement: string): string {
       )
     }
   }
-  throw new ToolError('文件里找不到这段原文，先 read 一下确认。')
+  throw new ToolError('文件里找不到这段原文，先 read 一下确认')
 }
 
 async function write(root: string, args: { path: string; content: string }) {
@@ -430,7 +430,7 @@ async function edit(root: string, args: { path: string; old: string; new: string
   const file = resolved.full
   const info = await stat(file)
   if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
-  if (info.size > MAX_MUTATION_BYTES) throw new ToolError('文件太大，无法安全修改。')
+  if (info.size > MAX_MUTATION_BYTES) throw new ToolError('文件太大，无法安全修改')
   const decoded = decodeForEdit(await readFile(file), target)
   const after = applyEdit(decoded.text, old, replacement)
   await writeAtomic(file, encodeFor(after, decoded.encoding, target))
@@ -532,7 +532,7 @@ async function mutationState(
     const target = requiredString(args, 'path')
     const content = requiredString(args, 'content')
     if (Buffer.byteLength(content, 'utf8') > MAX_MUTATION_BYTES)
-      throw new ToolError('新内容太大，无法安全生成修改预览。')
+      throw new ToolError('新内容太大，无法安全生成修改预览')
     const resolved = await writableInside(root, target)
     const info = await lstat(resolved.full).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return null
@@ -540,7 +540,7 @@ async function mutationState(
     })
     if (info && !info.isFile()) throw new ToolError(`这不是文件：${target}`)
     if (info && info.size > MAX_MUTATION_BYTES)
-      throw new ToolError('文件太大，无法安全生成修改预览。')
+      throw new ToolError('文件太大，无法安全生成修改预览')
     const existing = info ? decodeFile(await readFile(resolved.full), target) : null
     const encoding = existing?.encoding ?? 'utf-8'
     // Refuse before asking for approval if the new text cannot live in the
@@ -564,10 +564,10 @@ async function mutationState(
     const info = await stat(resolved.full)
     if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
     if (info.size > MAX_MUTATION_BYTES)
-      throw new ToolError('文件太大，无法安全生成修改预览。')
+      throw new ToolError('文件太大，无法安全生成修改预览')
     const decoded = decodeForEdit(await readFile(resolved.full), target)
     if (Buffer.byteLength(replacement, 'utf8') > MAX_MUTATION_BYTES)
-      throw new ToolError('替换内容太大，无法安全生成修改预览。')
+      throw new ToolError('替换内容太大，无法安全生成修改预览')
     const after = applyEdit(decoded.text, old, replacement)
     encodeFor(after, decoded.encoding, target)
     return {
@@ -628,16 +628,16 @@ export async function runTool(
 ): Promise<ToolResult> {
   const { signal, fingerprint } = options
   try {
-    if (signal?.aborted) return { ok: false, text: '已停止，没有执行。' }
+    if (signal?.aborted) return { ok: false, text: '已停止，没有执行' }
     if (fingerprint && mutates(name)) {
       let current: string
       try {
         current = await currentFingerprint(root, name, args)
       } catch {
-        throw new ToolError('文件在审批后发生变化，已取消写入。请重新读取并请求修改。')
+        throw new ToolError('文件在审批后发生变化，已取消写入；重新读取后再改')
       }
       if (current !== fingerprint)
-        throw new ToolError('文件在审批后发生变化，已取消写入。请重新读取并请求修改。')
+        throw new ToolError('文件在审批后发生变化，已取消写入；重新读取后再改')
     }
     switch (name) {
       case 'ls':

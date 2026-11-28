@@ -277,11 +277,11 @@ test('停止或重新打开后，等待审批和正在跑的工具行都有终�
   const settled = settleStoppedTools(session)
   assert.notEqual(settled, session)
   assert.equal(settled.nodes.a1.parts[0].call.status, 'denied')
-  assert.equal(settled.nodes.a1.parts[0].call.output, '已停止，没有执行。')
+  assert.equal(settled.nodes.a1.parts[0].call.output, '已停止，没有执行')
   assert.equal(settled.nodes.a1.parts[0].call.preview, '+x')
   // It started but its result is gone: no spinner after a reload.
   assert.equal(settled.nodes.a1.parts[1].call.status, 'error')
-  assert.equal(settled.nodes.a1.parts[1].call.output, '已停止，结果没有返回。')
+  assert.equal(settled.nodes.a1.parts[1].call.output, '已停止，结果没有返回')
   // A row that already finished keeps its identity; its output is not rewritten.
   assert.equal(settled.nodes.a1.parts[2], session.nodes.a1.parts[2])
   assert.equal(settled.nodes.a1.tools[0].status, 'denied')

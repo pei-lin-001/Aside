@@ -181,14 +181,32 @@ test('catalogModelById：精确 id 或去掉一层厂名前缀，官方条目优
   assert.equal(catalogModelById('deepseek/deepseek-v4-pro')?.entry.id, 'deepseek')
 })
 
-test('catalogModelMetaById：只借 chat/completions 能用的数据', () => {
-  // Gemini's levels are semantic names this request cannot send, and Anthropic
+test('catalogModelMetaById：只借这个协议能发出去的档位', () => {
+  // Gemini's levels are semantic names a chat request cannot send, and Anthropic
   // publishes none for this app: both are no match, and the probe still runs.
   assert.equal(catalogModelMetaById('gemini-2.5-flash', 'openai'), undefined)
   assert.equal(catalogModelMetaById('claude-sonnet-4-6', 'openai'), undefined)
   // So is a model whose dialect writes efforts but has no recorded levels.
   assert.equal(catalogModelMetaById('aion-labs/aion-2.0', 'openai'), undefined)
   assert.equal(catalogModelMetaById('not-in-catalog', 'openai'), undefined)
+
+  // A Responses request sends the same effort names as chat/completions.
+  assert.deepEqual(
+    catalogModelMetaById('gpt-6.1-terra', 'openai-responses'),
+    catalogModelMetaById('gpt-6.1-terra', 'openai')
+  )
+  // A Gemini request sends Gemini's own names, so the Google row is the match.
+  assert.deepEqual(catalogModelMetaById('gemini-2.5-flash', 'google'), {
+    contextLength: 1048576,
+    values: ['minimal', 'low', 'medium', 'high', 'false'],
+    vision: true
+  })
+  // The dialects do not cross: an effort name is not a Gemini level, and the
+  // reverse. Anthropic and Ollama never borrow a level from here.
+  assert.equal(catalogModelMetaById('gemini-2.5-flash', 'openai-responses'), undefined)
+  assert.equal(catalogModelMetaById('gpt-6.1-terra', 'google'), undefined)
+  assert.equal(catalogModelMetaById('claude-sonnet-4-6', 'anthropic'), undefined)
+  assert.equal(catalogModelMetaById('gpt-6.1-terra', 'ollama'), undefined)
 })
 
 test('窗口的取舍：目录给出窗口，预设上限仍然优先，本机 Ollama 仍封顶', () => {

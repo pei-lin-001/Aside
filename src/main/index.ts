@@ -95,11 +95,11 @@ async function trustedProjectRoot(raw?: string): Promise<string | undefined> {
   try {
     canonical = await realpath(raw)
   } catch {
-    throw new Error('项目文件夹已经不存在或无法访问。')
+    throw new Error('项目文件夹不在了，重新加入项目')
   }
   const projects = await listProjects()
   if (!projects.some((project) => project.root === canonical))
-    throw new Error('当前文件夹不在已加入的项目列表中。')
+    throw new Error('当前文件夹不在项目列表里，重新加入项目')
   return canonical
 }
 

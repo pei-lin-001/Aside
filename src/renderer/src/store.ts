@@ -229,7 +229,7 @@ async function streamInto(threadId: string, nodeId: string) {
     // send and retry refuse before this, so this is a preset or provider deleted
     // in between. Returning silently would leave an empty answer with no reason.
     const next = tree.patchNode(session, nodeId, {
-      error: '这条对话的预设或供应商已不存在。'
+      error: '预设或供应商不在了，重新选一个'
     })
     useChat.setState({ session: next })
     await persist(next, true)
@@ -409,7 +409,7 @@ export const useChat = create<Store>((set, get) => ({
         // answer it; settle it here rather than show two dead buttons.
         const call =
           !onActive && event.call.status === 'pending'
-            ? { ...event.call, status: 'denied' as const, output: '已停止，没有执行。' }
+            ? { ...event.call, status: 'denied' as const, output: '已停止，没有执行' }
             : event.call
         // The call sits where it happened: between the prose before it and after.
         const parts = node.parts ?? []
@@ -576,7 +576,7 @@ export const useChat = create<Store>((set, get) => ({
     try {
       const stored = await window.api.loadSession(id)
       if (!stored) {
-        if (!options?.quiet) set({ notice: textNotice('这个对话文件不存在。') })
+        if (!options?.quiet) set({ notice: textNotice('这个对话文件不存在') })
         return false
       }
       // A quit while waiting for approval leaves a row whose buttons can only
@@ -700,7 +700,7 @@ export const useChat = create<Store>((set, get) => ({
     // Only an answer can be regenerated; a dangling question is a deleted answer.
     if (!node || node.role !== 'assistant') return
     if (tree.threadsForkedAt(session, node.id).length) {
-      set({ notice: textNotice('这条回答已有分支，请在分支里重试。') })
+      set({ notice: textNotice('这条回答已有分支，在分支里重试') })
       return
     }
     const { settings } = get()
@@ -1001,7 +1001,7 @@ export const useChat = create<Store>((set, get) => ({
             keyStatus[id] = {
               ...status,
               usable: false,
-              reason: '接口协议或地址已变更，重新保存 Key。'
+              reason: '接口协议或地址已变更，重新保存 Key'
             }
         }
         return { keyStatus }
@@ -1108,16 +1108,16 @@ export function sendBlocker(
   if (chosen && !settings.presets.some((preset) => preset.id === chosen))
     return {
       kind: 'error',
-      text: '这条对话使用的预设已被删除，重新选一个再发。',
+      text: '这条对话使用的预设已被删除，重新选一个再发',
       action: goToSettings
     }
   const preset = resolvePreset(session, settings, threadId)
-  if (!preset) return { kind: 'error', text: '没有可用的模型预设。', action: goToSettings }
+  if (!preset) return { kind: 'error', text: '没有可用的模型预设', action: goToSettings }
   const provider = settings.providers.find((item) => item.id === preset.providerId)
   if (!provider)
     return {
       kind: 'error',
-      text: `预设「${preset.name}」的供应商已被删除。`,
+      text: `预设「${preset.name}」的供应商已被删除，重新选一个`,
       action: goToSettings
     }
   return null

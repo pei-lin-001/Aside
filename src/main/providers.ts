@@ -5,7 +5,7 @@ import {
   requestKind,
   requestThinkingFormat
 } from '../shared/providerConfig.ts'
-import { catalogEntry, catalogErrorText } from '../shared/providerCatalog.ts'
+import { catalogEntry } from '../shared/providerCatalog.ts'
 import { buildProtocolBody, chatEndpoint, hasCacheControl, stripCacheControl } from './protocol.ts'
 import { readNDJSON, readSSE } from './streamParsers.ts'
 
@@ -108,7 +108,7 @@ function parseEvent(payload: string): any {
   try {
     return JSON.parse(payload)
   } catch {
-    throw new Error(`流式响应不是有效 JSON：${payload.slice(0, 180)}`)
+    throw new Error('响应不是有效的 JSON')
   }
 }
 
@@ -151,7 +151,8 @@ async function readResponses(
     const json = parseEvent(payload)
     // A relay may report an error in the chat/completions shape instead of a
     // failed response event; either way it must not look like a quiet end.
-    if (json?.error && !json.type) throw new Error(String(json.error.message ?? JSON.stringify(json.error)))
+    if (json?.error && !json.type)
+      throw new Error(String(json.error.message ?? '响应里有一个错误'))
     const type = String(json?.type ?? '')
 
     if (type === 'response.output_text.delta' || type === 'response.refusal.delta') {
@@ -210,26 +211,24 @@ async function readResponses(
         const error = response.error
         throw new Error(
           error
-            ? `${error.code ?? 'error'}: ${error.message ?? '没有说明'}`
-            : `响应失败：${response.incomplete_details?.reason ?? response.status ?? '未知原因'}`
+            ? `生成失败：${error.message ?? error.code ?? '没有说明'}`
+            : `生成失败（${response.incomplete_details?.reason ?? response.status ?? '未知原因'}）`
         )
       }
       if (response.status === 'failed' || response.status === 'cancelled')
-        throw new Error(String(response.error?.message ?? `响应${response.status}。`))
+        throw new Error(String(response.error?.message ?? `生成失败（${response.status}）`))
       const incomplete = response.incomplete_details?.reason
       if (type === 'response.incomplete' && incomplete && incomplete !== 'max_output_tokens')
-        throw new Error(`响应未完成：${incomplete}`)
+        throw new Error(`生成没有完成（${incomplete}）`)
       usage = responsesUsage(response.usage) ?? usage
       return
     }
     if (type === 'error') {
-      throw new Error(
-        json.message ? `${json.code ?? 'error'}: ${json.message}` : 'Responses 返回了错误事件。'
-      )
+      throw new Error(json.message ? `生成失败：${json.message}` : '生成失败')
     }
   })
 
-  if (!terminal) throw new Error('Responses 流在结束事件之前中断。')
+  if (!terminal) throw new Error('回答在结束之前中断')
 
   const calls = [...slots.values()].flatMap((call, index) => {
     if (!call.name) return []
@@ -237,7 +236,7 @@ async function readResponses(
     try {
       JSON.parse(call.args || '{}')
     } catch {
-      throw new Error(`工具调用参数不完整：${call.name}`)
+      throw new Error(`工具调用缺少参数（${call.name}）`)
     }
     return [
       {
@@ -269,7 +268,7 @@ async function readGoogle(
     if (payload === '[DONE]') return
     touch()
     const json = parseEvent(payload)
-    if (json.error) throw new Error(String(json.error.message ?? JSON.stringify(json.error)))
+    if (json.error) throw new Error(String(json.error.message ?? '响应里有一个错误'))
     const candidate = json.candidates?.[0]
     for (const part of candidate?.content?.parts ?? []) {
       if (typeof part.text === 'string' && part.text)
@@ -295,7 +294,7 @@ async function readGoogle(
   })
 
   if (finishReason && !['STOP', 'MAX_TOKENS', 'CONTINUATION'].includes(finishReason))
-    throw new Error(`生成没有完成：${finishReason}`)
+    throw new Error(`生成没有完成（${finishReason}）`)
   return { calls, ...(usage ? { usage } : {}) }
 }
 
@@ -312,7 +311,7 @@ export async function streamChat(
 ): Promise<StreamResult> {
   const provider = normalizeProvider(req.provider)
   const { model, temperature, messages, think } = req
-  if (typeof model !== 'string' || !model.trim()) throw new Error('还没有填写模型 id。')
+  if (typeof model !== 'string' || !model.trim()) throw new Error('还没有填写模型 id')
   const key = String(apiKey ?? '').trim()
 
   // A catalog entry may route this one model to another protocol; the provider
@@ -404,10 +403,6 @@ export async function streamChat(
         if (thinkingRejected && generation) delete generation.thinkingConfig
         return run()
       }
-      // A documented status reads as what happened and what to do, not as a
-      // vendor's field name. Unknown ones keep the provider's own message.
-      const friendly = catalogErrorText(provider, res.status, detail, model)
-      if (friendly) throw new Error(friendly)
       throw new Error(`${provider.name} ${res.status}: ${detail || res.statusText}`)
     }
 
@@ -419,7 +414,12 @@ export async function streamChat(
     if (ollama) {
       await readNDJSON(res.body, (json) => {
         delivered = true
-        if (json.error) throw new Error(String(json.error))
+        if (json.error)
+          throw new Error(
+            typeof json.error === 'string'
+              ? json.error
+              : String(json.error.message ?? '响应里有一个错误')
+          )
         // Ollama reports the counts on its final object, after the last token.
         // The cache hit is its own field, already inside prompt_eval_count — the
         // same convention `input` keeps here — so it is copied, not added.
@@ -463,10 +463,10 @@ export async function streamChat(
       try {
         json = JSON.parse(payload)
       } catch {
-        throw new Error(`流式响应不是有效 JSON：${payload.slice(0, 180)}`)
+        throw new Error('响应不是有效的 JSON')
       }
       delivered = true
-      if (json.error) throw new Error(json.error.message ?? JSON.stringify(json.error))
+      if (json.error) throw new Error(json.error.message ?? '响应里有一个错误')
 
       if (anthropic) {
         if (json.type === 'message_start') {
@@ -491,7 +491,7 @@ export async function streamChat(
             if (slot) slot.args += delta.partial_json ?? ''
           }
         } else if (json.type === 'error') {
-          throw new Error(json.error?.message ?? 'stream error')
+          throw new Error(json.error?.message ?? '响应里有一个错误')
         }
         return
       }
@@ -516,7 +516,8 @@ export async function streamChat(
 
       const delta = json.choices?.[0]?.delta
       if (!delta) return
-      // DeepSeek/Qwen use reasoning_content, OpenRouter reasoning, Ollama thinking.
+      // Each dialect puts reasoning in its own field: reasoning_content,
+      // reasoning, or thinking.
       const reasoning = delta.reasoning_content ?? delta.reasoning ?? delta.thinking
       if (typeof reasoning === 'string' && reasoning) emit('thinking', reasoning)
       if (typeof delta.content === 'string' && delta.content) emit('answer', delta.content)

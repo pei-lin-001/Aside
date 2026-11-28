@@ -376,7 +376,7 @@ test('Responses：结束事件之前断流按错误报，失败事件带原因',
   ])
   await assert.rejects(
     streamChat(request(cut.port, 'openai-responses'), 'k', () => undefined, new AbortController().signal),
-    /结束事件之前中断/
+    /回答在结束之前中断/
   )
 
   const failed = await mockSSE(t, [
@@ -384,7 +384,7 @@ test('Responses：结束事件之前断流按错误报，失败事件带原因',
   ])
   await assert.rejects(
     streamChat(request(failed.port, 'openai-responses'), 'k', () => undefined, new AbortController().signal),
-    /server_error: boom/
+    /生成失败：boom/
   )
 })
 
@@ -460,7 +460,7 @@ test('Gemini：明确的失败原因报错，400 点名 thinkingConfig 时去掉
   ])
   await assert.rejects(
     streamChat(request(blocked.port, 'google'), 'k', () => undefined, new AbortController().signal),
-    /生成没有完成：SAFETY/
+    /生成没有完成（SAFETY）/
   )
 
   let attempts = 0
@@ -504,7 +504,7 @@ test('Responses：工具参数被切断时按错误报，不当成空参数执�
   ])
   await assert.rejects(
     streamChat(request(port, 'openai-responses'), 'k', () => undefined, new AbortController().signal),
-    /工具调用参数不完整/
+    /工具调用缺少参数/
   )
 })
 
