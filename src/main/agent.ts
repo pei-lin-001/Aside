@@ -3,7 +3,7 @@ import { streamChat } from './providers'
 import { keyForProvider } from './store'
 import { systemPromptFor } from '../shared/prompts'
 import { TOOL_SPECS, mutates, previewMutation, runTool } from './tools'
-import { clipToolResult, toolRowId } from './turn'
+import { clipToolResult, roundCalls } from './turn'
 
 /** How many tool round-trips one answer may take before we stop it. */
 const MAX_ROUNDS = 24
@@ -78,7 +78,11 @@ export async function runTurn(
     // was still paid for.
     if (result.usage) hooks.onEvent({ requestId, type: 'usage', usage: result.usage })
 
-    const calls = result.calls
+    // Ids are normalised before anything is stored: every later turn replays
+    // them, possibly to another provider, and a provider that reuses its ids
+    // (Ollama does, on every round and every turn) would otherwise replay a
+    // broken pairing.
+    const calls = roundCalls(requestId, round, result.calls)
     if (!calls.length) {
       // An empty closing message would be an invalid turn on some protocols.
       if (text.trim()) {
@@ -108,12 +112,12 @@ export async function runTurn(
       answers.push(message)
     }
 
-    for (const [index, call] of calls.entries()) {
+    for (const call of calls) {
       // Stop means stop: never park on an approval nobody will answer.
       if (signal.aborted) return
       const args = parseArgs(call.args)
       const row: ToolCall = {
-        id: toolRowId(round, index, call.id),
+        id: call.id,
         name: call.name,
         args: describeArgs(call.name, args),
         status: mutates(call.name) ? 'pending' : 'running'
@@ -143,6 +147,9 @@ export async function runTurn(
         }
         row.status = 'running'
         hooks.onEvent({ requestId, type: 'tool', call: row })
+        // The allow click and the stop button can race: an aborted turn must
+        // not write after the reader has stopped it.
+        if (signal.aborted) return
         outcome = await runTool(root, call.name, args, previewFingerprint)
       } else {
         hooks.onEvent({ requestId, type: 'tool', call: row })

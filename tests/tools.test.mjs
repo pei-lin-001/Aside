@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { access, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -358,4 +358,124 @@ test('写入不留下临时文件，原文件被替换而不是被截断', async
     (await readdir(root)).filter((name) => name.endsWith('.tmp')),
     []
   )
+})
+
+test('write 的路径里有一段是文件时报清楚，而不是 Node 原文', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(join(root, 'notes.txt'), 'x\n')
+
+  const result = await runTool(root, 'write', { path: 'notes.txt/deep.md', content: 'y\n' })
+  assert.equal(result.ok, false)
+  assert.match(result.text, /路径里有一段不是文件夹：notes\.txt\/deep\.md/)
+  assert.doesNotMatch(result.text, /ENOTDIR|EEXIST|mkdir/)
+  await assert.rejects(
+    previewMutation(root, 'write', { path: 'notes.txt/deep.md', content: 'y\n' }),
+    /路径里有一段不是文件夹/
+  )
+  assert.equal(await readFile(join(root, 'notes.txt'), 'utf8'), 'x\n')
+})
+
+test('覆盖已有文件保留权限位', async (t) => {
+  const { root } = await workspace(t)
+  const path = join(root, 'run.sh')
+  await writeFile(path, '#!/bin/sh\necho old\n')
+  await chmod(path, 0o755)
+
+  const preview = await previewMutation(root, 'write', {
+    path: 'run.sh',
+    content: '#!/bin/sh\necho new\n'
+  })
+  const result = await runTool(
+    root,
+    'write',
+    { path: 'run.sh', content: '#!/bin/sh\necho new\n' },
+    preview.fingerprint
+  )
+  assert.equal(result.ok, true)
+  assert.equal(await readFile(path, 'utf8'), '#!/bin/sh\necho new\n')
+  assert.equal((await stat(path)).mode & 0o777, 0o755)
+})
+
+test('CRLF 文件用 read 看到的 LF 原文也能改，未动的行尾一个字节不变', async (t) => {
+  const { root } = await workspace(t)
+  const path = join(root, 'crlf.md')
+  await writeFile(path, '第一行\r\n第二行\r\n第三行\r\n')
+  assert.match((await runTool(root, 'read', { path: 'crlf.md' })).text, /2│第二行/)
+
+  const preview = await previewMutation(root, 'edit', {
+    path: 'crlf.md',
+    old: '第二行',
+    new: '新的一行\n再一行'
+  })
+  assert.match(preview.text, /\+新的一行/)
+  const result = await runTool(
+    root,
+    'edit',
+    { path: 'crlf.md', old: '第二行', new: '新的一行\n再一行' },
+    preview.fingerprint
+  )
+  assert.equal(result.ok, true)
+  assert.equal(await readFile(path, 'utf8'), '第一行\r\n新的一行\r\n再一行\r\n第三行\r\n')
+
+  // A multi-line old text copied without the invisible \r matches too.
+  const across = await runTool(root, 'edit', {
+    path: 'crlf.md',
+    old: '新的一行\n再一行',
+    new: 'X\nY'
+  })
+  assert.equal(across.ok, true)
+  assert.equal(await readFile(path, 'utf8'), '第一行\r\nX\r\nY\r\n第三行\r\n')
+})
+
+test('CRLF 文件里重复的原文仍然拒绝，不会猜一处', async (t) => {
+  const { root } = await workspace(t)
+  const path = join(root, 'twice.md')
+  await writeFile(path, 'same\r\nsame\r\n')
+
+  const result = await runTool(root, 'edit', { path: 'twice.md', old: 'same', new: 'once' })
+  assert.equal(result.ok, false)
+  assert.match(result.text, /不止一次/)
+  assert.equal(await readFile(path, 'utf8'), 'same\r\nsame\r\n')
+})
+
+test('read 拒绝二进制文件，不把替换字符塞给模型', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(
+    join(root, 'logo.png'),
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01])
+  )
+  const png = await runTool(root, 'read', { path: 'logo.png' })
+  assert.equal(png.ok, false)
+  assert.match(png.text, /不是文本文件/)
+
+  // UTF-16 with ASCII text is full of NUL bytes; it cannot be read as UTF-8 either.
+  await writeFile(join(root, 'utf16.txt'), Buffer.from('title\n', 'utf16le'))
+  assert.match((await runTool(root, 'read', { path: 'utf16.txt' })).text, /不是文本文件/)
+})
+
+test('grep 到命中上限时说明结果不完整，而不是假装搜完了', async (t) => {
+  const { root } = await workspace(t)
+  for (let index = 0; index < 81; index += 1)
+    await writeFile(join(root, `f${String(index).padStart(3, '0')}.md`), 'needle\n')
+
+  const result = await runTool(root, 'grep', { pattern: 'needle' })
+  assert.equal(result.ok, true)
+  assert.equal(result.text.split('\n').filter((line) => line.includes(':1:')).length, 80)
+  assert.match(result.text, /到 80 条命中就停了/)
+  assert.match(result.text, /缩小 path 或 glob/)
+})
+
+test('grep 的长行保留命中位置，并标出前后被截掉', async (t) => {
+  const { root } = await workspace(t)
+  await writeFile(
+    join(root, 'long.md'),
+    `${'x'.repeat(300)}needle${'y'.repeat(300)}\n`
+  )
+
+  const result = await runTool(root, 'grep', { pattern: 'needle', glob: 'long' })
+  assert.equal(result.ok, true)
+  const hit = result.text.split('\n').at(-1)
+  assert.ok(hit.includes('needle'))
+  assert.ok(hit.startsWith('long.md:1:…'))
+  assert.ok(hit.endsWith('…'))
 })

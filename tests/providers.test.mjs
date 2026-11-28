@@ -89,6 +89,44 @@ test('没有 index 的并行工具调用不会被合并到同一个槽位', asyn
   )
 })
 
+test('没有 index 的续片接在同一个调用上，重复带 id 的续片也不另起一个', async (t) => {
+  const { port } = await mockSSE(t, [
+    'data: {"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"read","arguments":"{\\"path\\":"}}]}}]}\n\n',
+    // The relay repeats the id on the continuation instead of an index.
+    'data: {"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"arguments":"\\"notes/a.md\\","}}]}}]}\n\n',
+    // And the last fragment carries neither.
+    'data: {"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"\\"limit\\":3}"}}]}}]}\n\n',
+    'data: [DONE]\n\n'
+  ])
+
+  const { calls } = await streamChat(request(port), 'k', () => undefined, new AbortController().signal)
+  assert.deepEqual(
+    calls.map((call) => [call.name, call.args]),
+    [['read', '{"path":"notes/a.md","limit":3}']]
+  )
+})
+
+test('usage 和正文在同一个 chunk 时不丢正文，重复的 usage 不叠加', async (t) => {
+  const { port } = await mockSSE(t, [
+    'data: {"choices":[{"delta":{"content":"a"}}],"usage":{"prompt_tokens":900,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":800}}}\n\n',
+    'data: {"choices":[{"delta":{"content":"b"}}],"usage":{"prompt_tokens":900,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":800}}}\n\n',
+    'data: [DONE]\n\n'
+  ])
+
+  const events = []
+  const { usage } = await streamChat(
+    request(port),
+    'k',
+    (channel, text) => events.push([channel, text]),
+    new AbortController().signal
+  )
+  assert.deepEqual(events, [
+    ['answer', 'a'],
+    ['answer', 'b']
+  ])
+  assert.deepEqual(usage, { input: 900, output: 7, cached: 800 })
+})
+
 test('Ollama NDJSON 的思考与正文分区，工具参数已结构化', async (t) => {
   const { port } = await mockSSE(t, [
     '{"message":{"thinking":"嗯"},"done":false}\n',

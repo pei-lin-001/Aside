@@ -12,6 +12,7 @@ import type {
   ToolCall
 } from '../shared/types'
 import { runTurn } from './agent'
+import { Approvals } from './approvals'
 import { readJSONFile } from './atomicJson'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
@@ -68,8 +69,8 @@ function cleanTitle(raw: string) {
 }
 
 const inflight = new Map<string, AbortController>()
-/** `${requestId}:${callId}` → the promise the agent is waiting on. */
-const approvals = new Map<string, (allow: boolean) => void>()
+/** Writes wait here for the reader's click; a stop drains its own request. */
+const approvals = new Approvals()
 
 async function trustedProjectRoot(raw?: string): Promise<string | undefined> {
   if (!raw) return undefined
@@ -164,21 +165,9 @@ app.whenReady().then(() => {
         {
           onEvent: send,
           approve: (call: ToolCall) =>
-            new Promise<boolean>((resolve) => {
-              const key = `${req.requestId}:${call.id}`
-              if (controller.signal.aborted) return resolve(false)
-              // A stop after this row is shown would otherwise leave it parked:
-              // `chat:abort` only drains approvals that already exist.
-              controller.signal.addEventListener(
-                'abort',
-                () => {
-                  approvals.delete(key)
-                  resolve(false)
-                },
-                { once: true }
-              )
-              approvals.set(key, resolve)
-            })
+            // A stop after this row is shown would otherwise leave it parked:
+            // `chat:abort` only drains approvals that already exist.
+            approvals.wait(`${req.requestId}:${call.id}`, controller.signal)
         },
         controller.signal
       )
@@ -198,25 +187,18 @@ app.whenReady().then(() => {
     } finally {
       if (!event.sender.isDestroyed()) event.sender.removeListener('destroyed', stopOnDestroy)
       inflight.delete(req.requestId)
-      for (const key of approvals.keys())
-        if (key.startsWith(`${req.requestId}:`)) approvals.delete(key)
+      approvals.abortRequest(req.requestId)
     }
   })
 
   ipcMain.on('chat:abort', (_e, requestId: string) => {
     inflight.get(requestId)?.abort()
     // Anything waiting on a click is never going to get one.
-    for (const [key, resolve] of approvals) {
-      if (!key.startsWith(`${requestId}:`)) continue
-      resolve(false)
-      approvals.delete(key)
-    }
+    approvals.abortRequest(requestId)
   })
 
   ipcMain.on('chat:approve', (_e, requestId: string, callId: string, allow: boolean) => {
-    const key = `${requestId}:${callId}`
-    approvals.get(key)?.(allow)
-    approvals.delete(key)
+    approvals.answer(`${requestId}:${callId}`, allow)
   })
 
   // --- projects -------------------------------------------------------------

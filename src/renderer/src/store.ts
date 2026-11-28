@@ -507,7 +507,9 @@ export const useChat = create<Store>((set, get) => ({
         if (!options?.quiet) set({ notice: '这个对话文件不存在。' })
         return false
       }
-      set({ session: stored, focusThreadId: null })
+      // A quit while waiting for approval leaves a row whose buttons can only
+      // reach a request that no longer exists; settle it on the way in.
+      set({ session: tree.settlePendingTools(stored), focusThreadId: null })
       get().updateSettings({ activeSessionId: id })
       return true
     } catch (error) {
@@ -612,11 +614,14 @@ export const useChat = create<Store>((set, get) => ({
     flushDelta()
     window.api.abort(stream.requestId)
     const session = get().session
-    const node = session?.nodes[stream.nodeId]
+    // A write parked on approval is never executed once the turn is aborted;
+    // leaving the row pending would keep two buttons that answer nothing.
+    const settled = session ? tree.settlePendingTools(session) : session
+    const node = settled?.nodes[stream.nodeId]
     const next =
-      session && node && !node.content.trim()
-        ? tree.patchNode(session, stream.nodeId, { error: '已停止生成' })
-        : session
+      settled && node && !node.content.trim()
+        ? tree.patchNode(settled, stream.nodeId, { error: '已停止生成' })
+        : settled
     set({ session: next, stream: null })
     if (next) persist(next, true)
   },

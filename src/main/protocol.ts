@@ -52,6 +52,22 @@ export function openAIMessages(messages: ChatMessage[], options: { echoReasoning
 }
 
 type AnthropicBlock = Record<string, unknown>
+
+/**
+ * Tool arguments must be a JSON object. Anything else — a syntax error, `null`,
+ * an array — is the same thing the loop executes as no arguments, so it is
+ * replayed as `{}` rather than handed to a protocol that refuses it.
+ */
+function toolInput(args: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(args || '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
 export interface AnthropicMessage {
   role: 'user' | 'assistant'
   content: string | AnthropicBlock[]
@@ -87,13 +103,7 @@ export function anthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
       const blocks: AnthropicBlock[] = []
       if (message.content.trim()) blocks.push({ type: 'text', text: message.content })
       for (const call of message.toolCalls) {
-        let input: unknown = {}
-        try {
-          input = JSON.parse(call.args || '{}')
-        } catch {
-          input = {}
-        }
-        blocks.push({ type: 'tool_use', id: call.id, name: call.name, input })
+        blocks.push({ type: 'tool_use', id: call.id, name: call.name, input: toolInput(call.args) })
       }
       out.push({ role: 'assistant', content: blocks })
       continue
@@ -153,15 +163,9 @@ export function ollamaMessages(messages: ChatMessage[]) {
       return {
         role: 'assistant',
         content: message.content ?? '',
-        tool_calls: message.toolCalls.map((call: WireToolCall) => {
-          let args: unknown = {}
-          try {
-            args = JSON.parse(call.args || '{}')
-          } catch {
-            args = {}
-          }
-          return { function: { name: call.name, arguments: args } }
-        })
+        tool_calls: message.toolCalls.map((call: WireToolCall) => ({
+          function: { name: call.name, arguments: toolInput(call.args) }
+        }))
       }
     return { role: message.role, content: message.content }
   })

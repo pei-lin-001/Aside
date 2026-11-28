@@ -16,6 +16,7 @@ import {
   requestContextLimit,
   resetAnswer,
   roundJoiner,
+  settlePendingTools,
   startupCandidates,
   totalUsage,
   withQuote
@@ -205,6 +206,85 @@ test('滞回裁剪落点离开预算时回到 60% 以内，最新一条始终保
   const tiny = contextMessages(session, main, 1)
   assert.equal(tiny[0].role, 'user')
   assert.equal(tiny.at(-1).content, 'y'.repeat(40))
+})
+
+test('裁剪按节点整段丢弃：工具调用和它的结果不会只剩一半', () => {
+  const turn = (n) => [
+    {
+      role: 'assistant',
+      content: '',
+      toolCalls: [
+        { id: `c${n}a`, name: 'read', args: '{"path":"a.md"}' },
+        { id: `c${n}b`, name: 'grep', args: '{"pattern":"x"}' }
+      ]
+    },
+    { role: 'tool', toolCallId: `c${n}a`, name: 'read', content: 'x'.repeat(400) },
+    { role: 'tool', toolCallId: `c${n}b`, name: 'grep', content: 'y'.repeat(400) },
+    { role: 'assistant', content: `答${n}` }
+  ]
+  let session = createSession()
+  const main = session.mainThreadId
+  for (let n = 0; n < 4; n++) {
+    session = appendNode(session, main, node(`u${n}`, 'user', 'x'.repeat(200)))
+    session = appendNode(session, main, node(`a${n}`, 'assistant', `答${n}`, { wire: turn(n) }))
+  }
+
+  const messages = contextMessages(session, main, 300)
+  assert.equal(messages[0].role, 'user')
+  assert.ok(messages.length < 22, `${messages.length} messages kept`)
+  const calls = new Set()
+  const results = new Map()
+  for (const message of messages) {
+    if (message.role === 'assistant')
+      for (const call of message.toolCalls ?? []) calls.add(call.id)
+    if (message.role === 'tool')
+      results.set(message.toolCallId, (results.get(message.toolCallId) ?? 0) + 1)
+  }
+  assert.ok(calls.size > 0)
+  assert.deepEqual([...calls].sort(), [...results.keys()].sort())
+  assert.ok([...results.values()].every((count) => count === 1))
+  // A tool result never becomes the first thing after a question either: the
+  // call and its result were dropped or kept together.
+  for (let at = 1; at < messages.length; at += 1)
+    if (messages[at - 1].role === 'user') assert.equal(messages[at].role, 'assistant')
+})
+
+test('停止或重新打开后，等待审批的工具行不再是能点的等待状态', () => {
+  const pending = {
+    id: 'r0_0_c1',
+    name: 'write',
+    args: 'a.md',
+    status: 'pending',
+    preview: '+x'
+  }
+  const done = { id: 'r0_1_c2', name: 'read', args: 'a.md', status: 'ok', output: 'ok' }
+  const session = mainWith(
+    node('u1', 'user', '改一下'),
+    node('a1', 'assistant', '先看看', {
+      parts: [
+        { kind: 'tool', call: pending },
+        { kind: 'tool', call: done },
+        { kind: 'text', text: '先看看' }
+      ],
+      // Older sessions kept the same rows in one list; they are settled too.
+      tools: [pending]
+    })
+  )
+
+  const settled = settlePendingTools(session)
+  assert.notEqual(settled, session)
+  assert.equal(settled.nodes.a1.parts[0].call.status, 'denied')
+  assert.equal(settled.nodes.a1.parts[0].call.output, '已停止，没有执行。')
+  assert.equal(settled.nodes.a1.parts[0].call.preview, '+x')
+  // A row that already finished keeps its identity; its output is not rewritten.
+  assert.equal(settled.nodes.a1.parts[1], session.nodes.a1.parts[1])
+  assert.equal(settled.nodes.a1.tools[0].status, 'denied')
+  assert.equal(session.nodes.a1.parts[0].call.status, 'pending')
+
+  // Nothing waits: the same object comes back, so opening a session costs nothing.
+  assert.equal(settlePendingTools(settled), settled)
+  const plain = mainWith(node('u1', 'user', '问'), node('a1', 'assistant', '答'))
+  assert.equal(settlePendingTools(plain), plain)
 })
 
 test('重试清掉旧的用量和 wire，会话总量被替换而不是叠加', () => {

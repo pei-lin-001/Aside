@@ -1,6 +1,6 @@
 import { branchNote, systemPromptFor, type PromptOverrides } from '../../shared/prompts.ts'
 import { isLocalEndpoint } from '../../shared/providerConfig.ts'
-import type { ChatMessage, MessageNode, Session, Thread, Usage } from '../../shared/types'
+import type { ChatMessage, MessageNode, Session, Thread, ToolCall, Usage } from '../../shared/types'
 
 export const uid = () =>
   Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4)
@@ -440,6 +440,42 @@ export function inheritedNodes(session: Session, threadId: string): MessageNode[
     .filter((node) => !syntheticNodes.has(node))
 }
 
+/**
+ * An approval can only be answered while its turn is live. After a stop or a
+ * reload the two buttons would send a click to a request that is gone, and the
+ * row would sit pending forever; the click that never happened is a refusal.
+ */
+export function settlePendingTools(session: Session): Session {
+  const pending = (call: ToolCall) => call.status === 'pending'
+  const settle = (call: ToolCall): ToolCall =>
+    pending(call) ? { ...call, status: 'denied', output: '已停止，没有执行。' } : call
+  let changed = false
+  const nodes: Record<string, MessageNode> = {}
+  for (const [id, node] of Object.entries(session.nodes)) {
+    const waiting =
+      node.parts?.some((part) => part.kind === 'tool' && pending(part.call)) ||
+      node.tools?.some(pending)
+    if (!waiting) {
+      nodes[id] = node
+      continue
+    }
+    changed = true
+    nodes[id] = {
+      ...node,
+      ...(node.parts
+        ? {
+            parts: node.parts.map((part) =>
+              part.kind === 'tool' && pending(part.call)
+                ? { ...part, call: settle(part.call) }
+                : part
+            )
+          }
+        : {}),
+      ...(node.tools ? { tools: node.tools.map(settle) } : {})
+    }
+  }
+  return changed ? { ...session, nodes } : session
+}
 
 export function threadsForkedAt(session: Session, nodeId: string): Thread[] {
   return Object.values(session.threads)

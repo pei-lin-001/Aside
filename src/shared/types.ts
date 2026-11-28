@@ -129,8 +129,11 @@ export interface MessageNode {
   parts?: Part[]
   /**
    * What this answer put on the wire during its tool loop: the assistant and
-   * tool messages, byte for byte as they were sent. `parts` is only what the
-   * reader sees; replaying it would change the prefix and lose the tool results.
+   * tool messages as they were sent, except that tool call ids carry the
+   * request, round and position (a provider may reuse its own ids) so a later
+   * replay to any provider still pairs every result with its call. `parts` is
+   * only what the reader sees; replaying it would change the prefix and lose the
+   * tool results.
    */
   wire?: ChatMessage[]
   /** Older sessions kept every tool call in one list; still read for display. */

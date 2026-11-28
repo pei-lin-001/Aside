@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
+  chmod,
   lstat,
   mkdir,
   readFile,
@@ -118,6 +119,8 @@ const SKIP_DIRS = new Set([
 const MAX_LINES = 400
 const MAX_BYTES = 240_000
 const MAX_MUTATION_BYTES = 2_000_000
+/** How much of one grep hit line is shown, keeping the match in view. */
+const MAX_HIT_CHARS = 200
 
 export class ToolError extends Error {}
 
@@ -203,6 +206,10 @@ async function writableInside(root: string, target: string): Promise<{ root: str
       }
       const canonicalParent = await realpath(candidate)
       assertInside(canonicalRoot, canonicalParent, target)
+      // Only the target itself may be a file; a path that goes *through* one
+      // could never be written, and Node's own ENOTDIR names a temp path.
+      if (candidate !== lexical && !(await stat(canonicalParent)).isDirectory())
+        throw new ToolError(`路径里有一段不是文件夹：${target}`)
       const suffix = relative(candidate, lexical)
       const full = suffix ? resolve(canonicalParent, suffix) : canonicalParent
       assertInside(canonicalRoot, full, target)
@@ -250,7 +257,12 @@ async function read(root: string, args: { path: string; offset?: number; limit?:
   const info = await stat(file)
   if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
   if (info.size > 2_000_000) throw new ToolError('文件太大，换个小一点的。')
-  const text = await readFile(file, 'utf8')
+  // `readFile(…, 'utf8')` would turn a binary file into replacement characters:
+  // a NUL byte is the usual sign of one (UTF-16 text has them too), and a
+  // screen of mojibake only costs tokens.
+  const raw = await readFile(file)
+  if (raw.includes(0)) throw new ToolError(`这不是文本文件：${target}`)
+  const text = raw.toString('utf8')
   const lines = text.split('\n')
   const offset = Number(args.offset ?? 1)
   const limit = Number(args.limit ?? MAX_LINES)
@@ -264,6 +276,15 @@ async function read(root: string, args: { path: string; offset?: number; limit?:
   const body = slice.map((line, index) => `${String(start + index).padStart(width, ' ')}│${line}`).join('\n')
   const more = start - 1 + slice.length < lines.length
   return clip(`$ read ${show(resolved.root, file)}\n${body}${more ? '\n…（还有更多行）' : ''}`)
+}
+
+/** One hit line at a readable width, never cut away from the match itself. */
+function grepLine(line: string, matchAt: number): string {
+  const clean = line.replace(/\r$/, '')
+  if (clean.length <= MAX_HIT_CHARS) return clean.trim()
+  const start = Math.max(0, matchAt - 40)
+  const window = clean.slice(start, start + MAX_HIT_CHARS)
+  return `${start > 0 ? '…' : ''}${window}${start + MAX_HIT_CHARS < clean.length ? '…' : ''}`
 }
 
 async function grep(root: string, args: { pattern: string; path?: string; glob?: string }) {
@@ -303,8 +324,11 @@ async function grep(root: string, args: { pattern: string; path?: string; glob?:
       if (text === null || text.includes('\u0000')) continue
       const lines = text.split('\n')
       for (let index = 0; index < lines.length; index += 1) {
-        if (!test.test(lines[index])) continue
-        hits.push(`${show(resolved.root, full)}:${index + 1}:${lines[index].trim().slice(0, 200)}`)
+        const found = test.exec(lines[index])
+        if (!found) continue
+        hits.push(
+          `${show(resolved.root, full)}:${index + 1}:${grepLine(lines[index], found.index)}`
+        )
         if (hits.length >= MAX_HITS) return
       }
     }
@@ -313,14 +337,29 @@ async function grep(root: string, args: { pattern: string; path?: string; glob?:
   await walk(from)
   const head = `$ grep ${pattern} ${show(resolved.root, from)}${glob ? ` --${glob}` : ''}`
   if (!hits.length) return `${head}\n（没有命中）`
-  return clip(`${head}\n${hits.join('\n')}`)
+  // A silent stop at a cap reads as "the folder has nothing else", and the
+  // model then answers from a partial picture. Say so, and say what to do.
+  const tail =
+    hits.length >= MAX_HITS
+      ? `\n…（到 ${MAX_HITS} 条命中就停了，可能还有更多；缩小 path 或 glob 再搜。）`
+      : visited >= MAX_FILES
+        ? `\n…（每个文件夹最多搜 ${MAX_FILES} 个文件，命中可能不完整；缩小 path 再搜。）`
+        : ''
+  return clip(`${head}\n${hits.join('\n')}${tail}`)
 }
 
 /** Write beside the target, then rename: a crash leaves the old file, not half a new one. */
 async function writeAtomic(file: string, content: string) {
   const temp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`
   try {
+    // The rename replaces the inode, which would silently drop the executable
+    // bit of a script the reader already had.
+    const mode = await stat(file).then(
+      (info) => info.mode & 0o777,
+      () => undefined
+    )
     await writeFile(temp, content, 'utf8')
+    if (mode !== undefined) await chmod(temp, mode)
     await rename(temp, file)
   } finally {
     await rm(temp, { force: true }).catch(() => undefined)
@@ -338,13 +377,59 @@ function decodeText(raw: Buffer, target: string): string {
   return text
 }
 
+/** The only index of `needle`, -1 when absent; repeated text is an error, not a guess. */
+function uniqueAt(haystack: string, needle: string): number {
+  const first = haystack.indexOf(needle)
+  if (first < 0) return -1
+  if (haystack.indexOf(needle, first + 1) >= 0)
+    throw new ToolError('这段原文出现了不止一次，改成更长的一段再试。')
+  return first
+}
+
+/** An offset in `text.replace(/\r\n/g, '\n')` mapped back to the original string. */
+function rawOffset(text: string, offset: number): number {
+  let at = 0
+  for (let seen = 0; seen < offset; seen += 1) {
+    if (text[at] === '\r' && text[at + 1] === '\n') at += 1
+    at += 1
+  }
+  return at
+}
+
+/** New lines in inserted text follow the line ending of the place they land in. */
+function withLineEnding(content: string, offset: number, inserted: string): string {
+  const ending =
+    /\r\n|\n/.exec(content.slice(offset))?.[0] ?? (content.includes('\r\n') ? '\r\n' : '\n')
+  return ending === '\r\n' ? inserted.replace(/\r?\n/g, '\r\n') : inserted
+}
+
 function applyEdit(before: string, old: string, replacement: string): string {
   if (!old) throw new ToolError('old 不能为空。')
-  const first = before.indexOf(old)
-  if (first < 0) throw new ToolError('文件里找不到这段原文，先 read 一下确认。')
-  if (before.indexOf(old, first + 1) >= 0)
-    throw new ToolError('这段原文出现了不止一次，改成更长的一段再试。')
-  return before.slice(0, first) + replacement + before.slice(first + old.length)
+  const exact = uniqueAt(before, old)
+  if (exact >= 0)
+    return (
+      before.slice(0, exact) +
+      withLineEnding(before, exact, replacement) +
+      before.slice(exact + old.length)
+    )
+  // `read` shows a CRLF file's lines with the `\r` invisible, so a model copies
+  // the text with plain `\n`. Match a LF copy, then edit the raw span: every
+  // byte outside it — line endings included — stays as the reader left it.
+  const plain = before.replace(/\r\n/g, '\n')
+  const plainOld = old.replace(/\r\n/g, '\n')
+  if (plain !== before || plainOld !== old) {
+    const at = uniqueAt(plain, plainOld)
+    if (at >= 0) {
+      const start = rawOffset(before, at)
+      const end = rawOffset(before, at + plainOld.length)
+      return (
+        before.slice(0, start) +
+        withLineEnding(before, start, replacement) +
+        before.slice(end)
+      )
+    }
+  }
+  throw new ToolError('文件里找不到这段原文，先 read 一下确认。')
 }
 
 async function write(root: string, args: { path: string; content: string }) {

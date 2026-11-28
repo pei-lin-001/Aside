@@ -187,6 +187,9 @@ export async function streamChat(
     }
 
     const partial = new Map<number, { id: string; name: string; args: string }>()
+    // The slot the previous chunk without an `index` belonged to, so a
+    // fragmented call is not mistaken for a new one.
+    let lastSlot = -1
 
     await readSSE(res.body, (payload) => {
       if (payload === '[DONE]') return
@@ -227,10 +230,13 @@ export async function streamChat(
         return
       }
 
-      // The usage chunk arrives last and carries no choices at all.
+      // The usage chunk usually arrives last with no choices at all; a server
+      // that attaches it to the final content chunk must not lose that chunk.
+      // A usage object describes the whole response, so a repeat replaces the
+      // earlier report instead of being added to it.
       if (json.usage && typeof json.usage === 'object') {
         const reported = json.usage
-        usage = mergeUsage(usage, {
+        const fields: Usage = {
           ...(Number.isFinite(reported.prompt_tokens) ? { input: reported.prompt_tokens } : {}),
           ...(Number.isFinite(reported.completion_tokens)
             ? { output: reported.completion_tokens }
@@ -238,8 +244,8 @@ export async function streamChat(
           ...(Number.isFinite(reported.prompt_tokens_details?.cached_tokens)
             ? { cached: reported.prompt_tokens_details.cached_tokens }
             : {})
-        })
-        return
+        }
+        if (Object.keys(fields).length) usage = { ...usage, ...fields }
       }
 
       const delta = json.choices?.[0]?.delta
@@ -250,15 +256,23 @@ export async function streamChat(
       if (typeof delta.content === 'string' && delta.content) emit('answer', delta.content)
 
       for (const item of delta.tool_calls ?? []) {
-        // A call without `index` (some relays) is a new one, not a continuation
-        // of slot 0 — otherwise two parallel calls merge into invalid JSON args.
-        const slotIndex = typeof item.index === 'number' ? item.index : partial.size
+        // A call without `index` (some relays) is new only when it names an id
+        // that was not seen yet; anything else continues the previous slot, or
+        // two parallel calls would merge into invalid JSON args, and a
+        // fragmented call would be split in two.
+        let slotIndex: number
+        if (typeof item.index === 'number') slotIndex = item.index
+        else if (typeof item.id === 'string' && item.id) {
+          const known = [...partial].find(([, slot]) => slot.id === item.id)
+          slotIndex = known ? known[0] : partial.size
+        } else slotIndex = lastSlot >= 0 ? lastSlot : partial.size
         const slot = partial.get(slotIndex) ?? { id: '', name: '', args: '' }
         if (typeof item.id === 'string' && item.id) slot.id = item.id
         if (typeof item.function?.name === 'string' && item.function.name)
           slot.name = item.function.name
         if (typeof item.function?.arguments === 'string') slot.args += item.function.arguments
         partial.set(slotIndex, slot)
+        lastSlot = slotIndex
       }
     })
 

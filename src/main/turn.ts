@@ -1,3 +1,5 @@
+import type { WireToolCall } from '../shared/types'
+
 /**
  * The small pure pieces of the tool loop, kept apart from agent.ts because that
  * file reaches for Electron's secret store and so cannot be imported by a test.
@@ -21,11 +23,26 @@ export function clipToolResult(text: string): string {
 }
 
 /**
- * Row ids must be unique across the whole answer. A provider's call ids are not:
- * Ollama makes them `call_${index}_${name}`, identical on every round, so the
- * round and position have to be part of the id or a second round's rows would
- * overwrite the first's, and so would their approval keys.
+ * Ids must be unique across the whole conversation, not just one answer. A
+ * provider's call ids are not: Ollama's fallback is `call_${index}_${name}`,
+ * identical on every round and every turn, so the turn, round and position have
+ * to be part of the id or a replayed conversation would carry duplicate
+ * tool_use ids, and their approval keys would collide too.
  */
-export function toolRowId(round: number, index: number, callId: string): string {
-  return `r${round}_${index}_${callId}`
+export function toolRowId(turn: string, round: number, index: number, callId: string): string {
+  return `r${round}_${index}_${turn}_${callId}`
+}
+
+/**
+ * Ids go into the stored wire and are replayed on later turns — possibly to
+ * another provider after a preset switch. Anthropic pairs tool_use and
+ * tool_result by id and expects them unique across the request, so every round
+ * gets turn-wide unique ids here. Ids are opaque on all three protocols; the
+ * arguments stay byte for byte as the provider sent them.
+ */
+export function roundCalls(turn: string, round: number, calls: WireToolCall[]): WireToolCall[] {
+  return calls.map((call, index) => ({
+    ...call,
+    id: toolRowId(turn, round, index, call.id)
+  }))
 }

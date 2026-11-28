@@ -6,7 +6,8 @@
 src/main/       Electron 主进程
   index.ts      窗口、IPC、请求取消、项目根目录二次校验
   agent.ts      ReAct 工具循环、写前审批、轮次上限（24）
-  turn.ts       纯工具循环辅助：结果裁剪、工具行 id
+  turn.ts       纯工具循环辅助：结果裁剪、工具调用 id
+  approvals.ts  写前审批的等待与停止（从 index.ts 拆出，可脱离 Electron 测试）
   providers.ts  三种协议的请求与流、用量映射、断线重试
   protocol.ts   请求体拼装：三种协议与五种思考写法
   streamParsers.ts  NDJSON / SSE 增量解析
@@ -185,7 +186,7 @@ SSE 支持 CRLF、一个事件内多行 `data:`、跨 chunk 的 UTF-8 和最后�
 - 连接在尚未收到任何字节时遇到 `UND_ERR_SOCKET`，换新连接重试一次；已经输出内容后断流直接报错，避免重复回答。错误框会带上原因（`terminated（UND_ERR_SOCKET）`）。
 - 400 且报错点名 `reasoning_effort` / `reasoning` / `enable_thinking` / `thinking` / `stream_options` 任一字段时，删掉这些字段重试一次；Anthropic 的请求若被拒 `cache_control`，退回纯文本、去掉断点再试一次。
 - OpenAI 兼容请求带 `stream_options.include_usage`，没有它流里不会报告 token；服务端不认识这个字段时按上面那条重试。
-- 并行工具调用按槽位累积；缺 `index` 的调用按新槽位处理，不会并成一个非法 JSON。
+- 并行工具调用按槽位累积；带新 id 的调用另起一槽，缺 id / index 的续片接回上一槽，不会并成非法 JSON，也不会把一段参数拆成两个调用。工具调用 id 会加上请求、轮次和位置，整场对话内唯一：Ollama 每轮每次请求都用同一个 id，换预设重放到 Anthropic 时不会出现重复的 `tool_use` id。
 
 ### Ollama 接口
 
@@ -231,8 +232,8 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 
 项目根目录加入时先做 `realpath`，聊天请求还会再次确认它仍在 `projects.json` 中；模型只能看到这个根目录内的文件。现有工具是 `ls`、`read`、`grep`、`write`、`edit`，没有 `bash` 或 `find`。
 
-- `ls` 列目录，`read` 按行号和 `offset` / `limit` 读取文本，`grep` 用大小写不敏感正则搜索；`grep` 跳过常见依赖 / 构建目录、二进制和大文件，并限制命中数与访问文件数。
-- `write` 可创建父目录并整文件覆盖，`edit` 只替换唯一原文；两者都需要用户批准。
+- `ls` 列目录，`read` 按行号和 `offset` / `limit` 读取文本，`grep` 用大小写不敏感正则搜索；`grep` 跳过常见依赖 / 构建目录、二进制和大文件，并限制命中数与访问文件数，到上限时在结果里说明不完整。`read` 拒绝含 NUL 的二进制文件。
+- `write` 可创建父目录并整文件覆盖，`edit` 只替换唯一原文；两者都需要用户批准。覆盖已有文件保留它的权限位。`edit` 按 LF 比较原文，写回时把插入行的行尾改成文件自己的行尾，未碰到的字节不变（CRLF 文件不会因为模型看不见 `\r` 而改不动）。
 - 写前审批行展示统一 diff 预览，并生成覆盖完整规范化路径、目标是否存在、完整修改前内容和完整修改后内容的 SHA-256 fingerprint；批准后执行前会重新预览并比对。审批期间目标被修改、创建或删除时取消写入，要求重新读取。16k 预览截断不影响 fingerprint。
 - 参数按 schema 校验：`read.path`、`grep.pattern`，以及 `write` 的 `path/content`、`edit` 的 `path/old/new` 都必须是字符串。缺失的 `content` / `new` 会报参数错误，不会被当成空串或字符串 `"undefined"` 写入。
 - 文件路径统一相对项目根目录解析，绝对路径、`..` 越界和 Windows 盘符绝对路径都会被拒绝；指向项目外的符号链接也会被拒绝。本机没有 shell 注入面。

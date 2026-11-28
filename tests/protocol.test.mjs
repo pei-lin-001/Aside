@@ -5,6 +5,7 @@ import {
   anthropicMessages,
   buildProtocolBody,
   hasCacheControl,
+  ollamaMessages,
   openAIMessages,
   stripCacheControl
 } from '../src/main/protocol.ts'
@@ -67,6 +68,41 @@ test('anthropic 连续的工具结果合并成一条 user 消息', () => {
   assert.deepEqual(
     next.map((message) => message.role),
     ['user', 'assistant', 'user', 'assistant', 'user']
+  )
+})
+
+test('工具参数不是 JSON 对象时按 {} 重放，和实际执行时用的一致', () => {
+  const messages = [
+    { role: 'user', content: '问' },
+    {
+      role: 'assistant',
+      content: '',
+      toolCalls: [call('c1', 'read', 'null'), call('c2', 'ls', '[]'), call('c3', 'grep', '{bad')]
+    },
+    { role: 'tool', toolCallId: 'c1', name: 'read', content: 'x' },
+    { role: 'tool', toolCallId: 'c2', name: 'ls', content: 'y' },
+    { role: 'tool', toolCallId: 'c3', name: 'grep', content: 'z' },
+    { role: 'assistant', content: '完' }
+  ]
+
+  const claude = anthropicMessages(messages)
+  const uses = claude
+    .filter((message) => Array.isArray(message.content))
+    .flatMap((message) => message.content.filter((block) => block.type === 'tool_use'))
+  assert.deepEqual(
+    uses.map((block) => block.input),
+    [{}, {}, {}]
+  )
+
+  const ollama = ollamaMessages(messages)
+  assert.deepEqual(
+    ollama[1].tool_calls.map((item) => item.function.arguments),
+    [{}, {}, {}]
+  )
+  // OpenAI takes the arguments back as the same string it sent.
+  assert.equal(
+    openAIMessages(messages, { echoReasoning: false })[1].tool_calls[0].function.arguments,
+    'null'
   )
 })
 
