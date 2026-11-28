@@ -2,6 +2,9 @@ import type { PromptOverrides } from './prompts'
 
 export type ProviderKind = 'openai' | 'anthropic' | 'ollama'
 
+/** The reader's choice of reading font; each names a stack in styles.css. */
+export type ReadingFont = 'wenkai' | 'serif' | 'sans' | 'system'
+
 /** How a model's thinking level is written into the request. */
 export type ThinkingFormat =
   | 'reasoning_effort'
@@ -82,6 +85,8 @@ export interface Preferences {
     leading?: number
     /** Width of the reading column, in px. */
     col?: number
+    /** Absent in profiles saved before the reading font existed; defaults to wenkai. */
+    font?: ReadingFont
   }
 }
 

@@ -7,6 +7,7 @@ import { Rail } from './Rail'
 import { Settings } from './Settings'
 import { capEndpoint, contextSize, effectiveContextLimit, promptReserve } from './session'
 import { branchNote } from '../../shared/prompts'
+import { normalizeReading } from '../../shared/reading'
 import { resolvePreset, useChat } from './store'
 
 export function App() {
@@ -31,15 +32,17 @@ export function App() {
     void boot()
   }, [boot])
 
-  // Reading preferences are three CSS variables, so a change shows up in both
-  // panes at once and needs no re-render of the prose.
-  const reading = settings?.preferences?.reading
+  // Reading preferences are four CSS variables, so a change shows up in both
+  // panes at once and needs no re-render of the prose. The font is a stack name:
+  // the stacks themselves live in styles.css next to the rest of the type.
+  const reading = normalizeReading(settings?.preferences?.reading)
   useEffect(() => {
     const style = document.documentElement.style
-    style.setProperty('--reader-scale', String(reading?.fontScale ?? 1))
-    style.setProperty('--reader-leading', String(reading?.leading ?? 1.78))
-    style.setProperty('--col', `${reading?.col ?? 700}px`)
-  }, [reading?.fontScale, reading?.leading, reading?.col])
+    style.setProperty('--reader-scale', String(reading.fontScale))
+    style.setProperty('--reader-leading', String(reading.leading))
+    style.setProperty('--col', `${reading.col}px`)
+    style.setProperty('--read', `var(--stack-${reading.font})`)
+  }, [reading.fontScale, reading.leading, reading.col, reading.font])
 
   // Whatever the current model publishes about itself, fetched once per model.
   const preset = session && settings ? resolvePreset(session, settings, session.mainThreadId) : null

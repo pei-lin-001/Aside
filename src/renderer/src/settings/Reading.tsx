@@ -1,5 +1,7 @@
 import { MarkdownView } from '../Markdown'
 import { Select } from '../Select'
+import { READING_FONTS, normalizeReading } from '../../../shared/reading'
+import type { ReadingFont } from '../../../shared/types'
 import { useChat } from '../store'
 
 /** A specimen, not a promise: the same prose pipeline the answers go through. */
@@ -42,12 +44,12 @@ export function ReadingPage() {
   const settings = useChat((s) => s.settings)
   const update = useChat((s) => s.updateSettings)
   if (!settings) return null
-  const reading = settings.preferences?.reading ?? {}
-  const size = nearest(SIZES, reading.fontScale ?? 1)
-  const leading = nearest(LEADINGS, reading.leading ?? 1.78)
-  const col = nearest(COLUMNS, reading.col ?? 700)
+  const reading = normalizeReading(settings.preferences?.reading)
+  const size = nearest(SIZES, reading.fontScale)
+  const leading = nearest(LEADINGS, reading.leading)
+  const col = nearest(COLUMNS, reading.col)
 
-  const write = (patch: { fontScale?: number; leading?: number; col?: number }) =>
+  const write = (patch: { fontScale?: number; leading?: number; col?: number; font?: ReadingFont }) =>
     update({ preferences: { ...settings.preferences, reading: { ...reading, ...patch } } })
 
   return (
@@ -55,6 +57,30 @@ export function ReadingPage() {
       <section className="sheet-section">
         <h3>正文</h3>
         <div className="set-rows">
+          <div className="set-row">
+            <div className="set-label">
+              字体
+              <span className="set-desc">回答、提问与标题共用的阅读字体</span>
+            </div>
+            <div className="set-control">
+              {/* Each label is set in the face it names: the choice is the sample. */}
+              <div className="font-picks">
+                {READING_FONTS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={reading.font === option.value}
+                    data-font={option.value}
+                    data-on={reading.font === option.value}
+                    className="font-pick"
+                    onClick={() => write({ font: option.value })}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
           <div className="set-row">
             <div className="set-label">字号</div>
             <div className="set-control">

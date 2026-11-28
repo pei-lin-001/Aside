@@ -12,6 +12,7 @@ import type {
   UsageRecord
 } from '../shared/types'
 import { collectUsageRecords } from '../shared/usageRecords'
+import { normalizeReading } from '../shared/reading'
 import {
   isLoopbackBaseURL,
   normalizeProvider,
@@ -92,12 +93,6 @@ export const defaultSettings = (): Settings => ({
 
 const SCHEMA = 4
 
-/** A range check, not a menu: a hand-edited file must not set prose to 2px. */
-const clamp = (value: unknown, min: number, max: number, fallback: number) =>
-  typeof value === 'number' && Number.isFinite(value)
-    ? Math.min(max, Math.max(min, value))
-    : fallback
-
 export async function getSettings(): Promise<Settings> {
   const stored = await readJSONFile<Partial<Settings> | null>(settingsPath(), null)
   const base = defaultSettings()
@@ -137,13 +132,7 @@ export async function getSettings(): Promise<Settings> {
           preferences: {
             ...stored.preferences,
             ...(stored.preferences.reading
-              ? {
-                  reading: {
-                    fontScale: clamp(stored.preferences.reading.fontScale, 0.85, 1.25, 1),
-                    leading: clamp(stored.preferences.reading.leading, 1.5, 2.1, 1.78),
-                    col: clamp(stored.preferences.reading.col, 560, 880, 700)
-                  }
-                }
+              ? { reading: normalizeReading(stored.preferences.reading) }
               : {})
           }
         }

@@ -39,10 +39,10 @@ const TOKEN_NAMES = [
   '--tone-1', '--tone-1-wash', '--tone-2', '--tone-2-wash', '--tone-3', '--tone-3-wash',
   '--tone-4', '--tone-4-wash', '--tone-5', '--tone-5-wash',
   '--r-xs', '--r-sm', '--r-md', '--r-lg',
-  '--sans', '--serif', '--mono'
+  '--read', '--ui', '--mono'
 ]
 
-/** Palette plus the type the surrounding prose actually uses (it differs by voice). */
+/** Palette plus the type the surrounding prose actually uses (the reading font). */
 function readTokens(element: Element): string {
   const style = getComputedStyle(element)
   const vars = TOKEN_NAMES.map((name) => [name, style.getPropertyValue(name).trim()])

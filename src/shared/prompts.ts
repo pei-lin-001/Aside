@@ -56,7 +56,7 @@ export const FIGURE_RULES = [
   '- 同一个东西从头到尾一个色调：正文、公式、每张图都一样。',
   '- .t1 … .t5 上色（文字，以及 SVG 里 currentColor 的描边和填充）；.w1 … .w5 是对应的浅底。',
   '- 变量：--ink --ink-2 --ink-3 --accent --accent-ink --accent-wash --rule --rule-2 --paper --code-wash',
-  '  --tone-1 … --tone-5 --tone-1-wash … --tone-5-wash --r-sm --r-md --sans --mono',
+  '  --tone-1 … --tone-5 --tone-1-wash … --tone-5-wash --r-sm --r-md --read --mono',
   '',
   '零件（class 写在容器上，子元素就是普通元素）：',
   '.cols 每个子元素一栏，自动折行 · .compare 恰好两个子元素，左右对照 · .steps 每个子元素一步，自带上一步/下一步',
