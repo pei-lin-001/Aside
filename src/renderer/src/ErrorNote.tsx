@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { describeError, type ErrorContext } from '../../shared/errors'
-import { CheckIcon, CopyIcon } from './Icons'
+import { Icon } from './icons/Icon'
 import { useChat } from './store'
 
 /** Copies one block of raw text; the label is the state, as everywhere else. */
@@ -19,10 +19,10 @@ export function CopyTextButton({ text }: { text: string }) {
         event.stopPropagation()
         copy()
       }}
-      title={copied ? '已复制' : '复制'}
       aria-label={copied ? '已复制' : '复制'}
+      data-name={copied ? '已复制' : '复制'}
     >
-      {copied ? <CheckIcon /> : <CopyIcon />}
+      <Icon name={copied ? 'check' : 'copy'} size="sm" />
     </button>
   )
 }

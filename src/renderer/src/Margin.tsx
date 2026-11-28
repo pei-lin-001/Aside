@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Conversation } from './Conversation'
-import { ForkIcon } from './Icons'
+import { Icon } from './icons/Icon'
 import { MarkdownView } from './Markdown'
 import { inheritedNodes, threadChain, threadLabel, threadOutline } from './session'
 import { useChat } from './store'
@@ -168,10 +168,11 @@ export function Margin() {
               className={`tree-btn ${treeOpen ? 'is-open' : ''}`}
               aria-expanded={treeOpen}
               aria-haspopup="menu"
-              title="跳到另一条分支"
+              aria-label="全部分支"
+              data-name="分支"
               onClick={() => setTreeOpen((open) => !open)}
             >
-              <ForkIcon size={13} />
+              <Icon name="branch-tree" size="sm" />
               <span className="tree-count">{outline.length - 1}</span>
             </button>
             <button
@@ -179,8 +180,9 @@ export function Margin() {
               className="close"
               onClick={() => focus(null)}
               aria-label="关闭分支面板"
+              data-name="关闭分支"
             >
-              ×
+              <Icon name="close" />
             </button>
           </header>
         }
@@ -199,7 +201,7 @@ export function Margin() {
                   onClick={() => setOpenInherited((open) => !open)}
                   aria-expanded={openInherited}
                 >
-                  <span aria-hidden="true">↩</span>
+                  <Icon name="inherit" size="sm" />
                   <span>继承 {inherited.length} 条</span>
                   <span className="inherit-toggle">{openInherited ? '收起' : '展开'}</span>
                 </button>

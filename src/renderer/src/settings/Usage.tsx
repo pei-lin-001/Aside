@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { AppInfo, UsageRecord } from '../../../shared/types'
 import { collectUsageRecords } from '../../../shared/usageRecords'
 import { useChat } from '../store'
+import { Icon } from '../icons/Icon'
 import {
   RANGES,
   answerPoints,
@@ -309,6 +310,7 @@ export function UsagePage() {
             </div>
             <div className="set-control">
               <button className="btn btn-secondary" onClick={() => void clearCache()}>
+                <Icon name="trash" size="sm" />
                 清除
               </button>
             </div>

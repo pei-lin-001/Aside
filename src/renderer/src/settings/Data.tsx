@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { AppInfo } from '../../../shared/types'
 import { formatFileSize } from '../../../shared/attachments'
 import { askConfirm } from '../Confirm'
+import { Icon } from '../icons/Icon'
 import { useChat } from '../store'
 
 /**
@@ -65,6 +66,7 @@ export function DataPage() {
                     .catch((error) => notifyError(error, { what: '打开数据文件夹' }))
                 }
               >
+                <Icon name="external" size="sm" />
                 在 Finder 中显示
               </button>
             </div>
@@ -76,6 +78,7 @@ export function DataPage() {
             </div>
             <div className="set-control">
               <button className="btn btn-secondary" onClick={() => void exportAll()}>
+                <Icon name="export" size="sm" />
                 导出全部
               </button>
             </div>
@@ -100,6 +103,7 @@ export function DataPage() {
             <div className="set-label">清空全部对话</div>
             <div className="set-control">
               <button className="btn btn-danger-quiet" onClick={() => void clearAll()}>
+                <Icon name="trash" size="sm" />
                 清空
               </button>
             </div>

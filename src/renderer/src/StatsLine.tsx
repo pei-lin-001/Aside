@@ -11,7 +11,7 @@ import {
   streamedTokens,
   usageSummary
 } from './composerStats'
-import { DatabaseIcon, GaugeIcon } from './Icons'
+import { Icon } from './icons/Icon'
 import { capEndpoint, contextSize, effectiveContextLimit, promptReserve } from './session'
 import { fmtPct, fmtTokens } from './settings/charts/scale'
 import { resolvePreset, useChat } from './store'
@@ -139,7 +139,7 @@ export function StatsLine({ threadId }: { threadId: string }) {
     <div className="stats-line">
       {rounds > 0 || tps !== undefined ? (
         <span className="stats-group">
-          <GaugeIcon />
+          <Icon name="gauge" size="sm" />
           {rounds > 0 && <span className="stats-item stats-rounds">{rounds} 轮</span>}
           {rounds > 0 && tps !== undefined && (
             <span className="stats-sep stats-sep-rounds">·</span>
@@ -149,7 +149,7 @@ export function StatsLine({ threadId }: { threadId: string }) {
       ) : null}
       {usage.total > 0 ? (
         <span className="stats-group">
-          <DatabaseIcon />
+          <Icon name="database" size="sm" />
           <span className="stats-item">{fmtTokens(usage.total)} tok</span>
           {usage.cacheRate !== undefined && (
             <>

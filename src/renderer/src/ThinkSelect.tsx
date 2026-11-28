@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { RetryIcon } from './Icons'
+import { Icon } from './icons/Icon'
 import { Select } from './Select'
 import { describeError } from '../../shared/errors'
 import { catalogEntry, catalogModelMetaById } from '../../shared/providerCatalog'
@@ -87,21 +87,14 @@ export function ThinkSelect({
             type="button"
             className={`think-refresh${refreshing ? ' is-refreshing' : ''}`}
             aria-label="重新读取思考档位"
-            title={
-              error
-                ? describeError(error, {
-                    ...(provider ? { provider } : {}),
-                    what: '刷新思考档位'
-                  }).text
-                : '重新读取思考档位'
-            }
+            data-name="重新读取"
             disabled={refreshing}
             onClick={() => {
               setRefreshing(true)
               void refresh(providerId, model).finally(() => setRefreshing(false))
             }}
           >
-            <RetryIcon />
+            <Icon name="retry" size="sm" />
           </button>
         )}
       </div>
@@ -148,7 +141,7 @@ export function ThinkSelect({
   if (icon)
     return (
       <div className="think-pick">
-        <span className="think-glyph" title={ariaLabel ?? label ?? '思考等级'} aria-hidden="true">
+        <span className="think-glyph" aria-hidden="true">
           {icon}
         </span>
         {control}

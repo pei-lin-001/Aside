@@ -15,7 +15,7 @@ import {
 } from '../../shared/notes'
 import { describeError } from '../../shared/errors'
 import { askConfirm } from './Confirm'
-import { ArrowLeftIcon, ChevronIcon, EditIcon, PlusIcon, TrashIcon } from './Icons'
+import { Icon } from './icons/Icon'
 import { MarkdownView } from './Markdown'
 import { forgetLegacyDraft, readLegacyDrafts } from './legacyDrafts'
 import {
@@ -664,21 +664,21 @@ export function Notebook() {
       <button
         type="button"
         className="note-act"
-        title="新建笔记"
         aria-label="新建笔记"
+        data-name="新建笔记"
         disabled={!loaded}
         onClick={newNote}
       >
-        <PlusIcon />
+        <Icon name="plus" size="sm" />
       </button>
       <button
         type="button"
         className="note-act"
-        title="收起笔记"
         aria-label="收起笔记"
+        data-name="收起笔记"
         onClick={() => fold()}
       >
-        <ChevronIcon open={false} />
+        <Icon name="chevron" size="sm" />
       </button>
     </header>
   )
@@ -689,23 +689,26 @@ export function Notebook() {
       {error && <p className="note-error">{error}</p>}
       {scope === 'all' && notes.length > 0 && (
         <div className="note-search">
-          <input
-            value={query}
-            placeholder="搜索"
-            aria-label="搜索笔记"
-            onChange={(event) => {
-              setQuery(event.target.value)
-              listScroll.current = 0
-              if (listRef.current) listRef.current.scrollTop = 0
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== 'Escape' || !query) return
-              event.preventDefault()
-              // Escape clears the search before it folds the notebook.
-              event.stopPropagation()
-              setQuery('')
-            }}
-          />
+          <span className="search-field">
+            <Icon name="search" size="sm" />
+            <input
+              value={query}
+              placeholder="搜索"
+              aria-label="搜索笔记"
+              onChange={(event) => {
+                setQuery(event.target.value)
+                listScroll.current = 0
+                if (listRef.current) listRef.current.scrollTop = 0
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || !query) return
+                event.preventDefault()
+                // Escape clears the search before it folds the notebook.
+                event.stopPropagation()
+                setQuery('')
+              }}
+            />
+          </span>
         </div>
       )}
       <div
@@ -749,11 +752,11 @@ export function Notebook() {
         <button
           type="button"
           className="note-act"
-          title="返回"
           aria-label="返回笔记列表"
+          data-name="返回"
           onClick={backToList}
         >
-          <ArrowLeftIcon />
+          <Icon name="arrow-left" size="sm" />
         </button>
         <input
           className="note-title"
@@ -772,20 +775,20 @@ export function Notebook() {
         <button
           type="button"
           className="note-act note-act-danger"
-          title="删除笔记"
           aria-label="删除笔记"
+          data-name="删除笔记"
           onClick={() => void confirmRemove(note)}
         >
-          <TrashIcon />
+          <Icon name="trash" size="sm" />
         </button>
         <button
           type="button"
           className="note-act"
-          title="收起笔记"
           aria-label="收起笔记"
+          data-name="收起笔记"
           onClick={() => fold()}
         >
-          <ChevronIcon open={false} />
+          <Icon name="chevron" size="sm" />
         </button>
       </header>
       {error && <p className="note-error">{error}</p>}
@@ -850,13 +853,13 @@ export function Notebook() {
           // A click would collapse the selection before it could be carried in.
           onMouseDown={(event) => event.preventDefault()}
           onClick={toggle}
-          title="笔记"
           aria-label="笔记"
+          data-name="笔记"
           aria-keyshortcuts="Meta+J Control+J"
           aria-expanded={open}
           aria-controls="note-panel"
         >
-          <EditIcon size={15} />
+          <Icon name="note" />
         </button>
       </div>
 

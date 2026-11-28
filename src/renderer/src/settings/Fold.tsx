@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from 'react'
-import { ChevronIcon } from '../Icons'
+import { Icon } from '../icons/Icon'
 
 /**
  * A row that unfolds into its own form. The summary is what the reader scans
@@ -32,7 +32,7 @@ export function Fold({
       >
         <span className="fold-summary">{summary}</span>
         <span className="fold-chevron">
-          <ChevronIcon open={open} />
+          <Icon name="chevron" size="sm" />
         </span>
       </button>
       {open && (

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { ICONS, ICON_NAMES } from '../src/renderer/src/icons/icons.ts'
 
@@ -103,4 +106,29 @@ test('every element is one of the drawing primitives', () => {
       assert.ok(TAGS.has(match[1]), `${name} uses <${match[1]}>`)
     }
   }
+})
+
+const RENDERER = fileURLToPath(new URL('../src/renderer/src', import.meta.url))
+
+function sourceFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name)
+    return entry.isDirectory() ? sourceFiles(path) : [path]
+  })
+}
+
+test('nothing imports the retired Icons.tsx', () => {
+  const callers = sourceFiles(join(RENDERER, '..')).filter((path) =>
+    /from\s+['"][^'"]*Icons['"]/.test(readFileSync(path, 'utf8'))
+  )
+  assert.deepEqual(callers, [])
+})
+
+test('no tsx still paints a bare icon glyph', () => {
+  const hits = []
+  for (const path of sourceFiles(RENDERER).filter((file) => file.endsWith('.tsx'))) {
+    const source = readFileSync(path, 'utf8')
+    for (const match of source.matchAll(/>\s*[×＋↩✓]\s*</g)) hits.push(`${path}: ${match[0]}`)
+  }
+  assert.deepEqual(hits, [])
 })

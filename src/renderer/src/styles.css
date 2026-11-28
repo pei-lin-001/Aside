@@ -29,9 +29,6 @@
   --rule: #d9d2c2;
   --rule-2: #c7bfac;
   --hair: color-mix(in srgb, var(--ink) 6%, transparent);
-  /* A data URI is its own document and cannot read a custom property, so the
-     figure select's chevron is a token repeating --ink-3 (see §六). */
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5' fill='none' stroke='%235f695e' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   /* Ink green: the brand, and every primary action — send, selection, links,
      code, focus. */
@@ -108,6 +105,11 @@
   --ctl: 28px;
   --ctl-sm: 24px;
   --ctl-xs: 18px;
+  /* the icon set: one drawing grid, three rendered sizes, one gap to text */
+  --icon-sm: 14px;
+  --icon-md: 16px;
+  --icon-lg: 20px;
+  --icon-gap: 6px;
   /* attachment thumbnail: a file the reader can see before sending */
   --thumb: 56px;
 
@@ -178,7 +180,6 @@
   --rule: #3a3832;
   --rule-2: #4a4740;
   --hair: color-mix(in srgb, var(--ink) 8%, transparent);
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5' fill='none' stroke='%23969084' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   /* Jade lifted for a dark page; the washes darken the surface instead of
      tinting a light one, and the ink rank stays readable on them. */
@@ -336,6 +337,79 @@
   -webkit-app-region: no-drag;
 }
 
+/* --- icons ----------------------------------------------------------------
+   Icon.tsx draws inner shapes on a 24 grid; this is the only place the three
+   rendered sizes exist. A control that pairs an icon with a word uses
+   --icon-gap, so a larger icon or a longer word does not change the rhythm.
+------------------------------------------------------------------------- */
+
+.icon {
+  display: block;
+  flex: 0 0 auto;
+}
+.icon.icon-sm {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+.icon.icon-md {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+.icon.icon-lg {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+}
+
+/* A delayed name for icon-only controls. Colours are ink and paper, so the
+   same rule works on both themes; the pointer never lands on it. */
+.name-tip {
+  position: fixed;
+  z-index: 80;
+  max-width: min(240px, calc(100vw - 24px));
+  padding: 3px 7px;
+  border-radius: var(--r-xs);
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  animation: name-tip-in var(--fast) var(--ease);
+}
+.name-tip.is-below {
+  transform: translate(-50%, 0);
+}
+
+@keyframes name-tip-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A search box with a decorative lens: the lens is not in the tab order and
+   does not change the input's accessible name. */
+.search-field {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.search-field > .icon {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  color: var(--ink-3);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.search-field > input {
+  width: 100%;
+  padding-left: calc(8px + var(--icon-sm) + var(--icon-gap));
+}
+
 /* --- rail ----------------------------------------------------------------- */
 
 .rail {
@@ -466,15 +540,35 @@
   color: var(--ink-3);
 }
 
+.rail-label-icon {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+}
+
 .rail-label-toggle {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--icon-gap);
   width: 100%;
   min-height: var(--ctl-sm);
   border-radius: var(--r-sm);
   text-align: left;
   transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.rail-label-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A disclosure chevron points down when closed and turns over when open. */
+.rail-chevron {
+  transition: transform var(--fast) var(--ease);
+}
+[aria-expanded='true'] > .rail-chevron,
+[aria-expanded='true'] .rail-project-open > .rail-chevron {
+  transform: rotate(180deg);
 }
 .rail-label-toggle:hover {
   background: var(--fill-hover);
@@ -503,7 +597,7 @@
   height: var(--ctl);
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--icon-gap);
   padding: 0 8px;
   border-radius: var(--r-sm);
   color: var(--ink-2);
@@ -535,6 +629,9 @@
 }
 
 .rail-add {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
   width: 100%;
   height: var(--ctl);
   margin-top: 6px;
@@ -601,12 +698,14 @@
 
 .rail-del {
   flex: 0 0 var(--ctl-sm);
+  width: var(--ctl-sm);
   height: var(--ctl-sm);
   margin-right: 2px;
+  display: grid;
+  place-items: center;
   border-radius: var(--r-sm);
   color: var(--ink-3);
   opacity: 0;
-  font-size: var(--fs-lg);
   line-height: 1;
   transition: opacity var(--fast) var(--ease), background var(--fast) var(--ease);
 }
@@ -644,7 +743,7 @@
 .ghost-icon {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--icon-gap);
 }
 .ghost-icon svg {
   flex: 0 0 auto;
@@ -818,7 +917,7 @@
 .tool-run-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--icon-gap);
   min-height: var(--ctl-sm);
   padding: 0 9px 0 8px;
   border-radius: var(--r-sm);
@@ -836,6 +935,10 @@
 }
 .tool-run-count {
   color: var(--ink-3);
+}
+.tool-run-head > .icon {
+  color: var(--ink-3);
+  opacity: 0.8;
 }
 .tool-run-list {
   display: flex;
@@ -872,28 +975,19 @@
 .tool-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--icon-gap);
   min-width: 0;
   font-size: var(--fs-xs);
   line-height: 1.6;
 }
 
-.tool-head::before {
-  content: '';
-  flex: 0 0 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  opacity: 0.55;
-}
-
-.tool.is-error .tool-head::before {
-  background: var(--danger);
+.tool-head > .icon {
+  color: var(--ink-3);
   opacity: 0.8;
 }
-
-.tool.is-pending .tool-head::before {
-  background: var(--ink-3);
+.tool.is-error .tool-head > .icon {
+  color: var(--danger);
+  opacity: 0.9;
 }
 
 .tool-name {
@@ -1092,7 +1186,7 @@
   z-index: 40;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--icon-gap);
   height: var(--ctl-sm);
   padding: 0 9px 0 7px;
   border-radius: var(--r-sm);
@@ -1176,7 +1270,7 @@
 .fork-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--icon-gap);
   max-width: 100%;
   height: var(--ctl-sm);
   padding: 0 9px;
@@ -1533,7 +1627,7 @@
 .think-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--icon-gap);
   height: 22px;
   margin-left: -5px;
   padding: 0 7px 0 5px;
@@ -1549,10 +1643,11 @@
 
 .think-chevron {
   flex: 0 0 auto;
+  transform: rotate(-90deg);
   transition: transform var(--fast) var(--ease);
 }
 .think-open .think-chevron {
-  transform: rotate(90deg);
+  transform: none;
 }
 
 .think-count {
@@ -1583,7 +1678,7 @@
 .process-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--icon-gap);
   max-width: 100%;
   min-height: 22px;
   margin-left: -5px;
@@ -1601,10 +1696,11 @@
 
 .process-chevron {
   flex: 0 0 auto;
+  transform: rotate(-90deg);
   transition: transform var(--fast) var(--ease);
 }
 .process-open .process-chevron {
-  transform: rotate(90deg);
+  transform: none;
 }
 
 .process-summary {
@@ -1686,10 +1782,11 @@
   }
 
   .code-copy {
+    width: var(--ctl-sm);
     height: var(--ctl-sm);
-    padding: 0 8px;
+    display: grid;
+    place-items: center;
     border-radius: var(--r-sm);
-    font-size: var(--fs-xs);
     color: var(--ink-3);
     transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
   }
@@ -1946,7 +2043,7 @@
 .attach-chip-open {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--icon-gap);
   max-width: 100%;
   padding: 4px 8px;
   border-radius: var(--r-sm);
@@ -2217,7 +2314,7 @@
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 5px;
+  gap: var(--icon-gap);
   min-width: 0;
 }
 
@@ -2373,7 +2470,8 @@
 }
 .select-check {
   flex: 0 0 auto;
-  font-size: var(--fs-2xs);
+  display: grid;
+  place-items: center;
   color: var(--accent);
 }
 .select-check[data-on='false'] {
@@ -2542,7 +2640,7 @@ button.crumb:hover {
 .inherit-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--icon-gap);
   width: 100%;
   height: var(--ctl);
   padding: 0 10px;
@@ -2656,7 +2754,9 @@ button.crumb:hover {
 }
 
 .sheet-nav-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
   width: 100%;
   margin-bottom: 1px;
   padding: 7px 10px;
@@ -2762,7 +2862,7 @@ button.crumb:hover {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--icon-gap);
 }
 
 .set-control .select {
@@ -2779,6 +2879,9 @@ button.crumb:hover {
 }
 
 .seg-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-gap);
   height: var(--ctl-sm);
   padding: 0 10px;
   border-radius: 999px;
@@ -2887,7 +2990,7 @@ button.crumb:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--icon-gap);
   height: var(--ctl);
   padding: 0 12px;
   border-radius: var(--r-sm);
@@ -2927,7 +3030,7 @@ button.crumb:hover {
 .btn-add {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--icon-gap);
   width: 100%;
   height: 32px;
   padding: 0 10px;
@@ -3216,7 +3319,7 @@ button.crumb:hover {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--icon-gap);
   height: var(--ctl-sm);
   padding: 0 6px;
   border-radius: var(--r-sm);
@@ -3757,13 +3860,21 @@ button.crumb:hover {
     width: 5em;
   }
   .figure select {
-    padding-right: 20px;
-    /* A data URI is its own document and cannot read a custom property, so
-       the chevron is a token (the value of --ink-3, re-inked in the dark block). */
-    background-image: var(--select-chevron);
-    background-repeat: no-repeat;
-    background-position: right 3px center;
+    padding-right: 22px;
     cursor: pointer;
+  }
+  .figure-select {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .figure-select > .icon {
+    position: absolute;
+    top: 50%;
+    right: 4px;
+    color: var(--ink-3);
+    pointer-events: none;
+    transform: translateY(-50%);
   }
   .figure :is(select, input:is([type='number'], [type='text'], :not([type]))):hover,
   .figure :is(select, input:is([type='number'], [type='text'], :not([type]))):focus {
@@ -4008,6 +4119,10 @@ button.crumb:hover {
   flex: 0 0 auto;
   display: grid;
   color: var(--ink-3);
+  transition: transform var(--fast) var(--ease);
+}
+.fold.is-open .fold-chevron {
+  transform: rotate(180deg);
 }
 
 .sum-main {
@@ -4874,6 +4989,10 @@ button.crumb:hover {
   font-size: var(--fs-xs);
   color: var(--ink);
 }
+.note-search .search-field > input {
+  padding-left: calc(8px + var(--icon-sm) + var(--icon-gap));
+}
+
 .note-search input::placeholder {
   color: var(--ink-3);
 }

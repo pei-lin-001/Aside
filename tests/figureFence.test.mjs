@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { figureFence } from '../src/renderer/src/figureFence.ts'
+import { ICONS } from '../src/renderer/src/icons/icons.ts'
 
 const text = (value) => ({ type: 'text', value })
 const el = (tagName, properties = {}, children = []) => ({
@@ -335,4 +336,25 @@ test('外链在 <a> 上保留（交给系统浏览器），但脚本协议仍然
   assert.equal(ok.properties.href, 'https://a.b/c')
   assert.equal(script.properties.href, undefined)
   assert.equal(file.properties.href, undefined)
+})
+
+const iconPath = (name) => /<path\s+d="([^"]+)"/.exec(ICONS[name])[1]
+
+test('图示的步骤箭头和下拉箭头取 icons.ts 的 path', () => {
+  const tree = run(
+    root(
+      fence(
+        'html',
+        '<div class="steps"><p>a</p></div><select data-var="x"><option value="a">甲</option></select>'
+      )
+    )
+  )
+  const [prev, next] = tags(tree, 'button').filter((button) => button.properties['data-step'])
+  assert.equal(tags(prev, 'path')[0].properties.d, iconPath('chevron-left'))
+  assert.equal(tags(next, 'path')[0].properties.d, iconPath('chevron-right'))
+
+  const wrapper = tags(tree, 'span').find((node) => node.properties?.className?.includes('figure-select'))
+  assert.ok(wrapper)
+  assert.equal(tags(wrapper, 'select')[0].properties.dataVar, 'x')
+  assert.equal(tags(wrapper, 'path')[0].properties.d, iconPath('chevron'))
 })

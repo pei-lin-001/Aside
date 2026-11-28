@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { MessageNode, Part, Session, ToolCall } from '../../shared/types'
-import { CheckIcon, CopyIcon, ForkIcon, RetryIcon } from './Icons'
+import { Icon } from './icons/Icon'
+import type { IconName } from './icons/icons'
 import { ErrorNote } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
 import { MarkdownView } from './Markdown'
@@ -45,16 +46,7 @@ function Thoughts({ reasoning, live }: { reasoning: string; live: boolean }) {
         aria-expanded={open}
         onClick={() => setManual(!open)}
       >
-        <svg className="think-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <path
-            d="M3.5 2.5 6.5 5 3.5 7.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <Icon name="chevron" size="sm" className="think-chevron" />
         <span>思考</span>
         <span className="think-count">{chars > 999 ? `${(chars / 1000).toFixed(1)}k` : chars} 字</span>
       </button>
@@ -82,6 +74,16 @@ const TOOL_STATE: Record<string, string> = {
   denied: '已拒绝'
 }
 
+/** One mark per tool, so a long transcript can be scanned by verb. */
+const TOOL_ICON: Record<string, IconName> = {
+  ls: 'folder',
+  read: 'file',
+  grep: 'search',
+  find: 'find',
+  write: 'file-plus',
+  edit: 'edit'
+}
+
 function ToolRow({
   call,
   open,
@@ -99,6 +101,7 @@ function ToolRow({
       onClick={call.status === 'pending' ? undefined : toggle}
     >
       <div className="tool-head">
+        <Icon name={TOOL_ICON[call.name] ?? 'process'} size="sm" />
         <span className="tool-name">{TOOL_NAME[call.name] ?? call.name}</span>
         <span className="tool-arg">{call.args}</span>
         {call.status === 'pending' ? (
@@ -202,6 +205,7 @@ function ToolRun({
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
       >
+        <Icon name="process" size="sm" />
         <span className="tool-run-count">
           {calls.length} 次调用{running ? ' · 执行中' : ''}
         </span>
@@ -252,22 +256,8 @@ function ProcessFold({
   return (
     <div className={`process ${open ? 'process-open' : ''}`}>
       <button type="button" className="process-toggle" aria-expanded={open} onClick={onToggle}>
-        <svg
-          className="process-chevron"
-          width="10"
-          height="10"
-          viewBox="0 0 10 10"
-          aria-hidden="true"
-        >
-          <path
-            d="M3.5 2.5 6.5 5 3.5 7.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <Icon name="process" size="sm" />
+        <Icon name="chevron" size="sm" className="process-chevron" />
         {live ? (
           <span className="process-live">
             <span className="process-dot" aria-hidden="true" />
@@ -460,10 +450,10 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
                   type="button"
                   className="msg-act"
                   onClick={copy}
-                  title={copied ? '已复制' : '复制'}
                   aria-label={copied ? '已复制' : '复制'}
+                  data-name={copied ? '已复制' : '复制'}
                 >
-                  {copied ? <CheckIcon /> : <CopyIcon />}
+                  <Icon name={copied ? 'check' : 'copy'} />
                 </button>
               )}
               {!isUser && tail && forks.length === 0 && (
@@ -471,10 +461,10 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
                   type="button"
                   className="msg-act"
                   onClick={() => void retry(threadId)}
-                  title="重试"
                   aria-label="重试"
+                  data-name="重试"
                 >
-                  <RetryIcon />
+                  <Icon name="retry" />
                 </button>
               )}
             </div>
@@ -487,9 +477,8 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
                 type="button"
                 className="fork-chip"
                 onClick={() => focus(thread.id)}
-                title="打开分支"
               >
-                <ForkIcon size={13} />
+                <Icon name="fork" size="sm" />
                 <span className="fork-chip-label">{threadLabel(session, thread)}</span>
                 {thread.nodeIds.length === 0 && <span className="fork-chip-dot" />}
               </button>
@@ -510,7 +499,7 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
               window.getSelection()?.removeAllRanges()
             }}
           >
-            <ForkIcon size={12} /> 分支
+            <Icon name="fork" size="sm" /> 分支
           </button>,
           document.body
         )}
@@ -520,10 +509,10 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
             type="button"
             className="fork-glyph"
             onClick={() => fork(threadId, node.id)}
-            title="开分支"
             aria-label="从这条回答开一条分支"
+            data-name="开分支"
           >
-            <ForkIcon size={16} />
+            <Icon name="fork" />
           </button>
         </div>
       )}

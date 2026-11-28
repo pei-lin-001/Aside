@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Preset } from '../../../shared/types'
 import { askConfirm } from '../Confirm'
+import { Icon } from '../icons/Icon'
 import { ModelField } from '../ModelField'
 import { Select } from '../Select'
 import { ThinkSelect } from '../ThinkSelect'
@@ -187,6 +188,7 @@ export function PresetsPage() {
                     className="btn btn-danger-quiet"
                     onClick={() => void removePreset(preset)}
                   >
+                    <Icon name="trash" size="sm" />
                     删除预设
                   </button>
                 </div>
@@ -211,7 +213,8 @@ export function PresetsPage() {
             setOpenId(preset.id)
           }}
         >
-          <span aria-hidden="true">＋</span> 添加预设
+          <Icon name="plus" size="sm" />
+          添加预设
         </button>
       </section>
     </>

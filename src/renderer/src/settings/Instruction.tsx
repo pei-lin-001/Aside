@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import { DEFAULT_PROMPTS, type PromptOverrides } from '../../../shared/prompts'
+import { Icon } from '../icons/Icon'
 import { estimateTokens } from '../session'
 import { useChat } from '../store'
 import { fmtExact } from './charts/scale'
@@ -88,6 +89,7 @@ export function InstructionPage() {
                 disabled={stored === undefined}
                 onClick={() => clear(key)}
               >
+                <Icon name="restore" size="sm" />
                 恢复内置
               </button>
             </div>

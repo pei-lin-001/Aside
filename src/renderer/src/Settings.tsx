@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Icon } from './icons/Icon'
+import type { IconName } from './icons/icons'
 import { useChat } from './store'
 import { DataPage } from './settings/Data'
 import { InstructionPage } from './settings/Instruction'
@@ -13,13 +15,18 @@ import { UsagePage } from './settings/Usage'
  * what is on disk. The frame stays put; only the right column scrolls.
  */
 const PAGES = [
-  { id: 'presets', label: '模型预设', Page: PresetsPage },
-  { id: 'providers', label: '供应商', Page: ProvidersPage },
-  { id: 'instruction', label: '指令', Page: InstructionPage },
-  { id: 'reading', label: '阅读', Page: ReadingPage },
-  { id: 'usage', label: '用量', Page: UsagePage },
-  { id: 'data', label: '数据', Page: DataPage }
-] as const
+  { id: 'presets', label: '模型预设', icon: 'sliders', Page: PresetsPage },
+  { id: 'providers', label: '供应商', icon: 'server', Page: ProvidersPage },
+  { id: 'instruction', label: '指令', icon: 'quote', Page: InstructionPage },
+  { id: 'reading', label: '阅读', icon: 'book', Page: ReadingPage },
+  { id: 'usage', label: '用量', icon: 'chart', Page: UsagePage },
+  { id: 'data', label: '数据', icon: 'database', Page: DataPage }
+] as const satisfies readonly {
+  id: string
+  label: string
+  icon: IconName
+  Page: () => ReactNode
+}[]
 
 type PageId = (typeof PAGES)[number]['id']
 
@@ -60,8 +67,13 @@ export function Settings() {
       >
         <header className="sheet-head">
           <h2>设置</h2>
-          <button className="close" onClick={() => setOpen(false)} aria-label="关闭设置">
-            ×
+          <button
+            className="close"
+            onClick={() => setOpen(false)}
+            aria-label="关闭设置"
+            data-name="关闭设置"
+          >
+            <Icon name="close" />
           </button>
         </header>
 
@@ -74,6 +86,7 @@ export function Settings() {
                 aria-current={item.id === page ? 'page' : undefined}
                 onClick={() => setPage(item.id)}
               >
+                <Icon name={item.icon} size="sm" />
                 {item.label}
               </button>
             ))}

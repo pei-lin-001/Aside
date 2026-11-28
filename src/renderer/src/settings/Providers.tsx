@@ -8,6 +8,7 @@ import {
   thinkingFormatOf
 } from '../../../shared/providerConfig'
 import { askConfirm } from '../Confirm'
+import { Icon } from '../icons/Icon'
 import { ProviderAccount } from '../ProviderAccount'
 import { Select } from '../Select'
 import { uid } from '../session'
@@ -372,6 +373,7 @@ export function ProvidersPage() {
                     className="btn btn-danger-quiet"
                     onClick={() => void removeProvider(provider)}
                   >
+                    <Icon name="trash" size="sm" />
                     删除供应商
                   </button>
                 </div>
@@ -383,15 +385,18 @@ export function ProvidersPage() {
         {picking ? (
           <div className="template-picker" role="group" aria-label="选择一个供应商">
             <div className="template-head">
-              <input
-                className="in template-search"
-                placeholder="搜索"
-                aria-label="搜索供应商"
-                autoFocus
-                value={query}
-                spellCheck={false}
-                onChange={(event) => setQuery(event.target.value)}
-              />
+              <span className="search-field template-search">
+                <Icon name="search" size="sm" />
+                <input
+                  className="in"
+                  placeholder="搜索"
+                  aria-label="搜索供应商"
+                  autoFocus
+                  value={query}
+                  spellCheck={false}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </span>
               <button type="button" className="btn btn-quiet" onClick={closePicker}>
                 取消
               </button>
@@ -425,7 +430,8 @@ export function ProvidersPage() {
           </div>
         ) : (
           <button type="button" className="btn-add" onClick={() => setPicking(true)}>
-            <span aria-hidden="true">＋</span> 添加供应商
+            <Icon name="plus" size="sm" />
+            添加供应商
           </button>
         )}
       </section>

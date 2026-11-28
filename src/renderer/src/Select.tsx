@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Icon } from './icons/Icon'
 
 export interface SelectOption {
   value: string
@@ -158,16 +159,7 @@ export function Select({
         }}
       >
         <span className="select-value">{selected?.label ?? '—'}</span>
-        <svg className="select-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <path
-            d="M2.5 4 5 6.5 7.5 4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <Icon name="chevron" size="sm" className="select-chevron" />
       </button>
 
       {open && (
@@ -225,7 +217,7 @@ export function Select({
                     its slot even when the row is not the chosen one. */}
                 {option.hint && <span className="select-option-hint">{option.hint}</span>}
                 <span className="select-check" data-on={option.value === value} aria-hidden="true">
-                  ✓
+                  <Icon name="check" size="sm" />
                 </span>
               </button>
             ))}

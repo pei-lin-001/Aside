@@ -7,6 +7,7 @@ import remarkMath from 'remark-math'
 import katex from 'katex'
 import { codeToHtml } from 'shiki'
 import { WidgetFigure } from './Figure'
+import { Icon } from './icons/Icon'
 import { scopeCss } from './figureCss'
 import { displayMath } from './displayMath'
 import { figureFence } from './figureFence'
@@ -104,8 +105,14 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live?: bo
     <figure className="code">
       <figcaption className="code-bar">
         <span className="code-lang">{lang || 'text'}</span>
-        <button className="code-copy" onClick={copy} type="button">
-          {copied ? '已复制' : '复制'}
+        <button
+          className="code-copy"
+          onClick={copy}
+          type="button"
+          aria-label={copied ? '已复制' : '复制'}
+          data-name={copied ? '已复制' : '复制'}
+        >
+          <Icon name={copied ? 'check' : 'copy'} size="sm" />
         </button>
       </figcaption>
       {html ? (

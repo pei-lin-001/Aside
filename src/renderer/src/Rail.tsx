@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Project, SessionMeta } from '../../shared/types'
-import { ChevronIcon, FolderIcon, GearIcon, PanelIcon } from './Icons'
+import { Icon } from './icons/Icon'
 import { askConfirm } from './Confirm'
 import { useChat } from './store'
 
@@ -47,8 +47,8 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       </button>
       <button
         className="rail-del"
-        title="删除对话"
         aria-label="删除这场对话"
+        data-name="删除对话"
         onClick={() => {
           void askConfirm({
             title: `删除「${session.title || '未命名的钻研'}」？`,
@@ -56,7 +56,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           }).then((yes) => yes && void removeSession(session.id))
         }}
       >
-        ×
+        <Icon name="trash" size="sm" />
       </button>
     </div>
   )
@@ -106,14 +106,14 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           <button
             className="rail-fold"
             onClick={onFold}
-            title="收起对话列表"
             aria-label="收起对话列表"
             aria-expanded
+            data-name="收起对话列表"
           >
-            <PanelIcon open />
+            <Icon name="panel" />
           </button>
-          <button className="rail-new" onClick={startChat} title="新对话">
-            ＋
+          <button className="rail-new" onClick={startChat} aria-label="新对话" data-name="新对话">
+            <Icon name="plus" />
           </button>
         </div>
       </div>
@@ -126,14 +126,24 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
               aria-expanded={chatsOpen}
               onClick={toggleChats}
             >
-              <ChevronIcon open={chatsOpen} />
-              <span>对话</span>
+              <Icon name="chat" size="sm" />
+              <span className="rail-label-text">对话</span>
+              <Icon
+                name="chevron"
+                size="sm"
+                className="rail-chevron"
+              />
             </button>
             {chatsOpen && loose.map((session) => row(session, false))}
           </>
         )}
 
-        {projects.length > 0 && <h3 className="rail-label">项目</h3>}
+        {projects.length > 0 && (
+          <h3 className="rail-label rail-label-icon">
+            <Icon name="folder" size="sm" />
+            项目
+          </h3>
+        )}
         {projects.map((project) => {
           const open = !foldedProjects.includes(project.id)
           return (
@@ -145,25 +155,25 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                   aria-expanded={open}
                   title={project.root}
                 >
-                  <ChevronIcon open={open} />
-                  <FolderIcon />
+                  <Icon name="chevron" size="sm" className="rail-chevron" />
+                  <Icon name="folder" size="sm" />
                   <span className="rail-project-name">{project.name}</span>
                 </button>
                 <button
                   className="rail-del rail-project-new"
-                  title="在这个项目里新开对话"
                   aria-label="在这个项目里新开对话"
+                  data-name="新对话"
                   onClick={() => void newSession(project.id)}
                 >
-                  ＋
+                  <Icon name="plus" size="sm" />
                 </button>
                 <button
                   className="rail-del rail-project-del"
-                  title="移除项目"
                   aria-label={`移除项目「${project.name}」`}
+                  data-name="移除项目"
                   onClick={() => void remove(project)}
                 >
-                  ×
+                  <Icon name="trash" size="sm" />
                 </button>
               </div>
               {open && chatsIn(project).map((session) => row(session, true))}
@@ -172,12 +182,13 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         })}
 
         <button className="rail-add" onClick={() => void addProject()}>
-          ＋ 打开文件夹
+          <Icon name="folder-plus" size="sm" />
+          打开文件夹
         </button>
       </div>
       <div className="rail-foot">
         <button className="ghost ghost-icon" onClick={() => setSettingsOpen(true)}>
-          <GearIcon />
+          <Icon name="settings" size="sm" />
           设置
         </button>
       </div>

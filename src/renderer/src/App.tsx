@@ -3,7 +3,8 @@ import { ConfirmHost } from './Confirm'
 import { Conversation } from './Conversation'
 import { Margin } from './Margin'
 import { Notebook } from './Notebook'
-import { PanelIcon } from './Icons'
+import { HoverNames } from './HoverNames'
+import { Icon } from './icons/Icon'
 import { Rail } from './Rail'
 import { NoticeBar } from './Notice'
 import { Settings } from './Settings'
@@ -57,6 +58,7 @@ export function App() {
         <p>{failure.text}</p>
         {failure.detail && <p className="boot-detail">{failure.detail}</p>}
         <button className="btn btn-secondary" onClick={() => void boot()}>
+          <Icon name="retry" size="sm" />
           重试
         </button>
       </div>
@@ -84,11 +86,11 @@ export function App() {
                   type="button"
                   className="rail-unfold"
                   onClick={toggleRail}
-                  title="展开对话列表"
                   aria-label="展开对话列表"
                   aria-expanded={rail}
+                  data-name="展开对话列表"
                 >
-                  <PanelIcon open={false} />
+                  <Icon name="panel" />
                 </button>
               )}
               {!blank && (
@@ -103,6 +105,7 @@ export function App() {
       <Settings />
       <ConfirmHost />
       <NoticeBar />
+      <HoverNames />
     </div>
   )
 }

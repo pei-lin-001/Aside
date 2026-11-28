@@ -11,7 +11,7 @@ import {
 } from '../../shared/attachments'
 import { describeError, type DescribedError } from '../../shared/errors'
 import { useChat } from './store'
-import { CloseIcon, FileIcon } from './Icons'
+import { Icon } from './icons/Icon'
 
 /** A file waiting in the composer: stored already, not yet sent. */
 export interface PendingAttachment {
@@ -196,8 +196,14 @@ export function AttachmentThumb({
         {url ? <img src={url} alt="" draggable={false} /> : <span className="attach-thumb-empty" />}
       </button>
       {removable && (
-        <button type="button" className="attach-remove" onClick={onRemove} aria-label={`去掉 ${ref.name}`}>
-          <CloseIcon />
+        <button
+          type="button"
+          className="attach-remove"
+          onClick={onRemove}
+          aria-label={`去掉 ${ref.name}`}
+          data-name="去掉附件"
+        >
+          <Icon name="close" size="sm" />
         </button>
       )}
     </span>
@@ -226,13 +232,19 @@ export function AttachmentChip({
         title={ref.name}
         aria-label={ref.name}
       >
-        <FileIcon />
+        <Icon name="file" size="sm" />
         <span className="attach-chip-name">{ref.name}</span>
         <span className="attach-chip-size">{formatFileSize(ref.size)}</span>
       </button>
       {onRemove && (
-        <button type="button" className="attach-remove" onClick={onRemove} aria-label={`去掉 ${ref.name}`}>
-          <CloseIcon />
+        <button
+          type="button"
+          className="attach-remove"
+          onClick={onRemove}
+          aria-label={`去掉 ${ref.name}`}
+          data-name="去掉附件"
+        >
+          <Icon name="close" size="sm" />
         </button>
       )}
     </span>
@@ -298,8 +310,9 @@ export function AttachmentViewer({ ref, onClose }: { ref: AttachmentRef; onClose
         className="attach-viewer-close"
         onClick={onClose}
         aria-label="关闭"
+        data-name="关闭"
       >
-        <CloseIcon />
+        <Icon name="close" />
       </button>
       {url && (
         <img

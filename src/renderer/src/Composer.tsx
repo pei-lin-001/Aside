@@ -8,7 +8,7 @@ import {
   type PendingAttachment,
   openAttachment
 } from './attachmentView'
-import { PaperclipIcon, SendIcon, StopIcon, ThinkIcon } from './Icons'
+import { Icon } from './icons/Icon'
 import { Select } from './Select'
 import { StatsLine } from './StatsLine'
 import { ThinkSelect } from './ThinkSelect'
@@ -245,10 +245,10 @@ export function Composer({
               type="button"
               className="attach-button"
               onClick={() => void pick()}
-              title="添加附件"
               aria-label="添加附件"
+              data-name="添加附件"
             >
-              <PaperclipIcon />
+              <Icon name="attach" />
             </button>
             {settings && settings.presets.length > 0 ? (
               <div className="composer-picks">
@@ -267,7 +267,7 @@ export function Composer({
                 />
                 <ThinkSelect
                   variant="quiet"
-                  icon={<ThinkIcon />}
+                  icon={<Icon name="think" size="sm" />}
                   ariaLabel="思考强度"
                   hideWhenUnavailable
                   providerId={preset?.providerId ?? ''}
@@ -287,10 +287,10 @@ export function Composer({
               type="button"
               className="send send-stop"
               onClick={stop}
-              title="停止生成"
               aria-label="停止生成"
+              data-name="停止生成"
             >
-              <StopIcon />
+              <Icon name="stop" />
             </button>
           ) : (
             <button
@@ -298,10 +298,10 @@ export function Composer({
               className="send"
               onClick={submit}
               disabled={!text.trim() && !attachments.length}
-              title="发送"
               aria-label="发送"
+              data-name="发送"
             >
-              <SendIcon />
+              <Icon name="send" />
             </button>
           )}
         </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CloseIcon } from './Icons'
+import { Icon } from './icons/Icon'
 import { CopyTextButton } from './ErrorNote'
 import {
   EMPTY_NOTICE_CLOCK,
@@ -108,12 +108,13 @@ export function NoticeBar() {
           type="button"
           className="notice-close"
           aria-label="关闭"
+          data-name="关闭"
           onClick={(event) => {
             event.stopPropagation()
             dismiss()
           }}
         >
-          <CloseIcon />
+          <Icon name="close" />
         </button>
       </div>
       {openDetail && shown.detail && (

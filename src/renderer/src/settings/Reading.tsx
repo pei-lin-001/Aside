@@ -1,3 +1,4 @@
+import { Icon } from '../icons/Icon'
 import { MarkdownView } from '../Markdown'
 import { Select } from '../Select'
 import { READING_FONTS, normalizeReading } from '../../../shared/reading'
@@ -28,6 +29,8 @@ const LEADINGS = [
   { value: 1.78, label: '标准' },
   { value: 1.9, label: '松' }
 ]
+const THEME_ICONS = { system: 'monitor', light: 'sun', dark: 'moon' } as const
+
 const COLUMNS = [
   { value: 620, label: '窄 620' },
   { value: 700, label: '标准 700' },
@@ -74,6 +77,7 @@ export function ReadingPage() {
                       update({ preferences: { ...settings.preferences, theme: option.value } })
                     }
                   >
+                    <Icon name={THEME_ICONS[option.value]} size="sm" />
                     {option.label}
                   </button>
                 ))}

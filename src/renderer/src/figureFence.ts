@@ -1,4 +1,5 @@
 import { fromHtml } from 'hast-util-from-html'
+import { ICONS } from './icons/icons.ts'
 import { linkHrefIsAllowed, styleIsSafe, urlIsAllowed } from './figureHtml.ts'
 
 /**
@@ -169,15 +170,34 @@ function selectInitial(select: HNode) {
   visit(select)
 }
 
-const chevron = (d: string): HNode => ({
+/** The one path inside an icon, so the figure draws the same geometry as the app. */
+function iconPath(name: keyof typeof ICONS): string {
+  return /<path\s+d="([^"]+)"/.exec(ICONS[name])?.[1] ?? ''
+}
+
+/**
+ * The figure lives in the prose DOM, not an iframe, but it is generated as data
+ * before React sees it. It reads the path from `icons.ts` and draws with the
+ * same pen; the size comes from `.icon-sm` so the token has one definition.
+ */
+const iconNode = (name: keyof typeof ICONS): HNode => ({
   type: 'element',
   tagName: 'svg',
-  properties: { width: 12, height: 12, viewBox: '0 0 12 12', ariaHidden: 'true' },
+  properties: {
+    className: ['icon', 'icon-sm'],
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.6,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    ariaHidden: 'true'
+  },
   children: [
     {
       type: 'element',
       tagName: 'path',
-      properties: { d, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' },
+      properties: { d: iconPath(name), fill: 'none' },
       children: []
     }
   ]
@@ -187,8 +207,26 @@ const stepButton = (which: 'prev' | 'next', label: string): HNode => ({
   type: 'element',
   tagName: 'button',
   properties: { type: 'button', 'data-step': which, ariaLabel: label },
-  children: [chevron(which === 'prev' ? 'M7.5 2.5 4 6l3.5 3.5' : 'M4.5 2.5 8 6 4.5 9.5')]
+  children: [iconNode(which === 'prev' ? 'chevron-left' : 'chevron-right')]
 })
+
+/** A select owns no children a pseudo-element could draw; the arrow sits beside it. */
+function wrapSelect(select: HNode): HNode {
+  return {
+    type: 'element',
+    tagName: 'span',
+    properties: { className: ['figure-select'] },
+    children: [select, iconNode('chevron')]
+  }
+}
+
+function wrapSelects(nodes: HNode[]): HNode[] {
+  return nodes.map((node) => {
+    if (isElement(node) && (node.tagName ?? '').toLowerCase() === 'select') return wrapSelect(node)
+    if (node.children) node.children = wrapSelects(node.children)
+    return node
+  })
+}
 
 /**
  * Previous / next and the counter, appended to every `.steps`. They are made
@@ -269,7 +307,9 @@ function drivesFigure(node: HNode): boolean {
 }
 
 const CONTROL_TAGS = new Set(['label', 'input', 'select', 'output'])
-const isControl = (node: HNode) => isElement(node) && CONTROL_TAGS.has((node.tagName ?? '').toLowerCase())
+const isControl = (node: HNode) =>
+  isElement(node) &&
+  (CONTROL_TAGS.has((node.tagName ?? '').toLowerCase()) || classesOf(node).includes('figure-select'))
 const isBlankText = (node: HNode) => node.type === 'text' && !(node.value ?? '').trim()
 
 /**
@@ -345,7 +385,9 @@ export function figureFence(options: FigureFenceOptions) {
           const parsed = parse(textOf(code))
           const ids = new Set<string>()
           for (const child of parsed) collectIds(child, ids)
-          const content = groupControls(convertMath(filterAndPrefix(parsed, figId, ids, options)))
+          const content = groupControls(
+            convertMath(wrapSelects(filterAndPrefix(parsed, figId, ids, options)))
+          )
           children[i] = {
             type: 'element',
             tagName: 'div',
