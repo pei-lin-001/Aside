@@ -75,15 +75,26 @@ test('代码行号在 [data-src] 之外', async () => {
   assert.doesNotMatch(source, /doc-ln"[^>]*data-src/, '行号自己带了 data-src')
 })
 
-// 2.7: a file session reads like any conversation row, with a glyph before the
-// title; the project name opens the project page while the chevron folds.
-test('左栏的文件会话行带 file 图标', async () => {
+// 5: browsing moved from the project page into the rail's popover; the row is
+// a plain conversation row again, and the project's name opens its files.
+test('左栏的项目名打开文件弹出层，会话行不再带 file 图标', async () => {
   const rail = await read('Rail.tsx')
-  assert.match(
+  assert.doesNotMatch(
     rail,
     /session\.doc\s*&&\s*<Icon name="file"/,
-    'Rail 没有给带 doc 的会话行加 file 图标'
+    'Rail 还在给带 doc 的会话行加 file 图标'
   )
+  assert.match(rail, /openBrowser\(project\.id\)/, '项目名没有打开文件弹出层')
+  assert.doesNotMatch(rail, /onClick=\{\(\) => openProject\(/, '项目名还在打开项目页')
+})
+
+test('App 渲染 RailBrowser 与 QuickOpen，左栏开关来自 store', async () => {
+  const app = await read('App.tsx')
+  assert.match(app, /from '\.\/RailBrowser'/, 'App 没有 import RailBrowser')
+  assert.match(app, /<RailBrowser\b/, 'App 没有用 <RailBrowser>')
+  assert.match(app, /from '\.\/QuickOpen'/, 'App 没有 import QuickOpen')
+  assert.match(app, /<QuickOpen\b/, 'App 没有用 <QuickOpen>')
+  assert.match(app, /s\.railOpen/, 'App 的左栏开关没有从 store 取')
 })
 
 test('滚动容器只有一个类名，不在各面板里重复列出', async () => {

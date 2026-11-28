@@ -37,7 +37,8 @@ export type { ToolSpec } from '../shared/toolSchemas.ts'
  */
 
 const MAX_ENTRIES = 300
-const MAX_FILES = 4000
+/** Also the ⌘P index's cap: one walk bound for the tools and the browser. */
+export const MAX_FILES = 4000
 const MAX_HITS = 80
 const MAX_FIND = 300
 const MAX_LINES = 400

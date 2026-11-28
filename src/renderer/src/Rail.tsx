@@ -24,7 +24,9 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   // this list on every streamed frame.
   const currentId = useChat((s) => s.session?.id)
   const openSession = useChat((s) => s.openSession)
-  const openProject = useChat((s) => s.openProject)
+  const browserProject = useChat((s) => s.browser?.projectId)
+  const openBrowser = useChat((s) => s.openBrowser)
+  const closeBrowser = useChat((s) => s.closeBrowser)
   const newSession = useChat((s) => s.newSession)
   const removeSession = useChat((s) => s.removeSession)
   const addProject = useChat((s) => s.addProject)
@@ -49,12 +51,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
       >
         <button className="rail-open" onClick={() => void openSession(session.id)} title={title}>
-          {/* openSession sends a file session to its document, so the glyph says
-              what the row will show before it is clicked. */}
-          <span className="rail-title-row">
-            {session.doc && <Icon name="file" size="sm" className="rail-file" />}
-            <span className="rail-title">{title}</span>
-          </span>
+          <span className="rail-title">{title}</span>
           <span className="rail-date">{dateLabel(session.updatedAt)}</span>
         </button>
         <button
@@ -190,8 +187,12 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
               <div className="rail-project-row">
                 <button
                   className="rail-project-open"
-                  onClick={() => openProject(project.id)}
+                  onClick={() =>
+                    browserProject === project.id ? closeBrowser() : openBrowser(project.id)
+                  }
                   title={project.root}
+                  aria-expanded={browserProject === project.id}
+                  data-browser-anchor={project.id}
                 >
                   <Icon name="folder" size="sm" />
                   <span className="rail-project-name">{project.name}</span>
@@ -212,7 +213,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                 >
                   <Icon name="trash" size="sm" />
                 </button>
-                {/* The name opens the project page; this end cap is the
+                {/* The name opens this project's files; this end cap is the
                     folder's own fold, so both stay one click apart. */}
                 <button
                   type="button"

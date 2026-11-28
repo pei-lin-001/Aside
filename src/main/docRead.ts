@@ -1,9 +1,9 @@
 import { readFile, readdir, stat } from 'node:fs/promises'
-import type { DocEntry, DocFile, DocListing, DocProbe, Project } from '../shared/types.ts'
-import { SKIP_DIRS, showPath } from './fileWalk.ts'
+import type { DocEntry, DocFile, DocIndex, DocListing, DocProbe, Project } from '../shared/types.ts'
+import { SKIP_DIRS, showPath, walkFiles } from './fileWalk.ts'
 import { sha256Hex } from './hashing.ts'
 import { decodeBytes } from './textEncoding.ts'
-import { MAX_BYTES, ToolError, existingInside } from './tools.ts'
+import { MAX_BYTES, MAX_FILES, ToolError, existingInside } from './tools.ts'
 
 /**
  * Reading a project file for the document view. The bounds are the tools' own
@@ -99,6 +99,28 @@ export async function listProjectDir(root: string, path: string): Promise<DocLis
     entries: listing,
     total: visible.length
   }
+}
+
+/**
+ * Every file under a project root, for ⌘P. One walk with the tools' own bounds:
+ * SKIP_DIRS, dot names at any level, symlinks, and the same MAX_FILES cap. The
+ * order is the walk's (names sorted per directory, depth first), so a capped
+ * index is the first 4000 in a predictable order rather than an arbitrary cut.
+ */
+export async function indexProjectFiles(root: string): Promise<DocIndex> {
+  const files: string[] = []
+  const summary = await walkFiles({
+    root,
+    from: root,
+    maxFiles: MAX_FILES,
+    onFile: (_full, rel) => {
+      // The walk skips hidden folders; a dotfile at a visible level is hidden
+      // too, exactly as find treats it.
+      if (rel.split('/').some((part) => part.startsWith('.'))) return
+      files.push(rel)
+    }
+  })
+  return { files, capped: summary.capped }
 }
 
 /**

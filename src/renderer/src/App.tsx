@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { ConfirmHost } from './Confirm'
 import { ConversationView } from './ConversationView'
 import { FileView } from './FileView'
@@ -6,7 +6,9 @@ import { Margin } from './Margin'
 import { Notebook } from './Notebook'
 import { HoverNames } from './HoverNames'
 import { Icon } from './icons/Icon'
+import { QuickOpen } from './QuickOpen'
 import { Rail } from './Rail'
+import { RailBrowser } from './RailBrowser'
 import { NoticeBar } from './Notice'
 import { ProjectPathsContext } from './projectPaths'
 import { Settings } from './Settings'
@@ -31,6 +33,8 @@ export function App() {
   // conversation has none, and then nothing in the text is clickable.
   const projectId = useChat((s) => (s.session ? sessionProjectId(s.session) : undefined))
   const openProjectPath = useChat((s) => s.openProjectPath)
+  const rail = useChat((s) => s.railOpen)
+  const setRailOpen = useChat((s) => s.setRailOpen)
   const paths = useMemo(
     () =>
       projectId ? { projectId, open: (path: string) => void openProjectPath(projectId, path) } : null,
@@ -38,12 +42,7 @@ export function App() {
   )
 
   // The rail folds away; the choice survives a restart.
-  const [rail, setRail] = useState(() => localStorage.getItem('study-rail') !== 'closed')
-  const toggleRail = () =>
-    setRail((open) => {
-      localStorage.setItem('study-rail', open ? 'closed' : 'open')
-      return !open
-    })
+  const toggleRail = () => setRailOpen(!rail)
 
   useEffect(() => {
     void boot()
@@ -101,6 +100,8 @@ export function App() {
           <Notebook />
         </main>
         <Margin />
+        <RailBrowser />
+        <QuickOpen />
       </ProjectPathsContext.Provider>
       <Settings />
       <ConfirmHost />

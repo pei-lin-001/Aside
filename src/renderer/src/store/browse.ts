@@ -1,0 +1,63 @@
+import { normalizeDocPath, sessionProjectId } from '../../../shared/docRef'
+import type { BrowseSlice, SliceCreator } from './types'
+
+/** Today's rail key, now written from the store so a path click can unfold it. */
+const RAIL_KEY = 'study-rail'
+
+/** The rail's last folded state; a window with no storage opens it. */
+export function initialRailOpen(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(RAIL_KEY) !== 'closed'
+  } catch {
+    return true
+  }
+}
+
+/**
+ * The two overlays over the rail and the page, and the rail's own fold.
+ *
+ * They live in the store rather than in a component because a path click can
+ * open the rail's popover with no project row to click, and because opening a
+ * file closes both. The directory listing itself is `openDir`, kept apart from
+ * `browser` so stepping into a folder does not flash the old listing.
+ */
+export const browseSlice: SliceCreator<BrowseSlice> = (set, get) => ({
+  openBrowser(projectId, path = '') {
+    const target = normalizeDocPath(path)
+    // The popover hangs beside the rail, so the rail has to be there.
+    set({ browser: { projectId, path: target }, railOpen: true, quickOpen: false })
+    void get().ensureDir(projectId, target)
+  },
+
+  closeBrowser() {
+    set({ browser: null })
+  },
+
+  enterBrowserDir(path) {
+    const browser = get().browser
+    if (!browser) return
+    const target = normalizeDocPath(path)
+    set({ browser: { projectId: browser.projectId, path: target } })
+    void get().ensureDir(browser.projectId, target)
+  },
+
+  openQuickOpen() {
+    const { session, settingsOpen } = get()
+    // No project means no index to search; the key does nothing, by design.
+    if (settingsOpen || !session || !sessionProjectId(session)) return
+    set({ quickOpen: true, browser: null })
+  },
+
+  closeQuickOpen() {
+    set({ quickOpen: false })
+  },
+
+  setRailOpen(open) {
+    set({ railOpen: open, ...(open ? {} : { browser: null }) })
+    try {
+      globalThis.localStorage?.setItem(RAIL_KEY, open ? 'open' : 'closed')
+    } catch {
+      // The fold still works for this window; only the memory is lost.
+    }
+  }
+})

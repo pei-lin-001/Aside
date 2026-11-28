@@ -357,6 +357,14 @@ export interface DocListing {
   total: number
 }
 
+/** Every project file ⌘P can reach, in the walk's sorted depth-first order. */
+export interface DocIndex {
+  /** Project-relative, '/'-separated; at most 4000 entries. */
+  files: string[]
+  /** The walk stopped at its cap; the folder holds more files. */
+  capped: boolean
+}
+
 /** What a click-time existence check answers. */
 export interface DocProbe {
   path: string
@@ -575,6 +583,8 @@ export interface Api {
   readDoc(request: { projectId: string; path: string }): Promise<DocFile>
   /** One directory of a project, filtered and capped at 300 rows. */
   listDocDir(request: { projectId: string; path: string }): Promise<DocListing>
+  /** The project's files for ⌘P; same ignore rules as find, capped at 4000. */
+  indexDocFiles(request: { projectId: string }): Promise<DocIndex>
   /** Existence for up to 64 paths, in the order asked; out-of-project paths read missing. */
   probeDocPaths(request: { projectId: string; paths: string[] }): Promise<DocProbe[]>
   /** Watches one file's folder; null stops watching. Best effort, no error when it fails. */

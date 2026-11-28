@@ -122,6 +122,8 @@
   --note-dock-gap: 10px;
   --note-dock-size: calc(var(--ctl) + 2px);
   --note-dock-clear: calc(var(--note-dock-size) + var(--note-dock-gap) + 4px);
+  /* The rail's width, so the file popover can sit just beside it. */
+  --rail-w: 220px;
   /* The unfold button in the page corner, and the room the folded head keeps
      for it when the title would otherwise run under it. */
   --rail-unfold-left: clamp(20px, 5vw, 52px);
@@ -426,7 +428,7 @@
 /* --- rail ----------------------------------------------------------------- */
 
 .rail {
-  flex: 0 0 220px;
+  flex: 0 0 var(--rail-w);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -441,7 +443,7 @@
 }
 
 .rail-folded .rail {
-  margin-left: -220px;
+  margin-left: calc(-1 * var(--rail-w));
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -5545,21 +5547,174 @@ button.crumb:hover {
   color: var(--ink-2);
 }
 
-/* A document session in the rail: one glyph before the title, on the title's
-   own line, so the row keeps the height of a plain conversation's. */
-.rail-title-row {
-  display: flex;
-  align-items: center;
-  gap: var(--icon-gap);
-  min-width: 0;
-}
-/* The title is the flex item that gives way, so a long name ellipsizes instead
-   of pushing the date out of the row. */
-.rail-title-row > .rail-title {
-  min-width: 0;
-}
-.rail-file {
+/* Shown only when the folder holds more rows than the listing was given. */
+.doc-count {
+  margin: 4px 0 0;
+  padding: 0 8px;
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-3);
+}
+
+/* A panel-sized error is one sentence in danger ink; the sentence is the whole
+   message, so no frame or second line is added around it. */
+.doc-error {
+  margin: 8px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--danger);
+}
+
+/* ---------------------------------------------------------------------------
+   浏览（第二阶段修订 5）：左栏的文件弹出层与 ⌘P。
+
+   Both float on --paper-raise with one soft shadow; neither draws a frame. The
+   rows are the .doc-row a listing already used: a directory entry is the same
+   thing here as it was on the project page.
+--------------------------------------------------------------------------- */
+
+.browser {
+  position: fixed;
+  left: calc(var(--rail-w) + 8px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  max-height: min(58vh, 460px);
+  padding: 8px;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  -webkit-app-region: no-drag;
+  animation: pop-in 0.12s var(--ease);
+}
+
+.browser-head {
+  flex: 0 0 auto;
+  padding: 0 0 4px;
+}
+
+.browser-project {
+  margin: 2px 8px 6px;
+  overflow: hidden;
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.browser-search > input,
+.quick-search > input {
+  width: 100%;
+  height: var(--ctl-sm);
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  transition: background var(--fast) var(--ease);
+}
+.browser-search > input:focus,
+.quick-search > input:focus {
+  outline: none;
+  background: var(--fill-hover);
+}
+.browser-search > input::placeholder,
+.quick-search > input::placeholder {
+  color: var(--ink-3);
+}
+
+.browser-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 0 0;
+}
+
+/* Keyboard selection is the same fill as hover: one row is where Enter lands. */
+.browser .doc-row.is-active {
+  background: var(--fill-hover);
+}
+.browser .doc-row {
+  min-height: var(--ctl-sm);
+}
+.browser .doc-label {
+  margin-top: 6px;
+}
+
+/* ---------------------------------------------------------------------------
+   ⌘P: a finder that sits high on the page, on the same scrim family as the
+   other overlays but without a frame of its own.
+--------------------------------------------------------------------------- */
+
+.quick-scrim {
+  z-index: 45;
+  align-items: start;
+  justify-items: center;
+  padding-top: 12vh;
+}
+
+.quick {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(62vh, 520px);
+  padding: 8px;
+  border-radius: var(--r-lg);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+  animation: pop-in 0.12s var(--ease);
+}
+
+.quick-search {
+  flex: 0 0 auto;
+  padding: 0 0 4px;
+}
+
+.quick-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 0;
+}
+
+.quick-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--ctl-sm);
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  text-align: left;
+}
+.quick-row.is-active {
+  background: var(--fill-hover);
+}
+
+.quick-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.quick-dir {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ---------------------------------------------------------------------------

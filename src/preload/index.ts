@@ -42,6 +42,8 @@ const api: Api = {
     ipcRenderer.invoke('doc:read', request),
   listDocDir: (request: { projectId: string; path: string }) =>
     ipcRenderer.invoke('doc:list', request),
+  indexDocFiles: (request: { projectId: string }) =>
+    ipcRenderer.invoke('doc:index', request),
   probeDocPaths: (request: { projectId: string; paths: string[] }) =>
     ipcRenderer.invoke('doc:probe', request),
   watchDoc: (target: { projectId: string; path: string } | null) =>

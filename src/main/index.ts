@@ -36,7 +36,7 @@ import {
   settleAttachments
 } from './attachmentStore'
 import { readJSONFile } from './atomicJson'
-import { listProjectDir, probeProjectPaths, projectRootOf, readProjectFile } from './docRead'
+import { indexProjectFiles, listProjectDir, probeProjectPaths, projectRootOf, readProjectFile } from './docRead'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
 import { existingInside } from './tools'
@@ -443,6 +443,12 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('doc:list', async (_e, request: { projectId: string; path: string }) => {
     return listProjectDir(await documentRoot(request.projectId), request.path)
+  })
+
+  // ⌘P's one walk. The same ignore rules and cap as the find tool; a folder
+  // that is gone throws the same sentence the other document channels do.
+  ipcMain.handle('doc:index', async (_e, request: { projectId: string }) => {
+    return indexProjectFiles(await documentRoot(request.projectId))
   })
 
   ipcMain.handle(

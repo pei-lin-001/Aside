@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { bootSlice } from './boot'
+import { browseSlice, initialRailOpen } from './browse'
 import { fileSlice } from './file'
 import { modelsSlice } from './models'
 import { bindNoticeSink, noticeSlice } from './notice'
@@ -21,6 +22,9 @@ const initialState = {
   view: { kind: 'conversation' } as const,
   openDoc: null,
   openDir: null,
+  browser: null,
+  quickOpen: false,
+  railOpen: initialRailOpen(),
   asidesOpen: false,
   stream: null,
   settingsOpen: false,
@@ -41,6 +45,7 @@ export const useChat = create<Store>()((set, get, api) => ({
   ...bootSlice(set, get, api),
   ...sessionsSlice(set, get, api),
   ...fileSlice(set, get, api),
+  ...browseSlice(set, get, api),
   ...streamSlice(set, get, api),
   ...threadsSlice(set, get, api),
   ...settingsSlice(set, get, api),

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import {
+  indexProjectFiles,
   listProjectDir,
   probeProjectPaths,
   projectRootOf,
@@ -154,6 +155,50 @@ test('listProjectDir：一次最多 300 项，总数仍是过滤后的数目', a
   assert.equal(listing.total, 305)
   assert.equal(listing.entries[0].name, 'f000.txt')
   assert.equal(listing.entries.at(-1).name, 'f299.txt')
+})
+
+test('indexProjectFiles：同 find 的忽略规则，相对路径用 /，顺序可预测', async (t) => {
+  const { root, outside } = await workspace(t)
+  await mkdir(join(root, 'src', 'nested'), { recursive: true })
+  await mkdir(join(root, 'node_modules'))
+  await mkdir(join(root, '.hidden'))
+  await mkdir(join(root, 'build'))
+  await writeFile(join(root, 'README.md'), 'x')
+  await writeFile(join(root, 'src', 'main.ts'), 'x')
+  await writeFile(join(root, 'src', 'nested', 'turn.ts'), 'x')
+  await writeFile(join(root, 'src', '.draft.md'), 'x')
+  await writeFile(join(root, 'node_modules', 'dep.js'), 'x')
+  await writeFile(join(root, 'build', 'out.js'), 'x')
+  await writeFile(join(root, '.env'), 'x')
+  await writeFile(join(root, '.hidden', 'secret.txt'), 'x')
+  await writeFile(join(outside, 'out.txt'), 'x')
+  await symlink(join(outside, 'out.txt'), join(root, 'link.txt'))
+
+  const index = await indexProjectFiles(root)
+  // Depth first, names sorted per directory; dot names, SKIP_DIRS and symlinks
+  // are gone before the list is built.
+  assert.deepEqual(index.files, ['README.md', 'src/main.ts', 'src/nested/turn.ts'])
+  assert.equal(index.capped, false)
+})
+
+test('indexProjectFiles：到 MAX_FILES 就停，capped 说还有', async (t) => {
+  const { root } = await workspace(t)
+  // Batched on purpose: 4001 concurrent opens can hit the file-descriptor cap.
+  let batch = []
+  for (let index = 0; index < 4001; index += 1) {
+    batch.push(writeFile(join(root, `f${String(index).padStart(4, '0')}.txt`), 'x'))
+    if (batch.length === 200) {
+      await Promise.all(batch)
+      batch = []
+    }
+  }
+  await Promise.all(batch)
+
+  const index = await indexProjectFiles(root)
+  assert.equal(index.files.length, 4000)
+  assert.equal(index.capped, true)
+  assert.equal(index.files[0], 'f0000.txt')
+  assert.equal(index.files.at(-1), 'f3999.txt')
 })
 
 test('probeProjectPaths：按入参顺序回答，越界和不存在的都算 missing', async (t) => {

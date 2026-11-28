@@ -2,12 +2,18 @@ import { docKey, docLabel, normalizeDocPath } from '../../../shared/docRef'
 import { describeError } from '../../../shared/errors'
 import type { DocFile, DocProbe, DocRef } from '../../../shared/types'
 import { planExcerpt } from '../documentContext'
+import { rememberFile } from '../recentFiles'
 import * as tree from '../session'
 import { persist } from './persist'
 import type { FileSlice, SliceCreator } from './types'
 
 /** A document made of one file of a project; the only kind that can be read. */
 type FileRef = Extract<DocRef, { kind: 'file' }>
+
+/** Opening a file is where the reader's project history learns about it. */
+function remember(target: DocRef): void {
+  if (target.kind === 'file') rememberFile(localStorage, target.projectId, target.path)
+}
 
 /** A file whose first read is in flight; a second ensureDoc for it waits. */
 let reading: string | null = null
@@ -39,6 +45,7 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // A re-read that found the same text changes nothing a reader can see:
       // keeping the snapshot keeps the parsed document and the selection.
       if (mode === 'reload' && get().openDoc?.file?.hash === file.hash) return
+      remember(target)
       set({ openDoc: { doc: target, key, status: 'ready', file } })
     } catch (error) {
       if (!live()) return
@@ -73,7 +80,9 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       const target: DocRef =
         doc.kind === 'file' ? { ...doc, path: normalizeDocPath(doc.path) } : doc
       const key = docKey(target)
-      const { view } = get()
+      const { view, browser, quickOpen } = get()
+      // Choosing a file ends browsing: both overlays exist to pick one.
+      if (browser || quickOpen) set({ browser: null, quickOpen: false })
       // Already reading it: keep the snapshot, the scroll position, the
       // selection and the margin's focus. A second click is not a move.
       if (view.kind === 'file' && docKey(view.doc) === key) return
@@ -81,6 +90,9 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // any read still in flight for this key, so starting a new generation
       // makes the older answer drop itself.
       if (file) readSeq += 1
+      // `openProjectPath` already read this one, so it is not read twice — but
+      // it still belongs in the project's recent list.
+      if (file) remember(target)
       // Only the middle column changes. The session, its stream and the thread
       // the margin is showing are the reader's, not the file's.
       set({
@@ -114,7 +126,8 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
         return
       }
       if (probe.kind === 'dir') {
-        get().openProject(projectId, relative)
+        // A folder path is a browse step: the popover opens on that folder.
+        get().openBrowser(projectId, relative)
         return
       }
       let file: DocFile
@@ -127,13 +140,6 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
         return
       }
       await get().openFile({ kind: 'file', projectId, path: relative }, file)
-    },
-
-    openProject(projectId, path = '') {
-      // Transitional: step 5's browse popover replaces this with an anchor on
-      // the project's node in the rail. Until then a folder click only lists
-      // the folder, so the popover starts on data that is already there.
-      void get().ensureDir(projectId, normalizeDocPath(path))
     },
 
     async ensureDoc(doc) {

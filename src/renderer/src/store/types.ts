@@ -47,6 +47,13 @@ interface OpenDir {
   error?: string
 }
 
+/** The rail's file popover: which project, and the directory it is showing. */
+interface Browser {
+  projectId: string
+  /** Project-relative; '' is the project root. */
+  path: string
+}
+
 interface ChatStream {
   requestId: string
   nodeId: string
@@ -68,6 +75,12 @@ interface Store {
   openDoc: OpenDoc | null
   /** The project directory a browse step listed. */
   openDir: OpenDir | null
+  /** The rail's file popover; null is closed. */
+  browser: Browser | null
+  /** ⌘P is open. */
+  quickOpen: boolean
+  /** The rail is unfolded; the reader's choice, kept in localStorage. */
+  railOpen: boolean
   /**
    * Transitional until step 4: whether the file's aside list is showing in the
    * margin while nothing is focused. `Margin` still reads it.
@@ -117,17 +130,23 @@ interface Store {
   closeFile(): void
   /** Probes a path, then opens it as a file (after reading it) or as a folder. */
   openProjectPath(projectId: string, path: string): Promise<void>
-  /**
-   * Transitional until step 5's browse popover: the rail's project row and a
-   * folder path have no page left to open, so they only list the folder.
-   */
-  openProject(projectId: string, path?: string): void
   /** Reads the open file if the snapshot is not already for it. */
   ensureDoc(doc: DocRef): Promise<void>
   /** Reads the open file again; the snapshot stays until the new one arrives. */
   reloadDoc(): Promise<void>
   /** Lists a project directory if it is not already listed. */
   ensureDir(projectId: string, path: string): Promise<void>
+  /** Opens the rail's file popover at a directory, revealing the rail. */
+  openBrowser(projectId: string, path?: string): void
+  /** Closes the rail's file popover. */
+  closeBrowser(): void
+  /** Steps the rail's file popover into a directory. */
+  enterBrowserDir(path: string): void
+  /** Opens ⌘P; does nothing for a conversation without a project. */
+  openQuickOpen(): void
+  closeQuickOpen(): void
+  /** Folds or unfolds the rail, and closes the popover when folding. */
+  setRailOpen(open: boolean): void
   /** Saves the open session even if nothing was asked in it yet. */
   pinSession(): Promise<void>
   /** Opens an aside on a passage of `doc`, and shows it in the margin. */
@@ -159,7 +178,7 @@ interface Store {
   dismissNotice(): void
 }
 
-export type { ChatStream, OpenDir, OpenDoc, Store, View }
+export type { Browser, ChatStream, OpenDir, OpenDoc, Store, View }
 
 /** The store's setter and getter, for helpers that cannot import `useChat`. */
 export type StoreSet = StoreApi<Store>['setState']
@@ -189,13 +208,22 @@ export type FileSlice = Pick<
   | 'openFile'
   | 'closeFile'
   | 'openProjectPath'
-  | 'openProject'
   | 'ensureDoc'
   | 'reloadDoc'
   | 'ensureDir'
   | 'pinSession'
   | 'forkDoc'
   | 'setAsidesOpen'
+>
+
+export type BrowseSlice = Pick<
+  Store,
+  | 'openBrowser'
+  | 'closeBrowser'
+  | 'enterBrowserDir'
+  | 'openQuickOpen'
+  | 'closeQuickOpen'
+  | 'setRailOpen'
 >
 
 export type SettingsSlice = Pick<
