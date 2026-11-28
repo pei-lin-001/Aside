@@ -1,0 +1,892 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { Note } from '../../shared/types'
+import {
+  insertQuote,
+  isEmptyNote,
+  noteFromDraft,
+  noteHeading,
+  notePreview,
+  relativeStamp,
+  sortNotes,
+  UNTITLED,
+  visibleNotes,
+  type NoteScope
+} from '../../shared/notes'
+import { askConfirm } from './Confirm'
+import { ArrowLeftIcon, ChevronIcon, EditIcon, PlusIcon, TrashIcon } from './Icons'
+import { MarkdownView } from './Markdown'
+import { forgetLegacyDraft, readLegacyDrafts } from './legacyDrafts'
+import {
+  clampPanel,
+  defaultPanel,
+  movePanel,
+  resizePanel,
+  sameRect,
+  sanitizePanelRect,
+  type PanelEdge,
+  type PanelMetrics,
+  type PanelRect
+} from './noteGeometry'
+import { selectedPassage } from './selection'
+import { uid } from './session'
+import { useChat } from './store'
+
+/** How far the launcher sits above the composer. */
+const DOCK_GAP = 10
+/** Autosave waits for a pause in typing, not for a save button. */
+const SAVE_DELAY = 400
+const GEOMETRY_KEY = 'study-note-panel'
+const VIEW_KEY = 'study-note-view'
+const EDGES: PanelEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
+
+const viewport = () => ({ width: window.innerWidth, height: window.innerHeight })
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/**
+ * Saves and deletes go through one queue: a save still in flight when the
+ * reader deletes the note must not land after the delete and bring it back.
+ */
+let writes: Promise<void> = Promise.resolve()
+function enqueueWrite(work: () => Promise<void>): Promise<void> {
+  const operation = writes.catch(() => undefined).then(work)
+  writes = operation
+  return operation
+}
+const writeNote = (note: Note) => enqueueWrite(() => window.api.saveNote(note))
+const dropNote = (id: string) => enqueueWrite(() => window.api.deleteNote(id))
+
+function storedRect(): PanelRect | null {
+  try {
+    return sanitizePanelRect(JSON.parse(localStorage.getItem(GEOMETRY_KEY) ?? 'null'))
+  } catch {
+    return null
+  }
+}
+
+interface StoredView {
+  scope: NoteScope
+  id: string | null
+}
+
+function storedView(): StoredView {
+  try {
+    const raw = JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null') as Partial<StoredView> | null
+    return {
+      scope: raw?.scope === 'all' ? 'all' : 'session',
+      id: typeof raw?.id === 'string' && raw.id ? raw.id : null
+    }
+  } catch {
+    return { scope: 'session', id: null }
+  }
+}
+
+function remember(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Storage can be unavailable; the panel still works for this run.
+  }
+}
+
+/** What the panel's first placement is measured against, in viewport pixels. */
+function panelMetrics(dock: HTMLElement | null): PanelMetrics | null {
+  const page = dock?.closest<HTMLElement>('.page')
+  if (!page) return null
+  const pageRect = page.getBoundingClientRect()
+  const column = page.querySelector<HTMLElement>('.thread-page')?.getBoundingClientRect()
+  const frame = page.querySelector<HTMLElement>('.pane-frame')?.getBoundingClientRect()
+  const composer = page.querySelector<HTMLElement>('.composer-page')?.getBoundingClientRect()
+  return {
+    viewport: viewport(),
+    pageRight: pageRect.right,
+    columnRight: column?.right ?? pageRect.right,
+    frameTop: frame?.top ?? pageRect.top,
+    composerTop: composer?.top ?? window.innerHeight
+  }
+}
+
+/**
+ * The reader's notebook: a pen at the bottom of the page and the long-lived
+ * sheet it unfolds. The sheet never folds itself; it stays where the reader
+ * put it until they put it away, and every word is saved while they write.
+ */
+export function Notebook() {
+  const sessionId = useChat((state) => state.session?.id)
+  const sessions = useChat((state) => state.sessions)
+
+  const [open, setOpen] = useState(false)
+  const [notes, setNotes] = useState<Note[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [scope, setScope] = useState<NoteScope>(() => storedView().scope)
+  const [openId, setOpenId] = useState<string | null>(() => storedView().id)
+  const [preview, setPreview] = useState(false)
+  const [query, setQuery] = useState('')
+  const [saved, setSaved] = useState<{ id: string; ok: boolean } | null>(null)
+  const [focusAt, setFocusAt] = useState<number | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [composerHeight, setComposerHeight] = useState(0)
+  const [rect, setRect] = useState<PanelRect | null>(() => {
+    const stored = storedRect()
+    return stored ? clampPanel(stored, viewport()) : null
+  })
+
+  const notesRef = useRef<Note[]>(notes)
+  const rectRef = useRef<PanelRect | null>(rect)
+  const panelRef = useRef<HTMLElement>(null)
+  const dockRef = useRef<HTMLDivElement>(null)
+  const launchRef = useRef<HTMLButtonElement>(null)
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  /** The list's place, kept while a note is open over it. */
+  const listScroll = useRef(0)
+  /** Where the caret last was in the body; null before the body was touched. */
+  const caretRef = useRef<number | null>(null)
+  const timer = useRef<number | null>(null)
+  const pendingId = useRef<string | null>(null)
+  const flushing = useRef(false)
+  /** Ids on their way out: a queued save must not land after their delete. */
+  const gone = useRef(new Set<string>())
+
+  const setPanel = useCallback((next: PanelRect) => {
+    rectRef.current = next
+    setRect(next)
+  }, [])
+
+  /**
+   * Writes whatever the queue holds, newest first read at write time. A failed
+   * save keeps the note pending so the next blur, edit or close tries again.
+   */
+  const flush = useCallback(async () => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current)
+      timer.current = null
+    }
+    if (flushing.current) return
+    flushing.current = true
+    try {
+      while (pendingId.current) {
+        const id = pendingId.current
+        pendingId.current = null
+        const note = notesRef.current.find((item) => item.id === id)
+        if (!note || gone.current.has(id)) continue
+        try {
+          await writeNote(note)
+          setSaved({ id, ok: true })
+        } catch {
+          pendingId.current = id
+          setSaved({ id, ok: false })
+          break
+        }
+      }
+    } finally {
+      flushing.current = false
+    }
+  }, [])
+
+  const schedule = useCallback(
+    (note: Note) => {
+      pendingId.current = note.id
+      if (timer.current !== null) window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => {
+        timer.current = null
+        void flush()
+      }, SAVE_DELAY)
+    },
+    [flush]
+  )
+
+  const apply = useCallback(
+    (id: string, patch: Partial<Pick<Note, 'title' | 'text'>>): Note | null => {
+      const current = notesRef.current
+      const existing = current.find((note) => note.id === id)
+      if (!existing) return null
+      const next: Note = { ...existing, ...patch, updatedAt: Date.now() }
+      const list = sortNotes(current.map((note) => (note.id === id ? next : note)))
+      notesRef.current = list
+      setNotes(list)
+      setSaved((state) => (state?.id === id ? null : state))
+      schedule(next)
+      return next
+    },
+    [schedule]
+  )
+
+  const forget = useCallback((id: string) => {
+    notesRef.current = notesRef.current.filter((note) => note.id !== id)
+    setNotes(notesRef.current)
+    if (pendingId.current === id) {
+      pendingId.current = null
+      if (timer.current !== null) {
+        window.clearTimeout(timer.current)
+        timer.current = null
+      }
+    }
+  }, [])
+
+  /** A note left without a word is not worth a row in the notebook. */
+  const discardIfEmpty = useCallback(
+    (note: Note | null): boolean => {
+      if (!note || !isEmptyNote(note)) return false
+      gone.current.add(note.id)
+      forget(note.id)
+      void dropNote(note.id).catch(() => undefined)
+      return true
+    },
+    [forget]
+  )
+
+  const create = useCallback(
+    (text = ''): Note => {
+      const now = Date.now()
+      const note: Note = {
+        id: uid(),
+        title: '',
+        text,
+        ...(sessionId ? { sessionId } : {}),
+        createdAt: now,
+        updatedAt: now
+      }
+      notesRef.current = sortNotes([note, ...notesRef.current])
+      setNotes(notesRef.current)
+      setOpenId(note.id)
+      caretRef.current = null
+      setPreview(false)
+      setSaved(null)
+      // An empty note is not worth a file until it has a word: one left open
+      // when the app quits would come back as an 未命名 row for nothing.
+      if (note.text.trim()) {
+        pendingId.current = note.id
+        void flush()
+      }
+      return note
+    },
+    [flush, sessionId]
+  )
+
+  // The notebook is shared by every conversation, so it is read once per run.
+  // Drafts of the first version become notes here: they are the only notes that
+  // were never written to disk.
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      try {
+        for (const draft of readLegacyDrafts()) {
+          const note = noteFromDraft(draft.text, draft.sessionId, Date.now(), uid())
+          if (!note) {
+            forgetLegacyDraft(draft.key)
+            continue
+          }
+          try {
+            await writeNote(note)
+            forgetLegacyDraft(draft.key)
+          } catch {
+            // Keep the draft; the next start tries again.
+          }
+        }
+        const list = sortNotes(await window.api.listNotes())
+        if (!alive) return
+        // A note made while the notebook was still reading (a quote carried in
+        // at launch) is not in a list read before it was written; keep it.
+        const merged = sortNotes([
+          ...list,
+          ...notesRef.current.filter((note) => !list.some((item) => item.id === note.id))
+        ])
+        notesRef.current = merged
+        setNotes(merged)
+        setOpenId((id) => (id && merged.some((note) => note.id === id) ? id : null))
+      } catch (failure) {
+        if (!alive) return
+        setOpenId(null)
+        setError(`读取笔记失败：${reason(failure)}`)
+      } finally {
+        if (alive) setLoaded(true)
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  // The launcher rides above the composer, which grows with the draft.
+  useLayoutEffect(() => {
+    const composer = dockRef.current
+      ?.closest<HTMLElement>('.page')
+      ?.querySelector<HTMLElement>('.composer-page')
+    if (!composer) return
+    const measure = () => {
+      const height = composer.getBoundingClientRect().height
+      setComposerHeight((previous) => (Math.abs(previous - height) < 0.5 ? previous : height))
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(composer)
+    measure()
+    return () => observer.disconnect()
+  }, [])
+
+  // A window that shrank must not strand the panel outside the glass.
+  useEffect(() => {
+    const onResize = () => {
+      const current = rectRef.current
+      if (!current) return
+      const next = clampPanel(current, viewport())
+      if (sameRect(next, current)) return
+      setPanel(next)
+      remember(GEOMETRY_KEY, next)
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [setPanel])
+
+  // Where the reader was when the sheet last folded away.
+  useEffect(() => {
+    remember(VIEW_KEY, { scope, id: openId })
+  }, [scope, openId])
+
+  // A carriage return into a new note wants the caret in the body, not the
+  // title. The textarea may still be mounting (preview → edit), so this runs
+  // after the render that gives it a home.
+  useEffect(() => {
+    if (!open || focusAt === null) return
+    const area = areaRef.current
+    if (!area) return
+    area.focus()
+    const at = Math.min(Math.max(focusAt, 0), area.value.length)
+    area.setSelectionRange(at, at)
+    setFocusAt(null)
+  }, [focusAt, open, openId, preview])
+
+  const fold = () => {
+    const note = openId ? (notesRef.current.find((item) => item.id === openId) ?? null) : null
+    void flush()
+    if (discardIfEmpty(note)) setOpenId(null)
+    // Move the caret out before the sheet becomes inert, or focus is left on
+    // an element that is being hidden.
+    launchRef.current?.focus()
+    setOpen(false)
+    setQuery('')
+  }
+
+  const unfold = () => {
+    // A passage selected in a reply comes along as a quote: notes are not
+    // anchored to text, so the text itself has to be carried in.
+    const passage = selectedPassage()
+    if (passage) window.getSelection()?.removeAllRanges()
+
+    const current = rectRef.current
+    if (!current) {
+      const metrics = panelMetrics(dockRef.current)
+      const next = metrics
+        ? defaultPanel(metrics)
+        : clampPanel({ x: 40, y: 40, width: 400, height: 560 }, viewport())
+      setPanel(next)
+      remember(GEOMETRY_KEY, next)
+    } else {
+      // The window may have changed while the sheet was away.
+      const next = clampPanel(current, viewport())
+      if (!sameRect(next, current)) {
+        setPanel(next)
+        remember(GEOMETRY_KEY, next)
+      }
+    }
+
+    setOpen(true)
+
+    if (passage) {
+      const note = openId ? (notesRef.current.find((item) => item.id === openId) ?? null) : null
+      if (note) {
+        const caret = caretRef.current ?? note.text.length
+        const inserted = insertQuote(note.text, passage, caret)
+        setPreview(false)
+        const next = apply(note.id, { text: inserted.text })
+        if (next) {
+          pendingId.current = next.id
+          void flush()
+        }
+        setFocusAt(inserted.caret)
+      } else {
+        // The list is showing: the quote starts a new note in this conversation.
+        const inserted = insertQuote('', passage, 0)
+        create(inserted.text)
+        setFocusAt(inserted.caret)
+      }
+      return
+    }
+
+    requestAnimationFrame(() => panelRef.current?.focus())
+  }
+
+  const toggle = () => (open ? fold() : unfold())
+  // The keyboard listener is attached once; this keeps it pointing at the
+  // render that knows the current view and note.
+  const toggleRef = useRef(toggle)
+  toggleRef.current = toggle
+  const foldRef = useRef(fold)
+  foldRef.current = fold
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      if (event.key.toLowerCase() !== 'j' || event.repeat || event.isComposing) return
+      // A sheet or a question covers the page; a panel moving underneath it
+      // would be a surprise on closing.
+      if (useChat.getState().settingsOpen || document.querySelector('.scrim-confirm')) return
+      event.preventDefault()
+      toggleRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Escape folds the sheet only while the keyboard is inside it. A
+  // confirmation owns Escape with its own capture-phase handler.
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (useChat.getState().settingsOpen) return
+      const panel = panelRef.current
+      const active = document.activeElement
+      if (!panel || !active || !panel.contains(active)) return
+      event.preventDefault()
+      foldRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
+  // A reload mid-sentence still leaves the words on disk.
+  useEffect(() => () => void flush(), [flush])
+
+  const openEditor = (note: Note) => {
+    if (note.id === openId) return
+    const current = openId ? (notesRef.current.find((item) => item.id === openId) ?? null) : null
+    void flush()
+    discardIfEmpty(current)
+    setOpenId(note.id)
+    caretRef.current = null
+    setPreview(false)
+    setSaved((state) => (state?.id === note.id ? state : null))
+    setError(null)
+    requestAnimationFrame(() => panelRef.current?.focus())
+  }
+
+  const backToList = () => {
+    const note = openId ? (notesRef.current.find((item) => item.id === openId) ?? null) : null
+    void flush()
+    discardIfEmpty(note)
+    setOpenId(null)
+    setPreview(false)
+    setError(null)
+    requestAnimationFrame(() => panelRef.current?.focus())
+  }
+
+  const newNote = () => {
+    const current = openId ? (notesRef.current.find((item) => item.id === openId) ?? null) : null
+    void flush()
+    discardIfEmpty(current)
+    setError(null)
+    create()
+    setFocusAt(0)
+  }
+
+  const confirmRemove = async (note: Note) => {
+    const heading = noteHeading(note)
+    const yes = await askConfirm({
+      title: '删掉这条笔记？',
+      ...(heading === UNTITLED ? {} : { detail: heading })
+    })
+    // The question took the keyboard with it; give it back to the sheet.
+    requestAnimationFrame(() => panelRef.current?.focus())
+    if (!yes) return
+    gone.current.add(note.id)
+    void flush()
+    try {
+      await dropNote(note.id)
+      forget(note.id)
+      setOpenId(null)
+      setSaved(null)
+      requestAnimationFrame(() => panelRef.current?.focus())
+    } catch (failure) {
+      // The note is still there, so it must be writable again.
+      gone.current.delete(note.id)
+      setError(`删除笔记失败：${reason(failure)}`)
+    }
+  }
+
+  // --- moving and sizing the sheet ----------------------------------------
+
+  const dragStart = useRef<{
+    pointerId: number
+    x: number
+    y: number
+    rect: PanelRect
+  } | null>(null)
+  const resizeStart = useRef<{
+    pointerId: number
+    edge: PanelEdge
+    x: number
+    y: number
+    rect: PanelRect
+  } | null>(null)
+
+  const beginDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return
+    const target = event.target as HTMLElement
+    if (target.closest('button, input, textarea, a')) return
+    const current = rectRef.current
+    if (!current) return
+    // A header drag must not begin a text selection in the page underneath.
+    event.preventDefault()
+    dragStart.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      rect: current
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    setDragging(true)
+  }
+
+  const dragMove = (event: ReactPointerEvent<HTMLElement>) => {
+    const start = dragStart.current
+    if (!start || start.pointerId !== event.pointerId) return
+    setPanel(
+      movePanel(start.rect, event.clientX - start.x, event.clientY - start.y, viewport())
+    )
+  }
+
+  const endDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const start = dragStart.current
+    if (!start || start.pointerId !== event.pointerId) return
+    dragStart.current = null
+    setDragging(false)
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    if (rectRef.current) remember(GEOMETRY_KEY, rectRef.current)
+  }
+
+  const beginResize = (edge: PanelEdge) => (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return
+    const current = rectRef.current
+    if (!current) return
+    event.preventDefault()
+    event.stopPropagation()
+    resizeStart.current = {
+      pointerId: event.pointerId,
+      edge,
+      x: event.clientX,
+      y: event.clientY,
+      rect: current
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    setDragging(true)
+  }
+
+  const resizeMove = (event: ReactPointerEvent<HTMLElement>) => {
+    const start = resizeStart.current
+    if (!start || start.pointerId !== event.pointerId) return
+    setPanel(
+      resizePanel(
+        start.rect,
+        start.edge,
+        event.clientX - start.x,
+        event.clientY - start.y,
+        viewport()
+      )
+    )
+  }
+
+  const endResize = (event: ReactPointerEvent<HTMLElement>) => {
+    const start = resizeStart.current
+    if (!start || start.pointerId !== event.pointerId) return
+    resizeStart.current = null
+    setDragging(false)
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    if (rectRef.current) remember(GEOMETRY_KEY, rectRef.current)
+  }
+
+  const headerHandlers = {
+    onPointerDown: beginDrag,
+    onPointerMove: dragMove,
+    onPointerUp: endDrag,
+    onPointerCancel: endDrag,
+    // A capture lost to a window switch must not leave the sheet in drag mode.
+    onLostPointerCapture: endDrag
+  }
+
+  const note = openId ? (notes.find((item) => item.id === openId) ?? null) : null
+  const sources = new Map(sessions.map((meta) => [meta.id, meta.title || '未命名的钻研']))
+  const rows = visibleNotes(notes, scope, sessionId, query)
+
+  // Coming back from a note lands where the reader left the list.
+  useLayoutEffect(() => {
+    if (!open || note) return
+    const list = listRef.current
+    if (list && list.scrollTop !== listScroll.current) list.scrollTop = listScroll.current
+  }, [open, openId, notes])
+
+  const listHeader = (
+    <header className="note-head" {...headerHandlers}>
+      <span className="note-mark">笔记</span>
+      <div className="note-scope" role="group" aria-label="笔记范围">
+        <button
+          type="button"
+          className={scope === 'session' ? 'is-on' : undefined}
+          aria-pressed={scope === 'session'}
+          onClick={() => {
+            setScope('session')
+            setQuery('')
+            listScroll.current = 0
+            if (listRef.current) listRef.current.scrollTop = 0
+          }}
+        >
+          本对话
+        </button>
+        <button
+          type="button"
+          className={scope === 'all' ? 'is-on' : undefined}
+          aria-pressed={scope === 'all'}
+          onClick={() => {
+            setScope('all')
+            setQuery('')
+            listScroll.current = 0
+            if (listRef.current) listRef.current.scrollTop = 0
+          }}
+        >
+          全部
+        </button>
+      </div>
+      <button
+        type="button"
+        className="note-act"
+        title="新建笔记"
+        aria-label="新建笔记"
+        disabled={!loaded}
+        onClick={newNote}
+      >
+        <PlusIcon />
+      </button>
+      <button
+        type="button"
+        className="note-act"
+        title="收起笔记"
+        aria-label="收起笔记"
+        onClick={() => fold()}
+      >
+        <ChevronIcon open={false} />
+      </button>
+    </header>
+  )
+
+  const listView = (
+    <>
+      {listHeader}
+      {error && <p className="note-error">{error}</p>}
+      {scope === 'all' && notes.length > 0 && (
+        <div className="note-search">
+          <input
+            value={query}
+            placeholder="搜索"
+            aria-label="搜索笔记"
+            onChange={(event) => {
+              setQuery(event.target.value)
+              listScroll.current = 0
+              if (listRef.current) listRef.current.scrollTop = 0
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || !query) return
+              event.preventDefault()
+              // Escape clears the search before it folds the notebook.
+              event.stopPropagation()
+              setQuery('')
+            }}
+          />
+        </div>
+      )}
+      <div
+        className="note-list"
+        ref={listRef}
+        onScroll={(event) => {
+          listScroll.current = event.currentTarget.scrollTop
+        }}
+      >
+        {rows.map((item) => {
+          const heading = noteHeading(item)
+          const previewText = notePreview(item)
+          const source = scope === 'all' && item.sessionId ? sources.get(item.sessionId) : undefined
+          return (
+            <button
+              type="button"
+              className="note-row"
+              key={item.id}
+              onClick={() => openEditor(item)}
+            >
+              <span className="note-row-top">
+                <span className={`note-row-title${heading === UNTITLED ? ' is-untitled' : ''}`}>
+                  {heading}
+                </span>
+                <time className="note-row-time" dateTime={new Date(item.updatedAt).toISOString()}>
+                  {relativeStamp(item.updatedAt)}
+                </time>
+              </span>
+              {previewText && <span className="note-row-preview">{previewText}</span>}
+              {source && <span className="note-row-source">{source}</span>}
+            </button>
+          )
+        })}
+      </div>
+    </>
+  )
+
+  const editorView = note && (
+    <>
+      <header className="note-head note-head-editor" {...headerHandlers}>
+        <button
+          type="button"
+          className="note-act"
+          title="返回"
+          aria-label="返回笔记列表"
+          onClick={backToList}
+        >
+          <ArrowLeftIcon />
+        </button>
+        <input
+          className="note-title"
+          value={note.title}
+          placeholder="标题"
+          aria-label="笔记标题"
+          onChange={(event) => apply(note.id, { title: event.target.value })}
+          onBlur={() => void flush()}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            // The title is a line, not a field: Enter goes on into the note.
+            areaRef.current?.focus()
+          }}
+        />
+        <button
+          type="button"
+          className="note-act note-act-danger"
+          title="删除笔记"
+          aria-label="删除笔记"
+          onClick={() => void confirmRemove(note)}
+        >
+          <TrashIcon />
+        </button>
+        <button
+          type="button"
+          className="note-act"
+          title="收起笔记"
+          aria-label="收起笔记"
+          onClick={() => fold()}
+        >
+          <ChevronIcon open={false} />
+        </button>
+      </header>
+      {error && <p className="note-error">{error}</p>}
+      <div className="note-tools">
+        <div className="note-tabs" role="group" aria-label="笔记视图">
+          <button
+            type="button"
+            className={`note-tab${preview ? '' : ' is-on'}`}
+            aria-pressed={!preview}
+            onClick={() => setPreview(false)}
+          >
+            编辑
+          </button>
+          <button
+            type="button"
+            className={`note-tab${preview ? ' is-on' : ''}`}
+            aria-pressed={preview}
+            onClick={() => {
+              void flush()
+              setPreview(true)
+            }}
+          >
+            预览
+          </button>
+        </div>
+        {saved?.id === note.id && (
+          <span className={`note-saved${saved.ok ? '' : ' is-bad'}`} aria-live="polite">
+            {saved.ok ? '已保存' : '保存失败'}
+          </span>
+        )}
+      </div>
+      {preview ? (
+        <div className="note-preview">
+          <MarkdownView content={note.text} scope={`note-${note.id}`} />
+        </div>
+      ) : (
+        <textarea
+          ref={areaRef}
+          className="note-body"
+          value={note.text}
+          aria-label="笔记正文"
+          onChange={(event) => {
+            caretRef.current = event.currentTarget.selectionStart
+            apply(note.id, { text: event.target.value })
+          }}
+          onSelect={(event) => {
+            caretRef.current = event.currentTarget.selectionStart
+          }}
+          onBlur={() => void flush()}
+        />
+      )}
+    </>
+  )
+
+  return (
+    <>
+      <div className="note-dock" ref={dockRef} style={{ bottom: composerHeight + DOCK_GAP }}>
+        <button
+          type="button"
+          ref={launchRef}
+          className={`note-launch${open ? ' is-open' : ''}`}
+          // A click would collapse the selection before it could be carried in.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={toggle}
+          title="笔记"
+          aria-label="笔记"
+          aria-keyshortcuts="Meta+J Control+J"
+          aria-expanded={open}
+          aria-controls="note-panel"
+        >
+          <EditIcon size={15} />
+        </button>
+      </div>
+
+      <section
+        id="note-panel"
+        ref={panelRef}
+        className={`note-panel${open ? ' is-open' : ''}${dragging ? ' is-dragging' : ''}`}
+        style={
+          rect
+            ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height }
+            : { visibility: 'hidden' }
+        }
+        role="dialog"
+        aria-label="笔记"
+        aria-hidden={!open}
+        inert={!open}
+        tabIndex={-1}
+      >
+        {note ? editorView : listView}
+        {EDGES.map((edge) => (
+          <div
+            key={edge}
+            className={`note-edge is-${edge}`}
+            aria-hidden="true"
+            onPointerDown={beginResize(edge)}
+            onPointerMove={resizeMove}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            onLostPointerCapture={endResize}
+          />
+        ))}
+      </section>
+    </>
+  )
+}

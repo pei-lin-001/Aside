@@ -2,105 +2,243 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
-  addNote,
-  editNote,
+  insertQuote,
+  isEmptyNote,
+  noteFromDraft,
+  noteHeading,
+  notePreview,
+  normalizeNote,
   normalizeNotes,
-  normalizeSessionNotes,
-  noteStamp,
-  quoteInto,
+  parseDraftKey,
   quoteSelection,
-  removeNote
+  relativeStamp,
+  sessionNotes,
+  sortNotes,
+  UNTITLED,
+  visibleNotes
 } from '../src/shared/notes.ts'
-import { noteLayout } from '../src/renderer/src/notePlacement.ts'
 import { appendNode, contextMessages, createSession } from '../src/renderer/src/session.ts'
 
-test('笔记：没有 notes 字段的旧会话读成空列表', () => {
-  const legacy = {
-    id: 's1',
-    title: '旧对话',
-    createdAt: 1,
-    updatedAt: 2,
-    nodes: {},
-    threads: {},
-    mainThreadId: 't1'
-  }
-  const normalized = normalizeSessionNotes(legacy)
-  assert.deepEqual(normalized.notes, [])
-  // Everything the old file had is still there.
-  assert.equal(normalized.title, '旧对话')
-  assert.equal(normalized.mainThreadId, 't1')
-  assert.deepEqual(normalizeNotes(undefined), [])
-  assert.deepEqual(normalizeNotes('nope'), [])
+const note = (patch) => ({
+  id: 'n1',
+  title: '',
+  text: '正文',
+  createdAt: 1,
+  updatedAt: 2,
+  ...patch
 })
 
-test('笔记：坏条目被丢掉，好条目按时间从旧到新', () => {
+test('笔记：一条笔记读成已知形状，坏条目丢掉', () => {
+  const full = note({ title: '标题', sessionId: 's1', createdAt: 3, updatedAt: 9 })
+  assert.deepEqual(normalizeNote(full), full)
+
+  // Missing fields get the empty form; a new note may have no words yet.
+  assert.deepEqual(normalizeNote({ id: '  n2  ' }), {
+    id: 'n2',
+    title: '',
+    text: '',
+    createdAt: 0,
+    updatedAt: 0
+  })
+  // A missing updatedAt follows createdAt; a broken session id is no source.
+  const fallback = normalizeNote({
+    id: 'n3',
+    text: 'x',
+    createdAt: 4,
+    updatedAt: 'later',
+    sessionId: '  '
+  })
+  assert.equal(fallback.updatedAt, 4)
+  assert.equal('sessionId' in fallback, false)
+
+  // A finite number no Date can hold is junk too: formatting it would throw.
+  const outOfRange = normalizeNote({
+    id: 'n4',
+    text: 'x',
+    createdAt: 1e20,
+    updatedAt: 1e20
+  })
+  assert.equal(outOfRange.createdAt, 0)
+  assert.equal(outOfRange.updatedAt, 0)
+  const halfBad = normalizeNote({ id: 'n5', text: 'x', createdAt: 5, updatedAt: 1e20 })
+  assert.equal(halfBad.updatedAt, 5)
+
+  assert.equal(normalizeNote(null), null)
+  assert.equal(normalizeNote('x'), null)
+  assert.equal(normalizeNote({ id: '   ' }), null)
+})
+
+test('笔记：一页笔记按写入时间从新到旧，重复的 id 只留第一次', () => {
   const notes = normalizeNotes([
-    { id: 'b', text: '后来', createdAt: 20, updatedAt: 25 },
-    { id: 'a', text: '先写', createdAt: 10 },
-    { id: 'a', text: '重复', createdAt: 30 },
-    { id: '', text: '没有 id', createdAt: 5 },
-    { id: 'c', text: '   ', createdAt: 6 },
-    null,
+    { id: 'a', text: '旧', createdAt: 1, updatedAt: 10 },
+    { id: 'b', text: '新', createdAt: 2, updatedAt: 30 },
+    { id: 'a', text: '重复', createdAt: 3, updatedAt: 99 },
+    { id: '', text: '没有 id' },
     'x',
-    { id: 'd', text: '时间坏了', createdAt: 'x' }
+    null
   ])
   assert.deepEqual(
-    notes.map((note) => note.id),
-    ['d', 'a', 'b']
+    notes.map((item) => item.id),
+    ['b', 'a']
   )
-  // Missing updatedAt follows createdAt; a missing time lands at 0.
-  assert.equal(notes[1].updatedAt, 10)
-  assert.equal(notes[0].createdAt, 0)
-  assert.equal(notes[2].text, '后来')
-})
+  assert.equal(notes[1].text, '旧')
+  assert.deepEqual(normalizeNotes(undefined), [])
 
-test('笔记：新增、修改、删除，顺序与时间戳跟着走', () => {
-  const first = { id: '1', text: '一', createdAt: 1, updatedAt: 1 }
-  const second = { id: '2', text: '二', createdAt: 2, updatedAt: 2 }
-  let notes = addNote(undefined, second)
-  // An older note is inserted before the one already there.
-  notes = addNote(notes, first)
+  // Sorting does not rewrite the list it was handed.
+  const list = [note({ id: 'x', updatedAt: 1 }), note({ id: 'y', updatedAt: 2 })]
   assert.deepEqual(
-    notes.map((note) => note.id),
-    ['1', '2']
+    sortNotes(list).map((item) => item.id),
+    ['y', 'x']
   )
-
-  const edited = editNote(notes, '2', '二改', 9)
-  assert.equal(edited.find((note) => note.id === '2').text, '二改')
-  assert.equal(edited.find((note) => note.id === '2').updatedAt, 9)
-  assert.equal(edited.find((note) => note.id === '1').updatedAt, 1)
-
-  // Nothing changed, so the store must be able to skip its save.
-  assert.equal(editNote(notes, 'missing', 'x', 9), notes)
-  assert.equal(removeNote(notes, 'missing'), notes)
   assert.deepEqual(
-    removeNote(notes, '1').map((note) => note.id),
-    ['2']
+    list.map((item) => item.id),
+    ['x', 'y']
   )
 })
 
-test('笔记：选中的文字转成引用，草稿尾部留一行空行', () => {
+test('笔记：旧版会话里的笔记搬过来，保留 id 与时间，来源就是这场对话', () => {
+  const legacy = sessionNotes(
+    [
+      { id: 'a', text: '第一', createdAt: 1, updatedAt: 2 },
+      { id: 'b', text: '   ', createdAt: 3, updatedAt: 4 },
+      { id: 'c', title: '旧标题', text: '第三', createdAt: 4, updatedAt: 5 },
+      { id: 'a', text: '重复', createdAt: 6, updatedAt: 7 }
+    ],
+    's1'
+  )
+  assert.deepEqual(
+    legacy.map((item) => item.id),
+    ['c', 'a']
+  )
+  assert.equal(legacy[0].title, '')
+  assert.equal(legacy[0].sessionId, 's1')
+  assert.equal(legacy[0].createdAt, 4)
+  assert.equal(legacy[0].updatedAt, 5)
+  assert.deepEqual(sessionNotes('nope', 's1'), [])
+})
+
+test('笔记：本对话只列这一场，全部按时间排，搜索只看笔记自己的字', () => {
+  const a = note({ id: 'a', title: '梯度', text: '步长', sessionId: 's1', updatedAt: 10 })
+  const b = note({ id: 'b', title: '', text: '线性代数', sessionId: 's2', updatedAt: 20 })
+  const c = note({ id: 'c', title: '', text: '没有来源', updatedAt: 5 })
+  const all = [a, b, c]
+
+  assert.deepEqual(
+    visibleNotes(all, 'session', 's1').map((item) => item.id),
+    ['a']
+  )
+  assert.deepEqual(
+    visibleNotes(all, 'session', undefined).map((item) => item.id),
+    []
+  )
+  assert.deepEqual(
+    visibleNotes(all, 'all', 's1').map((item) => item.id),
+    ['b', 'a', 'c']
+  )
+  assert.deepEqual(
+    visibleNotes(all, 'all', 's1', '代数').map((item) => item.id),
+    ['b']
+  )
+  assert.deepEqual(
+    visibleNotes(all, 'all', 's1', '  GRAD  ').map((item) => item.id),
+    []
+  )
+  // The source conversation is not part of the note's own words.
+  assert.deepEqual(
+    visibleNotes(all, 'all', 's1', 's2').map((item) => item.id),
+    []
+  )
+})
+
+test('笔记：标题取标题或第一行，预览接着往下一行读', () => {
+  const untitled = note({ text: '\n## 第一步\n接着写\n再一行' })
+  assert.equal(noteHeading(untitled), '第一步')
+  assert.equal(notePreview(untitled), '接着写 再一行')
+
+  const titled = note({ title: '  我的  笔记  ', text: '第一行\n\n第二行' })
+  assert.equal(noteHeading(titled), '我的 笔记')
+  assert.equal(notePreview(titled), '第一行 第二行')
+
+  // A list marker, a quote mark and a fence are marks, not words.
+  assert.equal(noteHeading(note({ text: '- 第一点\n- 第二点' })), '第一点')
+  assert.equal(notePreview(note({ text: '- 第一点\n- 第二点' })), '第二点')
+  assert.equal(noteHeading(note({ text: '> 引用\n>> 再引' })), '引用')
+  assert.equal(noteHeading(note({ text: '```js\nconst a = 1\n```\n说明' })), 'const a = 1')
+
+  assert.equal(noteHeading(note({ text: ' \n ' })), UNTITLED)
+  assert.equal(notePreview(note({ text: ' \n ' })), '')
+  // One line with no title is a title, not a preview of itself.
+  assert.equal(notePreview(note({ text: '只有一行' })), '')
+
+  // A long first line is clipped, not wrapped.
+  const long = noteHeading(note({ text: '字'.repeat(200) }))
+  assert.equal(long.length, 80)
+  assert.ok(long.endsWith('…'))
+  const preview = notePreview(note({ title: 't', text: '字'.repeat(300) }))
+  assert.equal(preview.length, 120)
+  assert.ok(preview.endsWith('…'))
+})
+
+test('笔记：时间说人话——刚刚、分钟、小时、昨天、几天前、日期', () => {
+  const now = new Date(2024, 2, 8, 14, 32).getTime()
+  const at = (month, day, hour, minute) => new Date(2024, month, day, hour, minute).getTime()
+
+  assert.equal(relativeStamp(now - 20_000, now), '刚刚')
+  assert.equal(relativeStamp(now + 60_000, now), '刚刚')
+  assert.equal(relativeStamp(now - 5 * 60_000, now), '5 分钟前')
+  assert.equal(relativeStamp(now - 3 * 3_600_000, now), '3 小时前')
+  // More than a day back: the calendar answers, not the clock.
+  assert.equal(relativeStamp(now - 26 * 3_600_000, now), '昨天')
+  assert.equal(relativeStamp(at(2, 5, 10, 0), now), '3 天前')
+  assert.equal(relativeStamp(at(0, 2, 9, 5), now), '1月2日')
+  assert.equal(relativeStamp(new Date(2023, 11, 31, 8, 0).getTime(), now), '2023年12月31日')
+  assert.equal(relativeStamp(Number.NaN, now), '')
+})
+
+test('笔记：选中的文字变成引用，插在光标处，光标留在引用后', () => {
   assert.equal(quoteSelection('第一行\n第二行'), '> 第一行\n> 第二行')
   assert.equal(quoteSelection('  前后空白  '), '> 前后空白')
   assert.equal(quoteSelection('a\n\nb'), '> a\n>\n> b')
   assert.equal(quoteSelection(' \n '), '')
 
-  assert.equal(quoteInto('', '一句'), '> 一句\n\n')
-  assert.equal(quoteInto('已有', '一句'), '已有\n\n> 一句\n\n')
-  assert.equal(quoteInto('已有\n', '一句'), '已有\n\n> 一句\n\n')
-  assert.equal(quoteInto('已有\n\n', '一句'), '已有\n\n> 一句\n\n')
-  assert.equal(quoteInto('已有', ''), '已有')
+  assert.deepEqual(insertQuote('', '一句', 0), { text: '> 一句\n\n', caret: 6 })
+  // At the end of the note, after the last line.
+  assert.deepEqual(insertQuote('已有', '一句', 2), { text: '已有\n\n> 一句\n\n', caret: 10 })
+  assert.deepEqual(insertQuote('已有\n', '一句', 3), { text: '已有\n\n> 一句\n\n', caret: 10 })
+  // In the middle, the quote takes a paragraph of its own and the caret waits
+  // on the blank line that follows it.
+  const middle = insertQuote('abc\ndef', '引', 4)
+  assert.equal(middle.text, 'abc\n\n> 引\n\ndef')
+  assert.equal(middle.caret, 10)
+  assert.equal(middle.text.slice(0, middle.caret), 'abc\n\n> 引\n\n')
+
+  assert.deepEqual(insertQuote('abc', '', 99), { text: 'abc', caret: 3 })
+  assert.deepEqual(insertQuote('abc', '引', -5), { text: '> 引\n\nabc', caret: 5 })
 })
 
-test('笔记：时间戳今天只写时刻，今年写月日，更早写年月日', () => {
-  const now = new Date(2024, 2, 8, 14, 32).getTime()
-  assert.equal(noteStamp(new Date(2024, 2, 8, 9, 5).getTime(), now), '09:05')
-  assert.equal(noteStamp(new Date(2024, 0, 2, 9, 5).getTime(), now), '1月2日')
-  assert.equal(noteStamp(new Date(2023, 11, 31).getTime(), now), '2023年12月31日')
-  assert.equal(noteStamp(Number.NaN, now), '')
+test('笔记：空白笔记不留行；草稿与草稿键各有去处', () => {
+  assert.equal(isEmptyNote(note({ text: '  ', title: ' ' })), true)
+  assert.equal(isEmptyNote(note({ text: '字' })), false)
+  assert.equal(isEmptyNote(note({ text: '', title: '题' })), false)
+
+  assert.deepEqual(noteFromDraft('草稿', 's1', 5, 'n1'), {
+    id: 'n1',
+    title: '',
+    text: '草稿',
+    sessionId: 's1',
+    createdAt: 5,
+    updatedAt: 5
+  })
+  assert.equal(noteFromDraft('   ', 's1', 5, 'n1'), null)
+  assert.equal('sessionId' in noteFromDraft('x', '', 5, 'n1'), false)
+
+  assert.equal(parseDraftKey('study-note-draft:s1'), 's1')
+  assert.equal(parseDraftKey('study-note-draft:'), null)
+  assert.equal(parseDraftKey('study-note-draft:  '), null)
+  assert.equal(parseDraftKey('study-rail'), null)
 })
 
-test('笔记：永远不进入模型上下文', () => {
+test('笔记：不进入模型上下文，会话里也不再留笔记字段', () => {
   let session = createSession()
   session = appendNode(session, session.mainThreadId, {
     id: 'u1',
@@ -108,41 +246,13 @@ test('笔记：永远不进入模型上下文', () => {
     content: '问题',
     createdAt: 1
   })
+  // A file left by the first version may still carry the field; nothing reads it.
   session = {
     ...session,
-    notes: [{ id: 'n1', text: '自己的念头', createdAt: 2, updatedAt: 2 }]
+    notes: [{ id: 'n1', title: '', text: '自己的念头', createdAt: 2, updatedAt: 2 }]
   }
   assert.deepEqual(contextMessages(session, session.mainThreadId), [
     { role: 'user', content: '问题' }
   ])
-})
-
-test('笔记卡片：栏边够 352px 才停靠，否则悬浮在正文上', () => {
-  const base = { paneWidth: 1200, frameHeight: 600 }
-  assert.equal(noteLayout({ ...base, gutter: 351 }).mode, 'float')
-
-  const docked = noteLayout({ ...base, gutter: 352 })
-  assert.equal(docked.mode, 'dock')
-  assert.equal(docked.inset, 42)
-  assert.equal(docked.width, 300)
-
-  // A wider gutter grows the card only to its own limit.
-  assert.equal(noteLayout({ ...base, gutter: 380 }).width, 328)
-  assert.equal(noteLayout({ ...base, gutter: 500 }).width, 340)
-
-  const floating = noteLayout({ paneWidth: 680, gutter: 45, frameHeight: 600 })
-  assert.equal(floating.mode, 'float')
-  assert.equal(floating.width, 280)
-  assert.equal(floating.inset, 42)
-
-  // A pane narrower than the card caps it rather than letting it overflow.
-  assert.equal(noteLayout({ paneWidth: 100, gutter: 45, frameHeight: 600 }).width, 16)
-})
-
-test('笔记卡片：最多占阅读区六成，并给按钮留出位置', () => {
-  const base = { paneWidth: 1200, gutter: 500 }
-  assert.equal(noteLayout({ ...base, frameHeight: 600 }).maxHeight, 360)
-  assert.equal(noteLayout({ ...base, frameHeight: 80 }).maxHeight, 28)
-  // Before the pane has been measured there is no height to give.
-  assert.equal(noteLayout({ ...base, frameHeight: 0 }).maxHeight, 0)
+  assert.equal('notes' in createSession(), false)
 })

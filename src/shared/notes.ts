@@ -1,73 +1,171 @@
-import type { Note, Session } from './types'
+import type { Note } from './types'
 
 /**
- * Notes are the reader's own words, kept with the conversation but outside its
- * thread tree: `contextMessages` never looks here, so nothing jotted down can
- * reach a model. These helpers are pure so the store and the tests can share
- * the same rules.
+ * The reader's notebook: notes of their own, kept beside the conversations
+ * rather than inside one. `contextMessages` never looks here, so nothing jotted
+ * down can reach a model. Everything in this module is pure so the store, the
+ * window and the tests share the same rules.
  */
+
+/** The prefix the first version used for its one unsaved draft per conversation. */
+export const DRAFT_PREFIX = 'study-note-draft:'
+
+/** Shown where a note has neither a title nor a first line worth repeating. */
+export const UNTITLED = '未命名'
+
+/** Which notebook page is open: this conversation's notes, or every note. */
+export type NoteScope = 'session' | 'all'
 
 const finite = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value)
 
-const byTime = (a: Note, b: Note) =>
-  a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+/**
+ * A time as stored, or null when it is not one a Date can hold.
+ *
+ * A hand-edited file can carry a finite number outside the Date range, which
+ * would throw when the list formats it.
+ */
+const storedTime = (value: unknown): number | null =>
+  finite(value) && !Number.isNaN(new Date(value).getTime()) ? value : null
 
 /**
- * Anything the file may hold: absent (a conversation saved before notes
- * existed), unreadable, or a list written by hand. Bad entries are dropped
- * rather than repaired, and the list comes back oldest first.
+ * One note as it may come from disk: absent fields, junk, or a hand-edited
+ * file. An empty note is allowed — a new note exists before it has words.
  */
+export function normalizeNote(raw: unknown): Note | null {
+  if (!raw || typeof raw !== 'object') return null
+  const entry = raw as Partial<Note>
+  const id = typeof entry.id === 'string' ? entry.id.trim() : ''
+  if (!id) return null
+  const createdAt = storedTime(entry.createdAt) ?? 0
+  const updatedAt = storedTime(entry.updatedAt) ?? createdAt
+  const sessionId =
+    typeof entry.sessionId === 'string' && entry.sessionId.trim()
+      ? entry.sessionId.trim()
+      : undefined
+  return {
+    id,
+    title: typeof entry.title === 'string' ? entry.title : '',
+    text: typeof entry.text === 'string' ? entry.text : '',
+    ...(sessionId ? { sessionId } : {}),
+    createdAt,
+    updatedAt
+  }
+}
+
+/** What the file may hold; bad entries are dropped rather than repaired. */
 export function normalizeNotes(raw: unknown): Note[] {
   if (!Array.isArray(raw)) return []
   const seen = new Set<string>()
   const notes: Note[] = []
   for (const entry of raw) {
-    if (!entry || typeof entry !== 'object') continue
-    const note = entry as Partial<Note>
-    const id = typeof note.id === 'string' ? note.id.trim() : ''
-    const text = typeof note.text === 'string' ? note.text : ''
-    if (!id || seen.has(id) || !text.trim()) continue
-    const createdAt = finite(note.createdAt)
-      ? note.createdAt
-      : finite(note.updatedAt)
-        ? note.updatedAt
-        : 0
-    seen.add(id)
-    notes.push({
-      id,
-      text,
-      createdAt,
-      updatedAt: finite(note.updatedAt) ? note.updatedAt : createdAt
-    })
+    const note = normalizeNote(entry)
+    if (!note || seen.has(note.id)) continue
+    seen.add(note.id)
+    notes.push(note)
   }
-  return notes.sort(byTime)
+  return sortNotes(notes)
 }
 
-/** A session as it is read from disk, with its notes in a known shape. */
-export function normalizeSessionNotes(session: Session): Session {
-  return { ...session, notes: normalizeNotes(session.notes) }
+/** Newest writing first; the tie-breaks only matter for equal timestamps. */
+export function sortNotes(notes: Note[]): Note[] {
+  return [...notes].sort(
+    (a, b) =>
+      b.updatedAt - a.updatedAt ||
+      b.createdAt - a.createdAt ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  )
 }
 
-export function addNote(notes: Note[] | undefined, note: Note): Note[] {
-  return normalizeNotes([...(notes ?? []), note])
-}
+/** A note has nothing worth keeping yet: no title and no body. */
+export const isEmptyNote = (note: Note): boolean =>
+  !note.title.trim() && !note.text.trim()
 
-/** Returns the same list when the note is gone, so callers can skip a save. */
-export function editNote(
-  notes: Note[] | undefined,
-  id: string,
-  text: string,
-  now: number
+/**
+ * The notes that belong on the open page of the notebook. A note without a
+ * source conversation only ever appears under 「全部」, where every note lives.
+ */
+export function visibleNotes(
+  notes: Note[],
+  scope: NoteScope,
+  sessionId: string | null | undefined,
+  query = ''
 ): Note[] {
-  const list = notes ?? []
-  if (!list.some((note) => note.id === id)) return list
-  return list.map((note) => (note.id === id ? { ...note, text, updatedAt: now } : note))
+  const needle = query.trim().toLowerCase()
+  return sortNotes(
+    notes.filter((note) => {
+      if (scope === 'session' && (!sessionId || note.sessionId !== sessionId)) return false
+      if (!needle) return true
+      return `${note.title}\n${note.text}`.toLowerCase().includes(needle)
+    })
+  )
 }
 
-export function removeNote(notes: Note[] | undefined, id: string): Note[] {
-  const list = notes ?? []
-  return list.some((note) => note.id === id) ? list.filter((note) => note.id !== id) : list
+/**
+ * The words on a note's first visible line, with the markdown marks that only
+ * mean something once it is typeset removed. Fences carry no words.
+ */
+function plainLines(text: string): string[] {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('```') && !line.startsWith('~~~'))
+    .map((line) => line.replace(/^[>#*+\-\s]+/, '').trim())
+    .filter(Boolean)
+}
+
+function clipped(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
+}
+
+const HEADING_MAX = 80
+const PREVIEW_MAX = 120
+
+/** A row's title: the reader's own, or the first line they wrote. */
+export function noteHeading(note: Note): string {
+  const title = note.title.replace(/\s+/g, ' ').trim()
+  if (title) return clipped(title, HEADING_MAX)
+  const [first] = plainLines(note.text)
+  return first ? clipped(first, HEADING_MAX) : UNTITLED
+}
+
+/**
+ * The one quiet line under the title. When the title is the note's own, the
+ * body starts from its first line; when the first line stands in for a title,
+ * the preview starts after it rather than repeating it.
+ */
+export function notePreview(note: Note): string {
+  const lines = plainLines(note.text)
+  if (!lines.length) return ''
+  const titled = Boolean(note.title.replace(/\s+/g, ' ').trim())
+  return clipped((titled ? lines : lines.slice(1)).join(' '), PREVIEW_MAX)
+}
+
+/**
+ * How long ago a note was written, in the words a person uses: today by the
+ * minute, yesterday by name, older by date.
+ */
+export function relativeStamp(at: number, now = Date.now()): string {
+  const date = new Date(at)
+  if (!finite(at) || Number.isNaN(date.getTime())) return ''
+  const diff = Math.max(0, now - at)
+  const minutes = Math.floor(diff / 60_000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  const hours = Math.floor(diff / 3_600_000)
+  if (hours < 24) return `${hours} 小时前`
+
+  const today = new Date(now)
+  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  // Rounded, not floored: a clock change must not turn "yesterday" into "2 天前".
+  const days = Math.round((midnight - day) / 86_400_000)
+  if (days <= 1) return '昨天'
+  if (days < 7) return `${days} 天前`
+  if (date.getFullYear() === today.getFullYear())
+    return `${date.getMonth() + 1}月${date.getDate()}日`
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
 }
 
 /** A selection as a markdown quote: one `>` line per selected line. */
@@ -77,37 +175,70 @@ export function quoteSelection(text: string): string {
   return lines.map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n')
 }
 
-/**
- * The draft with the selection quoted at its end. Always appending keeps the
- * reader's own words intact wherever the caret happened to be; the two trailing
- * newlines are the empty line the caret belongs on.
- */
-export function quoteInto(draft: string, selection: string): string {
-  const quote = quoteSelection(selection)
-  if (!quote) return draft
-  const separator = !draft
-    ? ''
-    : draft.endsWith('\n\n')
-      ? ''
-      : draft.endsWith('\n')
-        ? '\n'
-        : '\n\n'
-  return `${draft}${separator}${quote}\n\n`
+export interface QuoteInsertion {
+  text: string
+  /** Where the caret goes: after the quote, on the blank line it opens. */
+  caret: number
 }
 
-/** A short stamp: the time for today, the date for anything older. */
-export function noteStamp(at: number, now = Date.now()): string {
-  const date = new Date(at)
-  if (!Number.isFinite(at) || Number.isNaN(date.getTime())) return ''
-  const today = new Date(now)
-  const pad = (value: number) => String(value).padStart(2, '0')
-  if (
-    date.getFullYear() === today.getFullYear() &&
-    date.getMonth() === today.getMonth() &&
-    date.getDate() === today.getDate()
+/**
+ * The selection quoted at the caret. A quote is a paragraph of its own, so it
+ * takes a blank line on either side; the caret lands after it, ready for the
+ * reader's own sentence.
+ */
+export function insertQuote(text: string, selection: string, caret: number): QuoteInsertion {
+  const quote = quoteSelection(selection)
+  const at = Math.min(
+    Math.max(Number.isFinite(caret) ? Math.floor(caret) : text.length, 0),
+    text.length
   )
-    return `${pad(date.getHours())}:${pad(date.getMinutes())}`
-  if (date.getFullYear() === today.getFullYear())
-    return `${date.getMonth() + 1}月${date.getDate()}日`
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+  if (!quote) return { text, caret: at }
+  const before = text.slice(0, at)
+  const after = text.slice(at)
+  const lead = !before ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+  const insertion = `${lead}${quote}\n\n`
+  return { text: `${before}${insertion}${after}`, caret: before.length + insertion.length }
+}
+
+/**
+ * Notes written by the first version into a session file: no title, and the
+ * conversation is the source. Empty entries are dropped — they were already
+ * hidden there, and there is nothing to carry over.
+ */
+export function sessionNotes(raw: unknown, sessionId: string): Note[] {
+  if (!Array.isArray(raw)) return []
+  return normalizeNotes(
+    raw
+      .map((entry): Note | null => {
+        const note = normalizeNote(entry)
+        if (!note || !note.text.trim()) return null
+        return { ...note, title: '', sessionId }
+      })
+      .filter((note): note is Note => note !== null)
+  )
+}
+
+/** A non-empty draft of the first version, turned into a real note. */
+export function noteFromDraft(
+  text: string,
+  sessionId: string,
+  now: number,
+  id: string
+): Note | null {
+  if (!id || !text.trim()) return null
+  return {
+    id,
+    title: '',
+    text,
+    ...(sessionId ? { sessionId } : {}),
+    createdAt: now,
+    updatedAt: now
+  }
+}
+
+/** The conversation a draft key belonged to, or null for any other key. */
+export function parseDraftKey(key: string): string | null {
+  if (!key.startsWith(DRAFT_PREFIX)) return null
+  const sessionId = key.slice(DRAFT_PREFIX.length).trim()
+  return sessionId || null
 }

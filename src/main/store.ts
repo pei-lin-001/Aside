@@ -3,6 +3,7 @@ import { readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
   KeyStatus,
+  Note,
   Preset,
   Project,
   Provider,
@@ -11,6 +12,7 @@ import type {
   Settings,
   UsageRecord
 } from '../shared/types'
+import { normalizeNote, sessionNotes, sortNotes } from '../shared/notes'
 import { collectUsageRecords } from '../shared/usageRecords'
 import { normalizeReading } from '../shared/reading'
 import {
@@ -269,7 +271,15 @@ function sessionPath(id: string): string {
 }
 
 export async function loadSession(id: string): Promise<Session | null> {
-  return readJSONFile<Session | null>(sessionPath(id), null)
+  // Reading a conversation is where the move of its old notes finishes; a
+  // failure there must not keep the conversation itself from opening.
+  await migrateNotes().catch(() => undefined)
+  const stored = await readJSONFile<StoredSession | null>(sessionPath(id), null)
+  if (!stored) return null
+  // Even when the sweep could not run, the conversation must not carry the old
+  // field back into later saves.
+  delete stored.notes
+  return stored
 }
 
 export async function saveSession(session: Session): Promise<void> {
@@ -279,6 +289,104 @@ export async function saveSession(session: Session): Promise<void> {
 
 export async function deleteSession(id: string): Promise<void> {
   await deleteJSONFile(sessionPath(id))
+}
+
+// --- notes: a notebook of their own ---------------------------------------
+
+const notesDir = () => join(app.getPath('userData'), 'notes')
+
+function notePath(id: string): string {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id))
+    throw new Error('笔记 id 格式无效。')
+  return join(notesDir(), `${id}.json`)
+}
+
+/**
+ * One file per note, like the conversations: autosave rewrites only the note
+ * being written. A file that will not parse is skipped, not allowed to blank
+ * the whole notebook.
+ */
+export async function listNotes(): Promise<Note[]> {
+  let files: string[]
+  try {
+    files = await readdir(notesDir())
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  const notes = await Promise.all(
+    files
+      .filter((file) => file.endsWith('.json'))
+      .map(async (file) => {
+        const stored = await readJSONFile<unknown>(join(notesDir(), file), null).catch(() => null)
+        const note = normalizeNote(stored)
+        // A renamed or restored copy is not a note for this id.
+        return note && note.id === file.slice(0, -5) ? note : null
+      })
+  )
+  return sortNotes(notes.filter((note): note is Note => note !== null))
+}
+
+export async function saveNote(note: Note): Promise<void> {
+  const clean = normalizeNote(note)
+  if (!clean) throw new Error('笔记格式无效。')
+  await writeJSONFile(notePath(clean.id), clean)
+}
+
+export async function deleteNote(id: string): Promise<void> {
+  await deleteJSONFile(notePath(id))
+}
+
+type StoredSession = Session & { notes?: unknown }
+
+let notesMigration: Promise<void> | null = null
+
+/**
+ * The first version kept notes inside each session file. Move them into the
+ * notebook once per run; ids and times are kept, so an interrupted move simply
+ * resumes — an id already in the notebook is never written twice.
+ */
+export function migrateNotes(): Promise<void> {
+  notesMigration ??= sweepSessionNotes().catch((error) => {
+    notesMigration = null
+    throw error
+  })
+  return notesMigration
+}
+
+async function sweepSessionNotes(): Promise<void> {
+  let files: string[]
+  try {
+    files = await readdir(sessionsDir())
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  const known = new Set((await listNotes()).map((note) => note.id))
+  for (const file of files) {
+    if (!file.endsWith('.json')) continue
+    const path = join(sessionsDir(), file)
+    try {
+      // A damaged session is left alone: rewriting it would lose more than the
+      // old notes field is worth.
+      const stored = await readJSONFile<StoredSession | null>(path, null)
+      if (!stored || typeof stored !== 'object' || !('notes' in stored)) continue
+      const sessionId = typeof stored.id === 'string' && stored.id ? stored.id : file.slice(0, -5)
+      for (const note of sessionNotes(stored.notes, sessionId)) {
+        if (known.has(note.id)) continue
+        await writeJSONFile(notePath(note.id), note)
+        known.add(note.id)
+      }
+      // Re-read right before the strip, so a conversation saved while the
+      // sweep was working keeps every message it had; only the old field goes.
+      const fresh = await readJSONFile<Record<string, unknown> | null>(path, null)
+      if (!fresh || !('notes' in fresh)) continue
+      delete fresh.notes
+      await writeJSONFile(path, fresh)
+    } catch {
+      // One unreadable file must not keep the other notes out of the notebook.
+    }
+  }
 }
 
 // --- API keys: encrypted at rest through the OS keychain -------------------

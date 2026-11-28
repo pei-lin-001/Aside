@@ -3,6 +3,7 @@ import type {
   Api,
   ChatEvent,
   ChatRequest,
+  Note,
   Provider,
   Session,
   Settings
@@ -20,6 +21,9 @@ const api: Api = {
   loadSession: (id: string) => ipcRenderer.invoke('session:load', id),
   saveSession: (session: Session) => ipcRenderer.invoke('session:save', session),
   deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
+  listNotes: () => ipcRenderer.invoke('notes:list'),
+  saveNote: (note: Note) => ipcRenderer.invoke('notes:save', note),
+  deleteNote: (id: string) => ipcRenderer.invoke('notes:delete', id),
   modelMeta: (provider: Provider, model: string, refresh = false) =>
     ipcRenderer.invoke('model:meta', provider, model, refresh),
   modelCatalog: (provider: Provider) => ipcRenderer.invoke('model:catalog', provider),

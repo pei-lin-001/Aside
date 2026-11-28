@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ConfirmHost } from './Confirm'
 import { Conversation } from './Conversation'
 import { Margin } from './Margin'
-import { NoteBoard } from './NoteBoard'
+import { Notebook } from './Notebook'
 import { PanelIcon } from './Icons'
 import { Rail } from './Rail'
 import { Settings } from './Settings'
@@ -89,7 +89,7 @@ export function App() {
             </header>
           }
         />
-        <NoteBoard />
+        <Notebook />
       </main>
       <Margin />
       <Settings />

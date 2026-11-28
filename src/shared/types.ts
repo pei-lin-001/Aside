@@ -203,13 +203,17 @@ export interface Usage {
 }
 
 /**
- * A thought the reader jots down while studying. It belongs to the
- * conversation and never reaches the model, so it is stored beside the thread
- * tree rather than inside it. `text` is markdown.
+ * A note of the reader's own. Notes live in the app's data folder beside the
+ * conversations rather than inside one, so they outlive the conversation they
+ * were written in and never reach a model. `text` is markdown.
  */
 export interface Note {
   id: string
+  /** May be empty; the list then shows the first line of the body. */
+  title: string
   text: string
+  /** The conversation it was written in; that conversation may be gone. */
+  sessionId?: string
   createdAt: number
   updatedAt: number
 }
@@ -228,8 +232,6 @@ export interface Session {
   named?: boolean
   /** Running total over every node, recomputed when a node's usage changes. */
   usage?: Usage
-  /** The reader's own notes; absent in conversations saved before notes existed. */
-  notes?: Note[]
 }
 
 /** One answer that reported usage, flattened for the usage page. */
@@ -325,6 +327,13 @@ export interface Api {
   loadSession(id: string): Promise<Session | null>
   saveSession(session: Session): Promise<void>
   deleteSession(id: string): Promise<void>
+  /**
+   * The notebook, newest writing first. Reading it also moves notes left in
+   * session files by the first version into it.
+   */
+  listNotes(): Promise<Note[]>
+  saveNote(note: Note): Promise<void>
+  deleteNote(id: string): Promise<void>
   chat(request: ChatRequest): Promise<void>
   approveTool(requestId: string, callId: string, allow: boolean): void
   listProjects(): Promise<Project[]>

@@ -233,23 +233,26 @@ export function ChevronIcon({ open }: { open: boolean }) {
   )
 }
 
-/** A sheet with a folded corner and two lines: a note, not a document. */
-export function NoteIcon({ size = 15 }: { size?: number }) {
+/** Two strokes: start a note of one's own. */
+export function PlusIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path d="M12 5.4v13.2M5.4 12h13.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** Back out of one note to the notebook's list. */
+export function ArrowLeftIcon({ size = 14 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
       <path
-        d="M6.2 4.6a1.6 1.6 0 0 1 1.6-1.6h5.4l4.6 4.6v11.8a1.6 1.6 0 0 1-1.6 1.6H7.8a1.6 1.6 0 0 1-1.6-1.6z"
+        d="M19 12H5.4M11.2 5.8 5 12l6.2 6.2"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="1.6"
+        strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <path
-        d="M13.1 3.2v4.2a1.2 1.2 0 0 0 1.2 1.2h4.3"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <path d="M9.2 12.3h5.6M9.2 15.6h3.7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   )
 }

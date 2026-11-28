@@ -1,19 +1,32 @@
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
 import { realpath, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { ChatEvent, ChatRequest, Project, Provider, Session, Settings, ToolCall } from '../shared/types'
+import type {
+  ChatEvent,
+  ChatRequest,
+  Note,
+  Project,
+  Provider,
+  Session,
+  Settings,
+  ToolCall
+} from '../shared/types'
 import { runTurn } from './agent'
 import { readJSONFile } from './atomicJson'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
 import {
+  deleteNote,
   deleteSession,
   getSettings,
   keyForProvider,
   keyStatus,
+  listNotes,
   listProjects,
   listSessions,
   loadSession,
+  migrateNotes,
+  saveNote,
   saveSession,
   saveSettings,
   setKey,
@@ -124,6 +137,16 @@ app.whenReady().then(() => {
   ipcMain.handle('session:load', (_e, id: string) => loadSession(id))
   ipcMain.handle('session:save', (_e, session: Session) => saveSession(session))
   ipcMain.handle('session:delete', (_e, id: string) => deleteSession(id))
+
+  // Notes are their own files, so reading the notebook is also when the notes
+  // the first version left in session files join it. A conversation folder that
+  // cannot be swept must not keep the notebook itself shut.
+  ipcMain.handle('notes:list', async () => {
+    await migrateNotes().catch(() => undefined)
+    return listNotes()
+  })
+  ipcMain.handle('notes:save', (_e, note: Note) => saveNote(note))
+  ipcMain.handle('notes:delete', (_e, id: string) => deleteNote(id))
 
   ipcMain.handle('chat:start', async (event, req: ChatRequest) => {
     const controller = new AbortController()
