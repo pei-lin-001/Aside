@@ -55,7 +55,11 @@
 
 `widget` 用于需要脚本的交互（模拟、动画、拖拽、随机试验）；`data-var` / `data-plot` 能做的仍优先用它们，因为更轻。它是 `sandbox="allow-scripts"` 的 iframe（没有 `allow-same-origin`，拿不到本文档和 `window.api`），`referrerPolicy="no-referrer"`、CSP `default-src 'none'`（只放行内联样式、内联脚本与 `data:` / `blob:` 资源），高度通过 `postMessage` 上报并核对 `event.source`，上限 1400px。
 
-为了不像一扇窗：挂载时对 iframe 自身 `getComputedStyle`，把 `--ink*` / `--accent*` / `--tone-*` / `--rule*` / `--paper*` / `--margin*` / `--r-*` / `--sans` / `--mono` / 实际字号、行高、字体写进 `srcdoc`，所以 widget 里的 `var(--accent)` 和正文是同一个值，分支面板里也跟着衬线；没有硬编码的色板。沙箱文档加载不到应用打包的 woff2，字体退回系统字体（原因和以后的修法在 `Figure.tsx`）。第一次高度上报之前 `opacity: 0`，之后淡入，不会先闪一块 150px 的空白再跳。
+为了不像一扇窗：挂载时对 iframe 自身 `getComputedStyle`，把最初的 `--ink*` / `--accent*` / `--tone-*` / `--rule*` / `--paper*` / `--margin*` / `--r-*` / `--read` / `--ui` / `--mono` / 实际字号、行高、字体写进 `srcdoc`，所以 widget 里的 `var(--accent)` 和正文是同一个值，分支面板里也跟着衬线；没有硬编码的色板。沙箱文档加载不到应用打包的 woff2，字体退回系统字体（原因和以后的修法在 `Figure.tsx`）。第一次高度上报之前 `opacity: 0`，之后淡入，不会先闪一块 150px 的空白再跳。
+
+**换主题不重建文档。** `srcdoc` 每张图只构建一次。换主题时页面把新的 token 值 `postMessage` 进 iframe（iframe 里只接受 `event.source === parent` 的消息），引导脚本把它们设成 `document.documentElement` 上的内联自定义属性，更新 `data-theme` 和 `color-scheme`，然后在 `window` 上派发 `themechange` 事件。iframe 的脚本不会重跑，滑块位置、模拟进度、动画时间都留着；`getComputedStyle` 读到的已经是新值，所以照旧读变量的 widget 不用改。画在 canvas 上的东西要在 `themechange` 里重新读变量再重画；不监听这个事件的 widget 会保留旧颜色，直到它下一次自己重画——用 CSS 变量画的部件仍然会自己更新。
+
+iframe 还在加载时收到的主题消息可能赶在监听脚本安装之前；每份文档在开始和 `load` 时都会报一次 ready，页面收到后按**当时**正在用的调色板再发一遍。所以加载中的图、以及因为屏幕外而还没加载的图，都会在加载后追上当前主题。消息只走 `postMessage`，目标 origin 仍是 `'*'`（沙箱是不透明源），监听方核对 `event.source`；沙箱和 CSP 与以前完全一样，没有新权限。iframe 自己的 `prefers-color-scheme` 跟随应用的主题，不是另一套 OS 设置：主进程把 `nativeTheme.themeSource` 设成同一个外观偏好。
 
 ## 安全
 

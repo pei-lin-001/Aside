@@ -361,7 +361,7 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 
 渲染侧：`remark-gfm` + `remark-math` + `rehype-katex` + shiki。流式输出边到边排：delta 每帧合并后就地重排 Markdown，公式、表格、列表都是长出来的；代价是每帧重新解析，所以 shiki 高亮在流式期间退化成纯 `<pre>`（`live` 开关），写完才上色。
 
-`MarkdownView` 是 `memo`，已完成的回答不重解析。`Markdown.tsx` 的插件顺序是：`rehypeRaw` → `sanitizeFigures` → `figureFence` → `displayMath` → `rehypeKatex`。顺序有意义：先让模型写的 HTML 成为节点，再过滤，再把图示围栏换成 DOM，最后 KaTeX 才能看到图示里创建的公式节点。
+`MarkdownView` 是 `memo`，已完成的回答不重解析。`Markdown.tsx` 的插件顺序是：`rehypeRaw` → `sanitizeFigures` → `figureFence` → `displayMath` → `rehypeMath`。顺序有意义：先让模型写的 HTML 成为节点，再过滤，再把图示围栏换成 DOM，最后 KaTeX 才能看到图示里创建的公式节点。
 
 模型爱写 `\[...\]` / `\(...\)`，而 `remark-math` 只认 `$` / `$$`，所以 `normalizeMath()` 先把这两种定界符换算过去——只改围栏代码段和行内代码之外的部分。`displayMath.ts` 在 KaTeX 之前扶正独立公式：一段里只有一个公式就是独立公式；句中用 `$$` 写的公式按源码位置识别，原地按独立公式排。`latex` / `tex` / `math` / `katex` / `amsmath` 围栏也走 KaTeX。
 

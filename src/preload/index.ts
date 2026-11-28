@@ -42,6 +42,7 @@ const api: Api = {
     ipcRenderer.invoke('session:title', request),
   abort: (requestId: string) => ipcRenderer.send('chat:abort', requestId),
   appInfo: () => ipcRenderer.invoke('app:info'),
+  openLink: (url: string) => ipcRenderer.send('link:open', url),
   revealData: () => ipcRenderer.invoke('data:reveal'),
   exportSessions: () => ipcRenderer.invoke('data:export'),
   clearCapabilityCache: () => ipcRenderer.invoke('cache:clear'),

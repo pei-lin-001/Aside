@@ -12,9 +12,9 @@ const paintedTheme = (): ResolvedTheme =>
  *
  * App calls this once and writes the result to `<html data-theme>`; every style
  * reads its tokens from there. A widget figure is a separate document and
- * cannot inherit those properties, so it watches the attribute instead of
- * taking the theme as a prop (the markdown component tree is memoised per
- * stream, and threading a prop through it would remount every block).
+ * cannot inherit those properties, so it watches the attribute and posts the
+ * palette into the frame, instead of taking the theme as a prop: the markdown
+ * component tree is memoised per stream, and a prop would remount every block.
  */
 export function useTheme(preference: ThemePreference | null): ResolvedTheme {
   const [systemDark, setSystemDark] = useState(() => window.matchMedia(DARK_QUERY).matches)

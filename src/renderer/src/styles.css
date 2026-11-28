@@ -842,6 +842,17 @@
   align-items: flex-end;
 }
 
+/* A settled message out of view is skipped by style and layout, so opening a
+   long conversation pays only for the messages inside the pane. `auto` keeps
+   the height a message had when it was last laid out, and the intrinsic size
+   stands in only for one the browser has never seen (Message.tsx writes a
+   closer one from the text). A message still arriving is on screen and
+   growing, so it is never skipped, and a short thread keeps them all. */
+.thread-long > .msg:not([data-live]) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+
 .msg-body {
   flex: 1 1 auto;
   min-width: 0;

@@ -103,6 +103,14 @@ test('id 加前缀，href="#x"、xlink:href、url(#x) 同步改写', () => {
   assert.equal(tags(tree, 'a')[0].properties.href, '#nowhere')
 })
 
+test('图里的锚点指向已定义的 id 时跟着前缀改写', () => {
+  const tree = run(
+    root(fence('html', '<svg viewBox="0 0 100 40"><g id="step-1"></g><a href="#step-1">第一步</a></svg>')),
+    { scope: 'm1' }
+  )
+  assert.equal(tags(tree, 'a')[0].properties.href, '#m1-0-step-1')
+})
+
 test('label 的 for 与 aria-labelledby 跟着 id 走', () => {
   const html = '<input id="q"><label for="q">问</label><p id="t">t</p><div aria-labelledby="t q"></div>'
   const tree = run(root(fence('html', html)))
@@ -113,7 +121,7 @@ test('label 的 for 与 aria-labelledby 跟着 id 走', () => {
   ])
 })
 
-test('文本里的 $x$ 变成 rehype-katex 认得的行内 math 节点', () => {
+test('文本里的 $x$ 变成 rehypeMath 认得的行内 math 节点', () => {
   const tree = run(root(fence('html', '<p>能量 $E=mc^2$ 与 $a$ 。</p>')))
   const math = findAll(tree, (n) => n.type === 'element' && n.properties?.className?.includes('math-inline'))
   assert.equal(math.length, 2)

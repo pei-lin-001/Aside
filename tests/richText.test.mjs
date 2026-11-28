@@ -24,6 +24,11 @@ const find = (node, tagName) => {
   }
   return null
 }
+const findAll = (node, tagName, out = []) => {
+  if (node.type === 'element' && node.tagName === tagName) out.push(node)
+  for (const child of node.children ?? []) findAll(child, tagName, out)
+  return out
+}
 
 test('一张合法的图保留几何，并打上 data-figure', () => {
   const figure = el('svg', { viewBox: '0 0 720 200', width: '720', height: '200' }, [
@@ -206,6 +211,63 @@ test('正文里的 span / mark / strong / em 可以带 data-link，值只留 [\\
   assert.equal(find(literal, 'span').properties.dataLink, 'abc-d_1')
   const empty = run(root(el('p', {}, [el('span', { dataLink: '"]' }, [text('x')])])))
   assert.equal(find(empty, 'span').properties.dataLink, undefined)
+})
+
+test('正文里的 <a> 保留 http(s)、mailto 与同文档 # 目标', () => {
+  const tree = run(
+    root(
+      el('p', {}, [
+        el('a', { href: 'https://example.com/a' }, [text('外链')]),
+        el('a', { href: ' http://example.com/b ' }, [text('http')]),
+        el('a', { href: 'mailto:a@b.c' }, [text('写信')])
+      ]),
+      el('svg', { viewBox: '0 0 10 10' }, [
+        el('defs', {}, [el('marker', { id: 'arr' }, [])]),
+        el('a', { href: '#arr' }, [text('图内锚点')]),
+        el('a', { href: 'https://example.com/svg' }, [text('图内链接')])
+      ])
+    )
+  )
+  assert.deepEqual(
+    findAll(tree, 'a').map((node) => node.properties.href),
+    ['https://example.com/a', 'http://example.com/b', 'mailto:a@b.c', '#fig-1', 'https://example.com/svg']
+  )
+})
+
+test('正文里的 <a> 丢掉 javascript / data / file / vbscript / 相对路径', () => {
+  const bad = [
+    'javascript:alert(1)',
+    'data:text/html;base64,AAA',
+    'file:///etc/passwd',
+    'vbscript:msgbox(1)',
+    'docs/a.md',
+    '//evil.example/x',
+    ''
+  ]
+  const tree = run(root(el('p', {}, bad.map((href) => el('a', { href }, [text('x')])))))
+  // The element survives as plain text; only the address is gone.
+  assert.equal(findAll(tree, 'a').length, bad.length)
+  for (const node of findAll(tree, 'a')) assert.equal(node.properties.href, undefined)
+})
+
+test('链接以外的 URL 属性仍然只接受同文档目标', () => {
+  const tree = run(
+    root(
+      el('svg', { viewBox: '0 0 10 10' }, [
+        el('defs', {}, [el('marker', { id: 'arr' }, [])]),
+        el('use', { href: '#arr' }, []),
+        el('use', { href: 'https://evil.example/a.svg#arr' }, []),
+        el('a', { xLinkHref: '#arr' }, []),
+        el('a', { xLinkHref: 'https://evil.example/a.svg#arr' }, [])
+      ])
+    )
+  )
+  const [useGood, useBad] = findAll(tree, 'use')
+  assert.equal(useGood.properties.href, '#fig-1')
+  assert.equal(useBad.properties.href, undefined)
+  const [xlinkGood, xlinkBad] = findAll(tree, 'a')
+  assert.equal(xlinkGood.properties.xlinkHref, '#fig-1')
+  assert.equal(xlinkBad.properties.xlinkHref, undefined)
 })
 
 test('这几个标签上的 class 只留 t1–t5、w1–w5、chip', () => {

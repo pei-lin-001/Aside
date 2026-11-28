@@ -75,7 +75,7 @@ test('普通代码块不受影响', () => {
   assert.equal(tags(tree, 'code').length, 1)
 })
 
-test('行内公式得到与 rehype-katex 相同的标记，MathML 里保留 TeX 原文', () => {
+test('行内公式得到与旧 rehype-katex 路径相同的标记，MathML 里保留 TeX 原文', () => {
   const html = renderMath('E=mc^2', false)
   assert.match(html, /class="katex"/)
   assert.match(html, /class="katex-html"/)

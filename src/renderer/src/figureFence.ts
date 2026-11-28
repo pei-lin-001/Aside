@@ -255,8 +255,9 @@ const MATH =
   /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$|(?<![\\$])\$(?![\s$])([^$\n]*?[^$\s\\])\$(?![\d$])/g
 
 /**
- * The nodes remark-math emits, so rehype-katex (which runs after this) renders
- * them: `code.language-math.math-inline` and `pre > code.language-math.math-display`.
+ * The nodes remark-math emits, so `rehypeMath` (which runs after this) turns
+ * them into formulas: `code.language-math.math-inline` and
+ * `pre > code.language-math.math-display`.
  */
 function mathNode(tex: string, display: boolean): HNode {
   const code: HNode = {

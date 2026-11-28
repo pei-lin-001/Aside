@@ -10,7 +10,7 @@
  *   2. A formula written with `$$` inside running text is a display formula,
  *      rendered in place (KaTeX's display box is a block, so it breaks the line).
  *
- * Runs after remark-math and before rehype-katex, on the shapes remark-math
+ * Runs after remark-math and before `rehypeMath`, on the shapes remark-math
  * emits: `code.language-math.math-inline` and `pre > code.language-math.math-display`.
  */
 

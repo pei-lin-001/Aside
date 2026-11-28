@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { cssIsSafe, styleIsSafe, urlIsAllowed } from '../src/renderer/src/figureHtml.ts'
+import { cssIsSafe, linkHrefIsAllowed, styleIsSafe, urlIsAllowed } from '../src/renderer/src/figureHtml.ts'
 
 // The policy, not the walk: figureFence and figureCss both ask these, and a
 // mistake here is silent in both.
@@ -36,6 +36,22 @@ test('行内 style 用同一套规则', () => {
   assert.equal(styleIsSafe('color: var(--accent); font-size: 13px'), true)
   assert.equal(styleIsSafe('position: fixed; top: 0'), false)
   assert.equal(styleIsSafe('background: url(https://evil.example/a.png)'), false)
+})
+
+test('链接可以指向浏览器，其余地址一律不行', () => {
+  for (const href of ['#arrow', 'https://example.com/a', 'http://example.com', 'mailto:a@b.c', 'tel:+1']) {
+    assert.equal(linkHrefIsAllowed(href), true, href)
+  }
+  for (const href of [
+    'javascript:alert(1)',
+    'data:text/html;base64,AAA',
+    'file:///etc/passwd',
+    'vbscript:msgbox(1)',
+    'docs/a.md',
+    '//evil.example/x'
+  ]) {
+    assert.equal(linkHrefIsAllowed(href), false, href)
+  }
 })
 
 test('只有同文档与内联图片可以指向任何地方', () => {

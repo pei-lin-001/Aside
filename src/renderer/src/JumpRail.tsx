@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { activeRound, threadRounds } from './jumpRounds'
+import { activeRound, landingTop, threadRounds } from './jumpRounds'
 import { useChat } from './store'
 
 /**
@@ -13,6 +13,8 @@ const FRAME = '.pane-frame'
 const TOP_SLACK = 28
 /** Where a jump lands a question: near the top, without the bubble touching it. */
 const TOP_GAP = 20
+/** A landing chases a round that lays out as it arrives; this stops a runaway. */
+const LANDING_ATTEMPTS = 20
 
 /** The reader may have asked the system for calm; a jump then simply arrives. */
 const reducedMotion = () =>
@@ -26,6 +28,9 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
     [session, threadId]
   )
   const rail = useRef<HTMLElement | null>(null)
+  // The jump currently correcting itself; a newer one (or unmounting) retires it.
+  const landing = useRef(0)
+  const activeLanding = useRef(false)
   const [active, setActive] = useState(0)
   const [open, setOpen] = useState<string | null>(null)
   // Read by the measurement, which runs outside React and must see the latest
@@ -34,6 +39,12 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
   latest.current = rounds
 
   const visible = rounds.length >= 2
+
+  useEffect(() => {
+    return () => {
+      landing.current += 1
+    }
+  }, [])
 
   useEffect(() => {
     const scroller = rail.current?.closest<HTMLElement>(FRAME)?.querySelector<HTMLElement>(SCROLLER)
@@ -74,6 +85,15 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
     // Measured after paint like Thread does: markdown, KaTeX and figures settle
     // late, so a measurement taken during the change would already be stale.
     scroller.addEventListener('scroll', schedule, { passive: true })
+    // A wheel or a drag while the landing is still chasing a newly laid-out
+    // round belongs to the reader: the correction stops where they took over.
+    const takeover = () => {
+      if (!activeLanding.current) return
+      activeLanding.current = false
+      landing.current += 1
+    }
+    scroller.addEventListener('wheel', takeover, { passive: true })
+    scroller.addEventListener('pointerdown', takeover, { passive: true })
     const observer = new ResizeObserver(schedule)
     // The pane resizes with the window and the composer; the content grows as
     // the answer does. The blocks before `.thread` (quote, inherited context)
@@ -84,6 +104,10 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
 
     return () => {
       scroller.removeEventListener('scroll', schedule)
+      scroller.removeEventListener('wheel', takeover)
+      scroller.removeEventListener('pointerdown', takeover)
+      activeLanding.current = false
+      landing.current += 1
       observer.disconnect()
       if (frame) cancelAnimationFrame(frame)
     }
@@ -100,12 +124,60 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
     if (!scroller) return
     const node = scroller.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)
     if (!node) return
-    const top =
-      scroller.scrollTop +
-      node.getBoundingClientRect().top -
-      (scroller.getBoundingClientRect().top + scroller.clientTop) -
-      TOP_GAP
-    scroller.scrollTo({ top: Math.max(0, top), behavior: reducedMotion() ? 'auto' : 'smooth' })
+    const origin = () => scroller.getBoundingClientRect().top + scroller.clientTop
+    const want = () =>
+      landingTop(scroller.scrollTop, node.getBoundingClientRect().top, origin(), TOP_GAP)
+    const token = ++landing.current
+    activeLanding.current = true
+    scroller.scrollTo({ top: want(), behavior: reducedMotion() ? 'auto' : 'smooth' })
+
+    // A round that was still an estimated box is laid out when it comes into
+    // view, and every message above it may settle with it; the first scroll
+    // then lands on an offset that no longer exists. Follow the round until its
+    // own top is where the tick promised, and stop once the position has been
+    // still for two frames. The smooth scroll has already finished; a short
+    // correction is eased so it reads as the end of the jump.
+    let last = -1
+    let quiet = 0
+    let attempts = 0
+    let eased = 0
+    const settle = () => {
+      // A session switch can take the round's element out of the document;
+      // a detached box measures as zero and would drag the new thread to its top.
+      if (token !== landing.current || !node.isConnected) return
+      const top = scroller.scrollTop
+      if (top !== last) {
+        last = top
+        quiet = 0
+        requestAnimationFrame(settle)
+        return
+      }
+      quiet += 1
+      if (quiet < 2) {
+        requestAnimationFrame(settle)
+        return
+      }
+      const next = want()
+      if (Math.abs(next - top) <= 1 || attempts >= LANDING_ATTEMPTS) {
+        activeLanding.current = false
+        return
+      }
+      attempts += 1
+      last = -1
+      quiet = 0
+      // A short correction is eased so the jump ends where the reader was
+      // already looking; a long one (a figure, a table, a very wrong estimate)
+      // would be another full scroll, so it is placed at once. The calm setting
+      // never animates.
+      if (Math.abs(next - top) <= scroller.clientHeight && eased < 3 && !reducedMotion()) {
+        eased += 1
+        scroller.scrollTo({ top: next, behavior: 'smooth' })
+      } else {
+        scroller.scrollTop = next
+      }
+      requestAnimationFrame(settle)
+    }
+    requestAnimationFrame(settle)
   }
 
   const cardId = (index: number) => `jump-card-${threadId}-${index}`

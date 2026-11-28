@@ -103,7 +103,7 @@ export const FIGURE_RULES = [
   '```widget 写需要脚本的交互：模拟、动画、拖拽、随机试验、点一下算一步。滑块加曲线这种 data-var / data-plot 已经能做的，用它们更轻。',
   '整段是一个小网页片段（不要 <html> <head> <body>），<script> 在这里会运行。只能用原生 JS 和 canvas / SVG，没有网络，不能引外部库。',
   '宽度跟随容器（canvas 宽取 clientWidth 再乘 devicePixelRatio），高度不超过 360，背景透明；',
-  '颜色从 CSS 变量读：getComputedStyle(document.documentElement).getPropertyValue("--accent")。',
+  '颜色从 CSS 变量读：getComputedStyle(document.documentElement).getPropertyValue("--accent")；换主题会收到 themechange 事件，画在 canvas 上的颜色要在事件里重读变量再重画。',
   '',
   '例四，widget（拖滑块改阻尼，摆实时变化）：',
   '```widget',

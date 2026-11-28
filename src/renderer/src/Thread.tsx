@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { SKIP_MIN_NODES } from './contentVisibility'
 import { Message } from './Message'
+import { followAfterScroll, type Follow } from './scrollFollow'
 import { useChat } from './store'
 
 /**
@@ -21,7 +23,8 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
     setContent(element)
   }, [])
   // Follow the tail only from where the reader already is when output arrives.
-  const stick = useRef(true)
+  // `top` rides along so a layout-caused scroll cannot be mistaken for one.
+  const follow = useRef<Follow>({ stick: true, top: 0 })
 
   // Stickiness is whatever the reader last did: opening a thread up in its
   // history leaves them there, reaching the tail resumes following.
@@ -34,12 +37,17 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
     if (!scroller || !content) return
 
     const nearTail = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 96
-    stick.current = nearTail()
+    follow.current = { stick: nearTail(), top: scroller.scrollTop }
     const pin = () => {
-      if (stick.current) scroller.scrollTop = scroller.scrollHeight
+      if (follow.current.stick) scroller.scrollTop = scroller.scrollHeight
     }
+    // Reading history is the only scroll that stops the follow. A message
+    // laying out (content-visibility replaces an estimate with its real height)
+    // moves the end further down without the reader touching anything, so the
+    // distance at the moment of a scroll event is not by itself the reader's
+    // answer; only an upward move is.
     const onScroll = () => {
-      stick.current = nearTail()
+      follow.current = followAfterScroll(follow.current, scroller.scrollTop, nearTail())
     }
 
     scroller.addEventListener('scroll', onScroll, { passive: true })
@@ -57,8 +65,8 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   // history: sending is an act, not a stray scroll.
   useEffect(() => {
     if (!stream) return
-    stick.current = true
     const scroller = content?.closest<HTMLElement>(SCROLLER)
+    follow.current = { stick: true, top: scroller?.scrollTop ?? 0 }
     if (scroller) scroller.scrollTop = scroller.scrollHeight
   }, [stream?.requestId, content])
 
@@ -79,8 +87,12 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   if (thread.nodeIds.length === 0 && !stream)
     return <div className={`thread thread-${voice}`} />
 
+  // Only a thread long enough to have messages out of view is worth skipping:
+  // a short one is rendered whole, exactly as it was before.
+  const skips = thread.nodeIds.length >= SKIP_MIN_NODES
+
   return (
-    <div className={`thread thread-${voice}`} ref={attach}>
+    <div className={`thread thread-${voice}${skips ? ' thread-long' : ''}`} ref={attach}>
       {thread.nodeIds.map((id, index) => {
         const node = session.nodes[id]
         if (!node) return null

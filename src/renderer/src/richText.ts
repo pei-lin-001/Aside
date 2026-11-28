@@ -12,6 +12,8 @@
  * protecting it — while everything a model writes by hand is filtered.
  */
 
+import { linkHrefIsAllowed } from './figureHtml.ts'
+
 interface HNode {
   type: string
   tagName?: string
@@ -329,11 +331,25 @@ export function sanitizeFigures(options: SanitizeOptions = {}) {
         const value = String(rawValue)
 
         if (name === 'href' || name === 'xlinkHref') {
-          // External, file and data references are all dropped: one <use> can
-          // otherwise read a local file or phone home from a rendered answer.
-          if (!value.startsWith('#')) continue
-          const mapped = ids.get(value.slice(1))
-          if (mapped) next[name] = `#${mapped}`
+          // An anchor is navigation: the app's `Link` hands it to the system
+          // browser, so http(s) and mailto are places to read, not loads. Every
+          // other URL attribute is still fetched by this page — one `<use>` can
+          // read a local file or phone home from a rendered answer — so only a
+          // same-document target survives there.
+          const href = value.trim()
+          const anchor = name === 'href' && tagOf(node) === 'a'
+          if (anchor) {
+            if (!href || !linkHrefIsAllowed(href)) continue
+          } else if (!href.startsWith('#')) continue
+
+          // Internal references follow the rewritten id, so two answers cannot
+          // meet on one name; a target nothing defines is not a link.
+          if (href.startsWith('#')) {
+            const mapped = ids.get(href.slice(1))
+            if (mapped) next[name] = `#${mapped}`
+            continue
+          }
+          next[name] = href
           continue
         }
         next[name] = rewrite(value)

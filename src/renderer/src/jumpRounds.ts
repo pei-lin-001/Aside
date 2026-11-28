@@ -117,6 +117,16 @@ export function threadRounds(session: Session, threadId: string): Round[] {
 }
 
 /**
+ * Where the scroller must sit for a round to land `gap` below the pane's top.
+ * The round's `top` is measured in the viewport, so it is turned back into a
+ * content offset with the scroller's own position; the result never goes above
+ * the first message, which is where a `scrollTop` would be clamped anyway.
+ */
+export function landingTop(scrollTop: number, nodeTop: number, origin: number, gap: number): number {
+  return Math.max(0, scrollTop + nodeTop - origin - gap)
+}
+
+/**
  * Which round is in view: the last question whose top has reached the pane's
  * top area, or the first when the pane is above every question. `tops` are
  * content offsets in thread order and `viewportTop` is the scroller's

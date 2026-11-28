@@ -467,6 +467,11 @@ export interface Api {
   abort(requestId: string): void
   onChatEvent(listener: (event: ChatEvent) => void): () => void
   appInfo(): Promise<AppInfo>
+  /**
+   * A link in an answer opens in the system's browser (or mail app); the app's
+   * own window never navigates. Anything but http(s), mailto and tel is ignored.
+   */
+  openLink(url: string): void
   /** Opens the data folder in Finder; returns the path it opened. */
   revealData(): Promise<string>
   exportSessions(): Promise<ExportResult>

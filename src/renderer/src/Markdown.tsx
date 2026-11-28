@@ -38,11 +38,56 @@ function MathBlock({ tex }: { tex: string }) {
 function CodeBlock({ code, lang, live }: { code: string; lang: string; live?: boolean }) {
   const [html, setHtml] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [near, setNear] = useState(false)
+  const figure = useRef<HTMLElement>(null)
+
+  // Highlighting is invisible until the block is looked at, and Shiki costs a
+  // few milliseconds per block (152 ms for the first one, which loads the
+  // engine): at open, a long conversation has hundreds of blocks and none of
+  // them is being read. Wait until the block is within a screen of the pane's
+  // viewport, then keep it: a highlighted block never goes back to plain. Copy
+  // works from the plain `<pre>` in the meantime, and Shiki still loads a
+  // language on demand when the highlight starts.
+  //
+  // A block inside a message that content-visibility has skipped has no box
+  // while skipped, and Chromium does not report an intersection for a target
+  // first observed there. The message's own state change is the cue to observe
+  // the block again, once it has a real box.
+  useEffect(() => {
+    if (near) return
+    const element = figure.current
+    if (!element) return
+    if (typeof IntersectionObserver !== 'function') {
+      setNear(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        setNear(true)
+        observer.disconnect()
+      },
+      // The pane is the scroller: a rootMargin on the window would stop at the
+      // pane's own clip and highlight only what is actually in view.
+      { root: element.closest<HTMLElement>('.pane-scroll'), rootMargin: '100% 0px' }
+    )
+    const observe = () => {
+      observer.unobserve(element)
+      observer.observe(element)
+    }
+    observe()
+    const message = element.closest<HTMLElement>('.msg')
+    message?.addEventListener('contentvisibilityautostatechange', observe)
+    return () => {
+      observer.disconnect()
+      message?.removeEventListener('contentvisibilityautostatechange', observe)
+    }
+  }, [near])
 
   useEffect(() => {
     // Shiki is the pricey part; while the block is still arriving it would
     // re-highlight on every frame, so hold the plain text until the stream ends.
-    if (live) return
+    if (live || !near) return
     let alive = true
     codeToHtml(code, {
       lang: LANGS[lang] ?? (lang || 'text'),
@@ -57,7 +102,7 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live?: bo
     return () => {
       alive = false
     }
-  }, [code, lang, live])
+  }, [code, lang, live, near])
 
   const copy = () => {
     void navigator.clipboard.writeText(code)
@@ -66,7 +111,7 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live?: bo
   }
 
   return (
-    <figure className="code">
+    <figure className="code" ref={figure}>
       <figcaption className="code-bar">
         <span className="code-lang">{lang || 'text'}</span>
         <button
@@ -115,7 +160,9 @@ const Link: Components['a'] = ({ href, children }) => (
         hit?.scrollIntoView({ behavior: 'smooth', block: 'center' })
         return
       }
-      window.open(href, '_blank')
+      // Main decides what leaves: the URL is not loaded here, and this window
+      // never navigates away from the answer being read.
+      window.api.openLink(href)
     }}
   >
     {children}

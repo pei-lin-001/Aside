@@ -107,6 +107,26 @@ async function trustedProjectRoot(raw?: string): Promise<string | undefined> {
   return canonical
 }
 
+/**
+ * The schemes a link in an answer may reach. A link is a place to read, not a
+ * document this renderer loads: everything else (`javascript:`, `data:`, `file:`,
+ * a bare `//host`) dies here, before the OS ever sees it.
+ */
+const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:'])
+
+/** Hands a link to the system browser, mail app or phone app; never to this window. */
+function openExternally(url: string) {
+  let protocol: string
+  try {
+    protocol = new URL(url).protocol
+  } catch {
+    // A malformed address from model-written Markdown names nothing.
+    return
+  }
+  if (!EXTERNAL_PROTOCOLS.has(protocol)) return
+  void shell.openExternal(url)
+}
+
 function createWindow() {
   // The window paints its own background before the renderer has read the
   // settings file. Ask the native theme — already set from the preference — so
@@ -130,13 +150,22 @@ function createWindow() {
 
   // External links open in the user's browser, never inside the app shell.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    try {
-      const protocol = new URL(url).protocol
-      if (protocol === 'http:' || protocol === 'https:') void shell.openExternal(url)
-    } catch {
-      // Ignore malformed URLs from model-written Markdown.
-    }
+    openExternally(url)
     return { action: 'deny' }
+  })
+
+  // An answer's markup can still aim at this frame (`target=_top`, a file
+  // dropped on the window): that would replace the app with a web page. Only
+  // the document this window already owns may load here — a reload of it;
+  // every other address leaves for the browser.
+  let appURL = ''
+  win.webContents.on('did-navigate', (_event, url) => {
+    appURL = url
+  })
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url === appURL) return
+    event.preventDefault()
+    openExternally(url)
   })
 
   // Only a local dev server may own the renderer: the preload exposes approve
@@ -190,6 +219,12 @@ app.whenReady().then(async () => {
   ipcMain.handle('attachment:save', (_e, file: AttachmentUpload) => saveAttachment(file))
   ipcMain.handle('attachment:image', (_e, ref: AttachmentRef) => readAttachmentImage(ref))
   ipcMain.handle('attachment:open', (_e, ref: AttachmentRef) => openAttachment(ref))
+
+  // A link clicked in an answer: the renderer never navigates, and this window
+  // never opens a page of its own.
+  ipcMain.on('link:open', (_e, url: unknown) => {
+    if (typeof url === 'string') openExternally(url)
+  })
 
   // Notes are their own files, so reading the notebook is also when the notes
   // the first version left in session files join it. A conversation folder that

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { activeRound, plainText, threadRounds } from '../src/renderer/src/jumpRounds.ts'
+import { activeRound, landingTop, plainText, threadRounds } from '../src/renderer/src/jumpRounds.ts'
 import { appendNode, createSession, forkThread } from '../src/renderer/src/session.ts'
 
 function message(id, role, content, extra = {}) {
@@ -121,4 +121,14 @@ test('当前轮：问句顶到视口上沿的那一轮，视口在所有问句�
   // A round whose element could not be measured does not hide the others.
   assert.equal(activeRound([Number.POSITIVE_INFINITY, 500], 499), 0)
   assert.equal(activeRound([Number.POSITIVE_INFINITY, 500], 500), 1)
+})
+
+test('跳转落点：把视口里的节点顶换算回滚动位置，越过顶部时钳到 0', () => {
+  // Node 240px below the pane's top, with the question to sit 20px down.
+  assert.equal(landingTop(0, 240, 40, 20), 180)
+  // The same node after the pane has already scrolled.
+  assert.equal(landingTop(500, 240, 40, 20), 680)
+  // The first message: the gap cannot pull the pane above its own start.
+  assert.equal(landingTop(0, 10, 40, 20), 0)
+  assert.equal(landingTop(500, 60, 40, 20), 500)
 })

@@ -5,6 +5,7 @@ import { Icon } from './icons/Icon'
 import type { IconName } from './icons/icons'
 import { ErrorNote } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
+import { estimateMessageHeight } from './contentVisibility'
 import { LiveMarkdown, MarkdownView } from './Markdown'
 import { partitionAnswer, TOOL_NAME, type LiveStatus, type ProcessSummary } from './answerParts'
 import { watchSelection, type PickedPassage } from './selection'
@@ -402,6 +403,12 @@ export const Message = memo(function Message({
       data-msg=""
       // The jump rail finds a round's question by this, never by content.
       data-node-id={node.id}
+      // A message that is still arriving is on screen and growing: it is never
+      // the one content-visibility may skip (see `.thread-long` in styles.css).
+      data-live={streaming ? '' : undefined}
+      // What the pane assumes this message is tall until it has laid it out once.
+      // The streaming message keeps measuring itself, so it gets none.
+      style={streaming ? undefined : { containIntrinsicSize: `auto ${estimateMessageHeight(node)}px` }}
     >
       <div className="msg-body">
         {isUser ? (
