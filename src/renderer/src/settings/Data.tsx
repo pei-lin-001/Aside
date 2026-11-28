@@ -88,7 +88,7 @@ export function DataPage() {
       <section className="sheet-section">
         <h3>关于</h3>
         <p className="set-desc">
-          对位 {info?.version ?? '…'} · Electron {info?.electron ?? '…'}
+          旁问 {info?.version ?? '…'} · Electron {info?.electron ?? '…'}
         </p>
       </section>
     </>

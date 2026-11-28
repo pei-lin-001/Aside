@@ -1,8 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- 对位 / counterpoint: two columns of writing, the right one answering with
-       less to say. The page's main column and its margin, nothing more.
-       Tile follows the macOS 1024 grid: 100px margin, 824 squircle, 22.5% radius. -->
-  <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="#144a3d" />
-  <rect x="316" y="236" width="170" height="552" rx="85" fill="#f6f7f1" />
-  <rect x="538" y="404" width="170" height="384" rx="85" fill="#f6f7f1" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- 旁问 / Aside: a page of writing with one line picked out, carried by a
+       short line to the card beside it, where the question is asked. -->
+  <defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#fbf9f3"/>
+  <stop offset="1" stop-color="#ece7da"/>
+  </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#bg)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="188.5" fill="none" stroke="#000" stroke-opacity=".06" stroke-width="3"/>
+  <rect x="214" y="246" width="356" height="532" rx="52" fill="#16493c"/>
+  <g stroke="#f4f1e8" stroke-opacity=".5" stroke-width="40" stroke-linecap="round">
+    <line x1="286" y1="346" x2="498" y2="346"/>
+    <line x1="286" y1="566" x2="478" y2="566"/>
+    <line x1="286" y1="676" x2="410" y2="676"/>
+  </g>
+  <line x1="286" y1="456" x2="498" y2="456" stroke="#ec6a45" stroke-width="40" stroke-linecap="round"/>
+  <path d="M520 456 C590 456 600 436 640 436" fill="none" stroke="#ec6a45" stroke-width="26" stroke-linecap="round"/>
+  <rect x="620" y="344" width="200" height="250" rx="44" fill="#ec6a45"/>
+  <g stroke="#fff" stroke-opacity=".75" stroke-width="34" stroke-linecap="round">
+    <line x1="676" y1="436" x2="764" y2="436"/>
+    <line x1="676" y1="516" x2="736" y2="516"/>
+  </g>
 </svg>

@@ -102,7 +102,7 @@ test('项目只在给了根目录时出现', () => {
 test('提示词不带旧产品名，也不对模型谈这个应用', () => {
   for (const prompt of [systemPromptFor({ root: '/tmp/x' }), branchNote()]) {
     assert.doesNotMatch(prompt, /边注/)
-    assert.doesNotMatch(prompt, /对位/)
+    assert.doesNotMatch(prompt, /对位|旁问/)
   }
 })
 

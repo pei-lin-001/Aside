@@ -279,7 +279,7 @@ app.whenReady().then(() => {
     const stamp = new Date().toISOString().slice(0, 10)
     const target = await dialog.showSaveDialog({
       title: '导出对话',
-      defaultPath: join(app.getPath('downloads'), `对位对话-${stamp}.json`),
+      defaultPath: join(app.getPath('downloads'), `旁问对话-${stamp}.json`),
       filters: [{ name: 'JSON', extensions: ['json'] }]
     })
     if (target.canceled || !target.filePath) return { canceled: true }
@@ -288,7 +288,7 @@ app.whenReady().then(() => {
       const session = await loadSession(meta.id)
       if (session) sessions.push(session)
     }
-    const payload = { app: '对位', exportedAt: new Date().toISOString(), sessions }
+    const payload = { app: '旁问', exportedAt: new Date().toISOString(), sessions }
     await writeFile(target.filePath, JSON.stringify(payload, null, 2), 'utf8')
     return { path: target.filePath, count: sessions.length }
   })

@@ -82,7 +82,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   return (
     <aside className={`rail ${mac ? 'rail-mac' : ''}`} inert={folded}>
       <div className="rail-head">
-        <span className="rail-mark">对位</span>
+        <span className="rail-mark">旁问</span>
         <div className="rail-acts">
           <button
             className="rail-fold"
