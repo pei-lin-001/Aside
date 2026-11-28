@@ -106,10 +106,30 @@ test('项目外、绝对路径与指向外面的符号链接都拒绝', async (t
   await assert.rejects(readProjectFile(root, 'link.txt'), /链接到了项目外面/)
 })
 
-test('超过 2 MB 的文件在读之前就拒绝', async (t) => {
+test('超过 2 MB：文本拒绝大小，二进制仍报不是文本', async (t) => {
   const { root } = await workspace(t)
   await writeFile(join(root, 'big.txt'), Buffer.alloc(2_000_001, 0x61))
   await assert.rejects(readProjectFile(root, 'big.txt'), /文件太大，换个小一点的/)
+
+  // A binary over the ceiling is not a large text file: the reader opened a
+  // PDF or an image, and "shrink it" would be advice that cannot work.
+  const png = Buffer.alloc(2_000_001)
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  await writeFile(join(root, 'big.png'), png)
+  await assert.rejects(readProjectFile(root, 'big.png'), /这不是文本文件：big\.png/)
+
+  // A character cut by the 8 KB sniff is still text: the chunk ends there, the
+  // file does not.
+  const crossing = Buffer.alloc(2_000_001, 0x61)
+  Buffer.from('中').copy(crossing, 8 * 1024 - 1)
+  await writeFile(join(root, 'crossing.txt'), crossing)
+  await assert.rejects(readProjectFile(root, 'crossing.txt'), /文件太大，换个小一点的/)
+
+  // Small files keep their old answers.
+  await writeFile(join(root, 'small.png'), png.subarray(0, 64))
+  await assert.rejects(readProjectFile(root, 'small.png'), /这不是文本文件：small\.png/)
+  await writeFile(join(root, 'small.txt'), '一行\n')
+  assert.equal((await readProjectFile(root, 'small.txt')).text, '一行\n')
 })
 
 test('listProjectDir：目录在前，隐藏项、依赖目录和符号链接不列', async (t) => {

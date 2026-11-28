@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises'
+import { open, readFile, readdir, stat } from 'node:fs/promises'
 import type { DocEntry, DocFile, DocIndex, DocListing, DocProbe, Project } from '../shared/types.ts'
 import { SKIP_DIRS, showPath, walkFiles } from './fileWalk.ts'
 import { sha256Hex } from './hashing.ts'
@@ -15,6 +15,10 @@ import { MAX_BYTES, MAX_FILES, ToolError, existingInside } from './tools.ts'
 
 /** The read tool's own ceiling; decoding 20 MB only to throw it away is waste. */
 const MAX_READ_BYTES = 2_000_000
+/** Enough of a big file to see a binary signature, and cheap to read. */
+const SNIFF_BYTES = 8 * 1024
+/** The longest multi-byte sequence in UTF-8 or GB18030. */
+const MAX_CHAR_BYTES = 4
 /** Same count as the ls tool, so the page and the model see the same listing. */
 const MAX_ENTRIES = 300
 
@@ -39,6 +43,28 @@ export async function projectRootOf(
 }
 
 /**
+ * Whether a file's opening bytes decode as text, read through a handle so a
+ * file that is too big to open is never loaded whole.
+ *
+ * A multi-byte character can straddle the end of the chunk, so the tail is
+ * trimmed up to one character's width before giving up: a cut character is
+ * evidence of where the chunk ended, not of binary content.
+ */
+async function firstChunkIsText(full: string): Promise<boolean> {
+  const handle = await open(full, 'r')
+  try {
+    const chunk = Buffer.alloc(SNIFF_BYTES)
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, 0)
+    for (let cut = 0; cut < MAX_CHAR_BYTES && cut <= bytesRead; cut += 1) {
+      if (decodeBytes(chunk.subarray(0, bytesRead - cut))) return true
+    }
+    return false
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
  * One project file as text. The offsets a locator stores are offsets in
  * `text`, so the bytes are decoded once and their line endings folded to `\n`
  * here; a CRLF file and its LF twin must read as the same document.
@@ -47,7 +73,15 @@ export async function readProjectFile(root: string, path: string): Promise<DocFi
   const resolved = await existingInside(root, path)
   const info = await stat(resolved.full)
   if (!info.isFile()) throw new ToolError(`这不是文件：${path}`)
-  if (info.size > MAX_READ_BYTES) throw new ToolError('文件太大，换个小一点的')
+  if (info.size > MAX_READ_BYTES) {
+    // A PDF, an image or an archive over the ceiling is not a text file that
+    // happens to be large; telling the reader to shrink it sends them off to
+    // make a file this view still cannot open. Only text gets the size answer.
+    if (!(await firstChunkIsText(resolved.full))) {
+      throw new ToolError(`这不是文本文件：${path}`)
+    }
+    throw new ToolError('文件太大，换个小一点的')
+  }
   const decoded = decodeBytes(await readFile(resolved.full))
   if (!decoded) throw new ToolError(`这不是文本文件：${path}`)
   // `decodeBytes` leaves the file's own line endings alone (a write round trip
