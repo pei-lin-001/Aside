@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AppInfo } from '../../../shared/types'
+import { formatFileSize } from '../../../shared/attachments'
 import { askConfirm } from '../Confirm'
 import { useChat } from '../store'
 
@@ -63,6 +64,16 @@ export function DataPage() {
               <button className="btn btn-secondary" onClick={() => void exportAll()}>
                 导出全部
               </button>
+            </div>
+          </div>
+          <div className="set-row">
+            <div className="set-label">
+              附件
+              <span className="set-desc">
+                {info
+                  ? `${info.attachmentCount} 个 · ${formatFileSize(info.attachmentsBytes)}，会话只存引用`
+                  : '…'}
+              </span>
             </div>
           </div>
         </div>

@@ -88,7 +88,7 @@ function roundOf(question: MessageNode, answer: MessageNode | undefined): Round 
   if (hit && hit.answerId === answer?.id && hit.answerText === answer?.content) return hit.round
   const round: Round = {
     id: question.id,
-    title: firstLine(question.content),
+    title: firstLine(question.content) || (question.attachments?.length ? '附件' : ''),
     // A failed or still-streaming answer has nothing to summarise yet.
     snippet: answer ? plainText(answer.content, SNIPPET_CHARS) : ''
   }

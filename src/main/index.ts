@@ -2,6 +2,8 @@ import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electro
 import { realpath, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type {
+  AttachmentRef,
+  AttachmentUpload,
   ChatEvent,
   ChatRequest,
   Note,
@@ -13,6 +15,16 @@ import type {
 } from '../shared/types'
 import { runTurn } from './agent'
 import { Approvals } from './approvals'
+import {
+  attachmentsInfo,
+  gcAttachments,
+  loadAttachmentData,
+  openAttachment,
+  pickAttachments,
+  readAttachmentImage,
+  saveAttachment,
+  settleAttachments
+} from './attachmentStore'
 import { readJSONFile } from './atomicJson'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
@@ -136,8 +148,22 @@ app.whenReady().then(() => {
 
   ipcMain.handle('session:list', () => listSessions())
   ipcMain.handle('session:load', (_e, id: string) => loadSession(id))
-  ipcMain.handle('session:save', (_e, session: Session) => saveSession(session))
-  ipcMain.handle('session:delete', (_e, id: string) => deleteSession(id))
+  ipcMain.handle('session:save', async (_e, session: Session) => {
+    await saveSession(session)
+    settleAttachments(session)
+  })
+  ipcMain.handle('session:delete', async (_e, id: string) => {
+    await deleteSession(id)
+    // One pass over what is left: a file no remaining session names is gone.
+    // Housekeeping must not turn a successful delete into an error toast.
+    await gcAttachments().catch(() => undefined)
+  })
+
+  // --- attachments ----------------------------------------------------------
+  ipcMain.handle('attachment:pick', () => pickAttachments())
+  ipcMain.handle('attachment:save', (_e, file: AttachmentUpload) => saveAttachment(file))
+  ipcMain.handle('attachment:image', (_e, ref: AttachmentRef) => readAttachmentImage(ref))
+  ipcMain.handle('attachment:open', (_e, ref: AttachmentRef) => openAttachment(ref))
 
   // Notes are their own files, so reading the notebook is also when the notes
   // the first version left in session files join it. A conversation folder that
@@ -160,8 +186,15 @@ app.whenReady().then(() => {
     }
     try {
       const root = await trustedProjectRoot(req.root)
+      // The renderer passes refs; the bytes are read here, once, and reused by
+      // every tool round of this turn.
+      const attachmentData = await loadAttachmentData(req.messages)
       await runTurn(
-        { ...req, ...(root ? { root } : {}) },
+        {
+          ...req,
+          ...(root ? { root } : {}),
+          ...(Object.keys(attachmentData).length ? { attachmentData } : {})
+        },
         {
           onEvent: send,
           approve: (call: ToolCall) =>
@@ -239,6 +272,7 @@ app.whenReady().then(() => {
       if (meta.projectId === id) await deleteSession(meta.id)
     }
     await updateProjects((projects) => projects.filter((project) => project.id !== id))
+    await gcAttachments().catch(() => undefined)
   })
 
   // What the settings page needs to describe the store without guessing: how
@@ -261,6 +295,7 @@ app.whenReady().then(() => {
         file?.entries ? Object.keys(file.entries).length : 0
       ] as const)
       .catch(() => [0, 0] as const)
+    const attachments = await attachmentsInfo().catch(() => ({ count: 0, bytes: 0 }))
     return {
       version: app.getVersion(),
       electron: process.versions.electron,
@@ -268,7 +303,9 @@ app.whenReady().then(() => {
       sessionCount: sessions.length,
       sessionsBytes,
       capabilityEntries,
-      capabilityBytes
+      capabilityBytes,
+      attachmentCount: attachments.count,
+      attachmentsBytes: attachments.bytes
     }
   })
 
@@ -306,6 +343,7 @@ app.whenReady().then(() => {
     for (const meta of await listSessions()) await deleteSession(meta.id)
     const settings = await getSettings()
     await saveSettings({ ...settings, activeSessionId: null })
+    await gcAttachments().catch(() => undefined)
   })
 
   // Naming runs on the cheap preset: one short non-streaming completion.

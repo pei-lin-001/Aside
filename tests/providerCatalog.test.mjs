@@ -130,16 +130,19 @@ test('目录给出模型清单、上下文窗口与思考档位，自定义供�
   assert.equal(catalogModels(deepseek)?.[0].contextWindow, 1000000)
   assert.deepEqual(catalogModelMeta(deepseek, 'deepseek-v4-pro'), {
     contextLength: 1000000,
-    values: ['high', 'max']
+    values: ['high', 'max'],
+    vision: false
   })
   // Cannot think: the control says so with an empty list, like Ollama's `false`.
   assert.deepEqual(catalogModelMeta({ kind: 'openai', catalogId: 'groq' }, 'llama-3.1-8b-instant'), {
     contextLength: 131072,
-    values: []
+    values: [],
+    vision: false
   })
   // A dialect with no switch has no levels, only the window.
   assert.deepEqual(catalogModelMeta({ kind: 'openai', catalogId: 'together' }, 'moonshotai/Kimi-K3'), {
-    contextLength: 1048576
+    contextLength: 1048576,
+    vision: true
   })
   assert.equal(catalogModelMeta(deepseek, 'not-in-catalog'), undefined)
   assert.equal(catalogModels({ kind: 'openai' }), undefined)
@@ -208,23 +211,27 @@ test('新目录项：OpenAI / xAI / Meta 的 Responses，Gemini，Mistral', () =
   assert.equal(catalogEntryById('google').auth, 'x-goog-api-key')
   assert.deepEqual(catalogModelMeta(fromCatalog('google'), 'gemini-3.1-pro-preview'), {
     contextLength: 1048576,
-    values: ['low', 'medium', 'high']
+    values: ['low', 'medium', 'high'],
+    vision: true
   })
   assert.deepEqual(catalogModelMeta(fromCatalog('google'), 'gemini-2.5-flash'), {
     contextLength: 1048576,
-    values: ['minimal', 'low', 'medium', 'high', 'false']
+    values: ['minimal', 'low', 'medium', 'high', 'false'],
+    vision: true
   })
   // A model with no thinking switch says so with an empty list.
   assert.deepEqual(catalogModelMeta(fromCatalog('openai'), 'gpt-4o'), {
     contextLength: 128000,
-    values: []
+    values: [],
+    vision: true
   })
 
   // Mistral keeps its efforts; only the id rule is different.
   assert.equal(catalogEntryById('mistral').kind, 'openai')
   assert.deepEqual(catalogModelMeta(fromCatalog('mistral'), 'mistral-large-4'), {
     contextLength: 1048576,
-    values: ['low', 'medium', 'high']
+    values: ['low', 'medium', 'high'],
+    vision: true
   })
 })
 

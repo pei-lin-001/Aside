@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   Api,
+  AttachmentRef,
+  AttachmentUpload,
   ChatEvent,
   ChatRequest,
   Note,
@@ -42,6 +44,10 @@ const api: Api = {
   exportSessions: () => ipcRenderer.invoke('data:export'),
   clearCapabilityCache: () => ipcRenderer.invoke('cache:clear'),
   clearSessions: () => ipcRenderer.invoke('session:clear'),
+  pickAttachments: () => ipcRenderer.invoke('attachment:pick'),
+  saveAttachment: (file: AttachmentUpload) => ipcRenderer.invoke('attachment:save', file),
+  readAttachmentImage: (ref: AttachmentRef) => ipcRenderer.invoke('attachment:image', ref),
+  openAttachment: (ref: AttachmentRef) => ipcRenderer.invoke('attachment:open', ref),
   onChatEvent: (listener: (event: ChatEvent) => void) => {
     const handler = (_e: unknown, payload: ChatEvent) => listener(payload)
     // One subscriber, ever. boot() subscribes and can run again (the retry

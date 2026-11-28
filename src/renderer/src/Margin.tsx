@@ -208,7 +208,7 @@ export function Margin() {
                     {inherited.map((node) => (
                       <li key={node.id} className="inherit-item">
                         <span className="inherit-role">{node.role === 'user' ? '我' : 'AI'}</span>
-                        <p>{excerpt(node.content)}</p>
+                        <p>{excerpt(node.content) || (node.attachments?.length ? '附件' : '')}</p>
                       </li>
                     ))}
                   </ol>

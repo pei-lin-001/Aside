@@ -296,3 +296,28 @@ test('缓存写入失败不阻断当前探测结果', async (t) => {
   assert.equal(saveAttempts, 1)
   assert.ok(errors >= 1)
 })
+
+test('视觉能力与上下文一起缓存，部分响应不会抹掉已确认的档位', async (t) => {
+  const root = await workspace(t)
+  const path = join(root, 'model-capabilities.json')
+  const visionKey = modelCapabilityCacheKey(provider, 'vision-model', 'sk-vision')
+  const cache = new ModelCapabilityCache(new JSONModelCapabilityStorage(path))
+  assert.deepEqual(
+    await cache.resolve(visionKey, async () => ({ values: ['low', 'high'] })),
+    { values: ['low', 'high'] }
+  )
+  // /api/show can confirm modalities and a window without listing levels.
+  assert.deepEqual(
+    await cache.resolve(
+      visionKey,
+      async () => ({ contextLength: 131072, vision: true }),
+      { refresh: true }
+    ),
+    { values: ['low', 'high'], contextLength: 131072, vision: true }
+  )
+  const restarted = new ModelCapabilityCache(new JSONModelCapabilityStorage(path))
+  assert.deepEqual(
+    await restarted.resolve(visionKey, async () => ({ values: ['other'] })),
+    { values: ['low', 'high'], contextLength: 131072, vision: true }
+  )
+})

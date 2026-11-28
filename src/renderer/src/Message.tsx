@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { MessageNode, Part, Session, ToolCall } from '../../shared/types'
 import { CheckIcon, CopyIcon, ForkIcon, RetryIcon } from './Icons'
+import { SentAttachments } from './attachmentView'
 import { MarkdownView } from './Markdown'
 import { selectionText } from './selection'
 import { threadLabel, threadsForkedAt } from './session'
@@ -301,7 +302,10 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
           <Thoughts reasoning={node.reasoning} live={streaming && !node.content.trim()} />
         )}
         {isUser ? (
-          <p className="ask-text">{node.content}</p>
+          <>
+            {node.attachments?.length ? <SentAttachments refs={node.attachments} /> : null}
+            {node.content.trim() ? <p className="ask-text">{node.content}</p> : null}
+          </>
         ) : (
           <>
             {chunks.map((part, index) =>

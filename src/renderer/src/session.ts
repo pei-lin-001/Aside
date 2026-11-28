@@ -4,6 +4,7 @@ import {
   requestKind
 } from '../../shared/providerConfig.ts'
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
+import { attachmentsTokens } from '../../shared/attachments.ts'
 import type {
   ChatMessage,
   MessageNode,
@@ -94,7 +95,7 @@ function walk(
       const node = session.nodes[id]
       // An interrupted or failed answer is not worth replaying to the model, but
       // one that ran tools before failing still has results worth keeping.
-      if (node && (node.content.trim() || node.wire?.length))
+      if (node && (node.content.trim() || node.wire?.length || node.attachments?.length))
         out.push(
           id === firstUser
             ? {
@@ -185,7 +186,15 @@ function noAnswerNode(unanswered: MessageNode): MessageNode {
 function nodeMessages(entry: Entry): ChatMessage[] {
   const { node } = entry
   if (node.role === 'user')
-    return [{ role: 'user', content: withQuote(node.content, entry.quote, entry.note) }]
+    return [
+      {
+        role: 'user',
+        content: withQuote(node.content, entry.quote, entry.note),
+        // Refs only: the main process reads the bytes and the protocol expands
+        // them. A text file's blocks are added there in a fixed order.
+        ...(node.attachments?.length ? { attachments: node.attachments } : {})
+      }
+    ]
   if (!node.wire?.length) return [{ role: 'assistant', content: node.content }]
   const wire = node.wire
   // An answer that stopped right after its tools would leave the next user
@@ -242,6 +251,7 @@ function nodeCost(node: MessageNode): number {
     if (node.wire[node.wire.length - 1].role === 'tool')
       cost += estimateTokens(INTERRUPTED_NOTE) + 4
   } else cost = estimateTokens(node.content) + 4
+  cost += attachmentsTokens(node.attachments)
   nodeCosts.set(node, cost)
   return cost
 }
@@ -507,7 +517,10 @@ export function threadsForkedAt(session: Session, nodeId: string): Thread[] {
 export function threadLabel(session: Session, thread: Thread): string {
   for (const id of thread.nodeIds) {
     const node = session.nodes[id]
-    if (node?.role === 'user' && node.content.trim()) return node.content.trim().slice(0, 28)
+    if (node?.role === 'user') {
+      if (node.content.trim()) return node.content.trim().slice(0, 28)
+      if (node.attachments?.length) return '附件'
+    }
   }
   return '新分支'
 }

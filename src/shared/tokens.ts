@@ -1,5 +1,6 @@
 import type { ChatMessage, ToolSchema } from './types'
 import { toolSchemas } from './toolSchemas.ts'
+import { attachmentsTokens } from './attachments.ts'
 
 /** CJK is roughly one token per character; latin roughly four characters. */
 export function estimateTokens(text: string): number {
@@ -9,13 +10,16 @@ export function estimateTokens(text: string): number {
 }
 
 /**
- * What a conversation costs when replayed: content, roles, tool arguments, and
- * the reasoning a thinking provider asks to have echoed back with its calls.
+ * What a conversation costs when replayed: content, roles, tool arguments, the
+ * reasoning a thinking provider asks to have echoed back with its calls, and
+ * the attachments a user message carries. Attachments are charged even though
+ * their bytes are not in `content`: images and PDFs go as separate parts.
  */
 export function messageTokens(messages: ChatMessage[]): number {
   let total = 0
   for (const message of messages) {
     total += estimateTokens(message.content) + 4
+    if (message.role === 'user') total += attachmentsTokens(message.attachments)
     if (message.role === 'assistant') {
       if (message.reasoning) total += estimateTokens(message.reasoning) + 2
       for (const call of message.toolCalls ?? [])

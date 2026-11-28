@@ -22,6 +22,11 @@ export interface ModelMeta {
   default?: string
   /** `<arch>.context_length` — the window this model was built with. */
   contextLength?: number
+  /**
+   * Whether the model takes images. Absent means nobody said: a custom endpoint
+   * or an unknown model is allowed to try, and the server has the last word.
+   */
+  vision?: boolean
 }
 
 export interface ModelInfo {
@@ -130,6 +135,11 @@ export interface MessageNode {
   id: string
   role: 'user' | 'assistant'
   content: string
+  /**
+   * Images, text files and PDFs the reader attached to this question. The bytes
+   * live in `userData/attachments`; a session file only ever holds the refs.
+   */
+  attachments?: AttachmentRef[]
   presetId?: string
   /**
    * The model and provider that actually answered, copied from the preset at
@@ -288,10 +298,59 @@ export interface WireToolCall {
   signatureModel?: string
 }
 
+/** What an attachment is, for storage, display and the request expansion. */
+export type AttachmentKind = 'image' | 'text' | 'pdf'
+
+/**
+ * One attached file, as stored. `id` is the content address of the bytes on
+ * disk, so the same image attached twice is written once.
+ */
+export interface AttachmentRef {
+  /** SHA-256 of the stored bytes, lowercase hex. */
+  id: string
+  kind: AttachmentKind
+  /** The reader's file name, shown on the chip. */
+  name: string
+  mime: string
+  /** Bytes on disk, after the renderer's downscale. */
+  size: number
+  width?: number
+  height?: number
+  /** Text only: the token estimate of the decoded text, taken when it was added. */
+  tokens?: number
+}
+
+/** A file the native picker handed back, before it was classified. */
+export interface PickedFile {
+  name: string
+  mime: string
+  bytes: Uint8Array
+}
+
+/** What the renderer sends the main process to store. */
+export interface AttachmentUpload {
+  name: string
+  mime: string
+  bytes: Uint8Array
+  width?: number
+  height?: number
+}
+
+/**
+ * Bytes the main process loaded for one attachment while building a request.
+ * Never stored and never sent to the renderer.
+ */
+export interface AttachmentData {
+  /** Text files: the decoded text, exactly as it will be inlined. */
+  text?: string
+  /** Images and PDFs: base64 of the stored bytes, without the data-URL prefix. */
+  base64?: string
+}
+
 /** One entry of the conversation as it is replayed to the provider. */
 export type ChatMessage =
   | { role: 'system'; content: string }
-  | { role: 'user'; content: string }
+  | { role: 'user'; content: string; attachments?: AttachmentRef[] }
   | {
       role: 'assistant'
       content: string
@@ -332,6 +391,11 @@ export interface ChatRequest {
    */
   contextLimit?: number
   messages: ChatMessage[]
+  /**
+   * Filled by the main process just before the turn runs: the bytes behind every
+   * `attachments` ref. The renderer passes refs, never bytes.
+   */
+  attachmentData?: Record<string, AttachmentData>
 }
 
 export type ChatEvent =
@@ -386,6 +450,14 @@ export interface Api {
   clearCapabilityCache(): Promise<void>
   /** Deletes every conversation on disk. The reader confirms first. */
   clearSessions(): Promise<void>
+  /** Opens the native file picker; an empty list when the reader cancels. */
+  pickAttachments(): Promise<PickedFile[]>
+  /** Classifies, dedupes and writes the file; throws a reader-facing error. */
+  saveAttachment(file: AttachmentUpload): Promise<AttachmentRef>
+  /** A data URL for a stored image, for thumbnails and the viewer. */
+  readAttachmentImage(ref: AttachmentRef): Promise<string>
+  /** Opens the stored copy in the system's default app. */
+  openAttachment(ref: AttachmentRef): Promise<void>
 }
 
 export interface AppInfo {
@@ -398,6 +470,9 @@ export interface AppInfo {
   /** Entries in the capability cache, and the file's own size. */
   capabilityEntries: number
   capabilityBytes: number
+  /** Stored attachment files, and how much they take up. */
+  attachmentCount: number
+  attachmentsBytes: number
 }
 
 export interface ExportResult {

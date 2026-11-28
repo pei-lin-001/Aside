@@ -77,14 +77,15 @@ export function catalogModels(provider: ProviderRef): ModelInfo[] | undefined {
 /**
  * What the endpoint says about one model, answered from the catalog instead of
  * a probe: its window up front (so the context ring and trimming work on the
- * first send) and the levels its dialect accepts.
+ * first send), the levels its dialect accepts, and whether it takes images.
  */
 export function catalogModelMeta(provider: ProviderRef, model: string): ModelMeta | undefined {
   const known = catalogModel(catalogEntry(provider), model)
   if (!known) return undefined
   return {
     contextLength: known.context,
-    ...(known.levels ? { values: [...known.levels] } : {})
+    ...(known.levels ? { values: [...known.levels] } : {}),
+    ...(known.input ? { vision: known.input.includes('image') } : {})
   }
 }
 

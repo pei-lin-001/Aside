@@ -25,6 +25,7 @@ import {
   totalUsage,
   withQuote
 } from '../src/renderer/src/session.ts'
+import { referencedAttachmentIds } from '../src/shared/attachments.ts'
 import { branchNote } from '../src/shared/prompts.ts'
 
 /** The built-in note every branch's first question opens with. */
@@ -611,4 +612,48 @@ test('用量求和保留「供应商没说」的字段，总量由节点推导',
   // A retry replaces a node's usage; the total must not double count it.
   session = patchNode(session, 'a1', { usage: { input: 140, output: 50 } })
   assert.deepEqual(totalUsage(session), { input: 240, output: 70 })
+})
+
+test('附件随用户消息进入上下文，图片成本按面积计入裁剪预算', () => {
+  const ref = {
+    id: 'a'.repeat(64),
+    kind: 'image',
+    name: 'shot.png',
+    mime: 'image/png',
+    size: 1200,
+    width: 800,
+    height: 600
+  }
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '看图', { attachments: [ref] }))
+  const sent = contextMessages(session, main)
+  assert.deepEqual(sent[0].attachments, [ref])
+  // 800 × 600 / 750 = 640 tokens, on top of the four-token role overhead and
+  // the typed text; the ring and the trimming both read this number.
+  assert.equal(contextSize(session, main), 4 + estimateTokens('看图') + 640)
+
+  // An image with no words is still a question worth sending.
+  session = append(session, main, message('u2', 'user', '', { attachments: [ref] }))
+  assert.deepEqual(contextMessages(session, main).at(-1), {
+    role: 'user',
+    content: '',
+    attachments: [ref]
+  })
+})
+
+test('没有附件的旧节点读出来和以前一样', () => {
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '旧提问'))
+  session = append(session, main, message('a1', 'assistant', '旧回答'))
+  const sent = contextMessages(session, main)
+  assert.deepEqual(sent, [
+    { role: 'user', content: '旧提问' },
+    { role: 'assistant', content: '旧回答' }
+  ])
+  assert.equal(contextSize(session, main), estimateTokens('旧提问') + 4 + estimateTokens('旧回答') + 4)
+  // A file written before attachments existed has no refs, so GC has nothing
+  // to keep on its behalf.
+  assert.deepEqual([...referencedAttachmentIds(session)], [])
 })

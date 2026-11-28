@@ -1,4 +1,5 @@
 import type {
+  AttachmentData,
   ChatMessage,
   ProviderKind,
   ThinkingFormat,
@@ -6,13 +7,21 @@ import type {
   WireToolCall
 } from '../shared/types'
 import {
+  attachmentRefusal,
+  dataBase64,
+  expandUserText,
+  filePartsOf,
+  imageDataUrl,
+  imagesOf
+} from '../shared/attachments.ts'
+import {
   defaultThinkingFormat,
   isDeepSeekEndpoint,
   isMistralEndpoint,
   joinProviderURL,
   validateProviderKind
 } from '../shared/providerConfig.ts'
-import { catalogQuirks } from '../shared/providerCatalog.ts'
+import { catalogEntry, catalogQuirks } from '../shared/providerCatalog.ts'
 
 export const ANSWER_TOKENS = 8192
 
@@ -28,7 +37,10 @@ export function clampTemperature(kind: ProviderKind, raw: number): number {
  * once a newer user message has started. So only assistant messages after the
  * last user message carry it, and only when the endpoint asks for it.
  */
-export function openAIMessages(messages: ChatMessage[], options: { echoReasoning: boolean }) {
+export function openAIMessages(
+  messages: ChatMessage[],
+  options: { echoReasoning: boolean; attachmentData?: Record<string, AttachmentData> }
+) {
   let lastUser = -1
   messages.forEach((message, index) => {
     if (message.role === 'user') lastUser = index
@@ -49,6 +61,22 @@ export function openAIMessages(messages: ChatMessage[], options: { echoReasoning
           function: { name: call.name, arguments: call.args }
         }))
       }
+    // A user message with an image is the one chat/completions shape that takes
+    // content parts instead of a string. Text files are inlined below the images;
+    // a PDF never reaches this branch (the request is refused first).
+    if (message.role === 'user' && message.attachments?.length) {
+      const images = imagesOf(message.attachments).map((ref) => ({
+        type: 'image_url',
+        image_url: { url: imageDataUrl(ref, options.attachmentData) }
+      }))
+      const text = expandUserText(message.content, message.attachments, options.attachmentData)
+      // A text file alone stays a plain string: not every compatible server
+      // accepts content parts, and there is no image that needs one.
+      if (!images.length) return { role: 'user', content: text }
+      const parts: Record<string, unknown>[] = [...images]
+      if (text.trim()) parts.push({ type: 'text', text })
+      return { role: 'user', content: parts }
+    }
     return { role: message.role, content: message.content }
   })
 }
@@ -137,7 +165,10 @@ export interface AnthropicMessage {
  * Anthropic wants alternating turns: the results of parallel tool calls all sit
  * in ONE user message, and an empty text block is rejected outright.
  */
-export function anthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
+export function anthropicMessages(
+  messages: ChatMessage[],
+  attachmentData?: Record<string, AttachmentData>
+): AnthropicMessage[] {
   const out: AnthropicMessage[] = []
   for (const message of messages) {
     if (message.role === 'system') continue
@@ -166,6 +197,27 @@ export function anthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
         blocks.push({ type: 'tool_use', id: call.id, name: call.name, input: toolInput(call.args) })
       }
       out.push({ role: 'assistant', content: blocks })
+      continue
+    }
+    if (message.role === 'user' && message.attachments?.length) {
+      const blocks: AnthropicBlock[] = []
+      for (const ref of filePartsOf(message.attachments)) {
+        const data = dataBase64(ref, attachmentData)
+        blocks.push(
+          ref.kind === 'image'
+            ? {
+                type: 'image',
+                source: { type: 'base64', media_type: ref.mime || 'image/jpeg', data }
+              }
+            : {
+                type: 'document',
+                source: { type: 'base64', media_type: 'application/pdf', data }
+              }
+        )
+      }
+      const text = expandUserText(message.content, message.attachments, attachmentData)
+      if (text.trim()) blocks.push({ type: 'text', text })
+      if (blocks.length) out.push({ role: 'user', content: blocks })
       continue
     }
     if (!message.content.trim()) continue
@@ -215,7 +267,10 @@ export function stripCacheControl(body: Record<string, unknown>): void {
     )
 }
 
-export function ollamaMessages(messages: ChatMessage[]) {
+export function ollamaMessages(
+  messages: ChatMessage[],
+  attachmentData?: Record<string, AttachmentData>
+) {
   return messages.map((message) => {
     if (message.role === 'tool')
       return { role: 'tool', content: message.content, tool_name: message.name }
@@ -227,6 +282,14 @@ export function ollamaMessages(messages: ChatMessage[]) {
           function: { name: call.name, arguments: toolInput(call.args) }
         }))
       }
+    if (message.role === 'user' && message.attachments?.length) {
+      const images = imagesOf(message.attachments).map((ref) => dataBase64(ref, attachmentData))
+      return {
+        role: 'user',
+        content: expandUserText(message.content, message.attachments, attachmentData),
+        ...(images.length ? { images } : {})
+      }
+    }
     return { role: message.role, content: message.content }
   })
 }
@@ -312,12 +375,30 @@ function toolArguments(args: string): string {
  * its result are separate items, paired by `call_id`, and a reasoning item has
  * to come before the output it produced.
  */
-export function responsesInput(messages: ChatMessage[]): Record<string, unknown>[] {
+export function responsesInput(
+  messages: ChatMessage[],
+  attachmentData?: Record<string, AttachmentData>
+): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = []
   for (const message of messages) {
     if (message.role === 'system') continue
     if (message.role === 'user') {
-      out.push({ role: 'user', content: [{ type: 'input_text', text: message.content }] })
+      const content: Record<string, unknown>[] = []
+      for (const ref of filePartsOf(message.attachments)) {
+        const data = dataBase64(ref, attachmentData)
+        content.push(
+          ref.kind === 'image'
+            ? { type: 'input_image', image_url: imageDataUrl(ref, attachmentData) }
+            : {
+                type: 'input_file',
+                filename: ref.name,
+                file_data: `data:application/pdf;base64,${data}`
+              }
+        )
+      }
+      const text = expandUserText(message.content, message.attachments, attachmentData)
+      if (text.trim() || !content.length) content.push({ type: 'input_text', text })
+      out.push({ role: 'user', content })
       continue
     }
     if (message.role === 'tool') {
@@ -371,6 +452,7 @@ export function responsesBody(input: {
   think?: string
   tools?: ToolSchema[]
   omitTemperature: boolean
+  attachmentData?: Record<string, AttachmentData>
 }): Record<string, unknown> {
   const messages = normalizeToolCallIds(input.messages, responsesCallId)
   const system = messages
@@ -382,7 +464,7 @@ export function responsesBody(input: {
     // `instructions` carries the system prompt for every turn; pi sends it as a
     // developer item instead, which older non-reasoning models reject.
     ...(system ? { instructions: system } : {}),
-    input: responsesInput(messages),
+    input: responsesInput(messages, input.attachmentData),
     stream: true,
     // Nothing is kept on the vendor's side: the conversation is replayed whole
     // on every turn.
@@ -411,14 +493,26 @@ export function geminiNeedsCallIds(model: string): boolean {
  * pair with its call, and the same id goes back on both for Gemini 3.
  * Thought signatures are opaque and only valid for the model that issued them.
  */
-export function googleContents(messages: ChatMessage[], model: string): GoogleContent[] {
+export function googleContents(
+  messages: ChatMessage[],
+  model: string,
+  attachmentData?: Record<string, AttachmentData>
+): GoogleContent[] {
   const contents: GoogleContent[] = []
   const needsId = geminiNeedsCallIds(model)
   for (const message of messages) {
     if (message.role === 'system') continue
     if (message.role === 'user') {
-      if (!message.content.trim()) continue
-      contents.push({ role: 'user', parts: [{ text: message.content }] })
+      const parts: Record<string, unknown>[] = filePartsOf(message.attachments).map((ref) => ({
+        inlineData: {
+          mimeType: ref.mime || (ref.kind === 'pdf' ? 'application/pdf' : 'image/jpeg'),
+          data: dataBase64(ref, attachmentData)
+        }
+      }))
+      const text = expandUserText(message.content, message.attachments, attachmentData)
+      if (text.trim()) parts.push({ text })
+      if (!parts.length) continue
+      contents.push({ role: 'user', parts })
       continue
     }
     if (message.role === 'assistant') {
@@ -516,6 +610,7 @@ export function googleBody(input: {
   omitTemperature: boolean
   /** The model's own output ceiling, when the catalog knows it. */
   maxOutput?: number
+  attachmentData?: Record<string, AttachmentData>
 }): Record<string, unknown> {
   const system = input.messages
     .filter((message) => message.role === 'system')
@@ -536,7 +631,7 @@ export function googleBody(input: {
     input.maxOutput && input.maxOutput > 0 ? Math.min(wanted, input.maxOutput) : wanted
   return {
     ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-    contents: googleContents(input.messages, input.model),
+    contents: googleContents(input.messages, input.model, input.attachmentData),
     generationConfig: {
       ...(input.omitTemperature ? {} : { temperature: input.temperature }),
       maxOutputTokens,
@@ -566,6 +661,8 @@ export function buildProtocolBody(input: {
   contextLimit?: number
   /** Endpoint the request goes to; only the OpenAI branch looks at its host. */
   baseURL?: string
+  /** The bytes behind every user-message attachment ref, loaded by the main process. */
+  attachmentData?: Record<string, AttachmentData>
 }): Record<string, unknown> {
   const kind = validateProviderKind(input.kind)
   // The catalog entry is keyed on the provider's own protocol, which may differ
@@ -574,6 +671,20 @@ export function buildProtocolBody(input: {
   const temperature = clampTemperature(kind, input.temperature)
   const tools = toolField(kind, input.tools)
   const format = input.thinkingFormat ?? defaultThinkingFormat(kind)
+  // A protocol that has no block for a PDF must not be handed one. This is the
+  // last gate before the bytes go out: the composers already refused, but a
+  // preset can be switched after the tray was filled.
+  if (input.attachmentData) {
+    const entry = catalogEntry({ kind: providerKind, catalogId: input.catalogId })
+    const refs = input.messages.flatMap((message) =>
+      message.role === 'user' ? (message.attachments ?? []) : []
+    )
+    const refusal = attachmentRefusal(refs, {
+      kind,
+      ...(entry ? { catalogId: entry.id } : {})
+    })
+    if (refusal) throw new Error(refusal)
+  }
   // Declared differences for this one model: some endpoints reject a
   // temperature next to thinking, and asking for more output than a model takes
   // is a 400 as well.
@@ -590,7 +701,8 @@ export function buildProtocolBody(input: {
       messages: input.messages,
       ...(think ? { think } : {}),
       ...(input.tools ? { tools: input.tools } : {}),
-      omitTemperature: quirks.omitTemperature === true
+      omitTemperature: quirks.omitTemperature === true,
+      ...(input.attachmentData ? { attachmentData: input.attachmentData } : {})
     })
 
   if (kind === 'google')
@@ -601,7 +713,8 @@ export function buildProtocolBody(input: {
       ...(think ? { think } : {}),
       ...(input.tools ? { tools: input.tools } : {}),
       omitTemperature: quirks.omitTemperature === true,
-      ...(quirks.maxOutput ? { maxOutput: quirks.maxOutput } : {})
+      ...(quirks.maxOutput ? { maxOutput: quirks.maxOutput } : {}),
+      ...(input.attachmentData ? { attachmentData: input.attachmentData } : {})
     })
 
   if (kind === 'anthropic') {
@@ -626,7 +739,7 @@ export function buildProtocolBody(input: {
             ]
           }
         : {}),
-      messages: cacheLastBlock(anthropicMessages(input.messages)),
+      messages: cacheLastBlock(anthropicMessages(input.messages, input.attachmentData)),
       stream: true,
       // Anthropic expresses thinking as `thinking: {type, budget_tokens}`, which
       // this app does not offer yet; a declared level is not sent as a bare field.
@@ -638,7 +751,7 @@ export function buildProtocolBody(input: {
   if (kind === 'ollama')
     return {
       model: input.model,
-      messages: ollamaMessages(input.messages),
+      messages: ollamaMessages(input.messages, input.attachmentData),
       stream: true,
       ...thinkField,
       // Ollama's own default window is a few thousand tokens, less than this
@@ -673,7 +786,10 @@ export function buildProtocolBody(input: {
   return {
     model: input.model,
     ...temperatureField,
-    messages: openAIMessages(wire, { echoReasoning }),
+    messages: openAIMessages(wire, {
+      echoReasoning,
+      ...(input.attachmentData ? { attachmentData: input.attachmentData } : {})
+    }),
     stream: true,
     // Without this the stream never reports tokens. A server that does not know
     // the field is retried once without it (see providers.ts).

@@ -27,22 +27,25 @@ export interface ResolveModelCapabilityOptions {
 }
 
 function normalizeMeta(meta: ModelMeta | null | undefined): ModelMeta | null {
-  if (!meta || !Array.isArray(meta.values)) return null
-  const values: string[] = []
-  for (const raw of meta.values) {
-    if (typeof raw !== 'string') continue
-    const value = raw.trim()
-    if (!value || value.length > MAX_VALUE_LENGTH || values.includes(value)) continue
-    values.push(value)
-    if (values.length === MAX_VALUES) break
+  if (!meta) return null
+  const clean: ModelMeta = {}
+  if (Array.isArray(meta.values)) {
+    const values: string[] = []
+    for (const raw of meta.values) {
+      if (typeof raw !== 'string') continue
+      const value = raw.trim()
+      if (!value || value.length > MAX_VALUE_LENGTH || values.includes(value)) continue
+      values.push(value)
+      if (values.length === MAX_VALUES) break
+    }
+    if (values.length) clean.values = values
   }
-  if (!values.length) return null
-
-  const clean: ModelMeta = { values }
-  if (typeof meta.default === 'string' && values.includes(meta.default)) clean.default = meta.default
+  if (typeof meta.default === 'string' && clean.values?.includes(meta.default))
+    clean.default = meta.default
   if (Number.isSafeInteger(meta.contextLength) && (meta.contextLength ?? 0) > 0)
     clean.contextLength = meta.contextLength
-  return clean
+  if (typeof meta.vision === 'boolean') clean.vision = meta.vision
+  return clean.values || clean.contextLength || clean.vision !== undefined ? clean : null
 }
 
 function contextLength(meta: ModelMeta): number | undefined {
@@ -52,16 +55,16 @@ function contextLength(meta: ModelMeta): number | undefined {
 }
 
 function contextOnlyMeta(meta: ModelMeta): ModelMeta | null {
-  const length = contextLength(meta)
-  return length ? { contextLength: length } : null
+  return normalizeMeta({ ...meta, values: undefined })
 }
 
-/** A response can confirm the window without saying anything about thinking. */
+/** A response can confirm the window or vision without saying anything about thinking. */
 function mergePartialMeta(previous: ModelMeta | null | undefined, partial: ModelMeta): ModelMeta | null {
   const merged: ModelMeta = previous ? { ...previous } : {}
   const length = contextLength(partial)
   if (length) merged.contextLength = length
-  return merged.values || merged.contextLength ? merged : null
+  if (typeof partial.vision === 'boolean') merged.vision = partial.vision
+  return merged.values || merged.contextLength || merged.vision !== undefined ? merged : null
 }
 
 function parseStoredFile(raw: unknown): Record<string, ModelMeta> {
@@ -228,22 +231,22 @@ export class ModelCapabilityCache {
 
     if (Array.isArray(meta.values)) {
       const clean = normalizeMeta(meta)
-      if (clean) {
+      if (clean?.values) {
         this.cache.set(cacheKey, clean)
         await this.persist(cacheKey, clean)
         return clean
       }
 
       // An explicit empty values array means "thinking is unsupported". Keep
-      // any independently confirmed context window, but never the old levels.
+      // any independently confirmed window or vision, but never the old levels.
       const cleared = contextOnlyMeta(meta)
       this.cache.set(cacheKey, cleared)
       if (refresh) await this.persist(cacheKey, null)
       return cleared
     }
 
-    // Some Ollama responses publish only contextLength. That is partial truth,
-    // not evidence that previously discovered thinking levels disappeared.
+    // Some Ollama responses publish only the window and the model's modalities.
+    // That is partial truth, not evidence that discovered thinking levels vanished.
     const merged = mergePartialMeta(previous, meta)
     if (!merged) throw new Error('模型能力探测没有返回可用信息。')
     this.cache.set(cacheKey, merged)

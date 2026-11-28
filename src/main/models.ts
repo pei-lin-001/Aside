@@ -27,11 +27,11 @@ import {
 } from './openaiCapability'
 
 /**
- * Asks a model what it accepts: thinking levels and, for Ollama, the context
- * window it was built with. Ollama publishes this metadata through `/api/show`;
- * OpenAI-compatible servers are probed through a deliberately invalid
- * `reasoning_effort`. Ambiguous outcomes throw so callers can retry instead of
- * caching a "nope" the server never actually confirmed.
+ * Asks a model what it accepts: thinking levels, the context window it was
+ * built with and, for Ollama, whether it takes images. Ollama publishes this
+ * metadata through `/api/show`; OpenAI-compatible servers are probed through a
+ * deliberately invalid `reasoning_effort`. Ambiguous outcomes throw so callers
+ * can retry instead of caching a "nope" the server never actually confirmed.
  */
 let capabilityProbes: ModelCapabilityCache | null = null
 
@@ -82,7 +82,8 @@ export async function modelMeta(
   if (kind === 'anthropic') return null
 
   // This dialect never puts a level on the wire, so offering one would be a lie.
-  if (format === 'none') return null
+  // Ollama still asks /api/show: the same response carries vision and the window.
+  if (format === 'none' && kind !== 'ollama') return null
 
   // OpenAI's API publishes no capability document at all. Ask the server to
   // reject a bogus level and read back the list it prints. An accepted probe
@@ -138,6 +139,7 @@ export async function modelMeta(
       const json = (await res.json()) as {
         thinking?: { values?: unknown[]; default?: unknown }
         model_info?: Record<string, unknown>
+        capabilities?: unknown
       }
 
       const meta: ModelMeta = {}
@@ -150,11 +152,16 @@ export async function modelMeta(
           break
         }
 
+      // `/api/show` lists what the model was built with; "vision" is the one
+      // modality this app sends. A list without it is an explicit "no images".
+      if (Array.isArray(json.capabilities))
+        meta.vision = json.capabilities.map(String).includes('vision')
+
       const raw = json.thinking?.values
       if (!Array.isArray(raw)) {
-        // Declared levels stand on their own; the window is a bonus.
+        // Declared levels stand on their own; the window and vision are a bonus.
         if (declared?.length) return { ...meta, values: declared }
-        if (meta.contextLength) return meta
+        if (meta.contextLength || meta.vision !== undefined) return meta
         throw new CapabilityProbeInconclusiveError(
           `无法确认 ${provider.name} 的模型「${model}」是否支持思考：响应未声明 thinking.values。`
         )
@@ -163,17 +170,14 @@ export async function modelMeta(
       const values = declared?.length ? declared : published
       // `values: [false]` is Ollama's explicit "this model cannot think".
       if (!declared?.length && values.length === 1 && values[0] === 'false')
-        return {
-          ...(meta.contextLength ? { contextLength: meta.contextLength } : {}),
-          values: []
-        }
+        return { ...meta, values: [] }
       if (values.length > 0) {
         meta.values = values
         if (json.thinking?.default) meta.default = String(json.thinking.default)
         return meta
       }
 
-      if (meta.contextLength) return meta
+      if (meta.contextLength || meta.vision !== undefined) return meta
       throw new CapabilityProbeInconclusiveError(
         `无法确认 ${provider.name} 的模型「${model}」是否支持思考：thinking.values 为空。`
       )

@@ -346,6 +346,16 @@ export function UsagePage() {
               </span>
             </div>
           </div>
+          <div className="set-row">
+            <div className="set-label">
+              附件
+              <span className="set-desc">
+                {info
+                  ? `${info.attachmentCount} 个 · ${bytes(info.attachmentsBytes)}，图片、PDF 与文本文件`
+                  : '…'}
+              </span>
+            </div>
+          </div>
         </div>
         <p className="usage-note">上下文每轮整段重发；前缀不变时由供应商命中 prompt 缓存。</p>
       </section>

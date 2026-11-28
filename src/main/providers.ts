@@ -345,7 +345,8 @@ export async function streamChat(
     think,
     tools,
     contextLimit: req.contextLimit,
-    baseURL: provider.baseURL
+    baseURL: provider.baseURL,
+    ...(req.attachmentData ? { attachmentData: req.attachmentData } : {})
   })
 
   let delivered = false

@@ -13,6 +13,7 @@ src/main/       Electron 主进程
   streamParsers.ts  NDJSON / SSE 增量解析
   store.ts      设置、项目、会话、笔记和 key 的持久化
   atomicJson.ts 原子 JSON 写入、排队删除与损坏文件报错
+  attachmentStore.ts  附件的分类、内容寻址写入、按 id 读取、打开与 GC
   models.ts     模型能力解析、模型列表、Ollama Cloud 额度
   modelCapabilityCache.ts  能力的内存去重、刷新与磁盘缓存
   openaiCapability.ts      OpenAI 兼容端点的档位探测与错误文案解析
@@ -29,7 +30,8 @@ src/renderer/src/  React 界面
   App.tsx       外壳：左栏、主栏、分支栏、笔记、设置
   Conversation.tsx  一个面板的全部骨架：头 + 滚动区 + 输入框
   Thread.tsx    消息列表与滚动跟随
-  Composer.tsx  输入框、预设与思考选择、发送 / 停止
+  Composer.tsx  输入框、附件托盘、预设与思考选择、发送 / 停止
+  attachmentView.tsx  附件托盘与查看层：缩略图、文件小条、整图查看
   StatsLine.tsx 输入框下面的统计行
   Message.tsx   一条消息、工具行、复制 / 重试 / 开分支
   Margin.tsx    右侧分支面板：继承条、面包屑、分支树、拖拽宽度
@@ -49,6 +51,7 @@ src/shared/     共用类型和纯规则
   usageRecords.ts    会话里的用量记录展开
   notes.ts      笔记的纯规则（可见范围、引文、排序）
   toolSchemas.ts    文件工具的 schema（主进程发送、界面估价共用）
+  attachments.ts    附件的分类、上限、能力判断、文本展开与 GC 规则
   tokens.ts     token 估算与工具 schema 开销
 tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 ```
@@ -121,6 +124,30 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 注入点在 `runTurn`：`history = [system, ...req.messages]`，之后每一轮工具调用都往同一个 `history` 里 push，所以 system 始终是第一条，位置稳定。OpenAI 兼容和 Ollama 放在 `messages[0]`；Anthropic 不接受 `role=system` 的消息，由 `anthropicMessages()` 过滤掉，放在顶层 `system`；OpenAI Responses 放在顶层 `instructions`；Gemini 放在 `systemInstruction`。
 
 设置 → 指令里可以改写三段：主对话、分支、图示。改写只替换那一段，`PLAIN_RULES`、项目沙箱这些共享规矩不开放改写——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩；编辑框显示的是此刻真正发给模型的文本，点「恢复内置」是把这个键删掉。
+
+## 附件
+
+输入框的回形针（原生多选对话框，IPC）、粘贴和拖到输入框或对话区都能加附件。渲染层先处理图片（长边 ≤ 2048、无透明转 JPEG q≈0.85、有透明留 PNG，单张 ≤ 5 MB），再把字节交给主进程；主进程按内容分类：图片、PDF，以及能用 `textEncoding.ts` 解码的文本（UTF-8 / UTF-16 / GB18030，含 NUL 即不是文本）。docx、xlsx 这类二进制在加入时就被拒绝，不会留在托盘里。
+
+存储是内容寻址的：`userData/attachments/<sha256>.<ext>`，原子写入、相同内容只写一次；文本按解码后的 UTF-8 存一份，这样文件小条用系统应用打开时不会乱码。用户节点只存 `attachments?: AttachmentRef[]`（id、kind、name、mime、size、图片的 width/height、文本的 tokens），会话 JSON 里永远没有字节。旧的会话文件没有这个字段，照旧读取；导出全部也只带引用。
+
+拼请求时主进程按 id 读一次字节，`protocol.ts` 按协议展开：
+
+| 协议 | 图片 | PDF | 文本文件 |
+|---|---|---|---|
+| `openai` | `image_url` 数据 URL | 不支持，拒绝 | 拼进用户文本 |
+| `anthropic` | base64 `image` 块 | base64 `document` 块 | 拼进文本块 |
+| `ollama` | 消息的 `images: [base64]` | 不支持，拒绝 | 拼进 content |
+| `openai-responses` | `input_image` | `input_file` 的 `file_data` 数据 URL | 拼进 `input_text` |
+| `google` | `inlineData` | `inlineData` 的 `application/pdf` | 同 text part |
+
+文本文件展开成 `<file name="…">…</file>` 块，排在读者打的问题前面，顺序固定；同一段历史和同样的文件总得到逐字节相同的请求，供应商的前缀缓存不会因为附件而失效。PDF 只在有原生文档块的协议上发送，chat/completions 和 Ollama 会直接拒绝；Command Code 的任何协议都不收 PDF 文件块。附件总字节超过 20 MB 时也拒绝发送，免得 Command Code 的 32 MiB 请求上限变成 413。
+
+能力：目录为每个静态模型带了 `input`（`['text']` / `['text','image']`；pi 的数据，Command Code 按家族推断），`catalogModelMeta()` 把它翻译成 `ModelMeta.vision`；Ollama 的 `/api/show` 的 `capabilities` 里有 `vision` 时也记进同一个能力缓存（和上下文窗口、思考档位一起落盘）。自定义供应商和目录里没有、探测也没给出 `vision` 的模型不带 `vision`，一律放行、由服务端回答。当前预设已知不接受图片时，两个输入框里的缩略图降到低透明度，发送和重试都会先被拦下并说明；PDF 的规则按协议判断，切换预设时立即检查托盘里的附件。
+
+上下文成本：图片按 `宽 × 高 / 750` 估算并封顶 1600，PDF 按体积保守折算（约每 80 KB 一页、每页 2000，封顶 32000），文本用加入时存下的 `tokens`（`tokens.ts` 的估法）。`messageTokens()` 和渲染层的 `contextSize()` 都加上这部分，所以裁剪和上下文圆环看到的是实际会发出去的量。分支继承的是节点，附件也随节点自动继承；重试保留附件；标题生成只看文字。
+
+删除会话、清空全部对话和移除项目之后，主进程做一次 GC：列出所有会话引用到的 id，删掉附件目录里不再被引用的文件。还没进入任何会话文件的草稿附件会保留（本次运行内按 id 记住）；写入会话文件之后，这个保护就解除。设置 → 用量和设置 → 数据里的附件体积也来自同一次目录统计。
 
 ## 供应商与协议
 

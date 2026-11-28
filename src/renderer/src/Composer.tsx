@@ -1,5 +1,16 @@
-import { useRef, useState } from 'react'
-import { SendIcon, StopIcon, ThinkIcon } from './Icons'
+import { useEffect, useRef, useState, type Dispatch, type DragEvent, type SetStateAction } from 'react'
+import type { AttachmentRef, Provider } from '../../shared/types'
+import { attachmentBlocked, attachmentGate, attachmentRefusal } from '../../shared/attachments'
+import {
+  AttachmentChip,
+  AttachmentThumb,
+  AttachmentViewer,
+  type PendingAttachment,
+  ipcMessage,
+  openAttachment,
+  reportAttachmentError
+} from './attachmentView'
+import { PaperclipIcon, SendIcon, StopIcon, ThinkIcon } from './Icons'
 import { Select } from './Select'
 import { StatsLine } from './StatsLine'
 import { ThinkSelect } from './ThinkSelect'
@@ -9,22 +20,99 @@ interface Props {
   threadId: string
   voice: 'page' | 'margin'
   placeholder: string
+  attachments: PendingAttachment[]
+  setAttachments: Dispatch<SetStateAction<PendingAttachment[]>>
+  /** Dropped, pasted or picked files go through the pane's one intake. */
+  onFiles: (files: File[]) => void
 }
 
-export function Composer({ threadId, voice, placeholder }: Props) {
+/** Only a real file drag opens the surface; selecting text must not. */
+function carriesFiles(event: DragEvent): boolean {
+  return Array.from(event.dataTransfer.types).includes('Files')
+}
+
+export function Composer({
+  threadId,
+  voice,
+  placeholder,
+  attachments,
+  setAttachments,
+  onFiles
+}: Props) {
   const [text, setText] = useState('')
+  const [dropping, setDropping] = useState(false)
+  const [viewing, setViewing] = useState<AttachmentRef | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
+  const ownerRef = useRef('')
   const send = useChat((s) => s.send)
   const stop = useChat((s) => s.stop)
   const streaming = useChat((s) => s.stream !== null)
   const session = useChat((s) => s.session)
+  ownerRef.current = `${session?.id ?? ''}:${threadId}`
   const settings = useChat((s) => s.settings)
   const setPreset = useChat((s) => s.setPreset)
   const setThinking = useChat((s) => s.setThinking)
+  const ensureModelMeta = useChat((s) => s.ensureModelMeta)
   const openSettings = useChat((s) => s.setSettingsOpen)
 
   const preset = session && settings ? resolvePreset(session, settings, threadId) : undefined
   const thinking = session && settings ? resolveThinking(session, settings, threadId) : ''
+  const provider: Provider | undefined = settings?.providers.find(
+    (item) => item.id === preset?.providerId
+  )
+  // null means the endpoint said nothing; undefined means the answer is still
+  // in flight. Both are "unknown", which lets the server decide.
+  const meta = useChat((s) =>
+    preset ? s.modelMeta[`${preset.providerId}:${preset.model}`] : undefined
+  )
+  const gate = preset && provider ? attachmentGate(provider, preset.model, meta?.vision) : undefined
+  const refs = attachments.map((item) => item.ref)
+  const blocked = new Set(
+    gate ? refs.filter((ref) => attachmentBlocked(ref, gate)).map((ref) => ref.id) : []
+  )
+
+  // What the model can take is only known after asking; the catalog answers at
+  // once, Ollama and a custom endpoint after a short request.
+  useEffect(() => {
+    if (!preset || !attachments.length) return
+    void ensureModelMeta(preset.providerId, preset.model)
+  }, [preset?.providerId, preset?.model, attachments.length, ensureModelMeta])
+
+  // A viewer belongs to the thread that opened it.
+  useEffect(() => {
+    setViewing(null)
+  }, [threadId, session?.id])
+
+  // Switching the preset with a file in the tray must say so right away, not
+  // only when Send is pressed. The gate key includes what is known about
+  // vision, so the notice lands when the answer arrives, not before it; the
+  // same sentence is never shown twice for one tray.
+  const gateKey = gate
+    ? [
+        preset?.id ?? '',
+        preset?.providerId ?? '',
+        preset?.model ?? '',
+        gate.kind,
+        gate.catalogId ?? '',
+        typeof gate.vision === 'boolean' ? gate.vision : 'unknown'
+      ].join(':')
+    : ''
+  const refsKey = refs.map((ref) => ref.id).join(',')
+  const lastRefusal = useRef<string | null>(null)
+  useEffect(() => {
+    const refusal = gate && attachments.length ? attachmentRefusal(refs, gate) : undefined
+    const previous = lastRefusal.current
+    if (!refusal) {
+      // The cause is gone (a file removed, a model that can see now): take the
+      // sentence back, unless something newer has taken the notice line.
+      if (previous && useChat.getState().notice === previous) useChat.setState({ notice: null })
+      lastRefusal.current = null
+      return
+    }
+    if (refusal !== previous) reportAttachmentError(refusal)
+    lastRefusal.current = refusal
+    // `refsKey`/`gateKey` are the stable forms of the arrays and the gate.
+  }, [refsKey, gateKey])
 
   const grow = () => {
     const el = area.current
@@ -33,24 +121,101 @@ export function Composer({ threadId, voice, placeholder }: Props) {
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`
   }
 
+  const remove = (id: string) =>
+    setAttachments((current) => current.filter((item) => item.ref.id !== id))
+
+  const pick = async () => {
+    const owner = ownerRef.current
+    try {
+      const picked = await window.api.pickAttachments()
+      if (!picked.length || ownerRef.current !== owner) return
+      onFiles(
+        picked.map(
+          (file) =>
+            new File([new Uint8Array(file.bytes)], file.name, {
+              type: file.mime || 'application/octet-stream'
+            })
+        )
+      )
+    } catch (error) {
+      if (ownerRef.current === owner) reportAttachmentError(ipcMessage(error))
+    }
+  }
+
   const submit = () => {
-    if (streaming || !text.trim()) return
+    if (streaming || (!text.trim() && !attachments.length)) return
+    // The refusal is checked here, not by disabling the button: the reader
+    // should be told what to change, not left with a dead disc.
+    const refusal = gate ? attachmentRefusal(refs, gate) : undefined
+    if (refusal) {
+      reportAttachmentError(refusal)
+      return
+    }
     // The draft is cleared now, not when the answer finishes: `send` resolves
     // only at the end of the stream, and clearing then would wipe whatever the
     // reader typed while watching it arrive.
     const draft = text
+    const draftAttachments = attachments
+    const owner = ownerRef.current
     setText('')
+    setAttachments([])
     if (area.current) area.current.style.height = 'auto'
-    void send(threadId, draft).then((sent) => {
-      // Refused (no preset, deleted provider): put it back, unless newer words
-      // have already taken its place.
-      if (!sent) setText((current) => current || draft)
+    void send(threadId, draft, refs).then((sent) => {
+      // Refused (no preset, model without vision, deleted provider): put both
+      // the words and the files back, unless the reader has moved to another
+      // conversation or thread, or newer ones have taken their place.
+      if (sent || ownerRef.current !== owner) return
+      setText((current) => current || draft)
+      setAttachments((current) => (current.length ? current : draftAttachments))
     })
   }
 
   return (
     <div className={`composer composer-${voice}`}>
-      <div className="composer-box">
+      <div
+        className={`composer-box ${dropping ? 'is-dropping' : ''}`}
+        onDragOver={(event) => {
+          if (!carriesFiles(event)) return
+          event.preventDefault()
+          setDropping(true)
+        }}
+        onDragLeave={(event) => {
+          const related = event.relatedTarget
+          if (related instanceof Node && event.currentTarget.contains(related)) return
+          setDropping(false)
+        }}
+        onDrop={(event) => {
+          if (!carriesFiles(event)) return
+          event.preventDefault()
+          event.stopPropagation()
+          setDropping(false)
+          onFiles(Array.from(event.dataTransfer.files))
+        }}
+      >
+        {attachments.length > 0 && (
+          <div className="attach-tray">
+            {attachments.map((item) =>
+              item.ref.kind === 'image' ? (
+                <AttachmentThumb
+                  key={item.ref.id}
+                  ref={item.ref}
+                  preview={item.preview}
+                  muted={blocked.has(item.ref.id)}
+                  onRemove={() => remove(item.ref.id)}
+                  onOpen={() => setViewing(item.ref)}
+                />
+              ) : (
+                <AttachmentChip
+                  key={item.ref.id}
+                  ref={item.ref}
+                  muted={blocked.has(item.ref.id)}
+                  onRemove={() => remove(item.ref.id)}
+                  onOpen={() => openAttachment(item.ref)}
+                />
+              )
+            )}
+          </div>
+        )}
         <textarea
           ref={area}
           className="composer-input"
@@ -61,6 +226,12 @@ export function Composer({ threadId, voice, placeholder }: Props) {
             setText(event.target.value)
             grow()
           }}
+          onPaste={(event) => {
+            const files = Array.from(event.clipboardData?.files ?? [])
+            if (!files.length) return
+            event.preventDefault()
+            onFiles(files)
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
@@ -69,37 +240,48 @@ export function Composer({ threadId, voice, placeholder }: Props) {
           }}
         />
         <div className="composer-foot">
-          {settings && settings.presets.length > 0 ? (
-            <div className="composer-picks">
-              <Select
-                variant="quiet"
-                ariaLabel="这次回答使用哪个模型"
-                value={preset?.id ?? ''}
-                options={settings.presets.map((item) => ({
-                  value: item.id,
-                  // The trigger stays one word wide; the model is told apart in
-                  // the open menu, where there is room for it.
-                  label: item.name || item.model,
-                  ...(item.model ? { hint: item.model } : {})
-                }))}
-                onChange={(id) => setPreset(threadId, id)}
-              />
-              <ThinkSelect
-                variant="quiet"
-                icon={<ThinkIcon />}
-                ariaLabel="思考强度"
-                hideWhenUnavailable
-                providerId={preset?.providerId ?? ''}
-                model={preset?.model ?? ''}
-                value={thinking}
-                onChange={(level) => setThinking(threadId, level)}
-              />
-            </div>
-          ) : (
-            <button type="button" className="ghost" onClick={() => openSettings(true)}>
-              配置模型
+          <div className="composer-left">
+            <button
+              type="button"
+              className="attach-button"
+              onClick={() => void pick()}
+              title="添加附件"
+              aria-label="添加附件"
+            >
+              <PaperclipIcon />
             </button>
-          )}
+            {settings && settings.presets.length > 0 ? (
+              <div className="composer-picks">
+                <Select
+                  variant="quiet"
+                  ariaLabel="这次回答使用哪个模型"
+                  value={preset?.id ?? ''}
+                  options={settings.presets.map((item) => ({
+                    value: item.id,
+                    // The trigger stays one word wide; the model is told apart in
+                    // the open menu, where there is room for it.
+                    label: item.name || item.model,
+                    ...(item.model ? { hint: item.model } : {})
+                  }))}
+                  onChange={(id) => setPreset(threadId, id)}
+                />
+                <ThinkSelect
+                  variant="quiet"
+                  icon={<ThinkIcon />}
+                  ariaLabel="思考强度"
+                  hideWhenUnavailable
+                  providerId={preset?.providerId ?? ''}
+                  model={preset?.model ?? ''}
+                  value={thinking}
+                  onChange={(level) => setThinking(threadId, level)}
+                />
+              </div>
+            ) : (
+              <button type="button" className="ghost" onClick={() => openSettings(true)}>
+                配置模型
+              </button>
+            )}
+          </div>
           {streaming ? (
             <button
               type="button"
@@ -115,7 +297,7 @@ export function Composer({ threadId, voice, placeholder }: Props) {
               type="button"
               className="send"
               onClick={submit}
-              disabled={!text.trim()}
+              disabled={!text.trim() && !attachments.length}
               title="发送"
               aria-label="发送"
             >
@@ -125,6 +307,7 @@ export function Composer({ threadId, voice, placeholder }: Props) {
         </div>
       </div>
       <StatsLine threadId={threadId} />
+      {viewing && <AttachmentViewer ref={viewing} onClose={() => setViewing(null)} />}
     </div>
   )
 }

@@ -95,9 +95,12 @@
   --fast: 0.14s;
   --slow: 0.24s;
 
-  /* control metrics — every form control shares these two numbers */
+  /* control metrics — every form control sizes itself from this scale */
   --ctl: 28px;
   --ctl-sm: 24px;
+  --ctl-xs: 18px;
+  /* attachment thumbnail: a file the reader can see before sending */
+  --thumb: 56px;
 
   /* Type has three roles. --ui is the interface and never changes; --read is the
      page proper and follows the reader's font choice (App sets it from the
@@ -1548,7 +1551,7 @@
   border-radius: var(--r-xl);
   background: var(--paper-raise);
   box-shadow: var(--shadow-1), 0 16px 36px -20px color-mix(in srgb, var(--shade) 22%, transparent);
-  transition: box-shadow var(--fast) var(--ease);
+  transition: box-shadow var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
 .composer-box:focus-within {
@@ -1591,6 +1594,226 @@
   justify-content: space-between;
   gap: 8px;
   margin-top: 8px;
+}
+
+.composer-left {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* The paperclip stays a quiet glyph until hovered; it is one more small thing
+   in the composer's foot, not a second send button. */
+.attach-button {
+  flex: 0 0 auto;
+  width: var(--ctl);
+  height: var(--ctl);
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.attach-button:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+/* --- attachments ----------------------------------------------------------
+   Images are thumbnails, files are chips; the tray sits inside the composer
+   surface, above the words. Nothing explains itself, and the only muted state
+   is a file the current model cannot take. */
+
+.attach-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.attach-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.attach-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.attach-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--thumb);
+  height: var(--thumb);
+}
+
+.attach-thumb-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--margin);
+  box-shadow: var(--shadow-1);
+}
+
+.attach-thumb-open img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.attach-thumb-empty {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--margin-raise);
+}
+
+.attach-thumb .attach-remove,
+.attach-chip .attach-remove {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: var(--ctl-xs);
+  height: var(--ctl-xs);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--paper-raise);
+  color: var(--ink-2);
+  box-shadow: var(--shadow-1), 0 0 0 1px var(--hair);
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.attach-thumb:hover .attach-remove,
+.attach-thumb:focus-within .attach-remove,
+.attach-chip:hover .attach-remove,
+.attach-chip:focus-within .attach-remove {
+  opacity: 1;
+}
+
+.attach-remove:hover {
+  color: var(--ink);
+}
+
+.attach-chip {
+  position: relative;
+  max-width: 100%;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.attach-chip-open {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  transition: color var(--fast) var(--ease);
+}
+
+.attach-chip-open:hover {
+  color: var(--ink);
+}
+
+.attach-chip-open svg {
+  flex: 0 0 auto;
+  opacity: 0.8;
+}
+
+.attach-chip-name {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attach-chip-size {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.attach-thumb.is-muted .attach-thumb-open,
+.attach-chip.is-muted .attach-chip-open {
+  opacity: 0.42;
+}
+
+/* A file over the composer (or the column) only lifts the surface a shade and
+   deepens its shadow; no dashed frame, no colour change. */
+.composer-box.is-dropping {
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper-raise));
+  box-shadow: var(--shadow-1), 0 22px 48px -22px color-mix(in srgb, var(--shade) 32%, transparent);
+}
+
+.pane-frame.is-dropping {
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
+}
+
+/* A sent question keeps its material above the words. */
+.ask-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/* --- attachment viewer ---------------------------------------------------- */
+
+.attach-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  /* Above the page header, which is a macOS drag region. */
+  -webkit-app-region: no-drag;
+  display: grid;
+  place-items: center;
+  padding: clamp(24px, 4vw, 56px);
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  cursor: zoom-out;
+}
+
+.attach-viewer-image {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+  cursor: default;
+}
+
+.attach-viewer-close {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  width: var(--ctl);
+  height: var(--ctl);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--paper-raise);
+  color: var(--ink-2);
+  box-shadow: var(--shadow-1), 0 0 0 1px var(--hair);
+  cursor: pointer;
+}
+
+.attach-viewer-close:hover {
+  color: var(--ink);
 }
 
 .model-pick {
@@ -2532,6 +2755,7 @@ button.crumb:hover {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  transition: background var(--fast) var(--ease);
 }
 
 .jump-rail {

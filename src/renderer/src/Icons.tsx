@@ -233,6 +233,45 @@ export function ChevronIcon({ open }: { open: boolean }) {
   )
 }
 
+/** A paperclip: attach a file to the question, quietly. */
+export function PaperclipIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M19.1 11.2 11 19.3a4.2 4.2 0 0 1-5.9-5.9l8.1-8.1a2.8 2.8 0 0 1 4 4l-8.1 8.1a1.4 1.4 0 0 1-2-2l7.4-7.4"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+/** A page with a folded corner: the mark beside a file name. */
+export function FileIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M6.2 3.4h7.1l4.5 4.5v12.7H6.2z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path d="M13.2 3.6v4.5h4.4" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/** A thin cross: take one attachment back off the tray. */
+export function CloseIcon({ size = 11 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 /** Two strokes: start a note of one's own. */
 export function PlusIcon({ size = 14 }: { size?: number }) {
   return (
