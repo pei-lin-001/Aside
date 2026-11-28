@@ -8,7 +8,7 @@
 2. 中栏渲染由 `view` 决定，`App` 与主栏拆开，第二阶段只加一个 `DocumentView`；
 3. 拼请求多一段「正文」，且这段是同一篇文档上所有旁问共享的前缀。
 
-另外把 `store.ts`（1094 行）拆成按职责分的模块。这件事本来就要做，放在第一阶段做，后面五步才不会继续往一个文件里堆。
+另外把 `store.ts`（1181 行）拆成按职责分的模块。这件事本来就要做，放在第一阶段做，后面五步才不会继续往一个文件里堆。
 
 不在第一阶段里：文件树、`DocumentView`、`doc:read`、pdf.js、翻译、论文库、写作、中栏多标签。
 
@@ -20,7 +20,9 @@
 
 继承在 `src/renderer/src/session.ts` 的 `walk()`：沿线程链往上走，每条祖先线程只取到「下一层分叉点的那个节点（含）」，再拼上自己的消息。裁剪在 `keptEntries()`：超出预算时从最旧的消息整条丢，裁到预算的 60%（`TRIM_TARGET`），并把裁剪点落在用户消息上。`contextMessages()` 和 `contextSize()` 用同一个 `keptEntries()`，`promptReserve()` 先把系统提示词和工具 schema 的成本扣掉。
 
-开分支只有一处入口：`Message.tsx` 里划选 → `.fork-pick` → `store.fork(threadId, node.id, quote)` → `forkThread()`。右栏 `Margin.tsx` 用 `threadChain()` 画面包屑、`inheritedNodes()` 画继承条、`threadOutline()` 画分支树。界面上「正文」就是主线程的消息列表，`App.tsx` 直接把 `session.mainThreadId` 交给 `<Conversation>`。所有请求的 system 都来自 `systemPromptFor({ root, prompts })`，主对话和分支逐字节相同——这是分支继承那段历史能命中供应商缓存的前提。
+一条回答在界面上分成「回答」和折起来的过程（`answerParts.ts` 的 `partitionAnswer()`），过程里带着已经落盘的 `parts` / `processMs` / `timing`。这些字段和锚点无关，但第四节的读时映射与写回必须原样带过它们。
+
+开分支只有一处入口：`Message.tsx` 里划选（`selection.ts` 只给出文字和坐标，没有偏移）→ `.fork-pick` → `store.fork(threadId, node.id, quote)` → `forkThread()`。右栏 `Margin.tsx` 用 `threadChain()` 画面包屑、`inheritedNodes()` 画继承条、`threadOutline()` 画分支树。界面上「正文」就是主线程的消息列表，`App.tsx` 直接把 `session.mainThreadId` 交给 `<Conversation>`。所有请求的 system 都来自 `systemPromptFor({ root, prompts })`（`src/shared/prompts.ts` 是唯一的拼装点，`MAIN_PROMPT + PLAIN_RULES + [项目沙箱] + FIGURE_RULES`），主对话和分支逐字节相同——这是分支继承那段历史能命中供应商缓存的前提。
 
 | 今天 | 第一阶段之后 |
 |---|---|
@@ -67,14 +69,14 @@ export function docKey(doc: DocRef): string
 
 **懒落盘**：打开一份文档不等于建会话文件。第二阶段的样子是：
 
-- `Rail` 的文件树上点一个文件 → `openDocument(doc)`：先按 `docKey()` 在 `sessions: SessionMeta[]` 里找已落盘的那场，找到就 `openSession(id)`；找不到就 `createDocumentSession(doc)` 建一场**只在内存里**的会话（`nodes` 为空，`title`、`named`、`doc` 已经就位）。
-- 第一次旁问 → `askAside()` 先把提问节点写进会话，再 `persist()`；这时才出现会话文件。
-- `persist()` 里加一条：`doc` 存在且 `nodes` 为空就跳过。否则在文档视图里改一下预设就会凭空多出一场空会话。
+- `Rail` 的「项目」段（那段本来就能折叠，状态记在 `study-rail-projects`）里点一个文件 → `openDocument(doc)`：先按 `docKey()` 在 `sessions: SessionMeta[]` 里找已落盘的那场，找到就 `openSession(id)`；找不到就 `createDocumentSession(doc)` 建一场**只在内存里**的会话（`nodes` 为空，`title`、`named`、`doc` 已经就位）。
+- 第一次旁问 → `askAside()` 先把提问节点写进会话，再 `persist()`；这时才出现会话文件。`persist()` 现在是按会话 400ms 去抖，所以文件最多晚 400ms；`streamInto()` 在 done / error 时会 `persist(next, true)` 立刻再写一次。
+- `persist()` 里加一条：`doc` 存在且 `nodes` 为空就跳过。否则在文档视图里改一下预设就会凭空多出一场空会话。`newSession()` / `openDocument()` 调 `updateSettings({ activeSessionId })` 的那一步照旧，只是重启后这个 id 没有文件：`startupCandidates()` 把 remembered id 排第一、`openFirst()` 加载失败就退到列表里下一场（`store.ts` 的 `boot()`）。
 - 同一份文档第二次打开时直接 `openSession(id)`，右栏的旁问原样回来。
 
 文档视图因此**总是**有一场会话可用：`Composer` 需要 `threadId` 才能读预设、附件能力、统计行，没有会话的文档视图会逼着这几个组件再开一个入口。内存里那一场和落盘的一场在行为上没有区别，唯一的区别是重启会不会回来——没有提问过的文档不值得回来。
 
-`SessionMeta` 因此多一个 `doc?: DocRef`（`listSessions()` 从文件里带出来）。列表本来就在内存里，查重不需要读盘。两场会话指向同一份文档（手抄的文件、旧版本的 bug）时取 `updatedAt` 最新的那场，不合并、不迁移。
+`SessionMeta` 因此多一个 `doc?: DocRef`。这个 meta 今天不是从文件里现读的：`listSessions()` 取 `sessions/index.json` 里的一行（`sessionIndex().load()` 会先 readdir + stat，按 mtime / size 只重解析变过的文件），所以 `doc` 要在 `sessionIndex.ts` 的三个地方都带上——`indexEntry()`（`saveSession()` 之后用手里的会话写条目）、`cleanEntry()`（读回 `index.json` 时校验，坏 `doc` 丢弃）、`sessionMeta()`（给 `session:list` 的那一行）。列表本来就在内存里，查重不需要读盘。两场会话指向同一份文档（手抄的文件、旧版本的 bug）时取 `updatedAt` 最新的那场，不合并、不迁移。
 
 ### 文档会话的形状
 
@@ -111,7 +113,7 @@ export function sessionProjectId(
 ): string | undefined
 ```
 
-不把 `doc.projectId` 抄一份到 `session.projectId`：两个字段会各自过期，而项目是正文的属性，不是对话的属性。用到的地方只有三处——`streamInto()` 取工具根目录、`StatsLine` 取同样的根、`listSessions()` 写 meta。
+不把 `doc.projectId` 抄一份到 `session.projectId`：两个字段会各自过期，而项目是正文的属性，不是对话的属性。用到的地方只有三处——`streamInto()` 取工具根目录、`StatsLine` 取同样的根、`saveSession()` 写进索引条目的 `projectId`（`indexEntry()` 里调一次）。
 
 ---
 
@@ -184,6 +186,8 @@ export function buildTextLocator(input: {
 
 它算行号、取前后各 48 个字符，并把选中的文本截到 4000 字符（再长就不是「这一段」了，是整节）。`thread.quote` 和 `locator.text` 都取截断后的这份文本，同一个来源，所以从写入那一刻起就一致。`store.fork()` 的签名不变，内部把 `nodeId` 包成 `{ kind: 'node', nodeId }`；正文旁问走新动作 `forkDocThread()`，不动今天 `tests/*.mjs` 里已有的 `forkThread()` 调用。
 
+读分叉点的地方只有一个：`threadsForkedAt()` 把 `session.threads` 扫成 `forkFromNodeId → Thread[]` 的索引，并按 `createdAt` 排序（缓存键就是 `session.threads` 这个不可变对象）。改成 `thread.anchor?.kind === 'node'` 之后缓存语义不变；`threadOutline()` / `threadLabel()` 不读分叉点（只看 `parentThreadId` 和 `nodeIds`），不用动。
+
 ### 文件改过之后重新定位
 
 ```ts
@@ -225,9 +229,10 @@ export function resolveAnchor(
    - `thread.anchor` 存在且合法 → 用它；否则退回 `forkFromNodeId`，映射成 `{ kind: 'node', nodeId }`；
    - 映射完把 `forkFromNodeId` 从内存对象里删掉（内存里只有一个来源）；
    - `session.doc` 过 `normalizeDocRef()`，坏值丢弃（不让一个坏字段挡住整个会话）；
-   - `schema` 缺省当 1。
-2. `saveSession()` 写出之前过一遍 `storedSession()`：写 `schema: SESSION_SCHEMA`（= **2**，和设置的 `SCHEMA = 4` 是两套数，互不相干），每个线程写 `anchor`，并把 `forkFromNodeId` 按 `anchor` 派生一份（`anchor.kind === 'node' ? anchor.nodeId : null`）。
-3. 磁盘上**不改**任何文件，除非它本来就要被保存。
+   - `schema` 缺省当 1；
+   - **节点原样带过**：`nodes` 只按 id 校验，不重建。`parts`、`processMs`（过程折叠的用时）、`timing`、`wire`、`usage` 一个都不能丢——`normalizeSession()` 碰的只有 `schema` / `doc` / `threads[].anchor` 这三处。
+2. `saveSession()` 写出之前过一遍 `storedSession()`：写 `schema: SESSION_SCHEMA`（= **2**，和设置的 `SCHEMA = 4` 是两套数，互不相干），每个线程写 `anchor`，并把 `forkFromNodeId` 按 `anchor` 派生一份（`anchor.kind === 'node' ? anchor.nodeId : null`）。写完之后 `saveSession()` 照旧调 `sessionIndex().saved(session)`：索引条目用手里这份会话算，不再重读文件。
+3. 磁盘上**不改**任何文件，除非它本来就要被保存。唯一已知的例外是笔记迁移的那次扫描（`migrateNotes()` → `sweepSessionNotes()`）：它会重写带旧 `notes` 字段的会话文件，但不写 `schema` / `anchor`，走的是自己的读写而不是 `saveSession()`。
 
 ### 为什么不是一次性升级
 
@@ -243,9 +248,9 @@ export function resolveAnchor(
 
 ### 边界
 
-- `normalizeSession()` 的严格程度和今天的 `saveSession()` 一样：不是对象、没有 `nodes` / `threads` 才返回 `null`。单个线程、单个锚点坏了只丢那一个，不让整场会话读不出来。
-- `saveSession()` 拒绝非法的 `doc`（抛错，界面显示「对话保存失败」）。静默丢掉 `doc` 会把一场文档会话变成一场旁问指向空的对话。
-- `usageHistory()` 只读 `nodes` / `usage`，不经过规范化。
+- `normalizeSession()` 的严格程度和今天的 `saveSession()` 一样：不是对象、没有 `nodes` / `threads` 才返回 `null`。单个线程、单个锚点坏了只丢那一个，不让整场会话读不出来。注意今天 `loadSession()` 没有任何校验（`openSession()` 一进来就 `settleStoppedTools(stored)`，`nodes` 缺了会直接抛），所以这里是加强，不是改变既有行为。
+- `saveSession()` 拒绝非法的 `doc`（抛错）。渲染层走 `persist()` → `reportError(error, { what: '保存对话' })` → `describeError()`：自己写的中文错误原样显示（`errors.ts` 里中文文本直接通过），其他错误归成「保存对话失败…」。静默丢掉 `doc` 会把一场文档会话变成一场旁问指向空的对话。
+- `usageHistory()` 不经过规范化：它读的是 `sessions/index.json` 里每条的 `usageRecords`（`entryUsage()`），索引自己解析文件（`sessionIndex.reconcile()`），与 `loadSession()` 是两条路。索引只取 id / title / updatedAt / projectId / usage / attachmentIds / doc，不校验锚点，所以一个坏锚点不会连累列表。
 
 ---
 
@@ -298,7 +303,7 @@ export function systemPromptFor(input: {
 
 旁注、附近的正文、引文都挂在**首问**上，不进 system。这样同一条线程后续每轮的字节完全不变，线程自己的前缀也稳定。
 
-- 旁注：今天的 `BRANCH_PROMPT` 说的是「读者已经读过主回答，从里面挑出一句话」，文档旁问里没有主回答，这句话是错的。新增 `DOC_ASIDE_PROMPT`，和 `BRANCH_PROMPT` 同一个形状（一段括号旁注，不是第二个系统提示词）。第一阶段先写死在 `src/shared/prompts.ts`，不加设置项；要不要变成第四个可改写槽位，见第十节。
+- 旁注：今天的 `BRANCH_PROMPT` 说的是「读者已经读过主回答，从里面挑出一句话」，文档旁问里没有主回答，这句话是错的。新增 `DOC_ASIDE_PROMPT`，和 `BRANCH_PROMPT` 同一个形状（一段括号旁注，不是第二个系统提示词）。它不进 `DEFAULT_PROMPTS`（那个对象正好只有 `main` / `branch` / `figure` 三个槽位，`satisfies Required<PromptOverrides>`），也不进设置页的指令页；要不要多一个槽位见第十节。读取方式和 `branchNote()` 一样，加一个 `docAsideNote()`：现在是 `contextMessages()` 缺省用 `branchNote()`，改成按线程选之后两个函数各读一个常量。
 - 附近的正文：只有大纲模式才有，形如 `正文第 412–448 行：` 加一段原文。
 - 引文：复用今天的 `withQuote()`，`针对这段：> …`。
 
@@ -351,9 +356,10 @@ export function planDocumentContext(input: {
 
 - **裁剪**：`promptReserve()` 把正文段算进固定成本，`keptEntries()` 照旧按 `limit - reserve` 裁消息。也就是说正文先占，旁问让路：一篇 30k token 的论文放进 32k 窗口，旁问只剩两三千 token，旧的会被裁掉。这是有意的——正文才是这场会话的主角。
 - **没有窗口**（`limit === 0`）：按 `DOC_WHOLE_MAX` 封顶，不触发裁剪，`contextSize()` 没有分母，圆环照旧不显示。
-- **附件**：不动。附件挂在用户消息上，`attachmentsTokens()` 早已计进 `nodeCost()`；第三阶段的框选截图就是首问上的一个图片附件，现有的 `attachmentGate()` / `attachmentRefusal()` 原样判断。
+- **附件**：不动。附件挂在用户消息上，`attachmentsTokens()` 早已计进 `nodeCost()`；第三阶段的框选截图就是首问上的一个图片附件，现有的 `attachmentGate()` / `attachmentRefusal()` 原样判断。但 `store.ts` 里还有一处会重新走一遍上下文：`requestAttachments()`（send / retry 的附件闸门）自己算 `promptReserve()` + `contextMessages()`，只为了知道「哪些附件真的会被发出去」。加了正文段之后这两个参数必须和 `streamInto()` 逐字一致（同样的 `root` / `prompts` / `document` / `documentNote`），否则「被裁掉的附件不拦」这个判断会漂。
 - **工具沙箱**：`sessionProjectId(session)` 给出根目录，文件正文仍在项目里，`ls` / `read` / `grep` / `find` / `write` / `edit` 全部照旧可用。注意正文是**请求时**的快照：模型在一轮里 `write` 了这份文件，这一轮的正文不会变，下一次旁问才读到新内容。
 - **统计行**：`StatsLine` 的 `promptReserve()` 也加上 `document`，`contextSize()` 因此把正文算进去，圆环从一开始就显示六七成。这是实话：供应商就是这么算的。
+- **提示词函数**：`promptReserve(input: { root?, prompts? })` 跟着多一个 `document?`（它的 `base` 就是 `estimateTokens(systemPromptFor(...)) + TOOL_SCHEMA_TOKENS`）；主进程 `runTurn()` 拼 system 时直接用 `req.document`，不再多传一层。
 
 ---
 
@@ -370,10 +376,12 @@ export type View = { kind: 'conversation' } | { kind: 'document'; doc: DocRef }
 ### App 与主栏拆开
 
 ```
-App.tsx            外壳：Rail、main、Margin、Notebook、Settings、Confirm、notice、阅读变量
+App.tsx            外壳：Rail、main、Margin、Notebook、Settings、ConfirmHost、NoticeBar、HoverNames、阅读变量、左栏折叠
 ConversationView.tsx  主栏：页眉 + <Conversation>（今天 App 里那一段原样搬过来）
 DocumentView.tsx      第二阶段新增
 ```
+
+`Settings` 今天只是一个外壳（`open` 与当前页两个 state），六个页面在 `settings/Sheet.tsx`，是 `lazy()` 加空闲时 `requestIdleCallback` 预取的单独 chunk。拆主栏不碰它；第一阶段如果改了设置里的东西（例如多一个提示词槽位），改的是那个 chunk。
 
 `App.tsx` 里只留一个 switch：
 
@@ -430,39 +438,44 @@ askAside(input: {
 
 里面三件事：确保这场文档会话（内存里新建的那场就是这时第一次落盘）→ 用 `branchPresetId` 建一条带该锚点的线程 → 追加提问和空回答节点，然后走今天的 `streamInto()`。和 `fork()` + `send()` 是同一条路，只是分两步合成一个动作。
 
+两处今天已有的约束要对上：`send()` 在流式期间直接返回 `false`（`if (!session || !settings || stream || …)`），所以 `askAside()` 要先看 `stream`，不能先建线程再交给 `send()`——否则一次被拒的发送会留下一条空旁问。同样，附件能力闸门（`ensureModelMeta()` → `attachmentRefusal()`）在 `send()` 里是在写节点之前做的，走 `send()` 就自动继承。
+
 - 有选区 → `askAside({ anchor: doc 锚点, quote })`；
 - 没有选区（问整篇）→ `askAside({ anchor: { kind: 'doc', locator: { kind: 'whole' } } })`；
 - 在某条旁问里继续问 → 右栏的输入框，走今天的 `send(threadId, …)`，不产生新锚点。
 
-`Composer` 现在是直接调 `store.send(threadId, …)` 的。给它加一个可选的 `onSend?: (text, attachments) => Promise<boolean>`，默认就是那个调用；文档视图传 `askAside`，其余一行不改。根线程的默认预设也要改成 `branchPresetId`（每条旁问都是分支）：`resolvePreset()` 里加一个 `session.doc && threadId === mainThreadId` 的判断。这两处是第二阶段在 `Composer` / `resolve` 上仅有的改动。
+`Composer` 现在是直接调 `store.send(threadId, …)` 的。给它加一个可选的 `onSend?: (text, attachments) => Promise<boolean>`，默认就是那个调用；文档视图传 `askAside`，其余一行不改。根线程的默认预设也要改成 `branchPresetId`（每条旁问都是分支）：今天这个判断在 `src/renderer/src/presets.ts` 的 `presetFor(thread, isMain, settings)` 里，`resolvePreset()` 只是把 `threadId === session.mainThreadId` 当 `isMain` 传进去；`Composer` 自己也算同一个布尔（`threadId === mainThreadId`）。所以文档会话要把这个布尔改成「是主线程，且会话没有挂正文」。这个判断只写一份：`presets.ts` 新增纯函数 `usesMainPreset(threadId, mainThreadId, hasDoc)`，`resolvePreset()` 和 `Composer` 都调它，不各自拼布尔，免得两处漂开（`resolvePreset()` 能直接看 `session.doc`；`Composer` 不订阅整个 session，要多订阅一个 `Boolean(session?.doc)`，布尔不变就不重渲染）。`tests/presets.test.mjs` 补它的四种组合。这两处是第二阶段在 `Composer` / `presets.ts` 上仅有的改动。
 
 ---
 
 ## 七、store.ts 的拆分
 
-`src/renderer/src/store.ts` 现在 1094 行，一个 `create<Store>()`。拆成目录，模块名不动导入路径：`from './store'` 会解析到 `store/index.ts`，所有组件的 import 一行都不用改。
+`src/renderer/src/store.ts` 现在 1181 行，一个 `create<Store>()`。拆成目录，模块名不动导入路径：`from './store'` 会解析到 `store/index.ts`，所有组件的 import 一行都不用改（今天 17 个组件都是 `from './store'`）。
 
-| 文件 | 内容 | 约 |
+下面这张表按今天的 `store.ts` 逐项归位。纯函数不搬进 `store/`：`presetFor` / `resolvePreset` / `resolveThinking` 已经在 `src/renderer/src/presets.ts`，并且有 `tests/presets.test.mjs`；只把 `sendBlocker()` 并进同一个文件，不另建 `store/resolve.ts`。
+
+| 文件 | 内容（今天的位置） | 约 |
 |---|---|---|
-| `store/index.ts` | `create<Store>()(...)`、组合、对外的再导出、挂上 notice 通道 | 60 |
-| `store/types.ts` | `Store`（各 slice 的交叉）、`View`、slice 类型；领域类型仍在 `src/shared/types.ts` | 80 |
-| `store/persist.ts` | `persist()`、`enqueueSessionSave()`、`deletedSessions`、按会话的 400ms 去抖 | 50 |
-| `store/notice.ts` | notice 通道 + `reportError()`（15 行；不能在 slice 里 `useChat.setState`，会绕成循环 import） | 20 |
-| `store/resolve.ts` | `resolvePreset` / `resolveThinking` / `sendBlocker`（纯函数，不 import zustand） | 60 |
-| `store/boot.ts` | `boot()`、chat 事件订阅、`startupCandidates` 的收尾 | 120 |
-| `store/sessions.ts` | `newSession` / `openSession` / `removeSession` / `nameSession` / `focus` | 200 |
-| `store/stream.ts` | `send` / `retry` / `stop` / `approveTool` / `streamInto` / 增量按帧合并 | 300 |
-| `store/threads.ts` | `fork` / `setPreset` / `setThinking` | 40 |
-| `store/settings.ts` | `settings` / `keyStatus` / `settingsOpen` / `updateSettings` / `setSettingsOpen` | 90 |
-| `store/models.ts` | `modelMeta` / `catalogs` / `accounts` / `cacheVersion` / `ensure*` / `invalidateProvider` | 200 |
-| `store/projects.ts` | `projects` / `addProject` / `removeProject` | 60 |
-| `store/view.ts` | `view` / `setView` | 20 |
+| `store/index.ts` | `create<Store>()`、初始 state、把每个 slice 接起来、对外再导出；把 `set` 交给 `notice.ts` 一次（`reportError()` 不能 import `useChat`，会绕成循环） | 60 |
+| `store/types.ts` | `ChatStream`、`Store`（28 个动作的签名 + 18 个 state 字段）、`View`、slice 类型；领域类型仍在 `src/shared/types.ts` | 110 |
+| `store/persist.ts` | `persist()`、`enqueueSessionSave()`、`sessionSaveTimers` / `sessionSaveQueue`、`deletedSessions`、按会话的 400ms 去抖 | 40 |
+| `store/notice.ts` | `textNotice()`、`rawErrorText()`、`reportError()`，加四个动作 `notify` / `notifyError` / `runNoticeAction` / `dismissNotice` | 45 |
+| `store/boot.ts` | `boot()`、`ready` / `bootError`、chat 事件订阅（含 `settling` 的收尾、`flushDelta()` 落尾）、`openFirst()`；`startupCandidates()` 排好的 id 列表就是它的输入 | 150 |
+| `store/sessions.ts` | `session` / `focusThreadId` 两个 state，`newSession` / `openSession` / `removeSession` / `nameSession` / `focus` | 100 |
+| `store/stream.ts` | `stream` state，`send` / `retry` / `stop` / `approveTool` / `streamInto` / `requestAttachments`（附件闸门）；`deltaBuffer` / `deltaFrame` / `proseAfterTool` / `flushDelta()` / `queueDelta()` / `appendPart()` / `settling` | 360 |
+| `store/threads.ts` | `fork` / `setPreset` / `setThinking` | 45 |
+| `store/settings.ts` | `settings` / `settingsTarget` / `keyStatus` / `settingsOpen`，`updateSettings` / `setSettingsOpen` / `openProviderSettings`、`emptySettings`、350ms 设置去抖 | 90 |
+| `store/models.ts` | `modelMeta` / `modelMetaError` / `catalogs` / `catalogError` / `accounts` / `cacheVersion`，`ensureModelMeta` / `refreshModelMeta` / `ensureCatalog` / `refreshCatalog` / `ensureAccount` / `invalidateProvider`、`providerRevisions` / `providerSignature` / 三个 pending map | 180 |
+| `store/projects.ts` | `projects`、`addProject` / `removeProject` | 40 |
+| `store/view.ts` | `view` / `setView` | 15 |
+
+两处不能丢的细节：`requestAttachments()` 必须和 `streamInto()` 同住 `stream.ts`（两者必须用同一份 reserve / note / document）；`settling` 写在 `stream.ts`、读在 `boot.ts` 的事件回调里，单向 import，不另立一份真值。
 
 三条规矩：
 
 1. **slice 之间只通过 `get()` 调动作**，不直接读别的 slice 的 `set`。跨 slice 的组合（`boot`、`send` → `nameSession`）都靠 `get()`。
-2. **模块级的可变状态跟着它的使用者走**：`deltaBuffer` / `deltaFrame` / `settling` 进 `stream.ts`，保存队列进 `persist.ts`，能力探测的 pending map 进 `models.ts`。一个 slice 文件不持有另一个 slice 的定时器。
-3. **纯逻辑不许 import zustand**。`resolve.ts` 因此可以在 `tests/` 里直接 import（今天 `resolvePreset` / `sendBlocker` 埋在 store.ts 里，一行测试都没有）。
+2. **模块级的可变状态跟着它的使用者走**：`deltaBuffer` / `deltaFrame` / `settling` 进 `stream.ts`，保存队列进 `persist.ts`，能力探测的 pending map 和 `providerRevisions` 进 `models.ts`，设置去抖进 `settings.ts`。一个 slice 文件不持有另一个 slice 的定时器。
+3. **纯逻辑不许 import zustand**。`presets.ts` 已经做到了（`tests/presets.test.mjs` 直接 import `presetFor` / `resolvePreset` / `resolveThinking`），`sendBlocker()` 也并进去，补三条断言——今天它埋在 `store.ts` 里，虽然 `export` 了但一行测试都没有。
 
 拆的时候只搬不改：第一阶段结束前，`store.ts` 的行为差异应当只有 `view` 和 `doc` 两处。
 
@@ -474,28 +487,33 @@ askAside(input: {
 
 | 位置 | 改动 |
 |---|---|
-| `src/main/store.ts` `loadSession()` | 返回 `normalizeSession(stored)`，仍然先 `migrateNotes()`、仍然删掉旧的 `notes` 字段 |
-| `src/main/store.ts` `saveSession()` | 写 `storedSession(session)`：`schema: 2`、每个线程的 `anchor` 与派生的 `forkFromNodeId`；非法 `doc` 抛错 |
-| `src/main/store.ts` `listSessions()` | meta 增加 `doc`，`projectId` 改成 `sessionProjectId()` 派生 |
+| `src/main/store.ts` `loadSession()` | 返回 `normalizeSession(stored)`，仍然先 `migrateNotes()`、仍然删掉旧的 `notes` 字段（`delete stored.notes`） |
+| `src/main/store.ts` `saveSession()` | 写 `storedSession(session)`：`schema: 2`、每个线程的 `anchor` 与派生的 `forkFromNodeId`；非法 `doc` 抛错；写完仍然调 `sessionIndex().saved(session)` |
+| `src/main/index.ts` `data:export` | 每场会话写出前过 `storedSession()`，和磁盘格式一致 |
+| `src/main/sessionIndex.ts` `indexEntry()` / `cleanEntry()` / `sessionMeta()` | 条目带 `doc`（写入时原样带，读回时过 `normalizeDocRef()` 校验，坏值丢弃），`projectId` 改成 `sessionProjectId(session)` 派生；三个函数都要改，只改 `listSessions()` 没用 |
+| `src/main/sessionIndex.ts` `INDEX_VERSION` | 1 升到 2。条目只靠 mtime / size 判断是否重解析，旧索引里的行永远不会自己长出 `doc`；换版本号就是一次全量重建，代价是启动时多一遍解析 |
+| `src/main/store.ts` 笔记 | 已经搬到 `notesStore.ts`（无 Electron，可测）＋ `migrationMarker.ts`；`notes:list` / `notes:search` 先跑一次 `migrateNotes()`，`notes:get` 只读正文，`notes:save` / `notes:delete` 单个文件，界面拿到的是 `NoteSummary`。第一阶段不改这五个频道 |
 | `src/main/index.ts` `project:remove` | 不用改；它按 `meta.projectId` 删，派生之后文件会话跟着项目一起走 |
 | `src/shared/types.ts` `SessionMeta` | 加 `doc?: DocRef` |
 | `src/preload/index.ts` | 不改 |
 
-`session:clear`、`data:export`、`app:info`、`usage:history` 都不受影响：它们只读 `nodes` / `usage` / 标题。
+`loadSession()` 和索引是两条路：索引在自己的 `reconcile()` 里直接解析文件，不经过 `normalizeSession()`。这是有意的（一个坏锚点不该连累整个列表），但两边的字段清单得对齐：加 `doc` 就是三处一起加。
+
+`session:clear`、`data:export`、`app:info`、`usage:history` 都不会被这套改动弄坏：前两个读的是会话本身，后两个读的是索引条目（`sessionStorage()` / `entryUsage()`），本来就不解析会话文件。`data:export` 逐场调 `loadSession()`，拿到的是规范化之后的对象（有 `anchor`，没有 `forkFromNodeId` 镜像）；写进导出文件之前同样过一遍 `storedSession()`，导出的每场会话和磁盘上的新格式逐字节同形，旧版本也能读出分叉点。
 
 **第二阶段唯一的预留**：IPC 频道 `doc:read`（主进程 `readProjectFile()`）。
 
 ```ts
 readProjectFile(input: { projectId: string; path: string }): Promise<{
-  text: string        // 解码并统一换行之后
+  text: string        // 解码并统一换行（CRLF → LF）之后
   encoding: TextEncoding
   hash: string        // 解码后文本的 SHA-256
   bytes: number
-  truncated: boolean  // 超过 MAX_BYTES（240KB，和 read 工具同一个上限）
+  truncated: boolean  // 超过 240_000 个字符，和 read 工具同一个上限
 }>
 ```
 
-主进程按 `projectId` 从 `listProjects()` 取根（不信任渲染层传来的绝对路径），拼路径、`realpath`、确认仍在根内——和 `tools.ts` 同一套边界；用 `textEncoding.ts` 的 `decodeBytes()` 解码。第一阶段不实现，只在文档里定形状。
+主进程按 `projectId` 从 `listProjects()` 取根（不信任渲染层传来的绝对路径），拼路径、`realpath`、确认仍在根内——和 `tools.ts` 同一套边界；用 `textEncoding.ts` 的 `decodeBytes()` 解码，哈希用 `hashing.ts` 的 `sha256Hex()`。两个现成的细节：`decodeBytes()` 不统一换行，`text.replace(/\r\n/g, '\n')` 这一步要写在 `readProjectFile()` 里（否则 locator 的偏移和行号对不上）；上限 `MAX_BYTES = 240_000` 今天是 `tools.ts` 里的私有常量，要复用得导出（`clip()` 是按 `text.length` 算的字符数，不是字节）。第一阶段不实现，只在文档里定形状。
 
 ---
 
@@ -505,26 +523,27 @@ readProjectFile(input: { projectId: string; path: string }): Promise<{
 
 | 文件 | 测什么 |
 |---|---|
-| `tests/sessionSchema.test.mjs`（新） | 旧文件（无 `schema`，只有 `forkFromNodeId` + `quote`）映射成 `{ kind: 'node' }`，`contextMessages()` 与映射前逐字节相同；新文件读进来不变；两者都没有时不算根线程出错；坏锚点退回 `forkFromNodeId`；`doc` 坏值丢弃；`storedSession()` 写 `schema: 2`、写 `anchor`、派生出 `forkFromNodeId`（文档锚点写 `null`） |
+| `tests/sessionSchema.test.mjs`（新） | 旧文件（无 `schema`，只有 `forkFromNodeId` + `quote`）映射成 `{ kind: 'node' }`，`contextMessages()` 与映射前逐字节相同；新文件读进来不变；两者都没有时不算根线程出错；坏锚点退回 `forkFromNodeId`；`doc` 坏值丢弃；`storedSession()` 写 `schema: 2`、写 `anchor`、派生出 `forkFromNodeId`（文档锚点写 `null`）；**节点原样往返**：带 `parts` / `processMs` / `timing` / `wire` 的旧回答过一遍两个函数后逐字段相等（`processMs: 0` 不能被当成缺失） |
 | `tests/docRef.test.mjs`（新） | `docKey` 归一化（`./a//b.md` 与 `a/b.md` 同键，大小写不折）；三种 `kind`；`sessionProjectId`；`docSessionMeta` 取最新一场；`asidesForDoc` |
 | `tests/anchor.test.mjs`（新） | `buildTextLocator` 的偏移、行号、前后文、4000 字截断；未改动 → `exact`；上方插入行 → `moved`；同一句话出现两次 → 靠 `before`/`after` 选对；原文被删 → `lost` 且不抛；认不出的 `kind` → `lost`；CRLF 文本 |
 | `tests/docContext.test.mjs`（新） | 整篇放得下 → 全文、`outline` 不带、无 `window`；放不下 → 标题大纲 + 锚点窗口；两个不同锚点得到逐字节相同的 `section`；没有标题时退回块首；`promptReserve` 加正文后变大、不加时与今天相等 |
 | `tests/session.test.mjs`（扩） | 文档会话：根线程零消息、旁问的上下文只有自己的消息；同一篇文档两条旁问的公共前缀相同；文档旁问里再开的分支继承父线程全部；`threadOutline` 的根标签；文档旁问的首问带的是文档旁注而不是分支旁注 |
-| `tests/prompts.test.mjs`（扩） | 正文段的三种写法与位置；**没有 `document` 时 `systemPromptFor()` 与今天逐字节相同**（回归钉子） |
+| `tests/sessionIndex.test.mjs`（扩） | `indexEntry()` / `sessionMeta()` 带出 `doc`；`readIndexFile()` 丢掉坏 `doc` 但保留其余字段；`projectId` 由 `sessionProjectId()` 派生；`INDEX_VERSION` 不对的旧索引整份丢弃，重建后 `doc` 从会话文件里回来 |
+| `tests/prompts.test.mjs`（扩） | 正文段的三种写法与位置；**没有 `document` 时 `systemPromptFor()` 与今天逐字节相同**（回归钉子）；`DOC_ASIDE_PROMPT` 不进 `DEFAULT_PROMPTS` |
 | `tests/panes.test.mjs`（改） | 拆开之后钉 `ConversationView.tsx` 与 `Margin.tsx` 走 `<Conversation>`；`App.tsx` 走 `<ConversationView>` |
-| `tests/resolve.test.mjs`（新） | 拆出来的 `sendBlocker`：预设被删、供应商被删、没有预设；`resolvePreset` 的回退 |
+| `tests/presets.test.mjs`（扩） | 并进来的 `sendBlocker`：预设被删、供应商被删、没有预设；`resolvePreset` 的回退 |
 
 ### 八步
 
 每一步之后 `pnpm -s typecheck` 和 `pnpm -s test` 都要过；「验收」里另外列出要手工看一眼的东西。
 
-1. **拆 store**（纯搬移，第七节那张表）。`resolve.*` 抽成纯模块并补上 `resolve.test.mjs`。验收：起窗口，开一场对话、发一条、开一条分支、重试一次、切一次预设、开设置改一个值再关掉，行为和拆之前一样。
-2. **拆 `ConversationView`，加 `view`**。`view` 由 `openSession()` 按 `session.doc` 设定，阶段一里没有文档会话，所以只有 `conversation` 一个取值；文档分支先渲染空的中栏。验收：`panes.test.mjs` 改完通过，界面无变化。
-3. **会话结构**：`SESSION_SCHEMA`、`normalizeSession` / `storedSession`、`Thread.anchor`（读时映射、写时镜像）、`Session.doc`（此时还没有写入方）。验收：`sessionSchema.test.mjs`；手动打开一场旧会话发一句话，看磁盘上多了 `schema: 2` 和 `anchor`；只打开不发，文件字节不变。
-4. **读者改读锚点**：`walk()` 用 `thread.anchor`，`threadsForkedAt()` / `threadOutline()` / `threadLabel()` 跟上，`forkThread()` 内部包锚点、新增 `forkDocThread()`，`ContextOptions` 加 `documentNote`。验收：`session.test.mjs` 全绿；另加一条对比测试，用旧算法拼出的消息与新算法逐字节相同。
-5. **DocRef 工具**：`docKey` / `normalizeDocRef` / `sessionProjectId` / `docSessionMeta` / `asidesForDoc`，`SessionMeta.doc`，`listSessions()` 派生 `projectId`。验收：`docRef.test.mjs`；删掉一个项目时它会话里的文件正文会话一起消失。
+1. **拆 store**（纯搬移，第七节那张表）。纯逻辑只搬一处：`sendBlocker()` 从 `store.ts` 进 `presets.ts`，`tests/presets.test.mjs` 补断言；`resolvePreset` / `resolveThinking` 已经在那个文件里，不动。验收：起窗口，开一场对话、发一条、开一条分支、重试一次、切一次预设、开设置改一个值再关掉，行为和拆之前一样；一条带过程折叠的回答重开之后「用时」还在。
+2. **拆 `ConversationView`，加 `view`**。`view` 由 `openSession()` 按 `session.doc` 设定，阶段一里没有文档会话，所以只有 `conversation` 一个取值；文档分支先渲染空的中栏。`Settings` 的外壳 / `Sheet` 懒加载不动，`App` 里剩下的 `HoverNames`、`ConfirmHost`、`NoticeBar` 照旧。验收：`panes.test.mjs` 改完通过，界面无变化。
+3. **会话结构**：`SESSION_SCHEMA`、`normalizeSession` / `storedSession`、`Thread.anchor`（读时映射、写时镜像）、`Session.doc`（此时还没有写入方）、`data:export` 走 `storedSession()`。验收：`sessionSchema.test.mjs`；手动打开一场旧会话发一句话，看磁盘上多了 `schema: 2` 和 `anchor`、而 `parts` / `processMs` 一个字段没少；只打开不发，文件字节不变。
+4. **读者改读锚点**：`walk()` 用 `thread.anchor`，`threadsForkedAt()` 跟上（`threadOutline()` / `threadLabel()` 不读分叉点，不用动），`forkThread()` 内部包锚点、新增 `forkDocThread()`，`ContextOptions` 加 `documentNote`。验收：`session.test.mjs` 全绿；另加一条对比测试，用旧算法拼出的消息与新算法逐字节相同。
+5. **DocRef 工具**：`docKey` / `normalizeDocRef` / `sessionProjectId` / `docSessionMeta` / `asidesForDoc`，`SessionMeta.doc`，`sessionIndex.ts` 的 `indexEntry()` / `cleanEntry()` / `sessionMeta()` 带上 `doc`、`projectId` 改成派生，`INDEX_VERSION` 升到 2。验收：`docRef.test.mjs`；删掉一个项目时它会话里的文件正文会话一起消失；旧索引启动一次就被重建。
 6. **锚点模块**：`buildTextLocator` / `resolveAnchor`。验收：`anchor.test.mjs`。
-7. **文档上下文**：`DOC_ASIDE_PROMPT`、`systemPromptFor({ document })`、`promptReserve({ document })`、`planDocumentContext`、`ChatRequest.document`、`runTurn()` 透传。验收：`docContext.test.mjs`；`prompts.test.mjs` 里「不带正文时逐字节相同」这条过。
+7. **文档上下文**：`DOC_ASIDE_PROMPT` / `docAsideNote()`、`systemPromptFor({ document })`、`promptReserve({ document })`、`walk()` 按线程选旁注、`planDocumentContext`、`ChatRequest.document`、`runTurn()` 透传；`requestAttachments()` 与 `streamInto()` 用同一份参数。验收：`docContext.test.mjs`；`prompts.test.mjs` 里「不带正文时逐字节相同」这条过。
 8. **收尾**：`docs/architecture.md` 增一节「正文与锚点」（lead 写）、`docs/README.md` 挂链接（lead 写）。验收：typecheck + 全量 test + 手工启动一次。
 
 ### 第一阶段结束时哪些代码还没有调用方
@@ -534,11 +553,12 @@ readProjectFile(input: { projectId: string; path: string }): Promise<{
 | 代码 | 阶段一的调用方 |
 |---|---|
 | `normalizeSession` / `storedSession` | `loadSession` / `saveSession`（活路径） |
-| `thread.anchor` | `walk` / `threadsForkedAt` / `threadOutline` / `threadLabel`（活路径） |
-| `Session.doc`、`SessionMeta.doc` | 类型和读写，没有创建方 |
+| `thread.anchor` | `walk` / `threadsForkedAt`（活路径）；`threadOutline` / `threadLabel` 不读分叉点 |
+| `Session.doc`、`SessionMeta.doc` | 类型、读写和索引条目，没有创建方 |
 | `docKey` / `docSessionMeta` / `asidesForDoc` | 只有测试 |
 | `buildTextLocator` / `resolveAnchor` | 只有测试（第二阶段：文档视图） |
 | `planDocumentContext` / 正文段 / `ChatRequest.document` | 只有测试（第二阶段：`streamInto()` 一行接入） |
+| `DOC_ASIDE_PROMPT` / `docAsideNote()` | `walk()` 按锚点选它的那条路（阶段一没有文档线程，所以只有测试走得到） |
 | `view` / `ConversationView` | `App`；`openSession` 会按 `session.doc` 设它，阶段一没有文档会话，所以只有 `conversation` 一个取值 |
 
 ---
@@ -551,12 +571,13 @@ readProjectFile(input: { projectId: string; path: string }): Promise<{
 2. 系统提示词从「全局一份」变成「每篇文档一份」。同一篇文档上的所有旁问共享缓存；换一篇文档就是换一条缓存。这是这条路的代价，没有更好的选择——正文本身就是那个共享前缀。
 3. 圆环会显示得比现在高：一篇大文档一打开就六七成。要么接受（它确实是会发出去的量），要么把正文从圆环里拿掉（那裁剪就不诚实了）。见下面第 3 个问题。
 4. 正文是请求时的快照。模型自己 `write` 了这份文档，这一轮的正文不会变；外部编辑器改了文件，也要重新打开才看得到。第二阶段要不要在窗口获得焦点时重读，是个单独的决定。
-5. `doc:read` 的 240KB 上限会截断大文件。截断之后的偏移仍然有效（前缀没变），但「问整篇」看不到后半篇——要么提示一句，要么允许按块读。
+5. `doc:read` 的上限会截断大文件（`MAX_BYTES`，按解码后的字符数算，240k）。截断之后的偏移仍然有效（前缀没变），但「问整篇」看不到后半篇——要么提示一句，要么允许按块读。
+6. `sessions/index.json` 是派生数据，但它的条目只按 mtime / size 判断是否重解析：给条目加字段（`doc`）而不换 `INDEX_VERSION`，旧行会一直缺这个字段，直到文件本身变了。第一阶段换一次版本号，以后加字段记得同样处理。
 
 **待定**
 
 1. **正文长度的两个数**：`DOC_SHARE = 0.6`、`DOC_WHOLE_MAX = 48000`。前者决定一篇大论文还能留多少给旁问，后者决定没有窗口的模型最多收到多少正文。
-2. **文档旁注要不要变成第四个可改写槽位**（设置 → 指令多一行）。第一阶段写死；多一行设置是第二阶段的界面工作。
+2. **文档旁注要不要变成第四个可改写槽位**（设置 → 指令多一行）。第一阶段写死；设置页今天是懒加载的 `settings/Sheet.tsx`，指令页只列 `main` / `branch` / `figure` 三个槽位、`DEFAULT_PROMPTS` 也只有这三个键，所以多一个槽位是第二阶段在 `settings/Instruction.tsx` 上的界面工作。
 3. **正文要不要算进统计行的圆环**。算，裁剪和圆环看到的是同一个量；不算，圆环好看但会低估。
 4. **文档会话要不要限制工具**。现在文件正文在项目里，`write` / `edit` 照旧可用（和项目对话一致）。阅读台是不是该只给读工具，由 lead 定。
 5. **文件移动后的「重新指定」**：第一阶段一律当「不在」。要不要在第二阶段给一个「重新关联」的入口，取决于真实使用里文件被移动得有多频繁。
