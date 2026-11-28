@@ -1,9 +1,9 @@
-import { docKey, docSessionMeta, normalizeDocPath } from '../../../shared/docRef'
+import { docKey, docLabel, docSessionMeta, normalizeDocPath } from '../../../shared/docRef'
 import { describeError } from '../../../shared/errors'
 import type { DocFile, DocProbe, DocRef, Session } from '../../../shared/types'
+import { planExcerpt } from '../documentContext'
 import * as tree from '../session'
 import { backStep, pushView } from '../view'
-import { reportError } from './notice'
 import { persist } from './persist'
 import type { DocSlice, SliceCreator, View, ViewEntry } from './types'
 
@@ -21,10 +21,10 @@ function currentEntry(state: { view: View; session: Session | null }): ViewEntry
 
 /**
  * 2.7: opening a file starts with the aside list showing on a wide window that
- * has asides to show. After that the reader's own actions decide.
+ * has asides on that file to show. After that the reader's own actions decide.
  */
-function asidesOpenFor(session: Session): boolean {
-  return window.innerWidth >= 1040 && tree.asidesForDoc(session).length > 0
+function asidesOpenFor(session: Session, doc: DocRef): boolean {
+  return window.innerWidth >= 1040 && tree.asidesForDoc(session, doc).length > 0
 }
 
 /** A file whose first read is in flight; a second ensureDoc for it waits. */
@@ -86,50 +86,44 @@ export const docSlice: SliceCreator<DocSlice> = (set, get) => {
 
   return {
     async openDocument(doc, file) {
-      // The stream writes into `get().session`; leaving it running would pour one
-      // conversation's deltas into another's answer. openSession does the same.
-      if (get().stream) get().stop()
       // The path is spelling as the reader wrote it; the key folds it, but the
       // stored ref should read the same way everywhere.
       const target: DocRef =
         doc.kind === 'file' ? { ...doc, path: normalizeDocPath(doc.path) } : doc
       const key = docKey(target)
       const { view } = get()
-      // Already reading it: keep the snapshot and the scroll position, and bring
-      // the pane back to this document's own asides.
-      if (view.kind === 'document' && docKey(view.doc) === key) {
-        set({ focusThreadId: null })
-        return
-      }
+      // Already reading it: keep the snapshot, the scroll position and the
+      // margin's focus — opening a file must not move what the reader is
+      // reading beside it.
+      if (view.kind === 'document' && docKey(view.doc) === key) return
       // openSession treats a direct call as a new destination and clears the
       // stack. This is a step, not a destination, so the history is kept aside
       // and put back once the session is loaded.
       const stack = pushView(get().viewStack, currentEntry(get()))
+      // Transitional until FileView replaces this view: a file is no longer a
+      // session of its own. A legacy document session already on disk still
+      // opens as it did; a file without one is shown over the conversation it
+      // was opened from, so the reader never lands in a new empty conversation.
       const meta = docSessionMeta(get().sessions, target)
-      let session: Session
       if (meta) {
+        // A legacy document session is another session: leaving this one's
+        // stream running would pour its deltas into the answer on screen.
+        // Showing a file inside the current conversation stops nothing.
+        if (get().stream) get().stop()
         if (!(await get().openSession(meta.id))) return
-        const loaded = get().session
-        if (!loaded) return
-        session = loaded
-      } else {
-        // Not saved here: a document session reaches the disk with its first
-        // aside (or its first note, through pinSession).
-        session = tree.createDocumentSession(target)
-        set({ session })
-        get().updateSettings({ activeSessionId: session.id })
       }
+      const session = get().session
       // `openProjectPath` already read the file; that snapshot is newer than
       // any read still in flight for this key, so starting a new generation
       // makes the older answer drop itself.
       if (file) readSeq += 1
       set({
         view: { kind: 'document', doc: target },
-        focusThreadId: null,
         openDoc: file
           ? { doc: target, key, status: 'ready', file }
           : { doc: target, key, status: 'loading' },
-        asidesOpen: asidesOpenFor(session),
+        ...(meta ? { focusThreadId: null } : {}),
+        asidesOpen: session ? asidesOpenFor(session, target) : false,
         viewStack: stack
       })
       // `openProjectPath` already read the file; anything else reads it here.
@@ -228,9 +222,9 @@ export const docSlice: SliceCreator<DocSlice> = (set, get) => {
      * Re-reads the file the view is showing: the folder watcher and the window
      * regaining focus both end here.
      *
-     * A question already sent keeps the copy it was sent with (`documentSource`
-     * captured it), so a re-read changes what the reader sees and what the next
-     * question is about — never the request in flight.
+     * A question already sent keeps the excerpt it was sent with (planned and
+     * stored when its aside was opened), so a re-read changes what the reader
+     * sees and what the next aside carries — never the request in flight.
      */
     async reloadDoc() {
       const open = get().openDoc
@@ -280,36 +274,46 @@ export const docSlice: SliceCreator<DocSlice> = (set, get) => {
       const session = get().session
       if (!session) return
       // A note names the conversation it was written in, so that conversation
-      // must exist on disk first — even a document session with nothing asked.
-      await persist(session, true, { force: true })
+      // must exist on disk first.
+      await persist(session, true)
     },
 
     forkDoc(locator, quote) {
-      const { session, settings } = get()
+      const { session, settings, openDoc, focusThreadId } = get()
       if (!session || !settings) return
+      // The selection was drawn on the rendered text, so a snapshot is there.
+      // A read in flight or a file that just vanished has nothing to carry, and
+      // the reader could not have selected anything in it anyway.
+      if (!openDoc || openDoc.status !== 'ready' || !openDoc.file) return
+      const doc = openDoc.doc
+      // The aside hangs off the thread the right column is showing: the focused
+      // aside, or the main conversation when nothing else is shown. `rightPane`
+      // in step 4 makes the same call once the file view exists.
+      const shown =
+        focusThreadId && session.threads[focusThreadId] ? focusThreadId : session.mainThreadId
+      const parent = session.threads[shown]
       const { session: next, threadId } = tree.forkDocThread(
         session,
-        session.mainThreadId,
-        locator,
+        shown,
+        {
+          doc,
+          locator,
+          // The aside inherits the conversation as it stood when it was opened,
+          // so the parent growing afterwards cannot change its prefix.
+          after: parent?.nodeIds.at(-1) ?? null
+        },
         settings.branchPresetId,
-        quote
+        quote,
+        planExcerpt({
+          title: doc.kind === 'file' ? normalizeDocPath(doc.path) : docLabel(doc),
+          text: openDoc.file.text,
+          locator
+        })
       )
-      // The margin follows the reader to the new aside; the wash in the text comes
-      // with it, because the marks are recomputed from the same thread table.
+      // The margin follows the reader to the new aside; the wash in the text
+      // comes with it, because the marks are recomputed from the same table.
       set({ session: next, focusThreadId: threadId, asidesOpen: true })
-      // A fork is enough to put a file session on disk, but a document session is
-      // `named`, so no title request lists it afterwards. Without this refresh the
-      // file exists on disk while the rail still does not know it, and reopening
-      // the file would start a second session instead of finding this one.
-      void persist(next).then(async (saved) => {
-        if (!saved) return
-        if (get().sessions.some((meta) => meta.id === next.id)) return
-        try {
-          set({ sessions: await window.api.listSessions() })
-        } catch (error) {
-          reportError(error, { what: '读取对话列表' })
-        }
-      })
+      void persist(next)
     },
 
     setAsidesOpen(open) {

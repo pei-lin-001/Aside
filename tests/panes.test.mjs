@@ -84,26 +84,15 @@ test('工具根从 sessionProjectId 取，统计行与请求共用 requestPlan',
     assert.match(source, /sessionProjectId\(/, `${file} 没有用 sessionProjectId`)
     assert.doesNotMatch(source, /session\??\.projectId/, `${file} 还在读 session.projectId`)
     assert.match(source, /requestPlan\(/, `${file} 没有用 requestPlan`)
-    assert.doesNotMatch(source, /planDocumentContext|promptReserve\(/, `${file} 自己算了一份请求计划`)
+    assert.doesNotMatch(source, /promptReserve\(/, `${file} 自己算了一份请求计划`)
   }
 
-  // The document is read from the store in exactly the places that can capture
-  // it for a send; the gate and the request receive the captured copy instead,
-  // so they cannot price two versions of the same file.
+  // Revision step 2: a request is built from the session alone. The file text
+  // a first question carries is stored on its thread, so there is no snapshot
+  // to capture, thread from the gate to the request, or refresh when it moves.
   const stream = await read('store/stream.ts')
-  assert.match(stream, /export function documentSource\(/, 'stream.ts 没有填 documentSource')
-  assert.match(stream, /streamInto\(threadId, nodeId, snapshot\)/, 'streamInto 没有接上快照')
-
-  const gate = stream.slice(stream.indexOf('function requestAttachments'))
-  assert.match(gate, /input\.snapshot/, 'requestAttachments 没有用发送时的快照')
-  assert.doesNotMatch(gate, /documentSource\(/, 'requestAttachments 又读了一次 store')
-
-  const request = stream.slice(
-    stream.indexOf('async function streamInto'),
-    stream.indexOf('async function admit')
-  )
-  assert.match(request, /snapshot/, 'streamInto 没有收快照')
-  assert.doesNotMatch(request, /documentSource\(/, 'streamInto 又读了一次 store')
+  assert.doesNotMatch(stream, /documentSource|documentBlocker|OpenDocument/, 'stream.ts 还在传正文快照')
+  assert.match(stream, /streamInto\(threadId, nodeId\)/, 'streamInto 的签名没有瘦身')
 })
 
 // 2.1 (step 7): the project the text's paths point into comes from

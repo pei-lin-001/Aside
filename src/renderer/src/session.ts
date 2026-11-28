@@ -1,21 +1,19 @@
 import {
   branchNote,
   systemPromptFor,
-  type DocumentSection,
   type PromptOverrides
 } from '../../shared/prompts.ts'
-import type { DocumentWindow } from './documentContext'
 import {
   isLocalEndpoint,
   requestKind
 } from '../../shared/providerConfig.ts'
-import { docLabel } from '../../shared/docRef.ts'
+import { excerptText, type DocumentExcerpt } from '../../shared/docExcerpt.ts'
+import { docKey, docLabel } from '../../shared/docRef.ts'
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
 import { attachmentsTokens } from '../../shared/attachments.ts'
 import type {
   Anchor,
   ChatMessage,
-  DocLocator,
   DocRef,
   MessageNode,
   Provider,
@@ -50,28 +48,6 @@ export function createSession(projectId?: string): Session {
   }
 }
 
-/**
- * A session whose subject is a document rather than a conversation. The root
- * thread is the text itself and stays empty forever; every question is an
- * aside anchored in it. `named` is already true because the file's name is the
- * title — no naming request is worth spending on it.
- */
-export function createDocumentSession(doc: DocRef): Session {
-  return { ...createSession(), doc, title: docLabel(doc), named: true }
-}
-
-/**
- * A document session with nothing asked yet: no message and no aside at all.
- * That is the one state worth skipping on save — opening a file and leaving
- * must not leave an empty conversation file behind. An empty aside still
- * counts, because a reader who selected a passage and left made it.
- */
-export function blankDocumentSession(session: Session): boolean {
-  if (!session.doc) return false
-  if (Object.keys(session.nodes).length) return false
-  return Object.keys(session.threads).every((id) => id === session.mainThreadId)
-}
-
 /** Root-first list of threads: [main, ..., threadId]. */
 export function threadChain(session: Session, threadId: string): Thread[] {
   const chain: Thread[] = []
@@ -90,30 +66,56 @@ interface Entry {
   quote?: string
   /** Set on a branch's first question: the note that says what kind of thread it is. */
   note?: string
-  /** Set on a document aside's first question in outline mode: the text around its anchor. */
-  window?: DocumentWindow
+  /** Set on a file aside's first question: the text the reader selected it in. */
+  file?: DocumentExcerpt
 }
 
 /** The notes a thread's first question may open with, chosen by its own anchor. */
 interface ThreadNotes {
   /** A branch forked from a message. */
   note?: string
-  /** An aside anchored in the document. */
+  /** An aside anchored in a file. */
   documentNote?: string
-  /** The nearby text an outline-mode document aside carries with its first question. */
-  documentWindow?: DocumentWindow
 }
 
 /**
- * Walks every ancestor thread, taking the messages up to and including the
- * node the next thread forked from, then the thread's own messages. A document
- * anchor names no node, so its parent comes whole — the anchor is not a message.
+ * Where the next thread cuts this one. A message anchor names a node; a file
+ * anchor names the parent's last message when it was opened (`after`), which
+ * keeps the aside's context frozen at its birth; a file anchor without `after`
+ * comes from a file written before this rule and inherits the parent whole.
+ * A parent that no longer holds the named message falls back to the whole
+ * parent too: a hand-edited file must not silently cut a history in half.
+ */
+function cutOf(thread: Thread, anchor: Anchor | undefined): string[] {
+  if (anchor?.kind === 'node') {
+    const at = thread.nodeIds.indexOf(anchor.nodeId)
+    return at >= 0 ? thread.nodeIds.slice(0, at + 1) : thread.nodeIds
+  }
+  if (anchor?.kind === 'doc') {
+    if (anchor.after === null) return []
+    if (anchor.after) {
+      const at = thread.nodeIds.indexOf(anchor.after)
+      if (at >= 0) return thread.nodeIds.slice(0, at + 1)
+    }
+  }
+  return thread.nodeIds
+}
+
+/**
+ * Walks every ancestor thread, taking the messages up to the anchor the next
+ * thread grew from, then the thread's own messages. A file aside's anchor
+ * carries the parent's last message at creation, so the aside sees the
+ * conversation as it stood when it was opened and nothing said afterwards.
  *
  * The note rides on the first question of every branch and never on the main
  * thread: the thread's own voice has to sit after the inherited history, or the
  * request diverges from the main column's cache prefix at its first token. Each
- * thread picks its note by its own anchor, so a document aside is not given a
+ * thread picks its note by its own anchor, so a file aside is not given a
  * branch's voice and a branch inside one still is.
+ *
+ * The file excerpt rides with the first question too, read from the thread row
+ * itself: it is that thread's own bytes, and a caller must not be able to
+ * change what a second turn replays.
  */
 function walk(
   session: Session,
@@ -123,20 +125,11 @@ function walk(
   notes?: ThreadNotes
 ): Entry[] {
   const chain = threadChain(session, threadId)
-  // The window belongs to the aside the request is for. In a chain with more
-  // than one document anchor (none is created today), the last one is the
-  // aside this request descends from; an older one keeps its own first turn.
-  const windowAt = chain.reduce(
-    (last, thread, index) => (thread.anchor?.kind === 'doc' ? index : last),
-    -1
-  )
   const out: Entry[] = []
   chain.forEach((thread, index) => {
     if (index === chain.length - 1 && !includeOwn) return
     const anchor = chain[index + 1]?.anchor
-    const forkPoint = anchor?.kind === 'node' ? anchor.nodeId : undefined
-    const stopAt = forkPoint ? thread.nodeIds.indexOf(forkPoint) : -1
-    let ids = stopAt >= 0 ? thread.nodeIds.slice(0, stopAt + 1) : thread.nodeIds
+    let ids = cutOf(thread, anchor)
     const excludedAt = excludeNodeId ? ids.indexOf(excludeNodeId) : -1
     if (excludedAt >= 0) ids = ids.slice(0, excludedAt)
     // A branch says what it is and what it was opened on in its first question:
@@ -147,7 +140,6 @@ function walk(
         : undefined
     const threadNote =
       index > 0 ? (thread.anchor?.kind === 'doc' ? notes?.documentNote : notes?.note) : undefined
-    const threadWindow = index > 0 && index === windowAt ? notes?.documentWindow : undefined
     for (const id of ids) {
       const node = session.nodes[id]
       // An interrupted or failed answer is not worth replaying to the model, but
@@ -159,7 +151,7 @@ function walk(
                 node,
                 ...(thread.quote ? { quote: thread.quote } : {}),
                 ...(threadNote?.trim() ? { note: threadNote } : {}),
-                ...(threadWindow ? { window: threadWindow } : {})
+                ...(thread.excerpt ? { file: thread.excerpt } : {})
               }
             : { node }
         )
@@ -179,17 +171,16 @@ function walk(
   return spaced
 }
 
-/** What a branch's first question opens with: its note, the nearby text, then the passage. */
+/** What a branch's first question opens with: its note, the file text, then the passage. */
 export function withQuote(
   content: string,
   quote?: string,
   note?: string,
-  window?: DocumentWindow
+  file?: DocumentExcerpt
 ): string {
   const head: string[] = []
   if (note?.trim()) head.push(note.trim())
-  if (window?.text.trim())
-    head.push(`正文第 ${window.fromLine}–${window.toLine} 行：\n${window.text}`)
+  if (file) head.push(excerptText(file))
   if (quote?.trim()) {
     const quoted = quote
       .trim()
@@ -254,7 +245,7 @@ function nodeMessages(entry: Entry): ChatMessage[] {
     return [
       {
         role: 'user',
-        content: withQuote(node.content, entry.quote, entry.note, entry.window),
+        content: withQuote(node.content, entry.quote, entry.note, entry.file),
         // Refs only: the main process reads the bytes and the protocol expands
         // them. A text file's blocks are added there in a fixed order.
         ...(node.attachments?.length ? { attachments: node.attachments } : {})
@@ -323,8 +314,8 @@ export function nodeCost(node: MessageNode): number {
 
 function entryCost(entry: Entry): number {
   const base = nodeCost(entry.node)
-  if (!entry.quote && !entry.note && !entry.window) return base
-  return base + estimateTokens(withQuote('', entry.quote, entry.note, entry.window))
+  if (!entry.quote && !entry.note && !entry.file) return base
+  return base + estimateTokens(withQuote('', entry.quote, entry.note, entry.file))
 }
 
 /** What `contextMessages`/`contextSize` add before a branch's first question. */
@@ -340,11 +331,6 @@ export interface ContextOptions {
    * caller that predates the document prompt sends exactly what it did before.
    */
   documentNote?: string
-  /**
-   * The lines around a document aside's anchor, when the system prompt only
-   * carries the outline. Sent with the aside's first question, never stored.
-   */
-  documentWindow?: DocumentWindow
 }
 
 /** Where trimming settles once the budget is crossed, as a share of the budget. */
@@ -398,22 +384,18 @@ function keptEntries(
 /**
  * Tokens every request spends before its first message. Without this the budget
  * is a promise the request cannot keep: the system prompt alone is over a
- * thousand tokens. A document section is part of that fixed cost, so trimming
- * makes room for it instead of overshooting the window.
+ * thousand tokens. The prompt is the same for every thread of a conversation,
+ * so main and aside reserve the same.
  */
 export function promptReserve(input: {
   root?: string
   prompts?: PromptOverrides
-  document?: DocumentSection
 }): number {
   const system = systemPromptFor({
     root: input.root,
-    prompts: input.prompts,
-    ...(input.document ? { document: input.document } : {})
+    prompts: input.prompts
   })
-  // `TOOL_SCHEMA_TOKENS` is measured from the same schemas the agent sends. A
-  // document aside sends fewer (read-only) tools, so its reserve is a little
-  // high; over-reserving trims a little more rather than overshooting.
+  // `TOOL_SCHEMA_TOKENS` is measured from the same schemas the agent sends.
   return estimateTokens(system) + (input.root ? TOOL_SCHEMA_TOKENS : 0)
 }
 
@@ -435,8 +417,7 @@ export function contextMessages(
 function contextNotes(options?: ContextOptions): ThreadNotes {
   return {
     note: options?.note ?? branchNote(),
-    documentNote: options?.documentNote,
-    ...(options?.documentWindow ? { documentWindow: options.documentWindow } : {})
+    documentNote: options?.documentNote
   }
 }
 
@@ -672,6 +653,10 @@ export function threadLabel(session: Session, thread: Thread): string {
       if (node.attachments?.length) return '附件'
     }
   }
+  // A passage just selected has no question yet; its first quoted line names it
+  // in the tree and the breadcrumb until one is asked.
+  const quote = thread.quote?.trim().split('\n')[0].trim()
+  if (quote) return quote.slice(0, 28)
   return '新分支'
 }
 
@@ -682,6 +667,14 @@ export interface ThreadRow {
   nodeCount: number
   /** Forked but nothing asked yet — worth finding in a long list. */
   empty: boolean
+  /** Last among its siblings: the row draws └ instead of ├. */
+  last: boolean
+  /**
+   * One flag per ancestor above the parent, telling the tree whether that
+   * ancestor's stem still runs down (true) or stops at its └ (false). The row's
+   * own cell is drawn separately, so the length is max(0, depth - 1).
+   */
+  guides: boolean[]
 }
 
 /**
@@ -701,7 +694,7 @@ export function threadOutline(session: Session): ThreadRow[] {
 
   const rows: ThreadRow[] = []
   const seen = new Set<string>()
-  const descend = (id: string, depth: number) => {
+  const descend = (id: string, depth: number, guides: boolean[], last: boolean) => {
     const thread = session.threads[id]
     if (!thread || seen.has(id)) return
     seen.add(id)
@@ -720,13 +713,21 @@ export function threadOutline(session: Session): ThreadRow[] {
       nodeCount: thread.nodeIds.length,
       // The root of a document session never takes messages; it is not an
       // unfinished branch and must not be marked like one.
-      empty: !(root && session.doc) && thread.nodeIds.length === 0
+      empty: !(root && session.doc) && thread.nodeIds.length === 0,
+      last,
+      guides
     })
-    for (const child of children.get(id) ?? []) descend(child.id, depth + 1)
+    const kids = children.get(id) ?? []
+    // A root row draws no cell of its own, so its children start at the first
+    // column; below that, each child repeats whether its parent's stem ran on.
+    const childGuides = depth === 0 ? [] : [...guides, !last]
+    kids.forEach((child, index) =>
+      descend(child.id, depth + 1, childGuides, index === kids.length - 1)
+    )
   }
 
-  descend(session.mainThreadId, 0)
-  for (const id of Object.keys(session.threads)) if (!seen.has(id)) descend(id, 0)
+  descend(session.mainThreadId, 0, [], true)
+  for (const id of Object.keys(session.threads)) if (!seen.has(id)) descend(id, 0, [], true)
   return rows
 }
 
@@ -744,22 +745,25 @@ function docThreadOf(session: Session, thread: Thread): Thread | undefined {
 }
 
 /**
- * Every aside on this document: the threads anchored in the text and the
- * branches opened inside them. A line number is what the reader scrolls past,
- * so it is also the order they read in; whole-document asides have no position
- * and come last. A branch inside an aside follows the aside it grew from — it
- * points into an answer, which sits beside the passage, not in the text.
+ * Every aside on this file: the threads anchored in its text and the branches
+ * opened inside them. A file may be one of several in a conversation, so the
+ * filter is the anchor's own doc, never the session's. A line number is what
+ * the reader scrolls past, so it is also the order they read in; whole-file
+ * asides have no position and come last. A branch inside an aside follows the
+ * aside it grew from — it points into an answer, which sits beside the passage.
  */
-export function asidesForDoc(session: Session): Thread[] {
+export function asidesForDoc(session: Session, doc: DocRef): Thread[] {
+  const key = docKey(doc)
   const rows: { thread: Thread; start: number | null; createdAt: number }[] = []
   for (const thread of Object.values(session.threads)) {
     if (thread.id === session.mainThreadId) continue
     const root = docThreadOf(session, thread)
-    if (!root) continue
-    const locator = root.anchor?.kind === 'doc' ? root.anchor.locator : undefined
+    if (!root || root.anchor?.kind !== 'doc') continue
+    if (docKey(root.anchor.doc) !== key) continue
+    const locator = root.anchor.locator
     rows.push({
       thread,
-      start: locator?.kind === 'text' ? locator.start : null,
+      start: locator.kind === 'text' ? locator.start : null,
       createdAt: thread.createdAt
     })
   }
@@ -775,51 +779,21 @@ export function asidesForDoc(session: Session): Thread[] {
 }
 
 /**
- * The asides a document view lists: one row per aside opened from the text.
- * A branch opened inside an aside points into an answer beside the passage, so
- * it belongs to the branch tree instead of doubling the list.
+ * The file anchor a thread inherits: the last one on its chain, root first.
+ * A branch opened inside an aside keeps pointing at the aside's passage, so
+ * the request and the marks know which file and which text the chain is about.
+ * The root has none.
  */
-export function docAsideRows(session: Session): Thread[] {
-  return asidesForDoc(session).filter((thread) => thread.parentThreadId === session.mainThreadId)
-}
-
-/**
- * The document anchor a thread inherits: the last one on its chain, root first.
- * A branch opened inside an aside keeps pointing at the aside's passage, so the
- * request knows which text the whole chain is about. The root has none.
- */
-export function docAnchorOf(session: Session, threadId: string): DocLocator | undefined {
+export function docAnchorOf(
+  session: Session,
+  threadId: string
+): Extract<Anchor, { kind: 'doc' }> | undefined {
   const chain = threadChain(session, threadId)
   for (let index = chain.length - 1; index >= 0; index -= 1) {
     const anchor = chain[index].anchor
-    if (anchor?.kind === 'doc') return anchor.locator
+    if (anchor?.kind === 'doc') return anchor
   }
   return undefined
-}
-
-/**
- * The aside that holds a document's whole-text questions, if one was started.
- * Only a thread forked straight from the root counts: a branch inside an aside
- * is a different conversation about the same text. Older files may hold more
- * than one whole aside, and the newest is the one still being asked.
- */
-export function wholeAside(session: Session): Thread | undefined {
-  let newest: Thread | undefined
-  for (const thread of Object.values(session.threads)) {
-    if (thread.parentThreadId !== session.mainThreadId) continue
-    if (thread.anchor?.kind !== 'doc' || thread.anchor.locator.kind !== 'whole') continue
-    if (!newest || thread.createdAt > newest.createdAt) newest = thread
-  }
-  return newest
-}
-
-/**
- * The thread a document view's composer writes to: the whole aside once the
- * reader asked something, and the root until then (where the preset and the
- * thinking level chosen before the first question are waiting to be copied).
- */
-export function docComposerThreadId(session: Session): string {
-  return wholeAside(session)?.id ?? session.mainThreadId
 }
 
 export function depthOf(session: Session, threadId: string): number {
@@ -855,13 +829,15 @@ function addFork(
   parentThreadId: string,
   anchor: Anchor,
   presetId: string | undefined,
-  quote?: string
+  quote?: string,
+  excerpt?: DocumentExcerpt
 ): { session: Session; threadId: string } {
   const thread: Thread = {
     id: uid(),
     parentThreadId,
     anchor,
     ...(quote ? { quote } : {}),
+    ...(excerpt ? { excerpt } : {}),
     nodeIds: [],
     presetId,
     createdAt: Date.now()
@@ -888,15 +864,27 @@ export function forkThread(
   )
 }
 
-/** An aside anchored in the document; its parent thread is inherited whole. */
+/**
+ * An aside opened in a file. The anchor carries the file, the passage and the
+ * parent's last message at creation; the excerpt is the text its first question
+ * will carry, planned once so every later turn replays the same bytes.
+ */
 export function forkDocThread(
   session: Session,
   parentThreadId: string,
-  locator: DocLocator,
+  anchor: Omit<Extract<Anchor, { kind: 'doc' }>, 'kind'>,
   presetId: string | undefined,
-  quote?: string
+  quote?: string,
+  excerpt?: DocumentExcerpt
 ): { session: Session; threadId: string } {
-  return addFork(session, parentThreadId, { kind: 'doc', locator }, presetId, quote)
+  return addFork(
+    session,
+    parentThreadId,
+    { kind: 'doc', ...anchor },
+    presetId,
+    quote,
+    excerpt
+  )
 }
 
 export function setThreadPreset(session: Session, threadId: string, presetId: string): Session {

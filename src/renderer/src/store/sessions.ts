@@ -80,9 +80,10 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       // A quit while waiting for approval leaves a row whose buttons can only
       // reach a request that no longer exists; settle it on the way in.
       const session = tree.settleStoppedTools(stored)
-      // The session decides the column: a document session opens its document.
-      // The snapshot is cleared so DocumentView's ensureDoc reads it fresh; a
-      // direct open from the rail is a new destination, so the stack goes too.
+      // A legacy document session opens its file (step 7 will instead open the
+      // conversation and open the file beside it). The snapshot is cleared so
+      // DocumentView's ensureDoc reads it fresh; a direct open from the rail is
+      // a new destination, so the stack goes too.
       set({
         session,
         focusThreadId: null,
@@ -90,7 +91,7 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
         openDoc: null,
         viewStack: [],
         asidesOpen: session.doc
-          ? window.innerWidth >= 1040 && tree.asidesForDoc(session).length > 0
+          ? window.innerWidth >= 1040 && tree.asidesForDoc(session, session.doc).length > 0
           : false
       })
       get().updateSettings({ activeSessionId: id })

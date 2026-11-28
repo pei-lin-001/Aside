@@ -47,19 +47,17 @@ export async function runTurn(
 ): Promise<void> {
   const { requestId } = req
   const root = req.root
-  // A document aside is a reading desk: it may look things up in the project
-  // but never change it. Without its document this is a project conversation
-  // and keeps every tool.
-  const readOnly = req.document !== undefined
-  const tools: ToolSchema[] | undefined = root ? toolSchemas({ readOnly }) : undefined
+  // One tool set for main and branch alike: the history a branch inherits may
+  // already contain a write the reader approved, and a narrower set would make
+  // the same history mean two different things. Writes still need approval.
+  const tools: ToolSchema[] | undefined = root ? toolSchemas() : undefined
   // One system prompt for main and branch alike: a branch inherits the main
   // column's messages, and providers only cache a prefix they have seen whole.
   const system: ChatMessage = {
     role: 'system',
     content: systemPromptFor({
       root,
-      prompts: req.prompts,
-      ...(req.document ? { document: req.document } : {})
+      prompts: req.prompts
     })
   }
   const history: ChatMessage[] = [system, ...req.messages]
@@ -150,16 +148,6 @@ export async function runTurn(
         status: mutates(call.name) ? 'pending' : 'running'
       }
       const left = calls.length - index
-
-      // The list already leaves the writing tools out; a model can still name
-      // one from memory, and that one must not open an approval dialog.
-      if (readOnly && mutates(call.name)) {
-        const denied: ToolCall = { ...row, status: 'denied', output: '只读旁问' }
-        hooks.onEvent({ requestId, type: 'tool', call: denied })
-        answer(call, budget.take('这是关于正文的旁问，只能读项目文件，不能改。', left))
-        completed.push(call)
-        continue
-      }
 
       let outcome = { ok: false, text: '' }
       if (row.status === 'pending') {

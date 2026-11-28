@@ -6,7 +6,6 @@ import {
   FIGURE_RULES,
   branchNote,
   docAsideNote,
-  documentSectionText,
   systemPromptFor
 } from '../src/shared/prompts.ts'
 
@@ -146,49 +145,24 @@ test('篇幅跟着主线走；分支不要求比主回答短', () => {
   assert.match(systemPromptFor({}), /篇幅跟着主线走/)
 })
 
-test('正文段有三种写法，位置在讲解规则之后、项目沙箱之前', async () => {
+test('系统提示词只由根目录和读者改写决定，没有正文入口', async () => {
   const { DEFAULT_PROMPTS, PLAIN_RULES } = await import('../src/shared/prompts.ts')
-  const whole = { title: '优化笔记', text: '# 梯度下降\n\n往低处走。', mode: 'whole' }
-  const outline = { title: '优化笔记', text: 'L120 # 梯度下降', mode: 'outline' }
-  const title = { title: '优化笔记', text: '', mode: 'title' }
-
-  assert.equal(
-    documentSectionText(whole),
-    '（以下是读者正在读的正文：优化笔记）\n# 梯度下降\n\n往低处走。'
-  )
-  assert.equal(
-    documentSectionText(outline),
-    '（以下是读者正在读的正文：优化笔记）\nL120 # 梯度下降\n\n（正文太长，这里只有提纲；与问题相关的那一段会随问题附上。）'
-  )
-  // One merged line with no body: only the quote will arrive with the question.
-  assert.equal(
-    documentSectionText(title),
-    '（读者正在读的正文：优化笔记。这个模型的窗口放不下全文，只有引文会随问题附上。）'
-  )
-  assert.equal(documentSectionText(title).split('\n').length, 1)
-
-  // Material first, then where to work in it, then the figure contract.
-  for (const document of [whole, outline, title]) {
-    const prompt = systemPromptFor({ document, root: '/tmp/demo' })
-    const at = prompt.indexOf(documentSectionText(document))
-    assert.ok(at > prompt.indexOf(PLAIN_RULES), '正文段应在讲解规则之后')
-    assert.ok(at < prompt.indexOf('/tmp/demo'), '正文段应在项目沙箱之前')
-    assert.ok(at < prompt.indexOf(DEFAULT_PROMPTS.figure), '图示契约留在末尾')
-  }
-})
-
-test('没有正文时系统提示词逐字节不变', async () => {
-  const { DEFAULT_PROMPTS, PLAIN_RULES } = await import('../src/shared/prompts.ts')
-  // Pinned against the pre-document concatenation: a caller that predates the
-  // document section must send exactly the bytes providers have cached.
+  // Pinned against the pre-document concatenation: every thread of a
+  // conversation sends these same bytes, so a file can never change them.
   const expected = [DEFAULT_PROMPTS.main, PLAIN_RULES, DEFAULT_PROMPTS.figure].join('\n\n')
   assert.equal(systemPromptFor({}), expected)
-  assert.equal(systemPromptFor({ document: undefined }), expected)
-
+  // The reader's overrides are the only other input, and they are stable too.
+  assert.equal(
+    systemPromptFor({ prompts: { main: '只说一句话。' } }),
+    systemPromptFor({ prompts: { main: '只说一句话。' } })
+  )
+  // The project section sits between the explanation rules and the figure
+  // contract; a thread with no root never gets it.
   const rooted = systemPromptFor({ root: '/tmp/demo' })
   assert.ok(rooted.startsWith(`${DEFAULT_PROMPTS.main}\n\n${PLAIN_RULES}\n\n`))
   assert.ok(rooted.endsWith(`\n\n${DEFAULT_PROMPTS.figure}`))
-  assert.equal(rooted, systemPromptFor({ root: '/tmp/demo', document: undefined }))
+  assert.match(rooted, /\/tmp\/demo/)
+  assert.doesNotMatch(systemPromptFor({}), /项目文件夹/)
 })
 
 test('正文旁注不进默认槽位，也不是第二个系统提示词', async () => {
@@ -203,6 +177,12 @@ test('正文旁注不进默认槽位，也不是第二个系统提示词', async
   // The same shape as the branch note: one parenthesised aside, not a voice.
   assert.ok(DOC_ASIDE_PROMPT.startsWith('（'))
   assert.match(DOC_ASIDE_PROMPT.split('\n')[0], /）$/)
+  // The file text travels with the first question, never in the prompt above.
+  assert.equal(
+    DOC_ASIDE_PROMPT.split('\n')[0],
+    '（这是一条文件旁问：读者在文件里划出了这一段来问你。）'
+  )
+  assert.doesNotMatch(DOC_ASIDE_PROMPT, /上面给出的正文/)
   assert.doesNotMatch(DOC_ASIDE_PROMPT, /你是坐在读者身边的一位导师/)
   assert.doesNotMatch(DOC_ASIDE_PROMPT, /主回答/)
   // The four habits it keeps from the branch note.

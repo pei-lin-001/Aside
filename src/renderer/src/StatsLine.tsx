@@ -24,7 +24,6 @@ import {
 import { fmtPct, fmtTokens } from './settings/charts/scale'
 import { resolvePreset } from './presets'
 import { useChat } from './store'
-import { documentSource } from './store/stream'
 
 /** How often the live estimate is re-rendered while output arrives. */
 const LIVE_TICK_MS = 250
@@ -63,7 +62,6 @@ export function StatsLine({ threadId }: { threadId: string }) {
   const session = useChat((s) => s.session)
   const settings = useChat((s) => s.settings)
   const projects = useChat((s) => s.projects)
-  const openDoc = useChat((s) => s.openDoc)
   const stream = useChat((s) => s.stream)
   const modelMeta = useChat((s) => s.modelMeta)
   const cacheVersion = useChat((s) => s.cacheVersion)
@@ -120,19 +118,17 @@ export function StatsLine({ threadId }: { threadId: string }) {
       )
     : 0
   // The next request's fixed cost, from the same function the request itself
-  // uses. It is memoized because a 240k-character split and estimate must not
-  // run every frame; the snapshot is read from the store, so its key (the file)
-  // and hash (the text) are the dependencies that can change it.
-  const plan = useMemo(() => {
-    const snapshot = session ? documentSource(session, openDoc, threadId) : undefined
-    return requestPlan({
-      ...(root ? { root } : {}),
-      ...(prompts ? { prompts } : {}),
-      limit,
-      ...(snapshot ? { snapshot } : {})
-    })
-    // `session.threads` identity is what moves a thread's document anchor.
-  }, [root, prompts, openDoc?.key, openDoc?.file?.hash, limit, threadId, session?.threads])
+  // uses. It depends only on the prompt the whole conversation shares, so the
+  // main column and every aside price the same reserve; the file text a first
+  // question carries is charged by the walk, not here.
+  const plan = useMemo(
+    () =>
+      requestPlan({
+        ...(root ? { root } : {}),
+        ...(prompts ? { prompts } : {})
+      }),
+    [root, prompts]
+  )
   // The answer that is arriving is charged by length below, never by re-walking
   // the conversation: the walk is kept across frames and rerun only when the
   // settled part, the window or the prompt really moved. The live node is left
@@ -142,6 +138,7 @@ export function StatsLine({ threadId }: { threadId: string }) {
     session: Session
     threadId: string
     plan: RequestPlan
+    limit: number
     used: number
   } | null>(null)
   let used = 0
@@ -150,13 +147,15 @@ export function StatsLine({ threadId }: { threadId: string }) {
     used =
       cached &&
       cached.threadId === threadId &&
-      // A new plan means another reserve, another note or another window: the
-      // settled walk has to be priced again against it.
+      // A new plan means another reserve or another note, and another window
+      // changes what the trim can keep: either way the settled walk is priced
+      // again against it.
       cached.plan === plan &&
+      cached.limit === limit &&
       onlyLiveChanged(cached.session, session, stream?.nodeId)
         ? cached.used
         : contextSize(session, threadId, limit, stream?.nodeId, plan.reserve, plan.options)
-    usedRef.current = { session, threadId, plan, used }
+    usedRef.current = { session, threadId, plan, limit, used }
   }
   // What the live node itself would add, priced the same way the walk prices it
   // (a reply that ran tools is charged by its wire, one that did not by text).

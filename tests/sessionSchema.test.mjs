@@ -8,6 +8,7 @@ import {
   storedSession
 } from '../src/shared/sessionSchema.ts'
 import { NO_ANSWER_NOTE, contextMessages, withQuote } from '../src/renderer/src/session.ts'
+import { EXCERPT_MAX_CHARS } from '../src/shared/docExcerpt.ts'
 import { branchNote } from '../src/shared/prompts.ts'
 
 const NOTE = branchNote()
@@ -64,7 +65,10 @@ function oldFile() {
   }
 }
 
-/** A file written by this build: schema 2, anchors, no mirror. */
+/** The file a stage-2 document session was about, and the aside's own file. */
+const DOC = { kind: 'file', projectId: 'p1', path: 'notes/a.md' }
+
+/** A file written by this build: schema 3, anchors with their file, no mirror. */
 function newFile() {
   return {
     id: 'new',
@@ -72,15 +76,16 @@ function newFile() {
     title: '新会话',
     createdAt: 3,
     updatedAt: 4,
-    doc: { kind: 'file', projectId: 'p1', path: 'notes/a.md' },
+    doc: { ...DOC },
     nodes: { q1: node('q1', 'user', '这是什么') },
     threads: {
       main: { id: 'main', parentThreadId: null, nodeIds: [], createdAt: 3 },
       aside: {
         id: 'aside',
         parentThreadId: 'main',
-        anchor: { kind: 'doc', locator: LOCATOR },
+        anchor: { kind: 'doc', doc: { ...DOC }, locator: LOCATOR, after: 'q1' },
         quote: '梯度下降',
+        excerpt: { title: 'notes/a.md', text: '梯度下降', mode: 'lines', fromLine: 2, toLine: 2 },
         nodeIds: ['q1'],
         createdAt: 4
       }
@@ -144,13 +149,17 @@ test('坏锚点退回 forkFromNodeId，好锚点忽略镜像', () => {
   assert.deepEqual(normalizeSession(file).threads.branch.anchor, { kind: 'node', nodeId: 'a1' })
 
   // A document anchor without a locator is not a document anchor.
-  file.threads.branch.anchor = { kind: 'doc' }
+  file.threads.branch.anchor = { kind: 'doc', doc: DOC }
   assert.deepEqual(normalizeSession(file).threads.branch.anchor, { kind: 'node', nodeId: 'a1' })
 
   // A complete anchor wins over a mirror that disagrees with it.
-  file.threads.branch.anchor = { kind: 'doc', locator: { kind: 'whole' } }
+  file.threads.branch.anchor = { kind: 'doc', doc: DOC, locator: { kind: 'whole' } }
   const session = normalizeSession(file)
-  assert.deepEqual(session.threads.branch.anchor, { kind: 'doc', locator: { kind: 'whole' } })
+  assert.deepEqual(session.threads.branch.anchor, {
+    kind: 'doc',
+    doc: DOC,
+    locator: { kind: 'whole' }
+  })
   assert.equal(session.threads.branch.forkFromNodeId, undefined)
 })
 
@@ -220,18 +229,24 @@ test('不是对象或没有节点/线程表时返回 null', () => {
   assert.equal(normalizeSession({ threads: {} }), null)
 })
 
-test('写回时写 schema 2、写锚点，并由锚点派生镜像', () => {
+test('写回时写 schema 3、写锚点，并由锚点派生镜像', () => {
   const oldSession = normalizeSession(oldFile())
   const session = normalizeSession(newFile())
   const stored = storedSession(session)
 
-  assert.equal(SESSION_SCHEMA, 2)
-  assert.equal(stored.schema, 2)
-  assert.deepEqual(stored.threads.aside.anchor, { kind: 'doc', locator: LOCATOR })
+  assert.equal(SESSION_SCHEMA, 3)
+  assert.equal(stored.schema, 3)
+  assert.deepEqual(stored.threads.aside.anchor, {
+    kind: 'doc',
+    doc: DOC,
+    locator: LOCATOR,
+    after: 'q1'
+  })
   assert.equal(stored.threads.aside.forkFromNodeId, null)
   assert.equal(stored.threads.main.forkFromNodeId, null)
   assert.equal(stored.threads.main.anchor, undefined)
   assert.deepEqual(stored.doc, session.doc)
+  assert.deepEqual(stored.threads.aside.excerpt, session.threads.aside.excerpt)
 
   const saved = storedSession(normalizeSession(oldFile()))
   assert.deepEqual(saved.threads.branch.anchor, { kind: 'node', nodeId: 'a1' })
@@ -242,6 +257,77 @@ test('写回时写 schema 2、写锚点，并由锚点派生镜像', () => {
   assert.deepEqual(again.threads.branch.anchor, { kind: 'node', nodeId: 'a1' })
   // Saving and reading back must not change a byte of the request.
   assert.deepEqual(contextMessages(again, 'branch'), contextMessages(oldSession, 'branch'))
+})
+
+test('阶段 2 的 doc 锚点缺 doc 时从 session.doc 补齐', () => {
+  const file = newFile()
+  delete file.threads.aside.anchor.doc
+  const session = normalizeSession(file)
+  assert.deepEqual(session.threads.aside.anchor, {
+    kind: 'doc',
+    doc: DOC,
+    locator: LOCATOR,
+    after: 'q1'
+  })
+  // The excerpt still belongs to that file.
+  assert.equal(session.threads.aside.excerpt.mode, 'lines')
+})
+
+test('锚点和 session.doc 都没有时丢掉锚点，线程其余部分照常', () => {
+  const file = newFile()
+  delete file.threads.aside.anchor.doc
+  delete file.doc
+  const session = normalizeSession(file)
+
+  assert.equal(session.threads.aside.anchor, undefined)
+  assert.equal(session.threads.aside.quote, '梯度下降')
+  assert.deepEqual(session.threads.aside.nodeIds, ['q1'])
+  // No file anchor means no file text: the excerpt goes with it.
+  assert.equal(session.threads.aside.excerpt, undefined)
+  // Nothing is cut, so the parent comes whole; its last message is a question,
+  // so the spacer keeps two user messages apart.
+  assert.deepEqual(
+    contextMessages(session, 'aside').map(({ content }) => content),
+    [withQuote('这是什么', '梯度下降', NOTE)]
+  )
+})
+
+test('after 的三种取值都读得回来', () => {
+  for (const after of ['q1', null, undefined]) {
+    const file = newFile()
+    if (after === undefined) delete file.threads.aside.anchor.after
+    else file.threads.aside.anchor.after = after
+    const session = normalizeSession(file)
+    assert.equal(session.threads.aside.anchor.after, after, String(after))
+  }
+  // A value that is neither a message id nor null is not a cut: absent.
+  const file = newFile()
+  file.threads.aside.anchor.after = 42
+  assert.equal(normalizeSession(file).threads.aside.anchor.after, undefined)
+})
+
+test('excerpt 超长或类型不对就丢掉，线程其余部分照常', () => {
+  for (const excerpt of [
+    { title: 'notes/a.md', text: 'x'.repeat(EXCERPT_MAX_CHARS + 1), mode: 'whole' },
+    { title: 'notes/a.md', text: '正文', mode: 'nope' },
+    { title: '', text: '正文', mode: 'whole' },
+    { title: 'notes/a.md', text: 42, mode: 'whole' },
+    'excerpt',
+    null
+  ]) {
+    const file = newFile()
+    file.threads.aside.excerpt = excerpt
+    const session = normalizeSession(file)
+    assert.equal(session.threads.aside.excerpt, undefined, JSON.stringify(excerpt))
+    assert.deepEqual(session.threads.aside.anchor, {
+      kind: 'doc',
+      doc: DOC,
+      locator: LOCATOR,
+      after: 'q1'
+    })
+    assert.equal(session.threads.aside.quote, '梯度下降')
+    assert.deepEqual(session.threads.aside.nodeIds, ['q1'])
+  }
 })
 
 test('非法的 doc 拒绝写入', () => {

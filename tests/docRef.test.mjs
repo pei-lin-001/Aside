@@ -13,7 +13,6 @@ import {
 import {
   asidesForDoc,
   createSession,
-  docAsideRows,
   forkDocThread,
   forkThread
 } from '../src/renderer/src/session.ts'
@@ -180,21 +179,29 @@ test('recentDocs：同 docKey 取最新、按 updatedAt 倒序、只取本项目
 
 test('asidesForDoc：正文里的位置排序，整篇的排最后，嵌套分支跟着来源', () => {
   const doc = file('notes/a.md')
-  let session = { ...createSession(), doc }
-  const main = session.mainThreadId
+  const session0 = createSession()
+  const main = session0.mainThreadId
+  const aside = (locator, quote) =>
+    forkDocThread(session0, main, { doc, locator, after: null }, 'quick', quote)
 
   // Forked in an order that is deliberately not the document order.
-  const whole = forkDocThread(session, main, { kind: 'whole' }, 'quick', '整篇')
-  session = whole.session
-  const late = forkDocThread(session, main, locator(400, '后半段'), 'quick', '后半段')
-  session = late.session
-  const early = forkDocThread(session, main, locator(10, '开头'), 'quick', '开头')
-  session = early.session
+  const whole = aside({ kind: 'whole' }, '整篇')
+  const late = aside(locator(400, '后半段'), '后半段')
+  const early = aside(locator(10, '开头'), '开头')
+  let session = {
+    ...session0,
+    threads: {
+      ...session0.threads,
+      ...whole.session.threads,
+      ...late.session.threads,
+      ...early.session.threads
+    }
+  }
   const lateNested = forkThread(session, late.threadId, 'answer-late', 'quick')
   session = lateNested.session
   const wholeNested = forkThread(session, whole.threadId, 'answer-whole', 'quick')
   session = wholeNested.session
-  // A branch of the conversation, not of the text: it has no place in the list.
+  // A branch of the conversation, not of the file: it has no place in the list.
   const outsider = forkThread(session, main, 'no-such-node', 'quick')
   session = outsider.session
 
@@ -206,29 +213,24 @@ test('asidesForDoc：正文里的位置排序，整篇的排最后，嵌套分�
   session = stamp(session, outsider.threadId, 3)
 
   assert.deepEqual(
-    asidesForDoc(session).map((thread) => thread.id),
+    asidesForDoc(session, doc).map((thread) => thread.id),
     [early.threadId, late.threadId, lateNested.threadId, whole.threadId, wholeNested.threadId]
   )
   // The root is the text itself, never an aside.
-  assert.equal(asidesForDoc(session).some((thread) => thread.id === main), false)
-  assert.deepEqual(asidesForDoc(createSession()), [])
+  assert.equal(asidesForDoc(session, doc).some((thread) => thread.id === main), false)
+  assert.deepEqual(asidesForDoc(createSession(), doc), [])
 })
 
-test('docAsideRows：只列正文本身的旁问，旁问里的分支留给分支树', () => {
-  const doc = file('notes/a.md')
-  let session = { ...createSession(), doc }
+test('asidesForDoc：另一份文件的旁问不进来', () => {
+  const mine = file('notes/a.md')
+  const other = file('notes/b.md')
+  let session = createSession()
   const main = session.mainThreadId
+  const a = forkDocThread(session, main, { doc: mine, locator: locator(10, '开头'), after: null }, 'quick')
+  session = a.session
+  const b = forkDocThread(session, main, { doc: other, locator: locator(20, '别的'), after: null }, 'quick')
+  session = b.session
 
-  const aside = forkDocThread(session, main, locator(10, '开头'), 'quick', '开头')
-  session = aside.session
-  const whole = forkDocThread(session, main, { kind: 'whole' }, 'quick', '整篇')
-  session = whole.session
-  const nested = forkThread(session, aside.threadId, 'answer-1', 'quick')
-  session = nested.session
-
-  assert.deepEqual(
-    docAsideRows(session).map((thread) => thread.id),
-    [aside.threadId, whole.threadId]
-  )
-  assert.deepEqual(docAsideRows(createSession()), [])
+  assert.deepEqual(asidesForDoc(session, mine).map((thread) => thread.id), [a.threadId])
+  assert.deepEqual(asidesForDoc(session, other).map((thread) => thread.id), [b.threadId])
 })

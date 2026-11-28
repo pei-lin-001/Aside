@@ -16,7 +16,7 @@ import {
   sourceLines,
   splitByRanges
 } from '../src/renderer/src/docSource.ts'
-import { appendNode, createDocumentSession, forkDocThread, forkThread } from '../src/renderer/src/session.ts'
+import { appendNode, createSession, forkDocThread, forkThread } from '../src/renderer/src/session.ts'
 
 /** A mark as `docMarkers` hands one over. */
 const mark = (id, createdAt, start, end) => ({
@@ -158,20 +158,27 @@ test('linesOf：区间覆盖的行号，最后一个单元决定末行', () => {
 const TEXT = '# 标题\n\n第一段文字\n\n第二段文字\n'
 const DOC = { text: TEXT, hash: 'hash-1' }
 const DOC_REF = { kind: 'file', projectId: 'p1', path: 'a.md' }
+const OTHER_REF = { kind: 'file', projectId: 'p1', path: 'b.md' }
 
-function asideAt(session, start, end, docHash = DOC.hash) {
+/** A file aside on one passage of `doc`; the parent had no messages yet. */
+function asideAt(session, start, end, docHash = DOC.hash, doc = DOC_REF) {
   const locator = buildTextLocator({ text: TEXT, start, end, docHash })
-  return forkDocThread(session, session.mainThreadId, locator, undefined)
+  return forkDocThread(
+    session,
+    session.mainThreadId,
+    { doc, locator, after: null },
+    undefined
+  )
 }
 
 test('docMarkers 解出每条旁问的位置与状态，同一份正文不重算', () => {
-  let session = createDocumentSession(DOC_REF)
+  let session = createSession()
   const first = asideAt(session, 6, 11)
   session = first.session
   const second = asideAt(session, 14, 19)
   session = second.session
 
-  const marks = docMarkers(session, DOC)
+  const marks = docMarkers(session, DOC_REF, DOC)
   assert.deepEqual(
     marks.map((entry) => ({ id: entry.thread.id, state: entry.state, range: entry.range })),
     [
@@ -179,38 +186,43 @@ test('docMarkers 解出每条旁问的位置与状态，同一份正文不重算
       { id: second.threadId, state: 'exact', range: { start: 14, end: 19 } }
     ]
   )
-  assert.equal(docMarkers(session, DOC), marks)
+  assert.equal(docMarkers(session, DOC_REF, DOC), marks)
 
   // A re-read of the same session against different text resolves again, and the
   // passage is found where it moved to rather than where it used to be.
   const shifted = { text: '前言\n\n' + TEXT, hash: 'hash-2' }
-  const moved = docMarkers(session, shifted)
+  const moved = docMarkers(session, DOC_REF, shifted)
   assert.notEqual(moved, marks)
   assert.equal(moved[0].state, 'moved')
   assert.deepEqual(moved[0].range, { start: 10, end: 15 })
 })
 
 test('docMarkers 不画整篇旁问，也不画已经找不到的段落', () => {
-  let session = createDocumentSession(DOC_REF)
-  const whole = forkDocThread(session, session.mainThreadId, { kind: 'whole' }, undefined)
+  let session = createSession()
+  const whole = forkDocThread(
+    session,
+    session.mainThreadId,
+    { doc: DOC_REF, locator: { kind: 'whole' }, after: null },
+    undefined
+  )
   session = whole.session
   const aside = asideAt(session, 6, 11)
   session = aside.session
 
-  const marks = docMarkers(session, DOC)
+  const marks = docMarkers(session, DOC_REF, DOC)
   const wholeMark = marks.find((entry) => entry.thread.id === whole.threadId)
   assert.equal(wholeMark.state, 'exact')
   assert.equal(wholeMark.range, undefined)
   assert.deepEqual(mergeRanges(marks).map((range) => range.threadIds), [[aside.threadId]])
 
-  const gone = docMarkers(session, { text: '完全换掉的一段文字', hash: 'hash-3' })
+  const gone = docMarkers(session, DOC_REF, { text: '完全换掉的一段文字', hash: 'hash-3' })
   const lost = gone.find((entry) => entry.thread.id === aside.threadId)
   assert.equal(lost.state, 'lost')
   assert.equal(lost.range, undefined)
 })
 
 test('旁问里的分支共用同一条正文位置', () => {
-  let session = createDocumentSession(DOC_REF)
+  let session = createSession()
   const aside = asideAt(session, 6, 11)
   session = aside.session
   const node = { id: 'u1', role: 'user', content: '追问', createdAt: Date.now() }
@@ -218,7 +230,7 @@ test('旁问里的分支共用同一条正文位置', () => {
   const branch = forkThread(session, aside.threadId, node.id, undefined)
   session = branch.session
 
-  const marks = docMarkers(session, DOC)
+  const marks = docMarkers(session, DOC_REF, DOC)
   assert.deepEqual(
     marks.map((entry) => entry.range),
     [
@@ -229,6 +241,27 @@ test('旁问里的分支共用同一条正文位置', () => {
   // One passage, one mark; both asides ride on it.
   const [range] = mergeRanges(marks)
   assert.deepEqual(range.threadIds.slice().sort(), [aside.threadId, branch.threadId].sort())
+})
+
+test('docMarkers 只解那份文件的旁问，换文件重新算缓存', () => {
+  let session = createSession()
+  const mine = asideAt(session, 6, 11)
+  session = mine.session
+  const elsewhere = asideAt(session, 14, 19, DOC.hash, OTHER_REF)
+  session = elsewhere.session
+
+  // Two files in one conversation: each draws only its own asides.
+  assert.deepEqual(
+    docMarkers(session, DOC_REF, DOC).map((entry) => entry.thread.id),
+    [mine.threadId]
+  )
+  assert.deepEqual(
+    docMarkers(session, OTHER_REF, DOC).map((entry) => entry.thread.id),
+    [elsewhere.threadId]
+  )
+  // The cache is keyed by file as well as hash: the same text resolved for the
+  // other file is another answer, not this one.
+  assert.notEqual(docMarkers(session, DOC_REF, DOC), docMarkers(session, OTHER_REF, DOC))
 })
 
 // A whole file is drawn one line per span; the same splitting marks a run in

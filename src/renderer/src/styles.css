@@ -3576,7 +3576,9 @@ button.crumb:hover {
   gap: 6px;
   width: 100%;
   min-height: var(--ctl-sm);
-  padding: 3px 8px;
+  /* No block padding: the outline's stems span the whole row, so consecutive
+     rows must meet edge to edge or the lines break between them. */
+  padding: 0 8px;
   border-radius: var(--r-sm);
   font-size: var(--fs-sm);
   line-height: 1.4;
@@ -3597,6 +3599,41 @@ button.crumb:hover {
 }
 .thread-tree-row:focus-visible {
   outline-offset: -2px;
+}
+
+/* One cell per level. The cell's stem is its ::before (a full column for ├ and
+   │, the top half for └); its ::after is the arm out to the label. */
+.tree-guides {
+  display: flex;
+  align-self: stretch;
+  flex: 0 0 auto;
+}
+.tree-cell {
+  position: relative;
+  width: calc(var(--icon-gap) * 2);
+  height: 100%;
+}
+.tree-cell.is-line::before,
+.tree-cell.is-branch::before,
+.tree-cell.is-end::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  border-left: 1px solid var(--rule-2);
+}
+.tree-cell.is-end::before {
+  bottom: 50%;
+}
+.tree-cell.is-branch::after,
+.tree-cell.is-end::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  border-top: 1px solid var(--rule-2);
 }
 
 .thread-tree-dot {

@@ -10,7 +10,8 @@
  * convention `anchor.ts` uses.
  */
 
-import type { Session, Thread } from '../../shared/types'
+import type { DocRef, Session, Thread } from '../../shared/types'
+import { docKey } from '../../shared/docRef.ts'
 import { resolveAnchor, type AnchorState } from './anchor.ts'
 import { asidesForDoc, docAnchorOf } from './session.ts'
 
@@ -244,35 +245,47 @@ export function splitByRanges(text: string, start: number, ranges: readonly Asid
   return pieces
 }
 
-/** `session.threads` → document hash → the marks for that pair. */
-const markerCache = new WeakMap<object, Map<string, DocMark[]>>()
+/** `session.threads` → docKey → document hash → the marks for that triple. */
+const markerCache = new WeakMap<object, Map<string, Map<string, DocMark[]>>>()
 
 /**
- * Every aside on this document, resolved against the text as it is now.
+ * Every aside on this file, resolved against the text as it is now.
  *
- * Both the marks in the text and the list in the margin read this one answer,
- * so they cannot disagree about where an aside sits or whether it moved. The
- * work is kept per `session.threads` and per hash: the same document resolved
- * twice hands back the same array, and a re-read only resolves the new text.
+ * The filter is the file, not the session: a conversation may have asked about
+ * several files, and each one draws only its own marks. Both the marks in the
+ * text and the list in the margin read this one answer, so they cannot
+ * disagree about where an aside sits or whether it moved. The work is kept per
+ * `session.threads`, per file and per hash: the same file resolved twice hands
+ * back the same array, and a re-read only resolves the new text.
  */
-export function docMarkers(session: Session, doc: { text: string; hash: string }): DocMark[] {
-  let byHash = markerCache.get(session.threads)
+export function docMarkers(
+  session: Session,
+  doc: DocRef,
+  text: { text: string; hash: string }
+): DocMark[] {
+  let byDoc = markerCache.get(session.threads)
+  if (!byDoc) {
+    byDoc = new Map()
+    markerCache.set(session.threads, byDoc)
+  }
+  const key = docKey(doc)
+  let byHash = byDoc.get(key)
   if (!byHash) {
     byHash = new Map()
-    markerCache.set(session.threads, byHash)
+    byDoc.set(key, byHash)
   }
-  const cached = byHash.get(doc.hash)
+  const cached = byHash.get(text.hash)
   if (cached) return cached
 
   const marks: DocMark[] = []
-  for (const thread of asidesForDoc(session)) {
+  for (const thread of asidesForDoc(session, doc)) {
     // A branch inside an aside points into an answer, which sits beside the
     // passage, so it shares the nearest doc anchor above it.
-    const locator = docAnchorOf(session, thread.id)
-    if (!locator) continue
-    const resolved = resolveAnchor(locator, doc)
+    const anchor = docAnchorOf(session, thread.id)
+    if (!anchor) continue
+    const resolved = resolveAnchor(anchor.locator, text)
     marks.push(resolved.range ? { thread, state: resolved.state, range: resolved.range } : { thread, state: resolved.state })
   }
-  byHash.set(doc.hash, marks)
+  byHash.set(text.hash, marks)
   return marks
 }

@@ -1,4 +1,5 @@
-import type { DocumentSection, PromptOverrides } from './prompts'
+import type { DocumentExcerpt } from './docExcerpt'
+import type { PromptOverrides } from './prompts'
 import type { ThemePreference } from './theme'
 import type { TextEncoding } from './textEncoding'
 
@@ -211,14 +212,26 @@ export interface Project {
 
 /**
  * Where a thread grew from. A node anchor cuts its parent thread at that
- * message; a document anchor has no node, so the child inherits the parent
- * whole.
+ * message. A file anchor cuts it at `after`: the parent's last message when the
+ * aside was opened, so a file aside sees the conversation as it stood then and
+ * not whatever the main column said afterwards.
  */
 export type Anchor =
   | { kind: 'node'; nodeId: string }
-  | { kind: 'doc'; locator: DocLocator }
+  | {
+      kind: 'doc'
+      /** The file this aside was opened in; a conversation may touch several. */
+      doc: DocRef
+      locator: DocLocator
+      /**
+       * The parent thread's last message at creation. `null` means the parent
+       * had none (nothing is inherited); absent only in files written before
+       * this field, where the parent came whole.
+       */
+      after?: string | null
+    }
 
-/** Where in the document a document-anchored aside points. */
+/** Where in a file a file-anchored aside points. */
 export type DocLocator =
   /** Ask about the whole text: no position and no marks. */
   | { kind: 'whole' }
@@ -251,6 +264,11 @@ export interface Thread {
   anchor?: Anchor
   /** The passage the reader selected when forking, kept for the breadcrumb. */
   quote?: string
+  /**
+   * The file text this aside's first question carries, planned when it was
+   * opened; see `src/shared/docExcerpt.ts`.
+   */
+  excerpt?: DocumentExcerpt
   nodeIds: string[]
   presetId?: string
   thinking?: string
@@ -303,8 +321,9 @@ export interface NoteSummary {
 }
 
 /**
- * The text a session is about. `file` is the only kind with a code path today;
- * `paper` and `draft` are reserved so the type does not shift under them later.
+ * A text a conversation or an aside points at. `file` is the only kind with a
+ * code path today; `paper` and `draft` are reserved so the type does not shift
+ * under them later.
  */
 export type DocRef =
   | { kind: 'file'; projectId: string; path: string } // relative to the project root, '/'-separated
@@ -354,7 +373,11 @@ export interface Session {
   mainThreadId: string
   /** Set when the conversation lives inside a project folder. */
   projectId?: string
-  /** The text this session is an aside about; absent for a plain conversation. */
+  /**
+   * The file an old document session was about. New conversations never set it;
+   * it survives so a legacy session still finds its tool root, its clickable
+   * paths and its file asides' anchor text.
+   */
   doc?: DocRef
   /**
    * Structure version of the session file, mapped on read by `sessionSchema.ts`.
@@ -386,7 +409,7 @@ export interface SessionMeta {
   title: string
   updatedAt: number
   projectId?: string
-  /** The document this session is an aside about; the rail opens it by `docKey()`. */
+  /** The file a legacy document session was about; the rail opens it by `docKey()`. */
   doc?: DocRef
   usage?: Usage
 }
@@ -491,11 +514,6 @@ export interface ChatRequest {
   root?: string
   /** The reader's replacements for the built-in prompts; blank means built-in. */
   prompts?: PromptOverrides
-  /**
-   * The document this conversation is an aside about, already planned by the
-   * renderer: it owns the text, so the main process never reads it.
-   */
-  document?: DocumentSection
   /**
    * The context window to ask the server for. Only Ollama needs it (its default
    * is a few thousand tokens). It must stay constant across requests: a changed

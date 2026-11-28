@@ -7,7 +7,7 @@ import { docMarkers, linesOf, type DocMark } from './docSource'
 import { Icon } from './icons/Icon'
 import { MarkdownView } from './Markdown'
 import {
-  docAsideRows,
+  asidesForDoc,
   inheritedNodes,
   threadChain,
   threadLabel,
@@ -249,7 +249,8 @@ function DocAsideList({ onClose }: { onClose: () => void }) {
 
   // A snapshot of another file belongs to the view the reader is leaving; the
   // list must not resolve this file's asides against that text.
-  const wanted = openDoc && session?.doc ? docKey(session.doc) : undefined
+  const doc = openDoc?.doc
+  const wanted = doc ? docKey(doc) : undefined
   const file = openDoc?.status === 'ready' && openDoc.key === wanted ? openDoc.file : undefined
   // Only a file that was read (or is gone) can say a passage moved away from
   // it; while the read is still in flight every aside would look lost for a
@@ -259,16 +260,20 @@ function DocAsideList({ onClose }: { onClose: () => void }) {
   const text = file?.text ?? ''
   const marks = useMemo(
     () =>
-      session
-        ? docMarkers(session, file ? { text: file.text, hash: file.hash } : NO_TEXT)
+      session && doc
+        ? docMarkers(session, doc, file ? { text: file.text, hash: file.hash } : NO_TEXT)
         : NO_MARKS,
-    [session?.threads, file?.text, file?.hash]
+    [session?.threads, doc, file?.text, file?.hash]
   )
   const listed = useMemo(() => {
-    if (!session) return NO_MARKS
-    const rows = new Set(docAsideRows(session).map((thread) => thread.id))
+    if (!session || !doc) return NO_MARKS
+    const rows = new Set(
+      asidesForDoc(session, doc)
+        .filter((thread) => thread.parentThreadId === session.mainThreadId)
+        .map((thread) => thread.id)
+    )
     return marks.filter((mark) => rows.has(mark.thread.id))
-  }, [marks, session?.threads])
+  }, [marks, session?.threads, doc])
 
   const open = (mark: DocMark) => {
     focus(mark.thread.id)
@@ -322,6 +327,12 @@ function DocAsideList({ onClose }: { onClose: () => void }) {
     </>
   )
 }
+
+/**
+ * Rows past this depth share the last cell: the indent stops growing there,
+ * which is what the old `min(depth, 8)` padding did too.
+ */
+const MAX_TREE_LEVELS = 8
 
 /**
  * The branch tree: mounted only while open, so its session subscription and its
@@ -389,12 +400,19 @@ function ThreadTree({
             row.depth === 0 ? ' is-root' : ''
           }`}
           aria-current={row.id === focusId ? 'true' : undefined}
-          style={{ paddingLeft: 8 + Math.min(row.depth, 8) * 12 }}
           onClick={() => {
             onFocus(row.depth === 0 ? null : row.id)
             onClose()
           }}
         >
+          {row.depth > 0 && (
+            <span className="tree-guides" aria-hidden="true">
+              {row.guides.slice(0, MAX_TREE_LEVELS - 1).map((line, index) => (
+                <span key={index} className={`tree-cell ${line ? 'is-line' : 'is-blank'}`} />
+              ))}
+              <span className={`tree-cell ${row.last ? 'is-end' : 'is-branch'}`} />
+            </span>
+          )}
           {row.empty && <span className="thread-tree-dot" aria-hidden="true" />}
           <span className="thread-tree-label">{row.label}</span>
           <span className="thread-tree-count">{row.nodeCount}</span>

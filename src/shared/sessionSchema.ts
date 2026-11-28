@@ -1,5 +1,6 @@
+import { normalizeExcerpt } from './docExcerpt.ts'
 import { normalizeDocRef } from './docRef.ts'
-import type { Anchor, DocLocator, Session, Thread } from './types'
+import type { Anchor, DocLocator, DocRef, Session, Thread } from './types'
 
 // Moved to `docRef.ts` with the key and the label; re-exported because the
 // session format is read through this module.
@@ -10,7 +11,7 @@ export { normalizeDocRef }
  * schema: the two files evolve on their own, and a session file may stay at an
  * older number forever until it is saved again.
  */
-export const SESSION_SCHEMA = 2
+export const SESSION_SCHEMA = 3
 
 /**
  * A thread as it is written. The in-memory thread knows only its `anchor`; the
@@ -19,7 +20,7 @@ export const SESSION_SCHEMA = 2
  * what keeps the two from ever disagreeing.
  */
 export interface StoredThread extends Thread {
-  /** The fork node when the anchor is a message; null for a document anchor. */
+  /** The fork node when the anchor is a message; null for a file anchor. */
   forkFromNodeId: string | null
 }
 
@@ -61,42 +62,68 @@ function textLocator(value: Record<string, unknown>): DocLocator | undefined {
  * An anchor read from disk. A locator `kind` this build does not know (a page
  * added by a later stage) is kept as-is: `resolveAnchor()` reports it as lost,
  * and dropping it here would throw away a position a newer build wrote.
+ *
+ * A file anchor written before anchors carried their file falls back to the
+ * session's own `doc`: that is exactly what a stage-2 document session meant,
+ * and its asides would otherwise lose their marks and their excerpt lookup.
+ * With neither, the anchor is dropped (the thread and its quote stay, and the
+ * parent comes whole) rather than guessed at.
  */
-function anchorFrom(value: unknown): Anchor | undefined {
+function anchorFrom(value: unknown, sessionDoc: DocRef | undefined): Anchor | undefined {
   if (!isRecord(value)) return undefined
   if (value.kind === 'node')
     return filled(value.nodeId) ? { kind: 'node', nodeId: value.nodeId } : undefined
   if (value.kind !== 'doc' || !isRecord(value.locator)) return undefined
+  const doc = normalizeDocRef(value.doc) ?? sessionDoc
+  if (!doc) return undefined
   const locator = value.locator
-  if (locator.kind === 'whole') return { kind: 'doc', locator: { kind: 'whole' } }
+  // Three states, and all three mean something: a string cuts the parent there,
+  // null says it was empty, and a missing field is a file from before `after`
+  // existed and means the parent came whole.
+  const after =
+    value.after === null
+      ? { after: null }
+      : filled(value.after)
+        ? { after: value.after }
+        : {}
+  if (locator.kind === 'whole') return { kind: 'doc', doc, locator: { kind: 'whole' }, ...after }
   if (locator.kind === 'text') {
     const text = textLocator(locator)
-    return text ? { kind: 'doc', locator: text } : undefined
+    return text ? { kind: 'doc', doc, locator: text, ...after } : undefined
   }
   if (!filled(locator.kind)) return undefined
-  return { kind: 'doc', locator: locator as unknown as DocLocator }
+  return { kind: 'doc', doc, locator: locator as unknown as DocLocator, ...after }
 }
 
 /**
  * One thread as it lives in memory. A broken anchor falls back to the stored
  * mirror, which is exactly the fork point older files carry; the mirror itself
- * never survives into the in-memory object. A value that is not an object is
- * dropped alone — one damaged thread must not cost the whole session.
+ * never survives into the in-memory object. A bad excerpt is dropped on its own
+ * and the rest of the thread is kept. A value that is not an object is dropped
+ * alone — one damaged thread must not cost the whole session.
  */
-function normalizeThread(value: unknown): Thread | undefined {
+function normalizeThread(value: unknown, sessionDoc: DocRef | undefined): Thread | undefined {
   if (!isRecord(value)) return undefined
-  const { anchor: rawAnchor, forkFromNodeId, ...rest } = value
+  const { anchor: rawAnchor, forkFromNodeId, excerpt: rawExcerpt, ...rest } = value
   const anchor =
-    anchorFrom(rawAnchor) ??
+    anchorFrom(rawAnchor, sessionDoc) ??
     (filled(forkFromNodeId) ? { kind: 'node' as const, nodeId: forkFromNodeId } : undefined)
-  return { ...(rest as unknown as Thread), ...(anchor ? { anchor } : {}) }
+  // An excerpt is the file a file anchor is about; with no file anchor left
+  // (a dropped anchor, or one that fell back to a message) there is no file to
+  // name, and the first question falls back to the note and the quote.
+  const excerpt = anchor?.kind === 'doc' ? normalizeExcerpt(rawExcerpt) : undefined
+  return {
+    ...(rest as unknown as Thread),
+    ...(anchor ? { anchor } : {}),
+    ...(excerpt ? { excerpt } : {})
+  }
 }
 
 /**
- * A session file read into the in-memory shape. Only `schema`, `doc` and the
- * threads' anchors are touched: nodes are passed through untouched, because a
- * rebuilt node would lose `parts`, `processMs`, `timing`, `wire` or `usage` in
- * whichever field the rebuild forgot.
+ * A session file read into the in-memory shape. Only `schema`, `doc`, the
+ * threads' anchors and their excerpts are touched: nodes are passed through
+ * untouched, because a rebuilt node would lose `parts`, `processMs`, `timing`,
+ * `wire` or `usage` in whichever field the rebuild forgot.
  *
  * Strictness matches `saveSession()`: only a non-object, or one without both
  * maps, is refused. A bad doc or one bad anchor is dropped on its own.
@@ -104,13 +131,13 @@ function normalizeThread(value: unknown): Thread | undefined {
 export function normalizeSession(stored: unknown): Session | null {
   if (!isRecord(stored)) return null
   if (!isRecord(stored.nodes) || !isRecord(stored.threads)) return null
+  const document = normalizeDocRef(stored.doc)
   const threads: Record<string, Thread> = {}
   for (const [id, value] of Object.entries(stored.threads)) {
-    const thread = normalizeThread(value)
+    const thread = normalizeThread(value, document)
     if (thread) threads[id] = thread
   }
   const { schema, doc, threads: _threads, ...rest } = stored
-  const document = normalizeDocRef(doc)
   return {
     ...(rest as unknown as Session),
     schema: finite(schema) ? schema : 1,
@@ -124,8 +151,8 @@ export function normalizeSession(stored: unknown): Session | null {
  * thread writes its anchor and the derived mirror; everything else is written
  * as it is in memory.
  *
- * An invalid doc throws instead of being dropped: silently losing it would turn
- * a document session into a plain conversation whose asides point at nothing.
+ * An invalid doc throws instead of being dropped: silently losing it would
+ * leave a legacy session whose asides point at a file it can no longer name.
  */
 export function storedSession(session: Session): StoredSession {
   const doc = session.doc === undefined ? undefined : normalizeDocRef(session.doc)

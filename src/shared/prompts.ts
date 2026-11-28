@@ -1,13 +1,13 @@
 /**
  * What the model is told before it answers.
  *
- * One system prompt per document, and the same bytes for every request inside
+ * One system prompt per conversation, and the same bytes for every request in
  * it. Providers cache by exact prefix starting at the system prompt, and a
  * branch inherits the main column's messages: only a shared system prompt lets
- * that long history be a cache hit. A document is the shared prefix of every
- * aside on it, and what makes one aside an aside travels in its first question
- * (`branchNote`, `DOC_ASIDE_PROMPT`), after the inherited history and stable
- * from turn to turn.
+ * that long history be a cache hit. A file is not part of the prompt — every
+ * thread sees one prompt — so what makes one aside an aside, and the file text
+ * it is about, travels in its first question (`branchNote`,
+ * `DOC_ASIDE_PROMPT`), after the inherited history and stable from turn to turn.
  *
  * Both audiences still share the same contracts. The main system prompt opens
  * with the role (a tutor beside the reader); both must make the explanation land
@@ -200,13 +200,14 @@ export const BRANCH_PROMPT = [
 ].join('\n')
 
 /**
- * The same kind of aside note, for a passage of a document the reader is
- * reading. There is no main answer to explain from, so it names the passage
- * and leaves the rest of the branch rules alone. Not a rewriteable slot yet:
- * the settings page lists three, and a fourth is a later decision.
+ * The same kind of aside note, for a passage of a file the reader is reading.
+ * There is no main answer to explain from, so it names the passage and leaves
+ * the rest of the branch rules alone. The file's own text travels with the
+ * first question, not in the system prompt. Not a rewriteable slot yet: the
+ * settings page lists three, and a fourth is a later decision.
  */
 export const DOC_ASIDE_PROMPT = [
-  '（这是一条正文旁问：读者正在读上面给出的正文，划出其中一段来问你；没有划出段落时，他问的是整篇。）',
+  '（这是一条文件旁问：读者在文件里划出了这一段来问你。）',
   '- 他多半是这一段没看懂。先找出卡住他的那一两个点：一个没解释的词，一步跳过的推理，或者一个太抽象、抓不住的说法。只补这几处，补到他能回去把这一段读懂。',
   '- 不要用同样的术语再说一遍。从最具体的东西讲起：一个小到能手算的例子，再回到原文。',
   '- 从这一段直接接着讲：不要重新介绍整篇文档，不要复述他刚读过的内容，也不顺势展开新的话题。',
@@ -250,43 +251,19 @@ export function docAsideNote(): string {
 }
 
 /**
- * What the system prompt says about the text the reader is in. The three modes
- * differ in how much of it the model can see, so the model never has to guess
- * whether the quote in front of it is the whole document or a passage.
+ * The system prompt: one role, one explanation contract, the project sandbox
+ * when there is one, and the figure contract last. It depends only on what the
+ * reader chose, never on a thread or a file — every thread of a conversation
+ * sends these same bytes, which is what lets a branch inherit the main column's
+ * history as a cache hit.
  */
-export interface DocumentSection {
-  title: string
-  /** The whole text, the outline, or '' in `title` mode. */
-  text: string
-  /** Which of the three openings below applies. */
-  mode: 'whole' | 'outline' | 'title'
-}
-
-/**
- * The document block as it lands in the system prompt. `title` mode is one
- * merged line with no body: the plan only chooses it when the window cannot
- * hold any of the text, and even then the model has to know which document the
- * quote belongs to.
- */
-export function documentSectionText(document: DocumentSection): string {
-  if (document.mode === 'title') {
-    return `（读者正在读的正文：${document.title}。这个模型的窗口放不下全文，只有引文会随问题附上。）`
-  }
-  const head = `（以下是读者正在读的正文：${document.title}）\n${document.text}`
-  return document.mode === 'outline'
-    ? `${head}\n\n（正文太长，这里只有提纲；与问题相关的那一段会随问题附上。）`
-    : head
-}
-
 export function systemPromptFor(input: {
   root?: string
   prompts?: PromptOverrides
-  document?: DocumentSection
 }): string {
   const parts = [slot(input.prompts?.main, MAIN_PROMPT), PLAIN_RULES]
-  // The material comes before where to work in it, and the figure contract stays
-  // last because it is the most task-specific block.
-  if (input.document) parts.push(documentSectionText(input.document))
+  // Where to work in the material follows what to say; the figure contract
+  // stays last because it is the most task-specific block.
   if (input.root) parts.push(projectSection(input.root))
   parts.push(slot(input.prompts?.figure, FIGURE_RULES))
   return parts.join('\n\n')

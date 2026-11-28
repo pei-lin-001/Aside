@@ -1,5 +1,4 @@
 import type { Session } from '../../../shared/types'
-import { blankDocumentSession } from '../session'
 import { reportError } from './notice'
 
 const sessionSaveTimers = new Map<string, number>()
@@ -22,23 +21,8 @@ function enqueueSessionSave(session: Session): Promise<boolean> {
   )
 }
 
-export function persist(
-  session: Session,
-  immediate = false,
-  options?: { force?: boolean }
-): Promise<boolean> {
+export function persist(session: Session, immediate = false): Promise<boolean> {
   if (deletedSessions.has(session.id)) return Promise.resolve(false)
-  // A document session with nothing asked yet is not a conversation: opening a
-  // file and switching away must not leave an empty file on disk. The condition
-  // is "no aside at all", not "no messages", so a passage the reader selected
-  // and walked away from still reaches the disk.
-  if (!options?.force && blankDocumentSession(session)) {
-    const pending = sessionSaveTimers.get(session.id)
-    if (pending !== undefined) window.clearTimeout(pending)
-    sessionSaveTimers.delete(session.id)
-    // Nothing was written and nothing failed; there is simply nothing to save.
-    return Promise.resolve(true)
-  }
   const pending = sessionSaveTimers.get(session.id)
   if (pending !== undefined) {
     window.clearTimeout(pending)

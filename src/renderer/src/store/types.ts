@@ -108,11 +108,6 @@ interface Store {
   removeSession(id: string): Promise<void>
   /** Resolves false when nothing was sent, so the composer keeps the draft. */
   send(threadId: string, text: string, attachments?: AttachmentRef[]): Promise<boolean>
-  /**
-   * Asks the open document's whole-text aside, creating it on the first ask.
-   * Resolves false when nothing was sent, so the composer keeps the draft.
-   */
-  askAside(text: string, attachments?: AttachmentRef[]): Promise<boolean>
   nameSession(id: string): Promise<void>
   retry(threadId: string): Promise<void>
   stop(): void
@@ -187,7 +182,7 @@ export type SessionsSlice = Pick<
 
 export type ViewSlice = Pick<Store, 'setView'>
 
-export type StreamSlice = Pick<Store, 'send' | 'askAside' | 'retry' | 'stop' | 'approveTool'>
+export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool'>
 
 export type ThreadsSlice = Pick<Store, 'fork' | 'setPreset' | 'setThinking'>
 

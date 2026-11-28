@@ -4,14 +4,12 @@ import test from 'node:test'
 import {
   addUsage,
   appendNode,
-  blankDocumentSession,
+  asidesForDoc,
   contextMessages,
   contextSize,
-  createDocumentSession,
   createSession,
   depthOf,
   docAnchorOf,
-  docComposerThreadId,
   effectiveContextLimit,
   estimateTokens,
   forkDocThread,
@@ -29,12 +27,13 @@ import {
   threadOutline,
   threadsForkedAt,
   totalUsage,
-  wholeAside,
   withQuote
 } from '../src/renderer/src/session.ts'
 import { referencedAttachmentIds } from '../src/shared/attachments.ts'
+import { excerptText } from '../src/shared/docExcerpt.ts'
 import { branchNote, docAsideNote, systemPromptFor } from '../src/shared/prompts.ts'
-import { planDocumentContext } from '../src/renderer/src/documentContext.ts'
+import { planExcerpt, requestPlan } from '../src/renderer/src/documentContext.ts'
+import { buildTextLocator } from '../src/renderer/src/anchor.ts'
 
 /** The built-in note every branch's first question opens with. */
 const NOTE = branchNote()
@@ -629,6 +628,20 @@ test('分支树按深度列出全部线程，含兄弟与空分支', () => {
   assert.equal(rows.at(-1).empty, false)
   assert.equal(rows.find((row) => row.id === blank.threadId)?.empty, true)
   assert.equal(rows.length, 5)
+
+  // Connectors: a row keeps a stem per ancestor that still has a later sibling,
+  // and draws └ only when it is the last of its own siblings. Root rows have no
+  // ancestor cells at all.
+  assert.deepEqual(
+    rows.map((row) => [row.id, row.guides, row.last]),
+    [
+      [mainThreadId, [], true],
+      [firstBranchId, [], false],
+      [nestedBranchId, [true], true],
+      [blank.threadId, [true, false], true],
+      [sibling.threadId, [], true]
+    ]
+  )
 })
 
 test('分支树不会因为父线程缺失而漏掉线程', () => {
@@ -650,6 +663,47 @@ test('分支树不会因为父线程缺失而漏掉线程', () => {
   assert.equal(rows.at(-1).id, 'lost')
   assert.equal(rows.at(-1).depth, 0)
   assert.equal(rows.at(-1).empty, true)
+  // An orphan starts its own tree: no ancestors to continue, so it is a root.
+  assert.deepEqual(rows.at(-1).guides, [])
+  assert.equal(rows.at(-1).last, true)
+})
+
+test('分支树的连线：深层、兄弟与闭合子树之后开的分支', () => {
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '问'))
+  session = append(session, main, message('a1', 'assistant', '答'))
+
+  const a = forkThread(session, main, 'a1', 'quick')
+  session = a.session
+  const a1 = forkThread(session, a.threadId, 'a1', 'quick')
+  session = a1.session
+  const a1a = forkThread(session, a1.threadId, 'a1', 'quick')
+  session = a1a.session
+
+  // A second child of A1, forked once A1a's branch had already closed.
+  const a1b = forkThread(session, a1.threadId, 'a1', 'quick')
+  session = a1b.session
+  // A second child of A, and a thread of the root, both forked after the deep
+  // subtree was complete: none of its closed columns may run under them.
+  const a2 = forkThread(session, a.threadId, 'a1', 'quick')
+  session = a2.session
+  const b = forkThread(session, main, 'a1', 'quick')
+  session = b.session
+
+  const rows = threadOutline(session)
+  assert.deepEqual(
+    rows.map((row) => [row.id, row.depth, row.guides, row.last]),
+    [
+      [main, 0, [], true],
+      [a.threadId, 1, [], false],
+      [a1.threadId, 2, [true], false],
+      [a1a.threadId, 3, [true, true], false],
+      [a1b.threadId, 3, [true, true], true],
+      [a2.threadId, 2, [true], true],
+      [b.threadId, 1, [], true]
+    ]
+  )
 })
 
 test('预算里算上系统提示词，否则一请求就超窗', () => {
@@ -796,100 +850,9 @@ test('锚点算法与旧算法拼出的消息逐字节相同', () => {
   )
 })
 
-test('文档会话：根线程零消息，旁问只带自己的消息，首问用文档旁注', () => {
-  let session = { ...createSession(), doc: { kind: 'file', projectId: 'p1', path: 'notes/a.md' } }
-  const main = session.mainThreadId
-  // The main thread is the document itself: it has no messages and is not sent.
-  assert.deepEqual(contextMessages(session, main), [])
+const docFile = (path, projectId = 'p1') => ({ kind: 'file', projectId, path })
 
-  const aside = forkDocThread(session, main, { kind: 'whole' }, 'quick')
-  session = aside.session
-  session = append(session, aside.threadId, message('d1', 'user', '整篇讲什么'))
-  session = append(session, aside.threadId, message('d2', 'assistant', '讲的是……'))
-
-  assert.deepEqual(session.threads[aside.threadId].anchor, {
-    kind: 'doc',
-    locator: { kind: 'whole' }
-  })
-  assert.deepEqual(inheritedNodes(session, aside.threadId), [])
-  // Without a caller-supplied document note the first question is just the
-  // question; the branch's note is never used for a document anchor.
-  assert.deepEqual(contextMessages(session, aside.threadId).map(({ content }) => content), [
-    '整篇讲什么',
-    '讲的是……'
-  ])
-  const noted = contextMessages(session, aside.threadId, 0, undefined, 0, {
-    documentNote: DOC_NOTE
-  })
-  assert.equal(noted[0].content, withQuote('整篇讲什么', undefined, DOC_NOTE))
-  assert.ok(!noted[0].content.includes(NOTE))
-})
-
-test('正文锚点的线程继承父线程全部，旁问里再开的分支仍按分叉点', () => {
-  let session = createSession()
-  const main = session.mainThreadId
-  session = append(session, main, message('u1', 'user', '主问题'))
-  session = append(session, main, message('a1', 'assistant', '主回答'))
-  session = append(session, main, message('u2', 'user', '后续问题'))
-  session = append(session, main, message('a2', 'assistant', '后续回答'))
-
-  const aside = forkDocThread(session, main, { kind: 'whole' }, 'quick', '整篇')
-  session = aside.session
-  session = append(session, aside.threadId, message('d1', 'user', '整篇讲什么'))
-  session = append(session, aside.threadId, message('d2', 'assistant', '讲的是……'))
-
-  // A document anchor is not a message: the parent thread comes whole.
-  assert.deepEqual(inheritedNodes(session, aside.threadId).map((node) => node.id), [
-    'u1',
-    'a1',
-    'u2',
-    'a2'
-  ])
-
-  const nested = forkThread(session, aside.threadId, 'd2', 'quick')
-  session = nested.session
-  session = append(session, nested.threadId, message('e1', 'user', '再追问'))
-
-  // The branch inside the aside follows the old rule: the aside up to its last
-  // answer, then the branch's own question with the branch note; the aside's own
-  // first question keeps the document note.
-  assert.deepEqual(
-    contextMessages(session, nested.threadId, 0, undefined, 0, { documentNote: DOC_NOTE }).map(
-      ({ content }) => content
-    ),
-    [
-      '主问题',
-      '主回答',
-      '后续问题',
-      '后续回答',
-      withQuote('整篇讲什么', '整篇', DOC_NOTE),
-      '讲的是……',
-      withQuote('再追问', undefined, NOTE)
-    ]
-  )
-  assert.deepEqual(
-    threadsForkedAt(session, 'd2').map((thread) => thread.id),
-    [nested.threadId]
-  )
-  // A document anchor forks from the text, not from a message.
-  assert.deepEqual(threadsForkedAt(session, 'd1'), [])
-})
-
-/** A long markdown document: the outline fits where the whole text does not. */
-function docText() {
-  const lines = ['# 第一章 起点']
-  for (let i = 1; i <= 120; i += 1)
-    lines.push(`第一章第 ${i} 行：这一段写得很长，目的是让整篇正文放不进系统提示词。`)
-  lines.push('## 1.1 梯度下降')
-  for (let i = 1; i <= 120; i += 1)
-    lines.push(`梯度下降第 ${i} 行：沿着负梯度方向走一步，步长由学习率决定。`)
-  lines.push('## 1.2 学习率')
-  for (let i = 1; i <= 120; i += 1)
-    lines.push(`学习率第 ${i} 行：太大就震荡，太小就走得慢。`)
-  return lines.join('\n')
-}
-
-/** A text locator only plans the window here; resolving it is another module. */
+/** A text locator only carries line numbers here; resolving is another module. */
 function docLocator(lineStart, lineEnd, text) {
   return {
     kind: 'text',
@@ -904,189 +867,319 @@ function docLocator(lineStart, lineEnd, text) {
   }
 }
 
-test('同一篇文档上的两条旁问拿到逐字节相同的系统提示词', () => {
-  const text = docText()
-  const first = planDocumentContext({
-    title: '优化笔记',
-    text,
-    anchor: docLocator(160, 161, '沿着负梯度方向走一步'),
-    base: 1000,
-    limit: 4000
-  })
-  const second = planDocumentContext({
-    title: '优化笔记',
-    text,
-    anchor: docLocator(260, 261, '太大就震荡'),
-    base: 1000,
-    limit: 4000
-  })
+test('文件旁问的 after 把父线程截在创建那一刻', () => {
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '主问题'))
+  session = append(session, main, message('a1', 'assistant', '主回答'))
+  session = append(session, main, message('u2', 'user', '后来的问题'))
+  session = append(session, main, message('a2', 'assistant', '后来的回答'))
 
-  // The document is the shared prefix of every aside on it: the anchor moves,
-  // the prompt does not.
-  assert.equal(
-    systemPromptFor({ document: first.section }),
-    systemPromptFor({ document: second.section })
+  const aside = forkDocThread(
+    session,
+    main,
+    { doc: docFile('notes/a.md'), locator: { kind: 'whole' }, after: 'a1' },
+    'quick',
+    '整篇'
   )
-  assert.match(systemPromptFor({ document: first.section }), /优化笔记/)
-  assert.notDeepEqual(first.window, second.window)
+  session = aside.session
+  session = append(session, aside.threadId, message('d1', 'user', '这一段什么意思'))
+
+  // Only what was in the main column when the aside was opened travels with it;
+  // the main column growing afterwards cannot change its prefix.
+  assert.deepEqual(inheritedNodes(session, aside.threadId).map((node) => node.id), ['u1', 'a1'])
+  assert.deepEqual(
+    contextMessages(session, aside.threadId, 0, undefined, 0, {
+      documentNote: DOC_NOTE
+    }).map(({ content }) => content),
+    ['主问题', '主回答', withQuote('这一段什么意思', '整篇', DOC_NOTE)]
+  )
+
+  // A branch inside the file aside speaks with the branch note; the aside's own
+  // first question keeps the file note.
+  session = append(session, aside.threadId, message('d2', 'assistant', '意思是……'))
+  const nested = forkThread(session, aside.threadId, 'd2', 'quick')
+  session = nested.session
+  session = append(session, nested.threadId, message('e1', 'user', '再追问'))
+  assert.deepEqual(
+    contextMessages(session, nested.threadId, 0, undefined, 0, {
+      note: NOTE,
+      documentNote: DOC_NOTE
+    }).map(({ content }) => content),
+    [
+      '主问题',
+      '主回答',
+      withQuote('这一段什么意思', '整篇', DOC_NOTE),
+      '意思是……',
+      withQuote('再追问', undefined, NOTE)
+    ]
+  )
 })
 
-test('文档旁问的首问带旁注、窗口和引文，后续轮次逐字节重放', () => {
-  const text = docText()
-  const quote = '沿着负梯度方向走一步'
-  const anchor = docLocator(160, 161, quote)
-  const plan = planDocumentContext({ title: '优化笔记', text, anchor, base: 1000, limit: 4000 })
-  assert.equal(plan.section.mode, 'outline')
-  assert.ok(plan.window)
-
-  let session = { ...createSession(), doc: { kind: 'file', projectId: 'p1', path: 'notes/优化.md' } }
+test('after: null 的旁问什么都不继承，旧锚点没有 after 则整个继承', () => {
+  let session = createSession()
   const main = session.mainThreadId
-  const aside = forkDocThread(session, main, anchor, 'quick', quote)
+  session = append(session, main, message('u1', 'user', '主问题'))
+  session = append(session, main, message('a1', 'assistant', '主回答'))
+
+  // The parent was empty when this one was created.
+  const fresh = forkDocThread(
+    session,
+    main,
+    { doc: docFile('notes/a.md'), locator: { kind: 'whole' }, after: null },
+    'quick'
+  )
+  session = append(fresh.session, fresh.threadId, message('d1', 'user', '这是什么'))
+  assert.deepEqual(inheritedNodes(session, fresh.threadId), [])
+
+  // A file written before `after` existed: the parent comes whole.
+  const old = forkDocThread(
+    session,
+    main,
+    { doc: docFile('notes/b.md'), locator: { kind: 'whole' } },
+    'quick'
+  )
+  session = old.session
+  assert.deepEqual(inheritedNodes(session, old.threadId).map((node) => node.id), ['u1', 'a1'])
+})
+
+test('文件旁问的首问带旁注、文件和引文，第二轮逐字节重放', () => {
+  const text = '# 优化笔记\n\n第一步：沿着负梯度方向走一步。\n'
+  const quote = '沿着负梯度方向走一步'
+  const start = text.indexOf(quote)
+  const locator = buildTextLocator({ text, start, end: start + quote.length, docHash: 'hash' })
+  const excerpt = planExcerpt({ title: 'notes/优化.md', text, locator })
+  assert.equal(excerpt.mode, 'whole')
+
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '主问题'))
+  session = append(session, main, message('a1', 'assistant', '主回答'))
+  const aside = forkDocThread(
+    session,
+    main,
+    { doc: docFile('notes/优化.md'), locator, after: 'a1' },
+    'quick',
+    quote,
+    excerpt
+  )
   session = aside.session
   session = append(session, aside.threadId, message('d1', 'user', '这句话什么意思'))
-  const options = { note: NOTE, documentNote: DOC_NOTE, documentWindow: plan.window }
-  const firstTurn = contextMessages(session, aside.threadId, 0, undefined, 0, options)
 
-  // Three things ride on the first question and nowhere else: the note, the
-  // nearby text, then the quote.
-  assert.equal(firstTurn.length, 1)
+  const options = { note: NOTE, documentNote: DOC_NOTE }
+  const firstTurn = contextMessages(session, aside.threadId, 0, undefined, 0, options)
+  assert.equal(firstTurn.length, 3)
+  // Three things ride on the first question and nowhere else: the aside's note,
+  // the file text, then the quote. The branch's own note never replaces them.
   assert.equal(
-    firstTurn[0].content,
+    firstTurn[2].content,
     [
       DOC_NOTE,
-      `正文第 ${plan.window.fromLine}–${plan.window.toLine} 行：\n${plan.window.text}`,
+      `文件：notes/优化.md\n${text}`,
       `针对这段：\n> ${quote}`,
       '这句话什么意思'
     ].join('\n\n')
   )
-  // A document aside speaks with its own note, never the branch's.
-  assert.ok(!firstTurn[0].content.includes(NOTE))
+  assert.ok(!firstTurn[2].content.includes(NOTE))
 
   session = append(session, aside.threadId, message('d2', 'assistant', '意思是……'))
   session = append(session, aside.threadId, message('d3', 'user', '为什么'))
   const secondTurn = contextMessages(session, aside.threadId, 0, undefined, 0, options)
-  // The window is planned from the same text and anchor every turn, so the old
-  // request is a byte-identical prefix of the new one.
+  // The excerpt is stored on the thread, never replanned, so the old request is
+  // a byte-identical prefix of the new one.
   assert.deepEqual(secondTurn.slice(0, firstTurn.length), firstTurn)
-  assert.equal(secondTurn[1].content, '意思是……')
 })
 
-const docFile = (path) => ({ kind: 'file', projectId: 'p1', path })
+test('摘录计入上下文大小，和真正发送的字节同一份量', () => {
+  const text = '# 笔记\n\n' + '这一段写得比较长，目的是让摘录真的花掉一些 token。'.repeat(40)
+  const quote = '这一段写得比较长'
+  const start = text.indexOf(quote)
+  const locator = buildTextLocator({ text, start, end: start + quote.length, docHash: 'hash' })
+  const excerpt = planExcerpt({ title: 'notes/a.md', text, locator })
+  assert.ok(excerpt, '这段文字应该能规划出摘录')
 
-/** Sets a thread's createdAt so "newest" is the test's choice, not the clock's. */
-function at(session, threadId, createdAt) {
-  return {
-    ...session,
-    threads: {
-      ...session.threads,
-      [threadId]: { ...session.threads[threadId], createdAt }
-    }
-  }
-}
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '主问题'))
+  const aside = forkDocThread(
+    session,
+    main,
+    { doc: docFile('notes/a.md'), locator, after: 'u1' },
+    'quick',
+    quote,
+    excerpt
+  )
+  session = append(aside.session, aside.threadId, message('d1', 'user', '什么意思'))
 
-test('createDocumentSession：标题是文件名，根线程空，doc 就位', () => {
-  const doc = docFile('notes/优化.md')
-  const session = createDocumentSession(doc)
-  assert.deepEqual(session.doc, doc)
-  assert.equal(session.title, '优化')
-  assert.equal(session.named, true)
-  assert.deepEqual(session.nodes, {})
-  const threads = Object.values(session.threads)
-  assert.equal(threads.length, 1)
-  assert.equal(threads[0].id, session.mainThreadId)
-  assert.equal(threads[0].parentThreadId, null)
-  assert.deepEqual(threads[0].nodeIds, [])
-
-  // A plain conversation is neither a document nor pre-named.
-  const plain = createSession('p1')
-  assert.equal(plain.doc, undefined)
-  assert.equal(plain.named, undefined)
+  const options = { note: NOTE, documentNote: DOC_NOTE }
+  const withFile = contextSize(session, aside.threadId, 0, undefined, 0, options)
+  const thread = session.threads[aside.threadId]
+  const without = contextSize(
+    { ...session, threads: { ...session.threads, [aside.threadId]: { ...thread, excerpt: undefined } } },
+    aside.threadId,
+    0,
+    undefined,
+    0,
+    options
+  )
+  assert.ok(withFile > without, '摘录没有计入上下文大小')
+  assert.ok(withFile - without >= estimateTokens(excerpt.text))
 })
 
-test('blankDocumentSession：只有「文档 + 无消息 + 没有旁问」才算空', () => {
-  const blank = createDocumentSession(docFile('notes/a.md'))
-  assert.equal(blankDocumentSession(blank), true)
-
-  // A plain conversation is always worth keeping, even before its first question.
-  assert.equal(blankDocumentSession(createSession()), false)
-  assert.equal(blankDocumentSession(createSession('p1')), false)
-
-  const answered = append(blank, blank.mainThreadId, message('u1', 'user', '问'))
-  assert.equal(blankDocumentSession(answered), false)
-
-  // An aside with nothing in it is still something the reader made.
-  const aside = forkDocThread(blank, blank.mainThreadId, { kind: 'whole' }, 'quick')
-  assert.equal(blankDocumentSession(aside.session), false)
+test('forkDocThread 存下 doc、locator、after 与 excerpt', () => {
+  const doc = docFile('notes/a.md')
+  const locator = docLocator(12, 13, '原文')
+  const excerpt = { title: 'notes/a.md', text: '原文', mode: 'lines', fromLine: 12, toLine: 13 }
+  const session = createSession()
+  const { session: next, threadId } = forkDocThread(
+    session,
+    session.mainThreadId,
+    { doc, locator, after: null },
+    'quick',
+    '原文',
+    excerpt
+  )
+  const thread = next.threads[threadId]
+  assert.deepEqual(thread.anchor, { kind: 'doc', doc, locator, after: null })
+  assert.equal(thread.quote, '原文')
+  assert.equal(thread.excerpt, excerpt)
+  assert.equal(next.mainThreadId, session.mainThreadId)
 })
 
-test('docAnchorOf：沿线程链取最后一个正文锚点，根线程没有', () => {
-  let session = createDocumentSession(docFile('notes/a.md'))
+test('docAnchorOf：沿线程链取最后一个文件锚点，返回整份锚点', () => {
+  let session = createSession()
   const main = session.mainThreadId
   assert.equal(docAnchorOf(session, main), undefined)
 
-  const whole = forkDocThread(session, main, { kind: 'whole' }, 'quick')
+  const wholeDoc = docFile('notes/a.md')
+  const whole = forkDocThread(
+    session,
+    main,
+    { doc: wholeDoc, locator: { kind: 'whole' }, after: null },
+    'quick'
+  )
   session = whole.session
-  assert.deepEqual(docAnchorOf(session, whole.threadId), { kind: 'whole' })
+  assert.deepEqual(docAnchorOf(session, whole.threadId), {
+    kind: 'doc',
+    doc: wholeDoc,
+    locator: { kind: 'whole' },
+    after: null
+  })
 
   const passage = docLocator(1, 1, '一段')
-  const aside = forkDocThread(session, main, passage, 'quick', '一段')
+  const otherDoc = docFile('notes/b.md')
+  const aside = forkDocThread(
+    session,
+    main,
+    { doc: otherDoc, locator: passage, after: null },
+    'quick',
+    '一段'
+  )
   session = aside.session
-  assert.deepEqual(docAnchorOf(session, aside.threadId), passage)
+  assert.deepEqual(docAnchorOf(session, aside.threadId), {
+    kind: 'doc',
+    doc: otherDoc,
+    locator: passage,
+    after: null
+  })
 
   // A branch inside the aside keeps pointing at the passage it grew beside.
   const nested = forkThread(session, aside.threadId, 'answer-1', 'quick')
   session = nested.session
-  assert.deepEqual(docAnchorOf(session, nested.threadId), passage)
+  assert.deepEqual(docAnchorOf(session, nested.threadId), {
+    kind: 'doc',
+    doc: otherDoc,
+    locator: passage,
+    after: null
+  })
 
-  // A branch of the conversation itself has no document anchor.
+  // A branch of the conversation itself has no file anchor.
   const plainBranch = forkThread(session, main, 'answer-2', 'quick')
   assert.equal(docAnchorOf(plainBranch.session, plainBranch.threadId), undefined)
-
-  // The nearest (last) anchor wins when a chain has two.
-  const inner = forkDocThread(session, aside.threadId, { kind: 'whole' }, 'quick')
-  assert.deepEqual(docAnchorOf(inner.session, inner.threadId), { kind: 'whole' })
 })
 
-test('wholeAside / docComposerThreadId：只认根下的整篇旁问，多条取最新', () => {
-  let session = createDocumentSession(docFile('notes/a.md'))
+test('asidesForDoc 只给那份文件的旁问，含其内的分支', () => {
+  const firstDoc = docFile('notes/a.md')
+  const otherDoc = docFile('notes/b.md')
+  let session = createSession()
   const main = session.mainThreadId
-  assert.equal(wholeAside(session), undefined)
-  assert.equal(docComposerThreadId(session), main)
 
-  // A passage aside is not the whole-document thread.
-  const passage = forkDocThread(session, main, docLocator(1, 1, '一段'), 'quick')
-  session = passage.session
-  assert.equal(wholeAside(session), undefined)
-  assert.equal(docComposerThreadId(session), main)
-
-  const first = forkDocThread(session, main, { kind: 'whole' }, 'quick')
-  session = at(first.session, first.threadId, 10)
-  const second = forkDocThread(session, main, { kind: 'whole' }, 'quick')
-  session = at(second.session, second.threadId, 20)
-  // Old data may hold more than one; the newest is still the one being asked.
-  assert.equal(wholeAside(session).id, second.threadId)
-  assert.equal(docComposerThreadId(session), second.threadId)
-  assert.equal(wholeAside(at(session, first.threadId, 30)).id, first.threadId)
-
-  // A branch inside the whole aside is not a second whole aside.
-  const nested = forkThread(session, second.threadId, 'a1', 'quick')
+  const first = forkDocThread(
+    session,
+    main,
+    { doc: firstDoc, locator: docLocator(10, 10, '开头'), after: null },
+    'quick',
+    '开头'
+  )
+  session = first.session
+  const other = forkDocThread(
+    session,
+    main,
+    { doc: otherDoc, locator: docLocator(20, 20, '别的'), after: null },
+    'quick',
+    '别的'
+  )
+  session = other.session
+  const nested = forkThread(session, first.threadId, 'answer-a', 'quick')
   session = nested.session
-  assert.equal(wholeAside(session).id, second.threadId)
+  const whole = forkDocThread(
+    session,
+    main,
+    { doc: firstDoc, locator: { kind: 'whole' }, after: null },
+    'quick',
+    '整篇'
+  )
+  session = whole.session
 
-  // A whole anchor inside a passage aside is a branch of that aside, not the
-  // composer's thread.
-  const nestedWhole = forkDocThread(session, passage.threadId, { kind: 'whole' }, 'quick')
-  assert.equal(wholeAside(nestedWhole.session).id, second.threadId)
+  const onFirst = asidesForDoc(session, firstDoc).map((thread) => thread.id)
+  assert.equal(onFirst.length, 3)
+  assert.deepEqual(new Set(onFirst), new Set([first.threadId, nested.threadId, whole.threadId]))
+  // A whole-file aside has no position and comes last.
+  assert.equal(onFirst.at(-1), whole.threadId)
+  // The other file's aside is not drawn on this one, and the root never counts.
+  assert.deepEqual(asidesForDoc(session, otherDoc).map((thread) => thread.id), [other.threadId])
+  assert.deepEqual(asidesForDoc(createSession(), firstDoc), [])
 })
 
-test('文档会话的分支树：根行是文件名，且不标空分支', () => {
-  const docSession = createDocumentSession(docFile('notes/优化.md'))
-  const rows = threadOutline(docSession)
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0].label, '优化')
-  assert.equal(rows[0].empty, false)
+test('threadLabel：还没有提问时先取引文的第一行', () => {
+  let session = createSession()
+  const aside = forkDocThread(
+    session,
+    session.mainThreadId,
+    { doc: docFile('notes/a.md'), locator: { kind: 'whole' }, after: null },
+    'quick',
+    '第一行引文\n第二行引文'
+  )
+  session = aside.session
+  assert.equal(threadLabel(session, session.threads[aside.threadId]), '第一行引文')
 
-  const plain = threadOutline(createSession())
-  assert.equal(plain[0].label, '主对话')
-  assert.equal(plain[0].empty, true)
+  const empty = forkThread(session, session.mainThreadId, 'no-such-node', 'quick')
+  assert.equal(threadLabel(empty.session, empty.session.threads[empty.threadId]), '新分支')
+})
+
+test('文件进首问，不进系统提示词', () => {
+  const prompt = systemPromptFor({ root: '/tmp/project' })
+  // The prompt is one conversation's shared prefix; only the first question of
+  // an aside carries the file, after the inherited history.
+  assert.ok(!prompt.includes('一段独一无二的原文'))
+  assert.equal(
+    withQuote(
+      '什么问题',
+      '引文',
+      DOC_NOTE,
+      { title: 'notes/a.md', text: '一段独一无二的原文', mode: 'whole' }
+    ),
+    [
+      DOC_NOTE,
+      excerptText({ title: 'notes/a.md', text: '一段独一无二的原文', mode: 'whole' }),
+      '针对这段：\n> 引文',
+      '什么问题'
+    ].join('\n\n')
+  )
+  // The two threads of one conversation price the same fixed cost.
+  const main = requestPlan({ root: '/tmp/project' })
+  const aside = requestPlan({ root: '/tmp/project' })
+  assert.equal(main.base, aside.base)
+  assert.equal(main.reserve, aside.reserve)
+  assert.deepEqual(main.options, aside.options)
 })

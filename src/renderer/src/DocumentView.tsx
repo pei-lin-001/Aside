@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { docKey, docLabel } from '../../shared/docRef'
 import { ENCODING_LABEL } from '../../shared/textEncoding'
-import type { DocLocator, DocRef } from '../../shared/types'
+import type { AttachmentRef, DocLocator, DocRef } from '../../shared/types'
 import { buildTextLocator } from './anchor'
 import { Conversation } from './Conversation'
 import { DocMarkdown } from './DocMarkdown'
@@ -11,7 +11,7 @@ import { docMarkers, mergeRanges, resolveSelection, type DocMark } from './docSo
 import { Icon } from './icons/Icon'
 import { markdownFile } from './projectFiles'
 import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
-import { docAsideRows, docComposerThreadId, wholeAside } from './session'
+import { asidesForDoc } from './session'
 import { watchSelection, type PickedPassage } from './selection'
 import { SourceCode } from './SourceCode'
 import { useChat } from './store'
@@ -59,9 +59,9 @@ export function DocumentView({
   // folder for a document opened without any (2.1).
   const canBack = useChat((s) => s.viewStack.length > 0)
   const focus = useChat((s) => s.focus)
+  const send = useChat((s) => s.send)
   const setAsidesOpen = useChat((s) => s.setAsidesOpen)
   const forkDoc = useChat((s) => s.forkDoc)
-  const askAside = useChat((s) => s.askAside)
   const [body, setBody] = useState<HTMLDivElement | null>(null)
   const [pick, setPick] = useState<DocPick | null>(null)
 
@@ -146,11 +146,21 @@ export function DocumentView({
   // same answer; a streamed delta replaces the session but not its threads, so
   // neither is recomputed while an answer arrives.
   const marks = useMemo(
-    () => (session ? docMarkers(session, docText) : NO_MARKS),
-    [session?.threads, docText.text, docText.hash]
+    () => (session ? docMarkers(session, doc, docText) : NO_MARKS),
+    [session?.threads, doc, docText.text, docText.hash]
   )
   const ranges = useMemo(() => mergeRanges(marks), [marks])
-  const listed = useMemo(() => (session ? docAsideRows(session) : []), [session?.threads])
+  // One row per aside opened straight from the text; a branch inside an aside
+  // points into an answer beside the passage, so it belongs to the tree.
+  const listed = useMemo(
+    () =>
+      session
+        ? asidesForDoc(session, doc).filter(
+            (thread) => thread.parentThreadId === session.mainThreadId
+          )
+        : [],
+    [session?.threads, doc]
+  )
 
   // Read the selection while the DOM range is still the reader's: a chip click
   // comes later, and by then only its clone would be left.
@@ -175,7 +185,14 @@ export function DocumentView({
 
   if (!session) return null
 
-  const composerThread = docComposerThreadId(session)
+  // Transitional until FileView and rightPane replace this view: the file view
+  // has no aside of its own, so the composer writes into the conversation, and
+  // the margin opens on it so the answer has somewhere to appear.
+  const composerThread = session.mainThreadId
+  const ask = async (text: string, attachments: AttachmentRef[]) => {
+    focus(composerThread)
+    return send(composerThread, text, attachments)
+  }
   const path = doc.kind === 'file' ? doc.path : ''
   const encoding = file && file.encoding !== 'utf-8' ? ENCODING_LABEL[file.encoding] : undefined
 
@@ -208,15 +225,6 @@ export function DocumentView({
     forkDoc(locator, locator.kind === 'text' ? locator.text : undefined)
     setPick(null)
     window.getSelection()?.removeAllRanges()
-  }
-
-  // Focusing the text is a sign the reader wants to keep asking about the file:
-  // once that one aside exists, the margin goes to it so its history is there.
-  const focusWhole = () => {
-    const whole = wholeAside(session)
-    if (!whole) return
-    focus(whole.id)
-    setAsidesOpen(true)
   }
 
   const content = (
@@ -284,8 +292,7 @@ export function DocumentView({
           </header>
         }
         body={content}
-        onSend={askAside}
-        onFocus={focusWhole}
+        onSend={ask}
       />
       {pick &&
         file &&
