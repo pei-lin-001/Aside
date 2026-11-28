@@ -160,7 +160,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 - 一条目录项 = `id`、显示名、分组（国内 / 国际 / 聚合与网关 / 本地）、`kind`、`baseURL`、认证方式、思考格式，以及模型清单。`baseURL` 只写到应用自己接路径的那一层：OpenAI 兼容接 `chat/completions`，Anthropic 接 `messages`，Responses 接 `responses`，Gemini 接 `models/<id>:streamGenerateContent`，所以 Anthropic 的地址一定以 `/v1` 结尾。
 - 地址可以是模板：Azure 的 `https://<resource>.openai.azure.com/openai/v1` 带一个只有读者知道的占位符（`needsAddress`）。新增流程把它原样填进地址框，`normalizeProviderBaseURL()` 见到 `<…>` 就拒绝保存，换掉之后才写盘。Azure 的模型 id 就是部署名，所以那一条还带 `freeModel`：模型清单只是建议，输入框始终可以自己填。地址形状照 pi 的 azure-openai-config.js：Azure 域名下只写了主机、`/openai` 甚至 `/openai/v1/responses` 时，请求前都补成 `/openai/v1`（`azureV1Base()`），其他域名不动。
 - 供应商记住自己来自哪一条（`Provider.catalogId`）。查表时再核对一次 `kind`：读者把协议改掉之后，目录对它不再发言，全部回落到手填字段。`catalogId` 只允许 `[a-z0-9-]`，坏值读取时丢弃而不是报错；没有这个字段的旧设置读回来也不会多出字段。
-- 模型清单和思考档位一次到位。`modelCatalog()` 直接返回目录里的模型（Ollama 自己发 `/api/tags`；Command Code 还会合并线上列表，见下）；`modelMeta()` 先查目录，命中就返回上下文窗口与档位，不发请求、不探测、不写能力缓存，也不需要 key。目录里没有的模型照旧走「声明 → 探测 → 服务端」。
+- 模型清单和思考档位一次到位。`modelCatalog()` 直接返回目录里的模型（Ollama 自己发 `/api/tags`；Command Code 还会合并线上列表，见下）；`modelMeta()` 先查目录，命中就返回上下文窗口与档位，不发请求、不探测、不写能力缓存，也不需要 key。目录里没有的模型照旧走「声明 → 目录里同 id 的模型（仅自定义供应商）→ 探测 → 服务端」。
 - 请求方言也按模型取（`requestThinkingFormat()`）。pi 的模型数据里，同一家供应商下的模型可以写不同字段：moonshotai 的 Kimi K2.6 发 `thinking:{type}`，Kimi K3 发 `reasoning_effort`。自定义供应商仍然只认自己声明的 `thinking.format`。模型级的协议覆盖会改变这条判断：覆盖到 Anthropic 时没有档位，覆盖到 Gemini / Ollama 时用那一种方言的默认写法，不再沿用条目的 `format`。
 - 目录记下三处会直接 400 的差异：模型拒绝 `temperature`（`noTemperature`，Claude 5.x 等）；输出上限比 `ANSWER_TOKENS` 小的模型（Anthropic 协议因此 `max_tokens = min(8192, 上限)`）；助手工具调用必须带回本轮思考的模型（`reasoningEcho`，Moonshot 的 Kimi K3 以及 Fireworks / OpenRouter 上的部分模型），这一条和 DeepSeek 方言一样走 `reasoning_content`。
 - 认证方式默认按协议（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余 Bearer），目录可以覆盖：MiniMax 与 Vercel AI Gateway 说 Anthropic 协议，但要 Bearer；Azure 用 `api-key`。头按供应商自己的 `kind` 选，不按模型级覆盖后的协议：一把 key 只有一种送法，Command Code 的 Claude 模型虽然走 `/messages`，key 仍然是 Bearer。
@@ -198,7 +198,9 @@ Mistral 走它自己的 OpenAI 兼容端点（`https://api.mistral.ai/v1`），�
 
 ### 思考档位
 
-档位不内置，按这个顺序拿：**供应商声明的 `thinking.levels` → Ollama `/api/show` → 探测 → 无控件**。OpenAI 兼容供应商声明了档位就直接显示，一个请求都不发；Ollama 即使声明了档位，仍会取一次 `/api/show` 拿上下文窗口。
+档位不内置，按这个顺序拿：目录条目的模型数据 → **供应商声明的 `thinking.levels`** → 目录里同 id 的模型 → Ollama `/api/show` → 探测 → 无控件。OpenAI 兼容供应商声明了档位就直接显示，一个请求都不发；Ollama 即使声明了档位，仍会取一次 `/api/show` 拿上下文窗口。
+
+自定义供应商还有一个不用请求的来源：模型 id 在目录里精确存在时，直接用目录那一份（`gpt-6.1-terra`，或去掉一层厂名前缀的 `openai/gpt-6.1-terra`）。只看 id：大小写不同、带日期后缀或名字相近的模型都不算命中，不做模糊匹配，也不按名字猜家族。同一个 id 出现在多个条目里时，官方条目（国内 / 国际）优先于聚合与网关，再按目录顺序——`gpt-*` 用 OpenAI 的数据，`deepseek-*` 用 DeepSeek 的。只借 chat/completions 用得上的部分：`reasoning_effort` 认识的档位、上下文窗口、输入模态；条目的 `format` / `kind` 不跟着过来，自定义供应商仍用自己的思考写法，目录命中的结果也不进能力缓存。
 
 | format | 写进请求的样子 |
 |---|---|
@@ -219,13 +221,14 @@ Google 的档位是唯一的例外：目录里存的是语义名（`minimal` / `
 ### 能力从哪来
 
 - **目录**：内置目录里的供应商按模型给档位，见上一节。
+- **目录里的模型 id**：自定义供应商的模型 id 在目录里精确存在时，直接用那一份档位、窗口和输入模态，不发请求、不需要 key，也不写能力缓存。同一个 id 有多个条目时，官方条目优先于聚合与网关，再按目录顺序。
 - **声明**：设置里每个自定义供应商有一行思考声明，写进 `provider.thinking`。OpenAI 兼容那一行是「思考格式 + 档位」；Responses 与 Gemini 的写法由协议固定，所以只有档位。目录里的供应商没有这一行：方言由目录决定，档位来自模型数据。
 - **Ollama**：`POST {baseURL}/api/show` 带 `{model}`，取 `thinking.values`、`thinking.default`，同时取 `model_info["<arch>.context_length"]`（arch 前缀因模型而异，按后缀匹配）。只返回 `context_length` 时，更新上下文窗口但保留之前确认过的思考档位。
 - **OpenAI 兼容**：`/models` 不公布思考能力；用一次 `reasoning_effort: "__probe__"` 的短请求读取服务端拒绝信息里给出的合法值。只有写法是 `reasoning_effort` 或 `deepseek` 才探测——别的写法下服务端拒绝的是另一个字段名，探出来的「不支持」是错的。
 - **Responses / Gemini**：也不探测。Responses 的探测请求得打到 `chat/completions`，Gemini 的档位在 `thinkingConfig` 里，都没有可读的拒绝文案；档位只来自目录或读者声明。
 - **Anthropic**：不探测，也不显示档位。
 
-`values: [false]` 表示该模型不能思考：主进程把它整理成空档位列表，界面不会出现具体等级（只剩「默认」）；没有 metadata 时才完全不显示档位，也不发 `think`。探测返回 HTTP 200 只说明请求被接受，不能证明服务应用或支持了 `reasoning_effort`，这种情况报告「无法确认」；手动刷新时保留已有成功档位。
+`values: [false]` 表示该模型不能思考：主进程把它整理成空档位列表，界面不会出现具体等级（只剩「默认」）；没有 metadata 时才完全不显示档位，也不发 `think`。探测返回 HTTP 200 只说明请求被接受，不能证明服务应用或支持了 `reasoning_effort`，这种情况报告「无法确认」；5xx、429、超时和网络错误同样只是「无法确认」——中转常把上游的 400 藏在 503 后面，所以状态码本身不能当「不支持」。这些结果都不写缓存，界面给重试；手动刷新时保留已有成功档位。
 
 ### 能力缓存
 
@@ -233,7 +236,7 @@ Google 的档位是唯一的例外：目录里存的是语义名（`minimal` / `
 
 - 只有非空 `values` 会跨启动保存；临时失败、无法解析的响应、明确「无思考能力」和只在本次进程有效的 `null` 都不落盘。目录命中的结果也不进缓存：它不花请求，也不该占磁盘。Ollama 只返回 `contextLength` 时是部分成功：合并新的窗口信息并保留旧档位；没有旧档位时只把窗口用于本次进程。
 - 服务端明确表示完全不支持 `reasoning_effort` 时返回「无思考档位」，只在本次运行内缓存这个确定结果；错误提到该参数但没有列出可解析的档位时视为不确定，不缓存。手动刷新成功并返回明确的「无档位」时，才删掉磁盘上的旧记录。
-- HTTP 200、网络错误、认证错误和无法解析的校验错误都属于不确定结果；刷新失败不会删除上次成功档位，只显示可重试错误。设置里的思考控件旁有「重新读取」按钮，会绕过内存和磁盘缓存重新探测。
+- HTTP 200、5xx、429、超时、网络错误、认证错误和无法解析的校验错误都属于不确定结果，都不写缓存；刷新失败不会删除上次成功档位，只显示可重试错误。设置里的思考控件旁有「重新读取」按钮，会绕过内存和磁盘缓存重新探测。自定义供应商的模型在目录里精确命中时根本没有这次探测，所以旧的失败 / 空记录也不会被读到。
 - 同一请求在途时去重。改供应商名字或预设名不会让缓存失效；`id` / `kind` / `baseURL` 变化或 key 更新才清对应供应商的能力、模型列表和额度缓存。
 - 预设里切换供应商会清空 `model` 和 `thinking`；切换模型会清空 `thinking`；新预设的 `thinking` 为空。线程切换预设时清掉该线程的显式思考覆盖，让新预设自己的默认值生效。
 - 模型列表取不到时，字段下面会出现一行「取不到模型列表 · 重试」，而不是悄悄退化成输入框让人猜；还没保存 key 时提示的是「先在供应商里保存 Key」。缓存是可选数据，损坏或不可写时退化为本次重新探测，不影响设置和对话。
@@ -321,6 +324,10 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 - 参数按 schema 校验：`read.path`、`grep.pattern`、`find.pattern`，以及 `write` 的 `path/content`、`edit` 的 `path/old/new` 都必须是字符串。缺失的 `content` / `new` 会报参数错误，不会被当成空串或字符串 `"undefined"` 写入。
 - 文件路径统一相对项目根目录解析，绝对路径、`..` 越界和 Windows 盘符绝对路径都会被拒绝；指向项目外的符号链接也会被拒绝。本机没有 shell 注入面。
 - 单次读取 / 预览 / 修改有大小上限（读取约 240KB，写入约 2MB），写入不留临时文件。
+
+## 报错与提示
+
+所有错误在显示前都经过 `src/shared/errors.ts` 的 `describeError()`：剥掉 Electron 的 IPC 包装和 `Error:` 前缀，解开 OpenAI / Anthropic / Gemini / Ollama 的错误信封，按 HTTP 状态和 Node / undici / fs 的 code 归成一句话（`{供应商} 拒绝了 Key`、`额度不足`、`没有模型 {model}`、`地址不对`、`限流了`、`暂时不可用`、`响应超时`、`连不上`、`上下文超出上限`、`拒绝了这条内容`、`找不到文件`、`没有权限读取`），原始文本放进 `detail`。401 / 403 和 404 地址错误带一个 `去设置` 动作，直接打开对应供应商那一行；供应商已删除时退回设置页。我们自己写的中文错误原样通过。提示的寿命、`详情` 和位置见 [`design.md`](design.md) 六；答案错误内联在那一轮消息里，不弹全局提示。
 
 ## 设置与偏好
 

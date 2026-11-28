@@ -1024,11 +1024,58 @@
   margin: 10px 0 0;
   padding: 8px 12px;
   border-radius: var(--r-sm);
-  border-left: 2px solid var(--danger);
   background: var(--danger-wash);
   font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--danger);
+}
+
+/* A translated error keeps the raw text one click away, never on the first line. */
+.error-note {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.error-note-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.error-note-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.error-action,
+.error-detail-toggle {
+  align-self: flex-start;
+  padding: 0;
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  color: var(--ink-3);
+  text-decoration: underline;
+}
+.error-action:hover,
+.error-detail-toggle:hover {
+  color: var(--ink);
+}
+.error-detail-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 4px;
+}
+.error-detail-body pre {
+  padding: 6px 8px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--paper) 55%, transparent);
+}
+
+/* A tool failure keeps its row; only the sentence is translated. */
+.tool-out.tool-error {
+  padding: 4px 0 2px;
+  color: var(--danger);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
 }
 
 .msg-gutter {
@@ -2037,6 +2084,22 @@
   color: var(--ink-2);
 }
 
+/* A quiet label, not an error: the probe found no levels, and the row that
+   declares them is one click away. */
+.think-setup {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-2xs);
+  line-height: var(--ctl-sm);
+  color: var(--ink-3);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.think-setup:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
 .think-control {
   display: flex;
   align-items: center;
@@ -2883,17 +2946,27 @@ button.crumb:hover {
 
 /* --- notice --------------------------------------------------------------- */
 
+/* One line at the top of the window: above the page header and above the
+   settings scrim, never over either composer. Errors take the danger wash;
+   states stay quiet paper. */
 .notice {
   position: fixed;
-  bottom: 20px;
+  top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 50;
-  max-width: 60vw;
-  padding: 9px 14px;
+  /* Above the settings scrim (40) and the confirm scrim (60): an error that
+     caused a dialog to open must stay readable over it. */
+  z-index: 65;
+  -webkit-app-region: no-drag;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 6px 6px 6px 12px;
   border-radius: var(--r-md);
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--paper-raise);
+  color: var(--ink-2);
+  font-family: var(--ui);
   font-size: var(--fs-sm);
   line-height: 1.5;
   text-align: left;
@@ -2901,10 +2974,93 @@ button.crumb:hover {
   animation: notice-in 0.18s var(--ease);
 }
 
+.notice.is-error {
+  /* The wash is translucent by design; layer it on paper so a floating line
+     stays readable over whatever it covers. */
+  background: linear-gradient(var(--danger-wash), var(--danger-wash)), var(--paper-raise);
+  color: var(--danger);
+}
+
+.notice-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+.notice-action,
+.notice-more {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-2xs);
+  line-height: var(--ctl-sm);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.notice-action {
+  color: var(--ink);
+  font-weight: 500;
+}
+.notice-more {
+  color: var(--ink-3);
+}
+.notice-action:hover,
+.notice-more:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.notice-close,
+.error-copy {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.notice-close:hover,
+.error-copy:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.notice-detail {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 6px 2px 0;
+  cursor: text;
+}
+
+.notice-detail pre,
+.error-detail-body pre {
+  flex: 1 1 auto;
+  margin: 0;
+  max-height: 120px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  line-height: 1.5;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 @keyframes notice-in {
   from {
     opacity: 0;
-    transform: translate(-50%, 6px);
+    transform: translate(-50%, -6px);
   }
 }
 

@@ -13,6 +13,7 @@ import {
   visibleNotes,
   type NoteScope
 } from '../../shared/notes'
+import { describeError } from '../../shared/errors'
 import { askConfirm } from './Confirm'
 import { ArrowLeftIcon, ChevronIcon, EditIcon, PlusIcon, TrashIcon } from './Icons'
 import { MarkdownView } from './Markdown'
@@ -41,7 +42,8 @@ const VIEW_KEY = 'study-note-view'
 const EDGES: PanelEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight })
-const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+const reason = (error: unknown, what: string) => describeError(error, { what }).text
 
 /**
  * Saves and deletes go through one queue: a save still in flight when the
@@ -299,7 +301,7 @@ export function Notebook() {
       } catch (failure) {
         if (!alive) return
         setOpenId(null)
-        setError(`读取笔记失败：${reason(failure)}`)
+        setError(reason(failure, '读取笔记'))
       } finally {
         if (alive) setLoaded(true)
       }
@@ -511,7 +513,7 @@ export function Notebook() {
     } catch (failure) {
       // The note is still there, so it must be writable again.
       gone.current.delete(note.id)
-      setError(`删除笔记失败：${reason(failure)}`)
+      setError(reason(failure, '删除笔记'))
     }
   }
 

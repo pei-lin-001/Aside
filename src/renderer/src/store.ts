@@ -14,6 +14,8 @@ import type {
   Settings
 } from '../../shared/types'
 import { attachmentGate, attachmentRefusal } from '../../shared/attachments'
+import { describeError, type ErrorAction, type ErrorContext } from '../../shared/errors'
+import { noticeProviderId, type Notice, type NoticeKind } from '../../shared/notice'
 import { belongsToActiveStream } from '../../shared/streamEvent'
 import { branchNote } from '../../shared/prompts'
 import * as tree from './session'
@@ -37,7 +39,9 @@ interface Store {
   focusThreadId: string | null
   stream: ChatStream | null
   settingsOpen: boolean
-  notice: string | null
+  /** Provider the settings sheet was asked to open, from the composer's 设置档位. */
+  settingsTarget: string | null
+  notice: Notice | null
   /** `${providerId}:${model}` → what that model says it supports (null = nothing). */
   modelMeta: Record<string, ModelMeta | null>
   /** `${providerId}:${model}` → temporary probe failure; never cached as "no capability". */
@@ -82,6 +86,14 @@ interface Store {
   invalidateProvider(providerId: string): void
   updateSettings(patch: Partial<Settings>): void
   setSettingsOpen(open: boolean): void
+  /** Opens settings on one provider's thinking row. */
+  openProviderSettings(providerId: string): void
+  /** One quiet state (已保存, 已清除) or a short translated error. */
+  notify(text: string, options?: { kind?: NoticeKind; detail?: string; action?: ErrorAction }): void
+  /** Translates whatever failed and shows it as an error notice. */
+  notifyError(error: unknown, context?: ErrorContext): void
+  /** Follows a notice's action, then closes it. */
+  runNoticeAction(action: ErrorAction): void
   dismissNotice(): void
 }
 
@@ -93,7 +105,17 @@ const emptySettings: Settings = {
   activeSessionId: null
 }
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
+/**
+ * Kept raw on purpose: node errors, probe failures and model-list failures are
+ * stored as they arrived and translated at display time by `describeError`, so
+ * the `detail` survives and errors saved by older builds read correctly too.
+ */
+const rawErrorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** A notice built from a plain string, for errors that already speak Chinese. */
+function textNotice(text: string, kind: NoticeKind = 'error'): Notice {
+  return { kind, text }
+}
 
 let settingsTimer: number | undefined
 let settingsRevision = 0
@@ -106,8 +128,8 @@ const providerRevision = (providerId: string) => providerRevisions.get(providerI
 const bumpProviderRevision = (providerId: string) =>
   providerRevisions.set(providerId, providerRevision(providerId) + 1)
 
-function reportError(prefix: string, error: unknown) {
-  useChat.setState({ notice: `${prefix}：${errorText(error)}` })
+function reportError(error: unknown, context: ErrorContext = {}) {
+  useChat.setState({ notice: { kind: 'error', ...describeError(error, context) } })
 }
 
 function enqueueSessionSave(session: Session): Promise<boolean> {
@@ -118,7 +140,7 @@ function enqueueSessionSave(session: Session): Promise<boolean> {
   return operation.then(
     () => true,
     (error) => {
-      reportError('对话保存失败', error)
+      reportError(error, { what: '保存对话' })
       return false
     }
   )
@@ -160,7 +182,7 @@ function scheduleSettingsSave(settings: Settings) {
       .then(() => window.api.saveSettings(settings))
     settingsSaveQueue = operation
     void operation.catch((error) => {
-      if (revision === settingsRevision) reportError('设置保存失败', error)
+      if (revision === settingsRevision) reportError(error, { what: '保存设置' })
     })
   }, 350)
 }
@@ -261,9 +283,8 @@ async function streamInto(threadId: string, nodeId: string) {
   } catch (error) {
     const live = useChat.getState()
     if (!live.session || live.stream?.requestId !== requestId) return
-    const next = tree.patchNode(live.session, nodeId, { error: errorText(error) })
+    const next = tree.patchNode(live.session, nodeId, { error: rawErrorText(error) })
     useChat.setState({ session: next, stream: null })
-    reportError('发送请求失败', error)
     // The error is only on screen otherwise; reopening the conversation would
     // bring back the empty node without it.
     await persist(next, true)
@@ -309,6 +330,7 @@ export const useChat = create<Store>((set, get) => ({
   focusThreadId: null,
   stream: null,
   settingsOpen: false,
+  settingsTarget: null,
   notice: null,
   modelMeta: {},
   modelMetaError: {},
@@ -331,7 +353,7 @@ export const useChat = create<Store>((set, get) => ({
         window.api.listProjects()
       ])
     } catch (error) {
-      set({ ready: true, bootError: error instanceof Error ? error.message : String(error) })
+      set({ ready: true, bootError: rawErrorText(error) })
       return
     }
     set({ settings, keyStatus, sessions, projects, ready: true, bootError: null })
@@ -489,7 +511,7 @@ export const useChat = create<Store>((set, get) => ({
     try {
       set({ sessions: await window.api.listSessions() })
     } catch (error) {
-      reportError('读取对话列表失败', error)
+      reportError(error, { what: '读取对话列表' })
     }
   },
 
@@ -502,32 +524,45 @@ export const useChat = create<Store>((set, get) => ({
     try {
       set({ sessions: await window.api.listSessions() })
     } catch (error) {
-      reportError('读取对话列表失败', error)
+      reportError(error, { what: '读取对话列表' })
     }
     get().updateSettings({ activeSessionId: session.id })
   },
 
   async addProject() {
-    const project = await window.api.openProject()
+    let project: Project | null
+    try {
+      project = await window.api.openProject()
+    } catch (error) {
+      return reportError(error, { what: '打开项目' })
+    }
     if (!project) return
-    const projects = await window.api.listProjects()
-    set({ projects })
-    if (!projects.some((item) => item.id === project.id)) return
+    try {
+      const projects = await window.api.listProjects()
+      set({ projects })
+      if (!projects.some((item) => item.id === project.id)) return
+    } catch (error) {
+      return reportError(error, { what: '读取项目列表' })
+    }
     await get().newSession(project.id)
   },
 
   async removeProject(id) {
     // The project and its conversations go together; the folder on disk stays.
     const doomed = get().sessions.filter((session) => session.projectId === id)
-    await window.api.removeProject(id)
-    const [projects, sessions] = await Promise.all([
-      window.api.listProjects(),
-      window.api.listSessions()
-    ])
-    set({ projects, sessions })
-    // The open conversation may have just been deleted with it.
-    if (doomed.some((session) => session.id === get().session?.id)) {
-      if (!(await openFirst(sessions.map((meta) => meta.id)))) await get().newSession()
+    try {
+      await window.api.removeProject(id)
+      const [projects, sessions] = await Promise.all([
+        window.api.listProjects(),
+        window.api.listSessions()
+      ])
+      set({ projects, sessions })
+      // The open conversation may have just been deleted with it.
+      if (doomed.some((session) => session.id === get().session?.id)) {
+        if (!(await openFirst(sessions.map((meta) => meta.id)))) await get().newSession()
+      }
+    } catch (error) {
+      reportError(error, { what: '移除项目' })
     }
   },
 
@@ -541,7 +576,7 @@ export const useChat = create<Store>((set, get) => ({
     try {
       const stored = await window.api.loadSession(id)
       if (!stored) {
-        if (!options?.quiet) set({ notice: '这个对话文件不存在。' })
+        if (!options?.quiet) set({ notice: textNotice('这个对话文件不存在。') })
         return false
       }
       // A quit while waiting for approval leaves a row whose buttons can only
@@ -550,7 +585,7 @@ export const useChat = create<Store>((set, get) => ({
       get().updateSettings({ activeSessionId: id })
       return true
     } catch (error) {
-      if (!options?.quiet) reportError('打开对话失败', error)
+      if (!options?.quiet) reportError(error, { what: '打开对话' })
       return false
     }
   },
@@ -568,7 +603,7 @@ export const useChat = create<Store>((set, get) => ({
       if (get().session?.id !== id) return
       if (!(await openFirst(sessions.map((meta) => meta.id)))) await get().newSession()
     } catch (error) {
-      reportError('删除对话失败', error)
+      reportError(error, { what: '删除对话' })
     }
   },
 
@@ -579,7 +614,7 @@ export const useChat = create<Store>((set, get) => ({
 
     const blocked = sendBlocker(session, settings, threadId)
     if (blocked) {
-      set({ notice: blocked.notice, ...(blocked.openSettings ? { settingsOpen: true } : {}) })
+      set({ notice: blocked })
       return false
     }
     // The blocker just proved this thread has a preset behind a live provider.
@@ -616,7 +651,7 @@ export const useChat = create<Store>((set, get) => ({
           attachmentGate(provider, preset.model, meta?.vision)
         )
         if (refusal) {
-          set({ notice: refusal })
+          set({ notice: textNotice(refusal) })
           return false
         }
       }
@@ -665,9 +700,7 @@ export const useChat = create<Store>((set, get) => ({
     // Only an answer can be regenerated; a dangling question is a deleted answer.
     if (!node || node.role !== 'assistant') return
     if (tree.threadsForkedAt(session, node.id).length) {
-      set({
-        notice: '这条回答已有分支，请在分支里重试。'
-      })
+      set({ notice: textNotice('这条回答已有分支，请在分支里重试。') })
       return
     }
     const { settings } = get()
@@ -676,7 +709,7 @@ export const useChat = create<Store>((set, get) => ({
     // answer, send nothing, and show no reason.
     const blocked = sendBlocker(session, settings, threadId)
     if (blocked) {
-      set({ notice: blocked.notice, ...(blocked.openSettings ? { settingsOpen: true } : {}) })
+      set({ notice: blocked })
       return
     }
     // The answer is regenerated by whatever preset is current now, so the
@@ -709,7 +742,7 @@ export const useChat = create<Store>((set, get) => ({
           attachmentGate(provider, preset.model, meta?.vision)
         )
         if (refusal) {
-          set({ notice: refusal })
+          set({ notice: textNotice(refusal) })
           return
         }
       }
@@ -813,7 +846,7 @@ export const useChat = create<Store>((set, get) => ({
       } catch (error) {
         if (revision === providerRevision(providerId))
           set((state) => ({
-            modelMetaError: { ...state.modelMetaError, [key]: errorText(error) }
+            modelMetaError: { ...state.modelMetaError, [key]: rawErrorText(error) }
           }))
         return null
       } finally {
@@ -839,7 +872,7 @@ export const useChat = create<Store>((set, get) => ({
       try {
         list = await window.api.modelCatalog(provider)
       } catch (reason) {
-        error = errorText(reason)
+        error = rawErrorText(reason)
       }
       if (revision === providerRevision(providerId) && providerSignature(
         get().settings?.providers.find((item) => item.id === providerId) ?? provider
@@ -904,7 +937,13 @@ export const useChat = create<Store>((set, get) => ({
     })
     await get().ensureModelMeta(providerId, model, true)
     const error = get().modelMetaError[key]
-    if (error) set({ notice: `刷新思考档位失败：${error}` })
+    if (error) {
+      const provider = get().settings?.providers.find((item) => item.id === providerId)
+      reportError(
+        new Error(error),
+        { what: '刷新思考档位', ...(provider ? { provider } : {}) }
+      )
+    }
   },
 
   invalidateProvider(providerId) {
@@ -974,7 +1013,7 @@ export const useChat = create<Store>((set, get) => ({
 
   setSettingsOpen(open) {
     // Re-read the cloud on every open, rather than trusting a stale cache.
-    if (!open) return set({ settingsOpen: false })
+    if (!open) return set({ settingsOpen: false, settingsTarget: null })
     const providerIds = (get().settings?.providers ?? []).map((provider) => provider.id)
     for (const id of providerIds) bumpProviderRevision(id)
     pendingCatalogs.clear()
@@ -989,6 +1028,41 @@ export const useChat = create<Store>((set, get) => ({
       catalogError: {},
       accounts: {}
     }))
+  },
+
+  openProviderSettings(providerId) {
+    // Same refresh as any other open, then land on the provider that needs a
+    // declaration the probe could not learn.
+    get().setSettingsOpen(true)
+    set({ settingsTarget: providerId })
+  },
+
+  notify(text, options) {
+    if (!text.trim()) return
+    set({
+      notice: {
+        kind: options?.kind ?? 'state',
+        text,
+        ...(options?.detail ? { detail: options.detail } : {}),
+        ...(options?.action ? { action: options.action } : {})
+      }
+    })
+  },
+
+  notifyError(error, context) {
+    set({ notice: { kind: 'error', ...describeError(error, context) } })
+  },
+
+  runNoticeAction(action) {
+    // The provider may have been deleted while the notice was on screen: fall
+    // back to plain settings instead of opening a row that no longer exists.
+    const providerId = noticeProviderId(
+      action,
+      (get().settings?.providers ?? []).map((item) => item.id)
+    )
+    if (providerId) get().openProviderSettings(providerId)
+    else get().setSettingsOpen(true)
+    set({ notice: null })
   },
 
   dismissNotice() {
@@ -1028,14 +1102,24 @@ export function sendBlocker(
   session: Session,
   settings: Settings,
   threadId: string
-): { notice: string; openSettings: boolean } | null {
+): Notice | null {
+  const goToSettings: ErrorAction = { label: '去设置', target: { kind: 'settings' } }
   const chosen = session.threads[threadId]?.presetId
   if (chosen && !settings.presets.some((preset) => preset.id === chosen))
-    return { notice: '这条对话使用的预设已被删除，重新选一个再发。', openSettings: true }
+    return {
+      kind: 'error',
+      text: '这条对话使用的预设已被删除，重新选一个再发。',
+      action: goToSettings
+    }
   const preset = resolvePreset(session, settings, threadId)
-  if (!preset) return { notice: '没有可用的模型预设。', openSettings: true }
+  if (!preset) return { kind: 'error', text: '没有可用的模型预设。', action: goToSettings }
   const provider = settings.providers.find((item) => item.id === preset.providerId)
-  if (!provider) return { notice: `预设「${preset.name}」的供应商已被删除。`, openSettings: true }
+  if (!provider)
+    return {
+      kind: 'error',
+      text: `预设「${preset.name}」的供应商已被删除。`,
+      action: goToSettings
+    }
   return null
 }
 

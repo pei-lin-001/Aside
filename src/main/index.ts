@@ -58,8 +58,12 @@ app.setName('study-chat')
 if (!app.isPackaged && process.platform === 'darwin')
   app.dock?.setIcon(join(app.getAppPath(), 'build/icon.png'))
 
-/** `fetch` failures hide the real reason one level down, in `cause`. */
-function describeError(error: unknown) {
+/**
+ * `fetch` failures hide the real reason one level down, in `cause`; folding it
+ * into the message keeps it when IPC serialises the error to the renderer,
+ * which then translates the whole line with shared/errors.ts.
+ */
+function messageWithCause(error: unknown) {
   if (!(error instanceof Error)) return String(error)
   const cause = (error as { cause?: { code?: string; message?: string } }).cause
   const detail = cause?.code ?? cause?.message
@@ -232,7 +236,7 @@ app.whenReady().then(async () => {
               requestId: req.requestId,
               type: 'error',
               // undici reports a cut socket as bare "terminated"; the cause says why.
-              message: describeError(error)
+              message: messageWithCause(error)
             }
       )
     } finally {

@@ -5,7 +5,9 @@ import { Margin } from './Margin'
 import { Notebook } from './Notebook'
 import { PanelIcon } from './Icons'
 import { Rail } from './Rail'
+import { NoticeBar } from './Notice'
 import { Settings } from './Settings'
+import { describeError } from '../../shared/errors'
 import { normalizeReading } from '../../shared/reading'
 import { normalizeTheme } from '../../shared/theme'
 import { useTheme } from './theme'
@@ -15,10 +17,8 @@ export function App() {
   const ready = useChat((s) => s.ready)
   const boot = useChat((s) => s.boot)
   const session = useChat((s) => s.session)
-  const notice = useChat((s) => s.notice)
   const bootError = useChat((s) => s.bootError)
   const settings = useChat((s) => s.settings)
-  const dismissNotice = useChat((s) => s.dismissNotice)
 
   // The rail folds away; the choice survives a restart.
   const [rail, setRail] = useState(() => localStorage.getItem('study-rail') !== 'closed')
@@ -50,16 +50,18 @@ export function App() {
 
   if (!ready) return <div className="boot">正在打开笔记…</div>
 
-  if (bootError)
+  if (bootError) {
+    const failure = describeError(bootError, { what: '打开对话文件' })
     return (
       <div className="boot boot-failed">
-        <p>打不开对话文件。</p>
-        <p className="boot-detail">{bootError}</p>
+        <p>{failure.text}</p>
+        {failure.detail && <p className="boot-detail">{failure.detail}</p>}
         <button className="btn btn-secondary" onClick={() => void boot()}>
           重试
         </button>
       </div>
     )
+  }
 
   if (!session) return <div className="boot">正在打开笔记…</div>
 
@@ -100,11 +102,7 @@ export function App() {
       <Margin />
       <Settings />
       <ConfirmHost />
-      {notice && (
-        <button className="notice" onClick={dismissNotice}>
-          {notice}
-        </button>
-      )}
+      <NoticeBar />
     </div>
   )
 }

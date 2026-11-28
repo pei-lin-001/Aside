@@ -9,6 +9,7 @@ import {
   isImageFile,
   mimeForName
 } from '../../shared/attachments'
+import { describeError, type DescribedError } from '../../shared/errors'
 import { useChat } from './store'
 import { CloseIcon, FileIcon } from './Icons'
 
@@ -17,12 +18,6 @@ export interface PendingAttachment {
   ref: AttachmentRef
   /** A small data URL, so the tray does not read the file back from disk. */
   preview?: string
-}
-
-/** Strip Electron's IPC wrapper, so the reader sees the sentence we wrote. */
-export function ipcMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error)
-  return raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
 }
 
 function readAsDataUrl(blob: Blob): Promise<string> {
@@ -92,9 +87,9 @@ async function downscaleImage(
  */
 export async function prepareFiles(
   files: readonly File[]
-): Promise<{ items: PendingAttachment[]; errors: string[] }> {
+): Promise<{ items: PendingAttachment[]; errors: DescribedError[] }> {
   const items: PendingAttachment[] = []
-  const errors: string[] = []
+  const errors: DescribedError[] = []
   for (const file of files) {
     try {
       const looksImage = isImageFile({ name: file.name, mime: file.type })
@@ -124,15 +119,10 @@ export async function prepareFiles(
       })
       items.push({ ref })
     } catch (error) {
-      errors.push(ipcMessage(error))
+      errors.push(describeError(error, { what: '添加附件' }))
     }
   }
   return { items, errors }
-}
-
-/** One notice line, never a stack of them. */
-export function reportAttachmentError(message: string) {
-  useChat.setState({ notice: message })
 }
 
 const imageCache = new Map<string, Promise<string>>()
@@ -325,5 +315,7 @@ export function AttachmentViewer({ ref, onClose }: { ref: AttachmentRef; onClose
 }
 
 export function openAttachment(ref: AttachmentRef) {
-  void window.api.openAttachment(ref).catch((error) => reportAttachmentError(ipcMessage(error)))
+  void window.api.openAttachment(ref).catch((error) => {
+    useChat.getState().notifyError(error, { what: '打开附件' })
+  })
 }

@@ -24,7 +24,8 @@ import {
   needsKey,
   providerFromCatalog,
   providerFromTemplate,
-  thinkingFormatEditable
+  thinkingFormatEditable,
+  thinkingLevelsEditable
 } from './providerView'
 
 const KINDS = (Object.keys(KIND_LABELS) as ProviderKind[]).map((value) => ({
@@ -34,19 +35,36 @@ const KINDS = (Object.keys(KIND_LABELS) as ProviderKind[]).map((value) => ({
 
 const isStockURL = (url: string) => !url.trim() || Object.values(STOCK_URLS).includes(url.trim())
 
+/** Anchor each provider row so another surface can open and reveal it. */
+const foldId = (providerId: string) => `provider-${providerId}`
+
 export function ProvidersPage() {
   const settings = useChat((s) => s.settings)
   const keyStatus = useChat((s) => s.keyStatus)
   const update = useChat((s) => s.updateSettings)
+  const notify = useChat((s) => s.notify)
+  const notifyError = useChat((s) => s.notifyError)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [secretAvailable, setSecretAvailable] = useState(true)
-  const [openId, setOpenId] = useState<string | null>(null)
+  const target = useChat((s) => s.settingsTarget)
+  const [openId, setOpenId] = useState<string | null>(target)
   const [picking, setPicking] = useState(false)
   const [query, setQuery] = useState('')
 
   useEffect(() => {
     void window.api.secretAvailable().then(setSecretAvailable).catch(() => setSecretAvailable(false))
   }, [])
+
+  // Reached from the composer's 设置档位: unfold the row, then bring it into view
+  // once the body has been laid out.
+  useEffect(() => {
+    if (!target) return
+    setOpenId(target)
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(foldId(target))?.scrollIntoView({ block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [target])
 
   if (!settings) return null
 
@@ -59,7 +77,7 @@ export function ProvidersPage() {
   const saveKey = async (provider: Provider) => {
     const key = drafts[provider.id]?.trim() ?? ''
     if (!key) {
-      useChat.setState({ notice: '先输入 API key。' })
+      notify('先输入 API key。', { kind: 'error' })
       return
     }
     try {
@@ -68,9 +86,7 @@ export function ProvidersPage() {
       useChat.setState({ keyStatus: await window.api.keyStatus(settings.providers) })
       forgetMeta(provider.id)
     } catch (error) {
-      useChat.setState({
-        notice: `API key 保存失败：${error instanceof Error ? error.message : String(error)}`
-      })
+      notifyError(error, { what: '保存 Key', provider })
     }
   }
 
@@ -86,9 +102,7 @@ export function ProvidersPage() {
       useChat.setState({ keyStatus: await window.api.keyStatus(settings.providers) })
       forgetMeta(provider.id)
     } catch (error) {
-      useChat.setState({
-        notice: `API key 移除失败：${error instanceof Error ? error.message : String(error)}`
-      })
+      notifyError(error, { what: '移除 Key', provider })
     }
   }
 
@@ -129,9 +143,7 @@ export function ProvidersPage() {
       })
       forgetMeta(provider.id)
     } catch (error) {
-      useChat.setState({
-        notice: `删除供应商失败：${error instanceof Error ? error.message : String(error)}`
-      })
+      notifyError(error, { what: '删除供应商', provider })
     }
   }
 
@@ -174,6 +186,7 @@ export function ProvidersPage() {
             return (
               <Fold
                 key={provider.id}
+                elementId={foldId(provider.id)}
                 open={open}
                 onToggle={() => setOpenId(open ? null : provider.id)}
                 summary={
@@ -306,53 +319,51 @@ export function ProvidersPage() {
                       />
                     </Field>
                   )}
-                  {provider.kind !== 'anthropic' &&
-                    provider.kind !== 'ollama' &&
-                    !catalogEntry(provider) && (
-                      <>
-                        {thinkingFormatEditable(provider.kind) && (
-                          <Field label="思考格式" plain>
-                            <Select
-                              ariaLabel={`${provider.name} 的思考格式`}
-                              value={thinkingFormatOf(provider)}
-                              options={THINKING_FORMAT_LABELS}
-                              onChange={(format) =>
-                                setProvider(provider.id, {
-                                  thinking: {
-                                    format: format as ThinkingFormat,
-                                    ...(provider.thinking?.levels?.length
-                                      ? { levels: provider.thinking.levels }
-                                      : {})
-                                  }
-                                })
-                              }
-                            />
-                          </Field>
-                        )}
-                        <Field label="可选档位">
-                          <input
-                            className="in"
-                            aria-label={`${provider.name} 的可选档位`}
-                            value={(provider.thinking?.levels ?? []).join(', ')}
-                            placeholder="low, medium, high"
-                            spellCheck={false}
-                            onChange={(event) =>
+                  {thinkingLevelsEditable(provider) && (
+                    <>
+                      {thinkingFormatEditable(provider.kind) && (
+                        <Field label="思考格式" plain>
+                          <Select
+                            ariaLabel={`${provider.name} 的思考格式`}
+                            value={thinkingFormatOf(provider)}
+                            options={THINKING_FORMAT_LABELS}
+                            onChange={(format) =>
                               setProvider(provider.id, {
                                 thinking: {
-                                  format: thinkingFormatEditable(provider.kind)
-                                    ? thinkingFormatOf(provider)
-                                    : defaultThinkingFormat(provider.kind),
-                                  levels: event.target.value
-                                    .split(',')
-                                    .map((level) => level.trim())
-                                    .filter(Boolean)
+                                  format: format as ThinkingFormat,
+                                  ...(provider.thinking?.levels?.length
+                                    ? { levels: provider.thinking.levels }
+                                    : {})
                                 }
                               })
                             }
                           />
                         </Field>
-                      </>
-                    )}
+                      )}
+                      <Field label="可选档位">
+                        <input
+                          className="in"
+                          aria-label={`${provider.name} 的可选档位`}
+                          value={(provider.thinking?.levels ?? []).join(', ')}
+                          placeholder="low, medium, high"
+                          spellCheck={false}
+                          onChange={(event) =>
+                            setProvider(provider.id, {
+                              thinking: {
+                                format: thinkingFormatEditable(provider.kind)
+                                  ? thinkingFormatOf(provider)
+                                  : defaultThinkingFormat(provider.kind),
+                                levels: event.target.value
+                                  .split(',')
+                                  .map((level) => level.trim())
+                                  .filter(Boolean)
+                              }
+                            })
+                          }
+                        />
+                      </Field>
+                    </>
+                  )}
                 </div>
                 <ProviderAccount providerId={provider.id} />
                 <div className="fold-foot">

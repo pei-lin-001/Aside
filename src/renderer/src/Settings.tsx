@@ -26,9 +26,15 @@ type PageId = (typeof PAGES)[number]['id']
 export function Settings() {
   const open = useChat((s) => s.settingsOpen)
   const setOpen = useChat((s) => s.setSettingsOpen)
+  const target = useChat((s) => s.settingsTarget)
   const settings = useChat((s) => s.settings)
   const [page, setPage] = useState<PageId>('presets')
   const current = PAGES.find((item) => item.id === page) ?? PAGES[0]
+
+  // The composer can send the reader straight to the row that declares levels.
+  useEffect(() => {
+    if (open && target) setPage('providers')
+  }, [open, target])
 
   // Declared before the early return: a hook after it changes the hook count
   // when the sheet opens, and React unmounts the whole app.

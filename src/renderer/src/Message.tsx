@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { MessageNode, Part, Session, ToolCall } from '../../shared/types'
 import { CheckIcon, CopyIcon, ForkIcon, RetryIcon } from './Icons'
+import { ErrorNote } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
 import { MarkdownView } from './Markdown'
 import { partitionAnswer, TOOL_NAME, type LiveStatus, type ProcessSummary } from './answerParts'
@@ -132,7 +133,14 @@ function ToolRow({
           {call.preview}
         </pre>
       )}
-      {call.status !== 'pending' && call.output && <pre className="tool-out">{call.output}</pre>}
+      {call.status === 'error' && call.output && (
+        <div className="tool-out tool-error">
+          <ErrorNote raw={call.output} />
+        </div>
+      )}
+      {call.status !== 'error' && call.status !== 'pending' && call.output && (
+        <pre className="tool-out">{call.output}</pre>
+      )}
     </div>
   )
 }
@@ -317,6 +325,9 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
   const focus = useChat((s) => s.focus)
   const retry = useChat((s) => s.retry)
   const approveTool = useChat((s) => s.approveTool)
+  const provider = useChat((s) =>
+    node.providerId ? s.settings?.providers.find((item) => item.id === node.providerId) : undefined
+  )
   const forks = threadsForkedAt(session, node.id)
   // Legacy nodes kept reasoning and calls outside `parts`; fold them in the
   // same order instead of showing a second transcript.
@@ -429,7 +440,17 @@ export function Message({ node, session, threadId, streaming, voice, tail }: Pro
             {streaming && <span className="caret" aria-label="正在生成" />}
           </>
         )}
-        {node.error && <p className="msg-error">{node.error}</p>}
+        {node.error && (
+          <div className="msg-error">
+            <ErrorNote
+              raw={node.error}
+              context={{
+                ...(provider ? { provider } : {}),
+                ...(node.model ? { model: node.model } : {})
+              }}
+            />
+          </div>
+        )}
         {/* Nothing to copy or regenerate until the answer has finished arriving. */}
         {!streaming &&
           (partition.answerText.trim() || (!isUser && tail && forks.length === 0)) && (

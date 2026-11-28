@@ -120,11 +120,15 @@ export function UsagePage() {
   )
 
   const clearCache = async () => {
-    await window.api.clearCapabilityCache()
-    // The renderer keeps its own answers; drop them so the next question probes.
-    for (const provider of providers) invalidateProvider(provider.id)
-    setInfo(await window.api.appInfo().catch(() => null))
-    useChat.setState({ notice: '已清除' })
+    try {
+      await window.api.clearCapabilityCache()
+      // The renderer keeps its own answers; drop them so the next question probes.
+      for (const provider of providers) invalidateProvider(provider.id)
+      setInfo(await window.api.appInfo().catch(() => null))
+      useChat.getState().notify('已清除')
+    } catch (error) {
+      useChat.getState().notifyError(error, { what: '清除能力缓存' })
+    }
   }
 
   const loading = history === null

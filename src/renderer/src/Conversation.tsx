@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { prepareFiles, reportAttachmentError, type PendingAttachment } from './attachmentView'
+import { prepareFiles, type PendingAttachment } from './attachmentView'
 import { Composer } from './Composer'
 import { JumpRail } from './JumpRail'
 import { Thread } from './Thread'
@@ -67,7 +67,13 @@ export function Conversation({
           }
           return [...current, ...fresh]
         })
-      if (errors.length) reportAttachmentError(errors[0])
+      if (errors.length) {
+        const first = errors[0]
+        useChat.getState().notify(first.text, {
+          kind: 'error',
+          ...(first.detail ? { detail: first.detail } : {})
+        })
+      }
     })
   }
 

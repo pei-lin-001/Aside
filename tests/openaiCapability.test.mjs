@@ -5,6 +5,7 @@ import test from 'node:test'
 
 import { ModelCapabilityCache } from '../src/main/modelCapabilityCache.ts'
 import {
+  CapabilityProbeInconclusiveError,
   modelCapabilityCacheKey,
   parseReasoningEffortValues,
   probeReasoningEffort
@@ -273,7 +274,7 @@ test('网络中断不会缓存成无能力，恢复后可再次探测', async (t
     )
 
   // The socket was destroyed, so a network-shaped failure is the only pass.
-  await assert.rejects(run(), (error) => error instanceof Error && !/不支持/.test(error.message))
+  await assert.rejects(run(), (error) => error instanceof CapabilityProbeInconclusiveError)
   assert.deepEqual(await run(), {
     values: ['minimal', 'low', 'medium'],
     default: 'medium'
@@ -281,7 +282,7 @@ test('网络中断不会缓存成无能力，恢复后可再次探测', async (t
   assert.equal(calls, 2)
 })
 
-test('供应商 503 保持为可重试错误，不会缓存成无能力', async (t) => {
+test('供应商 503 是无法确认，不是无能力：不落盘，恢复后能再探测', async (t) => {
   let calls = 0
   const baseURL = await localService(t, (_request, response) => {
     calls += 1
@@ -295,7 +296,13 @@ test('供应商 503 保持为可重试错误，不会缓存成无能力', async 
     response.writeHead(400)
     response.end('reasoning_effort must be one of: none, low, medium, high')
   })
-  const cache = new ModelCapabilityCache()
+  const saved = []
+  const cache = new ModelCapabilityCache({
+    load: async () => ({}),
+    save: async (cacheKey, meta) => {
+      saved.push([cacheKey, meta])
+    }
+  })
   const run = () =>
     cache.resolve(baseURL, () =>
       probeReasoningEffort({
@@ -306,15 +313,66 @@ test('供应商 503 保持为可重试错误，不会缓存成无能力', async 
       })
     )
 
-  await assert.rejects(
-    run(),
-    /无法确定 Compatible 的思考档位（503）：.*Service temporarily unavailable/
-  )
+  await assert.rejects(run(), (error) => {
+    assert.equal(error.name, 'CapabilityProbeInconclusiveError')
+    assert.match(error.message, /无法确认 Compatible 的思考档位（503）/)
+    assert.match(error.message, /Service temporarily unavailable/)
+    return true
+  })
+  assert.deepEqual(saved, [], '一次 5xx 不该写进能力缓存')
   assert.deepEqual(await run(), {
     values: ['none', 'low', 'medium', 'high'],
     default: 'medium'
   })
   assert.equal(calls, 2)
+  assert.equal(saved.length, 1)
+})
+
+test('限流 429 也是无法确认，不是「不支持」', async (t) => {
+  const baseURL = await localService(t, (_request, response) => {
+    response.writeHead(429, { 'content-type': 'application/json' })
+    response.end('{"error":{"message":"rate limit reached"}}')
+  })
+
+  await assert.rejects(capability(baseURL), (error) => {
+    assert.equal(error.name, 'CapabilityProbeInconclusiveError')
+    assert.match(error.message, /无法确认 Compatible 的思考档位（429）.*rate limit reached/)
+    return true
+  })
+})
+
+test('探测超时是无法确认：不落盘，也不重试', async (t) => {
+  let calls = 0
+  // Never answers: only the probe's own deadline ends this request.
+  const baseURL = await localService(t, () => {
+    calls += 1
+  })
+  const saved = []
+  const cache = new ModelCapabilityCache({
+    load: async () => ({}),
+    save: async (cacheKey, meta) => {
+      saved.push([cacheKey, meta])
+    }
+  })
+
+  await assert.rejects(
+    cache.resolve('relay', () =>
+      probeReasoningEffort({
+        endpoint: joinProviderURL(baseURL, 'chat/completions'),
+        headers: { 'content-type': 'application/json' },
+        providerName: 'Compatible',
+        model: 'relay-model',
+        timeoutMs: 40
+      })
+    ),
+    (error) => {
+      assert.equal(error.name, 'CapabilityProbeInconclusiveError')
+      assert.match(error.message, /无法确认 Compatible 的思考档位/)
+      return true
+    }
+  )
+  assert.deepEqual(saved, [])
+  assert.equal(calls, 1, '超时后不该自己再发一次')
 })
 
 test('缓存键隔离协议、规范化地址、模型和凭据身份', () => {

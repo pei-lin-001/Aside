@@ -13,7 +13,9 @@ import {
   catalogEntryById,
   catalogGroups,
   catalogModel,
+  catalogModelById,
   catalogModelMeta,
+  catalogModelMetaById,
   catalogModels,
   catalogQuirks
 } from '../src/shared/providerCatalog.ts'
@@ -149,6 +151,44 @@ test('目录给出模型清单、上下文窗口与思考档位，自定义供�
   // Ollama publishes its own list; the catalog only carries the entry.
   assert.equal(catalogModels({ kind: 'ollama', catalogId: 'ollama' }), undefined)
   assert.equal(catalogModel(catalogEntryById('deepseek'), 'deepseek-flash')?.context, 1000000)
+})
+
+test('catalogModelById：精确 id 或去掉一层厂名前缀，官方条目优先', () => {
+  // OpenAI's own row and Command Code both carry the bare id.
+  const bare = catalogModelById('gpt-6.1-terra')
+  assert.equal(bare?.entry.id, 'openai')
+  assert.equal(bare?.model.context, 272000)
+  assert.deepEqual(catalogModelMetaById('gpt-6.1-terra', 'openai'), {
+    contextLength: 272000,
+    values: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    vision: true
+  })
+  // One vendor prefix is stripped. OpenRouter's own `openai/...` row loses to
+  // OpenAI's entry, so the prefixed id gets the same answer.
+  assert.equal(catalogModelById('openai/gpt-6.1-terra')?.entry.id, 'openai')
+  assert.deepEqual(
+    catalogModelMetaById('openai/gpt-6.1-terra', 'openai'),
+    catalogModelMetaById('gpt-6.1-terra', 'openai')
+  )
+  // Exactly one id, no fuzzy matching: a date suffix or another case is another model.
+  assert.equal(catalogModelById('gpt-6.1-terra-2026-05-01'), undefined)
+  assert.equal(catalogModelById('GPT-6.1-Terra'), undefined)
+  assert.equal(catalogModelById(''), undefined)
+  assert.equal(catalogModelById('openai/'), undefined)
+  // An id only a gateway lists resolves to that gateway.
+  assert.equal(catalogModelById('openai/gpt-6.1-terra:batch')?.entry.id, 'openrouter')
+  // The vendor's own row wins over a token plan that resells it.
+  assert.equal(catalogModelById('deepseek/deepseek-v4-pro')?.entry.id, 'deepseek')
+})
+
+test('catalogModelMetaById：只借 chat/completions 能用的数据', () => {
+  // Gemini's levels are semantic names this request cannot send, and Anthropic
+  // publishes none for this app: both are no match, and the probe still runs.
+  assert.equal(catalogModelMetaById('gemini-2.5-flash', 'openai'), undefined)
+  assert.equal(catalogModelMetaById('claude-sonnet-4-6', 'openai'), undefined)
+  // So is a model whose dialect writes efforts but has no recorded levels.
+  assert.equal(catalogModelMetaById('aion-labs/aion-2.0', 'openai'), undefined)
+  assert.equal(catalogModelMetaById('not-in-catalog', 'openai'), undefined)
 })
 
 test('窗口的取舍：目录给出窗口，预设上限仍然优先，本机 Ollama 仍封顶', () => {

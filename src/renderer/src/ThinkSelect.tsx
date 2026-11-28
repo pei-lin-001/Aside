@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { RetryIcon } from './Icons'
 import { Select } from './Select'
-import { catalogEntry } from '../../shared/providerCatalog'
-import { failureIsMissingKey } from './settings/providerView'
+import { describeError } from '../../shared/errors'
+import { catalogEntry, catalogModelMetaById } from '../../shared/providerCatalog'
+import { failureIsMissingKey, thinkingLevelsEditable } from './settings/providerView'
 import { useChat } from './store'
 
 const LABELS: Record<string, string> = { true: '开', false: '关' }
@@ -49,10 +50,14 @@ export function ThinkSelect({
   const cacheVersion = useChat((s) => s.cacheVersion)
   const ensure = useChat((s) => s.ensureModelMeta)
   const refresh = useChat((s) => s.refreshModelMeta)
+  const openProviderSettings = useChat((s) => s.openProviderSettings)
   const [refreshing, setRefreshing] = useState(false)
   // A catalog model's levels come from the built-in data, not from a probe, so
-  // there is nothing for the re-read button to ask the server about.
-  const fromCatalog = !!catalogEntry(provider)
+  // there is nothing for the re-read button to ask the server about. That
+  // includes a custom provider whose model id resolves in the catalog.
+  const fromCatalog =
+    !!catalogEntry(provider) ||
+    (provider?.kind === 'openai' && !!catalogModelMetaById(model, 'openai'))
 
   useEffect(() => {
     void ensure(providerId, model)
@@ -82,7 +87,14 @@ export function ThinkSelect({
             type="button"
             className={`think-refresh${refreshing ? ' is-refreshing' : ''}`}
             aria-label="重新读取思考档位"
-            title={error ? `刷新失败：${error}` : '重新读取思考档位'}
+            title={
+              error
+                ? describeError(error, {
+                    ...(provider ? { provider } : {}),
+                    what: '刷新思考档位'
+                  }).text
+                : '重新读取思考档位'
+            }
             disabled={refreshing}
             onClick={() => {
               setRefreshing(true)
@@ -93,6 +105,18 @@ export function ThinkSelect({
           </button>
         )}
       </div>
+    )
+  } else if (error && hideWhenUnavailable && thinkingLevelsEditable(provider)) {
+    // The probe left nothing to pick. The row that declares levels is one click
+    // away rather than an error the composer has no space to explain.
+    control = (
+      <button
+        type="button"
+        className="think-setup"
+        onClick={() => openProviderSettings(providerId)}
+      >
+        设置档位
+      </button>
     )
   } else if (error && !hideWhenUnavailable && failureIsMissingKey(provider, keyStatus)) {
     // The preset editor's model field sits right above and says this already.
@@ -105,7 +129,12 @@ export function ThinkSelect({
         type="button"
         className="model-error"
         onClick={() => refresh(providerId, model)}
-        title={error}
+        title={
+          describeError(error, {
+            ...(provider ? { provider } : {}),
+            what: '读取思考能力'
+          }).text
+        }
       >
         读取思考能力失败 · 重试
       </button>

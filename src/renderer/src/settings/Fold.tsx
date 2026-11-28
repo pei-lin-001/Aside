@@ -10,16 +10,19 @@ export function Fold({
   summary,
   open,
   onToggle,
-  children
+  children,
+  elementId
 }: {
   summary: ReactNode
   open: boolean
   onToggle: () => void
   children: ReactNode
+  /** Anchor for a row another surface asked to open. */
+  elementId?: string
 }) {
   const bodyId = useId()
   return (
-    <div className={`fold${open ? ' is-open' : ''}`}>
+    <div className={`fold${open ? ' is-open' : ''}`} id={elementId}>
       <button
         type="button"
         className="fold-head"

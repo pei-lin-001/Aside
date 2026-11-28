@@ -6,9 +6,7 @@ import {
   AttachmentThumb,
   AttachmentViewer,
   type PendingAttachment,
-  ipcMessage,
-  openAttachment,
-  reportAttachmentError
+  openAttachment
 } from './attachmentView'
 import { PaperclipIcon, SendIcon, StopIcon, ThinkIcon } from './Icons'
 import { Select } from './Select'
@@ -54,6 +52,7 @@ export function Composer({
   const setThinking = useChat((s) => s.setThinking)
   const ensureModelMeta = useChat((s) => s.ensureModelMeta)
   const openSettings = useChat((s) => s.setSettingsOpen)
+  const notify = useChat((s) => s.notify)
 
   const preset = session && settings ? resolvePreset(session, settings, threadId) : undefined
   const thinking = session && settings ? resolveThinking(session, settings, threadId) : ''
@@ -105,11 +104,12 @@ export function Composer({
     if (!refusal) {
       // The cause is gone (a file removed, a model that can see now): take the
       // sentence back, unless something newer has taken the notice line.
-      if (previous && useChat.getState().notice === previous) useChat.setState({ notice: null })
+      if (previous && useChat.getState().notice?.text === previous)
+        useChat.setState({ notice: null })
       lastRefusal.current = null
       return
     }
-    if (refusal !== previous) reportAttachmentError(refusal)
+    if (refusal !== previous) notify(refusal, { kind: 'error' })
     lastRefusal.current = refusal
     // `refsKey`/`gateKey` are the stable forms of the arrays and the gate.
   }, [refsKey, gateKey])
@@ -138,7 +138,7 @@ export function Composer({
         )
       )
     } catch (error) {
-      if (ownerRef.current === owner) reportAttachmentError(ipcMessage(error))
+      if (ownerRef.current === owner) useChat.getState().notifyError(error, { what: '选择附件' })
     }
   }
 
@@ -148,7 +148,7 @@ export function Composer({
     // should be told what to change, not left with a dead disc.
     const refusal = gate ? attachmentRefusal(refs, gate) : undefined
     if (refusal) {
-      reportAttachmentError(refusal)
+      notify(refusal, { kind: 'error' })
       return
     }
     // The draft is cleared now, not when the answer finishes: `send` resolves

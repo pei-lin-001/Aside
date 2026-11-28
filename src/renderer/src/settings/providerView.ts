@@ -1,4 +1,5 @@
 import { isLocalEndpoint } from '../../../shared/providerConfig.ts'
+import { catalogEntry } from '../../../shared/providerCatalog.ts'
 import type { CatalogProvider } from '../../../shared/providerCatalog.ts'
 import type { KeyStatus, Provider, ProviderKind, ThinkingFormat } from '../../../shared/types'
 
@@ -23,6 +24,22 @@ export const KIND_LABELS: Record<ProviderKind, string> = {
  */
 export function thinkingFormatEditable(kind: ProviderKind): boolean {
   return kind === 'openai'
+}
+
+/**
+ * A custom OpenAI-compatible provider is the one place levels can be typed by
+ * hand: the catalog answers for its own entries, and the other protocols write
+ * thinking in a shape this app does not expose.
+ */
+export function thinkingLevelsEditable(
+  provider: Pick<Provider, 'kind' | 'catalogId'> | undefined
+): boolean {
+  return (
+    !!provider &&
+    !catalogEntry(provider) &&
+    provider.kind !== 'anthropic' &&
+    provider.kind !== 'ollama'
+  )
 }
 
 export const THINKING_FORMAT_LABELS: { value: ThinkingFormat; label: string }[] = [

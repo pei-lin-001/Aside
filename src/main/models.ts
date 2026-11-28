@@ -5,20 +5,14 @@ import type { CloudAccount, ModelInfo, ModelMeta, Provider } from '../shared/typ
 import {
   joinProviderURL,
   normalizeProvider,
-  providerAuthHeaders,
-  requestKind,
-  requestThinkingFormat
+  providerAuthHeaders
 } from '../shared/providerConfig'
-import {
-  catalogEntry,
-  catalogModelMeta,
-  catalogModels,
-  mergeModelLists
-} from '../shared/providerCatalog'
+import { catalogEntry, catalogModels, mergeModelLists } from '../shared/providerCatalog'
 import {
   JSONModelCapabilityStorage,
   ModelCapabilityCache
 } from './modelCapabilityCache'
+import { modelCapabilityPlan } from './modelCapabilityPlan'
 import { keyForProvider } from './store'
 import {
   CapabilityProbeInconclusiveError,
@@ -66,34 +60,10 @@ export async function modelMeta(
 ): Promise<ModelMeta | null> {
   if (typeof model !== 'string' || !model.trim()) return null
   provider = normalizeProvider(provider)
-  // The built-in catalog is the endpoint's own answer for a model it ships: the
-  // window and the accepted levels come back with no request, no key and no
-  // wait, before the first send rather than after it.
-  const known = catalogModelMeta(provider, model)
-  if (known) return known
-  // A declared list is the answer: no request, no guessing, no dependence on
-  // a server that may be down or may phrase its error differently.
-  const declared = provider.thinking?.levels
-  const kind = requestKind(provider, model)
-  const format = requestThinkingFormat(provider, model)
+  const plan = modelCapabilityPlan(provider, model)
+  if (plan.source === 'answer') return plan.meta
 
-  // The Anthropic path takes no level from this app, and a model the catalog
-  // routes there must not be probed on an endpoint it does not answer on.
-  if (kind === 'anthropic') return null
-
-  // This dialect never puts a level on the wire, so offering one would be a lie.
-  // Ollama still asks /api/show: the same response carries vision and the window.
-  if (format === 'none' && kind !== 'ollama') return null
-
-  // OpenAI's API publishes no capability document at all. Ask the server to
-  // reject a bogus level and read back the list it prints. An accepted probe
-  // is inconclusive, so model-family guesses are deliberately avoided.
-  if (kind === 'openai') {
-    if (declared?.length) return { values: declared }
-    // The probe speaks `reasoning_effort`. In another dialect the server would
-    // reject a field every real turn sends differently, and that rejection is
-    // cached as "unsupported" — so those dialects are simply not probed.
-    if (format !== 'reasoning_effort' && format !== 'deepseek') return null
+  if (plan.source === 'openai-probe') {
     const key = (await keyForProvider(provider)).trim()
     const cacheKey = modelCapabilityCacheKey(provider, model, key)
     const endpoint = joinProviderURL(provider.baseURL, 'chat/completions')
@@ -115,13 +85,7 @@ export async function modelMeta(
     return probed
   }
 
-  // Responses and Gemini publish nothing worth probing: the catalog's model
-  // data, or what the reader declared, is the whole answer.
-  if (kind === 'openai-responses' || kind === 'google')
-    return declared?.length ? { values: declared } : null
-
-  if (kind !== 'ollama') return null
-
+  const declared = provider.thinking?.levels
   const key = (await keyForProvider(provider)).trim()
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   Object.assign(headers, providerAuthHeaders(provider, key))

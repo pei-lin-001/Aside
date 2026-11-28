@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { describeError } from '../src/shared/errors.ts'
+
+const zh = { id: 'p-relay', name: '中转' }
+
+test('HTTP 401 / 403：说 Key 被拒，并给出设置入口', () => {
+  const openai = describeError(
+    `Error invoking remote method 'model:meta': Error: 中转 401: {"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}`,
+    { provider: zh }
+  )
+  assert.equal(openai.text, '中转 拒绝了 Key')
+  assert.equal(openai.detail, 'Incorrect API key provided')
+  assert.deepEqual(openai.action, {
+    label: '去设置',
+    target: { kind: 'provider-settings', providerId: 'p-relay' }
+  })
+
+  // Anthropic's own shape, with the status in the transport line.
+  const anthropic = describeError(
+    'Anthropic 403: {"type":"error","error":{"type":"permission_error","message":"invalid x-api-key"}}',
+    { provider: { id: 'p-anthropic', name: 'Anthropic' } }
+  )
+  assert.equal(anthropic.text, 'Anthropic 拒绝了 Key')
+  assert.equal(anthropic.detail, 'invalid x-api-key')
+
+  // No provider known: the action falls back to plain settings, not a dead row.
+  const orphan = describeError('401 {"error":{"message":"Unauthorized"}}')
+  assert.equal(orphan.text, '服务 拒绝了 Key')
+  assert.deepEqual(orphan.action, { label: '去设置', target: { kind: 'settings' } })
+})
+
+test('额度、限流、5xx、413、400 各有各的话', () => {
+  assert.equal(
+    describeError(
+      'OpenAI 429: {"error":{"message":"You exceeded your current quota","type":"insufficient_quota"}}',
+      { provider: { id: 'p', name: 'OpenAI' } }
+    ).text,
+    'OpenAI 额度不足'
+  )
+  assert.equal(
+    describeError('OpenAI 402: {"error":{"message":"Payment required"}}', {
+      provider: { id: 'p', name: 'OpenAI' }
+    }).text,
+    'OpenAI 额度不足'
+  )
+  assert.equal(
+    describeError('DeepSeek 429: rate limit reached', { provider: { id: 'p', name: 'DeepSeek' } }).text,
+    'DeepSeek 限流了，稍后再试'
+  )
+  const outage = describeError(
+    '中转 503: {"error":{"message":"Service temporarily unavailable","type":"api_error"}}',
+    { provider: zh }
+  )
+  assert.equal(outage.text, '中转 暂时不可用，稍后再试')
+  assert.equal(outage.detail, 'Service temporarily unavailable')
+  assert.equal(
+    describeError('Anthropic 529: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', {
+      provider: { id: 'p', name: 'Anthropic' }
+    }).text,
+    'Anthropic 暂时不可用，稍后再试'
+  )
+  assert.equal(describeError('中转 413: too large', { provider: zh }).text, '请求太大，去掉一些附件')
+  assert.equal(
+    describeError('中转 400: {"error":{"message":"temperature is not supported"}}', { provider: zh })
+      .text,
+    '中转 拒绝了请求，检查设置'
+  )
+})
+
+test('探测包在外面的 503 也认得出：状态优先于整段中文', () => {
+  const probe = describeError(
+    '无法确定 中转 的思考档位（503）：{"error":{"message":"Service temporarily unavailable","type":"api_error"}}',
+    { provider: zh }
+  )
+  assert.equal(probe.text, '中转 暂时不可用，稍后再试')
+  assert.equal(probe.detail, 'Service temporarily unavailable')
+  assert.equal(probe.action, undefined)
+})
+
+test('404：模型和地址分开说', () => {
+  const model = describeError(
+    `中转 404: {"error":{"message":"The model 'gpt-6.1-terra' does not exist","code":"model_not_found"}}`,
+    { provider: zh, model: 'gpt-6.1-terra' }
+  )
+  assert.equal(model.text, '中转 没有模型 gpt-6.1-terra')
+  const address = describeError('中转 404: Not Found', { provider: zh })
+  assert.equal(address.text, '地址不对')
+  assert.deepEqual(address.action, {
+    label: '去设置',
+    target: { kind: 'provider-settings', providerId: 'p-relay' }
+  })
+})
+
+test('上下文超限与内容策略按正文判断，不受状态码影响', () => {
+  assert.equal(
+    describeError(
+      "OpenAI 400: {'error':{'message':\"This model's maximum context length is 8192 tokens\"}}",
+      { provider: { id: 'p', name: 'OpenAI' }, model: 'gpt-4' }
+    ).text,
+    '上下文超出 gpt-4 的上限，调小上限或换模型'
+  )
+  assert.equal(
+    describeError('OpenAI 400: Your request was rejected by our safety system', {
+      provider: { id: 'p', name: 'OpenAI' }
+    }).text,
+    'OpenAI 拒绝了这条内容'
+  )
+  assert.equal(
+    describeError('Gemini 400: {"error":{"message":"blocked by safety filters"}}', {
+      provider: { id: 'g', name: 'Gemini' }
+    }).text,
+    'Gemini 拒绝了这条内容'
+  )
+})
+
+test('网络、超时、文件系统各有固定说法，原始信息进 detail', () => {
+  const refused = new Error('fetch failed')
+  refused.cause = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:443'), {
+    code: 'ECONNREFUSED'
+  })
+  const offline = describeError(refused, { provider: zh })
+  assert.equal(offline.text, '连不上 中转，检查网络或地址')
+  assert.match(offline.detail ?? '', /ECONNREFUSED/)
+
+  assert.equal(
+    describeError('getaddrinfo ENOTFOUND relay.example.com', { provider: zh }).text,
+    '连不上 中转，检查网络或地址'
+  )
+  assert.equal(
+    describeError('RequestError: connect ETIMEDOUT 1.2.3.4:443', { provider: zh }).text,
+    '中转 响应超时'
+  )
+  assert.equal(
+    describeError(new Error('The operation was aborted due to timeout'), { provider: zh }).text,
+    '中转 响应超时'
+  )
+
+  const missing = describeError("ENOENT: no such file or directory, open '/x/settings.json'")
+  assert.equal(missing.text, '找不到文件')
+  assert.match(missing.detail ?? '', /settings\.json/)
+  assert.equal(describeError('EACCES: permission denied, open /x').text, '没有权限读取')
+})
+
+test('Ollama 的中文/英文错误体和模型名', () => {
+  const ollama = describeError('{"error":"model \'llama9\' not found"}', {
+    provider: { id: 'o', name: 'Ollama' }
+  })
+  assert.equal(ollama.text, 'Ollama 没有模型 llama9')
+})
+
+test('IPC 包装、Error 前缀和嵌套 Error 只剥一层', () => {
+  assert.equal(
+    describeError("Error invoking remote method 'session:save': Error: ENOENT: no such file").text,
+    '找不到文件'
+  )
+  assert.equal(describeError('Error: 找不到文件').text, '找不到文件')
+  assert.equal(
+    describeError({ message: 'TypeError: Something exploded' }).text,
+    '操作失败，稍后再试'
+  )
+})
+
+test('我们自己的中文原样通过，过长才截断', () => {
+  const tool = '没有这个路径或链接已失效：src/main.ts'
+  assert.deepEqual(describeError(tool), { text: tool })
+  assert.equal(describeError('这条对话使用的预设已被删除，重新选一个再发。').text, '这条对话使用的预设已被删除，重新选一个再发。')
+
+  const long = `路径跑到项目外面了：${'x'.repeat(200)}`
+  const clipped = describeError(long)
+  assert.ok(clipped.text.length < 130)
+  assert.ok(clipped.text.endsWith('…'))
+  assert.equal(clipped.detail, long)
+})
+
+test('未知的英文错误给一句通用的话，原文留在 detail', () => {
+  assert.deepEqual(describeError('Something exploded'), {
+    text: '操作失败，稍后再试',
+    detail: 'Something exploded'
+  })
+  assert.deepEqual(describeError(new Error('kaboom'), { what: '保存设置' }), {
+    text: '保存设置失败，稍后再试',
+    detail: 'kaboom'
+  })
+  // A Latin word at the end keeps the space before 失败.
+  assert.equal(describeError(new Error('kaboom'), { what: '保存 Key' }).text, '保存 Key 失败，稍后再试')
+  assert.deepEqual(describeError(null), { text: '操作失败，稍后再试' })
+  assert.deepEqual(describeError(''), { text: '操作失败，稍后再试' })
+})
+
+test('供应商名和模型名过长时用省略号收住', () => {
+  const provider = { id: 'p', name: '超长供应商名字'.repeat(8) }
+  const described = describeError('429: rate limit', { provider })
+  assert.ok(described.text.startsWith('超长供应商名字超长供应商名字超长供应商名字超长…'))
+  assert.ok(described.text.includes('限流了'))
+
+  const model = 'm'.repeat(60)
+  const context = describeError('context length exceeded', { provider: zh, model })
+  assert.ok(context.text.includes(`${'m'.repeat(31)}…`))
+  assert.ok(context.text.endsWith('的上限，调小上限或换模型'))
+})
+
+test('供应商信封：OpenAI / Anthropic / Gemini / Ollama / Command Code', () => {
+  // OpenAI: error.message + type + code.
+  assert.equal(
+    describeError(
+      'https://relay 500: {"error":{"message":"upstream exploded","type":"api_error","code":500}}'
+    ).text,
+    'https://relay 暂时不可用，稍后再试'
+  )
+  // Anthropic: type/error nested, message inside.
+  assert.equal(
+    describeError('Anthropic 401: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}')
+      .text,
+    'Anthropic 拒绝了 Key'
+  )
+  // Gemini: numeric error.code is the status.
+  assert.equal(
+    describeError('{"error":{"code":429,"message":"Resource has been exhausted","status":"RESOURCE_EXHAUSTED"}}')
+      .text,
+    '服务 限流了，稍后再试'
+  )
+  // Command Code: the documented status is already Chinese, and has no envelope.
+  assert.equal(
+    describeError('「gpt-nope」在这个供应商里不可用。', { provider: { id: 'c', name: 'Command Code' } })
+      .text,
+    '「gpt-nope」在这个供应商里不可用。'
+  )
+})

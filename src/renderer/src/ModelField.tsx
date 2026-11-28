@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { Select } from './Select'
+import { describeError } from '../../shared/errors'
 import { catalogEntry } from '../../shared/providerCatalog'
 import { fmtTokens } from './settings/charts/scale'
 import { failureIsMissingKey } from './settings/providerView'
@@ -60,7 +61,12 @@ export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
             type="button"
             className="model-error"
             onClick={() => refresh(providerId)}
-            title={error}
+            title={
+              describeError(error, {
+                ...(provider ? { provider } : {}),
+                what: '读取模型列表'
+              }).text
+            }
           >
             取不到模型列表 · 重试
           </button>

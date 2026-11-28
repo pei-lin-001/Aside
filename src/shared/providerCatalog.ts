@@ -1,4 +1,4 @@
-import type { ModelInfo, ModelMeta, Provider } from './types'
+import type { ModelInfo, ModelMeta, Provider, ProviderKind, ThinkingFormat } from './types'
 import {
   PROVIDER_CATALOG,
   type CatalogGroup,
@@ -58,6 +58,98 @@ export function catalogModel(
   model: string
 ): CatalogModel | undefined {
   return entry && model ? BY_MODEL.get(entry.id)?.get(model) : undefined
+}
+
+export interface CatalogModelMatch {
+  entry: CatalogProvider
+  model: CatalogModel
+}
+
+/**
+ * Official vendor entries outrank gateways: OpenAI's row answers `gpt-*` even
+ * though OpenRouter lists the same model as `openai/gpt-*`.
+ */
+const GROUP_RANK: Record<CatalogGroup, number> = { cn: 0, global: 0, gateway: 1, local: 2 }
+
+const CATALOG_ORDER = new Map(PROVIDER_CATALOG.map((entry, order) => [entry.id, order]))
+
+/** Model id → the entry whose data answers it, resolved once at load. */
+const BY_MODEL_ID = buildModelIndex()
+
+function buildModelIndex(): Map<string, CatalogModelMatch> {
+  const index = new Map<string, CatalogModelMatch>()
+  for (const entry of PROVIDER_CATALOG)
+    for (const model of entry.models) {
+      const current = index.get(model.id)
+      // Catalog order breaks ties inside one group, so only a better group wins.
+      if (current && GROUP_RANK[current.entry.group] <= GROUP_RANK[entry.group]) continue
+      index.set(model.id, { entry, model })
+    }
+  return index
+}
+
+/** Ordering for two candidates for the same model id. */
+function preferred(a: CatalogModelMatch, b: CatalogModelMatch): CatalogModelMatch {
+  const groupA = GROUP_RANK[a.entry.group]
+  const groupB = GROUP_RANK[b.entry.group]
+  if (groupA !== groupB) return groupA < groupB ? a : b
+  return (CATALOG_ORDER.get(a.entry.id) ?? 0) <= (CATALOG_ORDER.get(b.entry.id) ?? 0) ? a : b
+}
+
+/**
+ * The catalog's data for a model id, whichever entry ships it: an exact match,
+ * or one with a single vendor prefix stripped (`openai/gpt-6.1-terra`).
+ *
+ * Exact ids and case are the whole rule: no date suffixes, no family guessing,
+ * so a model id the catalog does not contain gets nothing. That keeps the
+ * lookup an answer about one model, not a guess about a name.
+ */
+export function catalogModelById(modelId: string): CatalogModelMatch | undefined {
+  if (!modelId) return undefined
+  const exact = BY_MODEL_ID.get(modelId)
+  // The part before the first `/` is the vendor's own prefix; the rest is the id.
+  const slash = modelId.indexOf('/')
+  const rest = slash > 0 ? modelId.slice(slash + 1) : ''
+  const bare = rest ? BY_MODEL_ID.get(rest) : undefined
+  if (!exact) return bare
+  if (!bare) return exact
+  // A verbatim match only wins a tie; the vendor's entry settles the id either way.
+  return preferred(exact, bare)
+}
+
+/** Levels only mean `reasoning_effort` in these dialects; Gemini's are semantic names. */
+const EFFORT_DIALECTS = new Set<ThinkingFormat>([
+  'reasoning_effort',
+  'deepseek',
+  'qwen',
+  'openrouter'
+])
+
+/**
+ * What a chat/completions request may borrow from the catalog for a model id it
+ * does not ship itself: the levels, the window and the modalities in one answer.
+ *
+ * Only a model whose catalog dialect writes effort levels counts: Gemini's
+ * levels are semantic names this request cannot send, and a model with no
+ * recorded levels has no answer to give — both fall through to the probe. The
+ * provider keeps its own declared dialect; the entry's `format` and `kind`
+ * overrides are not applied to the request.
+ */
+export function catalogModelMetaById(
+  modelId: string,
+  kind: ProviderKind
+): ModelMeta | undefined {
+  const match = catalogModelById(modelId)
+  if (!match) return undefined
+  const { entry, model } = match
+  // A model the catalog pins to another endpoint never answers this protocol.
+  if (model.kind && model.kind !== kind) return undefined
+  if (!EFFORT_DIALECTS.has(model.format ?? entry.format) || !model.levels) return undefined
+  return {
+    contextLength: model.context,
+    values: [...model.levels],
+    ...(model.input ? { vision: model.input.includes('image') } : {})
+  }
 }
 
 /**

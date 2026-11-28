@@ -12,7 +12,8 @@ import {
   needsKey,
   providerFromCatalog,
   providerFromTemplate,
-  thinkingFormatEditable
+  thinkingFormatEditable,
+  thinkingLevelsEditable
 } from '../src/renderer/src/settings/providerView.ts'
 import { catalogEntryById } from '../src/shared/providerCatalog.ts'
 
@@ -69,6 +70,17 @@ test('预填带各自的思考格式：DeepSeek 的开关、OpenRouter 的 reaso
   assert.equal(format('anthropic'), 'none')
   assert.equal(format('google'), 'google')
   assert.equal(format('openai'), 'reasoning_effort')
+})
+
+test('思考档位只能给自定义的 OpenAI 兼容供应商手填', () => {
+  // The provider page shows 思考格式 / 可选档位 on exactly these rows, and the
+  // composer's 设置档位 leads there.
+  assert.equal(thinkingLevelsEditable({ kind: 'openai' }), true)
+  assert.equal(thinkingLevelsEditable({ kind: 'openai-responses' }), true)
+  assert.equal(thinkingLevelsEditable({ kind: 'openai', catalogId: 'deepseek' }), false)
+  assert.equal(thinkingLevelsEditable({ kind: 'anthropic' }), false)
+  assert.equal(thinkingLevelsEditable({ kind: 'ollama' }), false)
+  assert.equal(thinkingLevelsEditable(undefined), false)
 })
 
 test('目录实例互不共享 thinking 对象', () => {
