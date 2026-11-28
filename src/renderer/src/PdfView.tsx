@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject
+} from 'react'
 import type { DocBinaryFile } from '../../shared/types'
 import { openPdf, pdfPaper, type OpenPdf, type PdfPage, type PdfRenderTask } from './pdf'
 import {
@@ -9,29 +18,50 @@ import {
   type PageBox,
   type PagePlace
 } from './pdfScroll'
+import { recallZoom, rememberZoom } from './scrollMemory'
+import { useZoomKeys } from './useZoomKeys'
+import {
+  anchorScroll,
+  clampZoom,
+  pageOrigin,
+  pinchZoom,
+  untransformPoint,
+  zoomIn,
+  zoomOut,
+  type ZoomControl,
+  type ZoomPoint
+} from './zoom'
 
 /**
  * A PDF filling the middle column as a stack of pages.
  *
- * Each page is a sheet of the same paper the file's sheet is, sized to the
- * reading width and the pane, one under another, with the reader's place read
- * from the scroll position. Only the pages near the viewport hold a canvas:
- * a 300-page book keeps three or four page renderings alive, not three hundred,
- * and a page that leaves the range cancels its render and gives its pixels back.
+ * Each page is a sheet of the same paper the file's sheet is, sized to one
+ * number: the fit width times the reader's zoom. Page heights, the gaps, the
+ * scroll arithmetic and the canvas resolution all derive from it, so a later
+ * text layer or a normalized region capture has exactly one width to follow.
+ * Zoom below fit narrows the pages and centres them; above fit the stack may
+ * overrun the reading column and the pane, and the file scrolls sideways as a
+ * whole while the head stays put.
  *
- * The pages are rendered by pdf.js in a worker loaded on demand (`pdf.ts`);
- * this view holds page proxies and canvases, never the document's bytes.
+ * Only the pages near the viewport hold a canvas: a 300-page book keeps three
+ * or four page renderings alive, not three hundred, and a page that leaves the
+ * range cancels its render and gives its pixels back. A pinch only moves the
+ * old bitmaps with a CSS transform; the width and the full-resolution canvases
+ * are committed once the gesture settles, and an old canvas is stretched to its
+ * new slot until its replacement arrives, so no page goes white.
  */
 
 /** A4, for the first frame before page 1's own ratio is read. */
 const A4_RATIO = 297 / 210
-/** The air between two pages; not after the last one. */
+/** The air between two pages at fit; it scales with the zoom like the pages. */
 const PAGE_GAP = 24
 /** A page canvas may hold 16 MP and 8192 px on an edge (plan 2.7). */
 const MAX_CANVAS_PIXELS = 16_000_000
 const MAX_CANVAS_EDGE = 8192
 /** Mount a page one viewport above and below the one on screen. */
 const OVERSCAN = '100% 0px'
+/** How long a pinch must be still before the real width is committed. */
+const PINCH_SETTLE = 150
 
 const UNREADABLE = 'PDF 读不出来：文件可能已损坏'
 const LOCKED = 'PDF 有密码：先解除密码再打开'
@@ -40,6 +70,24 @@ const LOCKED = 'PDF 有密码：先解除密码再打开'
 export interface PdfPageState {
   page: number
   pages: number
+}
+
+/** The document point under the reader's eye, and the page it belongs to. */
+interface PendingZoom {
+  /** The reader's eye, from the scroller's client top-left. */
+  point: ZoomPoint
+  /** The same document point inside the stack, before the width changes. */
+  inside: ZoomPoint
+  /** The page place under that point, in the boxes it was taken from. */
+  place: PagePlace
+  /** The page width those boxes were laid out with. */
+  fromWidth: number
+}
+
+/** The transient scale a pinch is showing before its width is committed. */
+interface Preview {
+  zoom: number
+  origin: ZoomPoint
 }
 
 /** A document that needed a password is a state of that file, not of the app. */
@@ -51,30 +99,62 @@ function failureOf(error: unknown): string {
 export function PdfView({
   file,
   scroller,
-  onPage
+  memoryKey,
+  control,
+  onPage,
+  onZoom
 }: {
   file: DocBinaryFile
   /** The file's scroll container; the stack's viewport is measured in it. */
   scroller: HTMLDivElement | null
+  /** The file's key in the session's zoom memory. */
+  memoryKey: string
+  /** The head's zoom control; the view owns the anchors and the scroll. */
+  control: RefObject<ZoomControl | null>
   onPage: (state: PdfPageState | null) => void
+  onZoom: (zoom: number) => void
 }) {
   const stack = useRef<HTMLDivElement | null>(null)
-  // The width the slots were last laid out at, the boxes they were laid out
-  // with, and the place to put back when a new width changes every page.
-  const laidWidth = useRef(0)
-  const boxesRef = useRef<PageBox[]>([])
-  const keep = useRef<{ place: PagePlace; scrollTop: number } | null>(null)
+  const pages = useRef<HTMLDivElement | null>(null)
+  const ruler = useRef<HTMLDivElement | null>(null)
   const [pdf, setPdf] = useState<OpenPdf | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [numPages, setNumPages] = useState(0)
   const [ratios, setRatios] = useState<ReadonlyMap<number, number>>(() => new Map())
   const [mounted, setMounted] = useState<ReadonlySet<number>>(() => new Set())
   const [current, setCurrent] = useState(1)
-  // The page width is the reading column capped by the pane; both are CSS, so
-  // the stack is measured instead of re-deriving --col and the scroller's inset.
-  const [width, setWidth] = useState(0)
+  // The fit width is the reading column capped by the pane; the page width is
+  // that number times the zoom. Both are CSS pixels, measured from a ruler
+  // element instead of re-deriving --col and the scroller's inset.
+  const [fitWidth, setFitWidth] = useState(0)
+  // The scroll content's width: the pane, without its padding. The stack is
+  // centred on this and pinned to its left, never to the pane's client width.
+  const [contentWidth, setContentWidth] = useState(0)
+  const [zoom, setZoomState] = useState(() => recallZoom(memoryKey))
   // The paper is one token with one value in both themes, so it is read once.
   const paper = useMemo(() => pdfPaper(), [])
+
+  // The width the slots were last laid out at, the boxes they were laid out
+  // with, and the place to put back when a new fit width changes every page.
+  const laidFit = useRef(0)
+  const boxesRef = useRef<PageBox[]>([])
+  const pageWidthRef = useRef(0)
+  const zoomRef = useRef(zoom)
+  const keep = useRef<{ place: PagePlace; scrollTop: number } | null>(null)
+  // The stack's top-left inside the scrollable content, measured with no
+  // transform on; a pinch needs it to find the point under the cursor.
+  const geometry = useRef<ZoomPoint>({ x: 0, y: 0 })
+  const preview = useRef<Preview | null>(null)
+  const pending = useRef<PendingZoom | null>(null)
+  const idle = useRef<number | null>(null)
+
+  const pageWidth = fitWidth * zoom
+  const gap = PAGE_GAP * zoom
+  // The page's left margin inside .pdf-pages. Centred on the reading column
+  // while it fits; a page wider than the pane keeps its left at the content's
+  // edge, so the scroll always starts at the page's left rather than at a
+  // negative, unreachable gutter.
+  const origin = pageWidth > 0 ? pageOrigin({ contentWidth, pageWidth }) : 0
 
   const noteRatio = useCallback((page: number, ratio: number) => {
     if (!Number.isFinite(ratio) || ratio <= 0) return
@@ -123,12 +203,32 @@ export function PdfView({
     }
   }, [file.url, noteRatio])
 
-  // Where the reader is in the stack right now, before a resize rewrites the
-  // heights of every page. The boxes are the ones still in the DOM.
+  // Page slots exist before their canvases: a placeholder is the page's paper
+  // at the first page's ratio, and every page that has been seen keeps its own
+  // ratio so a mixed-size document does not move under the reader.
+  const boxes = useMemo(() => {
+    if (numPages === 0 || !(pageWidth > 0)) return []
+    const fallback = ratios.get(1) ?? A4_RATIO
+    const shape = Array.from({ length: numPages }, (_, index) => ratios.get(index + 1) ?? fallback)
+    return pageBoxes({ width: pageWidth, gap, ratios: shape })
+  }, [numPages, ratios, pageWidth, gap])
+  const laidOut = pageWidth > 0 && numPages > 0
+
+  useLayoutEffect(() => {
+    boxesRef.current = boxes
+    pageWidthRef.current = pageWidth
+  }, [boxes, pageWidth])
+
+  useLayoutEffect(() => {
+    zoomRef.current = zoom
+  }, [zoom])
+
+  // Where the reader is in the stack right now, before a fit resize rewrites the
+  // heights of every page. The boxes are the ones still in the DOM; a pinch in
+  // flight owns the place and restores it itself when it commits.
   const capturePlace = useCallback(() => {
     const element = stack.current
     if (!scroller || !element) return
-    // Nothing laid out yet means there is no place to keep.
     if (!boxesRef.current.length) return
     const offset = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
     keep.current = {
@@ -137,48 +237,56 @@ export function PdfView({
     }
   }, [scroller])
 
-  // The stack's width is the page width: the reading column, or the pane when
-  // it is narrower. A changed window or reading width changes every page, so
-  // the slots and their canvases follow this one measurement.
+  // The first width must be known before the first paint, or the pages would
+  // lay out at the wrong size for a frame; later changes wait for the passive
+  // observer below so the layout effects can put the reader's place back.
+  useLayoutEffect(() => {
+    const element = ruler.current
+    if (!element) return
+    const frame = pages.current
+    if (frame) {
+      const content = frame.clientWidth
+      setContentWidth((previous) => (previous === content ? previous : content))
+    }
+    const next = element.clientWidth
+    if (!(next > 0) || next === laidFit.current) return
+    laidFit.current = next
+    setFitWidth(next)
+  }, [])
+
+  // The ruler is the reading column: min(pane content, --col). A window, the
+  // right column or the reading-width setting changes it, and every page
+  // follows the same one number.
   useEffect(() => {
-    const element = stack.current
+    const element = ruler.current
     if (!element) return
     const measure = () => {
+      const frame = pages.current
+      if (frame) {
+        const content = frame.clientWidth
+        setContentWidth((previous) => (previous === content ? previous : content))
+      }
       const next = element.clientWidth
-      const previous = laidWidth.current
+      const previous = laidFit.current
       if (next === previous) return
-      laidWidth.current = next
+      laidFit.current = next
       // The first width arrives before the document, when there is no place
       // to keep; every later one changes the height of every page.
-      if (previous > 0) capturePlace()
-      setWidth(next)
+      if (previous > 0 && !preview.current) capturePlace()
+      setFitWidth(next)
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
+    // The ruler alone stops changing once the pane is wider than --col; the
+    // content width still moves the page's left when it grows past the column.
+    if (pages.current) observer.observe(pages.current)
     return () => observer.disconnect()
   }, [capturePlace])
 
-  // Page slots exist before their canvases: a placeholder is the page's paper
-  // at the first page's ratio, and every page that has been seen keeps its own
-  // ratio so a mixed-size document does not move under the reader.
-  const boxes = useMemo(() => {
-    if (numPages === 0) return []
-    const fallback = ratios.get(1) ?? A4_RATIO
-    const shape = Array.from({ length: numPages }, (_, index) => ratios.get(index + 1) ?? fallback)
-    return pageBoxes({ width, gap: PAGE_GAP, ratios: shape })
-  }, [numPages, ratios, width])
-  const laidOut = width > 0 && numPages > 0
-
-  // Ratio corrections and width changes run through `boxes`; the ref is what a
-  // capture taken before the DOM changed must read.
-  useLayoutEffect(() => {
-    boxesRef.current = boxes
-  }, [boxes])
-
-  // Fit-width changed every page's height. The reader was on a page and a
-  // fraction of it, not at a pixel: put that place back at the top edge, unless
-  // the reader scrolled between the capture and this frame.
+  // Fit changed every page's height. The reader was on a page and a fraction of
+  // it, not at a pixel: put that place back at the top edge, unless the reader
+  // scrolled between the capture and this frame.
   useLayoutEffect(() => {
     const saved = keep.current
     if (!saved || !scroller) return
@@ -190,6 +298,214 @@ export function PdfView({
     scroller.scrollTop =
       offset + scroller.scrollTop + scrollForPlace({ place: saved.place, pages: boxes })
   }, [boxes, scroller])
+
+  const measureGeometry = useCallback(() => {
+    const view = scroller
+    const element = stack.current
+    if (!view || !element) return
+    const sRect = view.getBoundingClientRect()
+    const elRect = element.getBoundingClientRect()
+    geometry.current = {
+      x: elRect.left - sRect.left + view.scrollLeft,
+      y: elRect.top - sRect.top + view.scrollTop
+    }
+  }, [scroller])
+
+  // A committed zoom changed the page width and the transform that previewed
+  // it. Clear the transform, then put the same document point back under the
+  // reader's eye: the page place for y (the gaps are not a uniform scale), the
+  // ratio of the two page widths for x, and the stack's new origin for both.
+  useLayoutEffect(() => {
+    const anchor = pending.current
+    if (!anchor) return
+    pending.current = null
+    const element = stack.current
+    if (element) {
+      element.style.transform = ''
+      element.style.transformOrigin = ''
+    }
+    preview.current = null
+    keep.current = null
+    const view = scroller
+    if (!view || !element || !boxes.length) return
+    const sRect = view.getBoundingClientRect()
+    const elRect = element.getBoundingClientRect()
+    const origin = {
+      x: elRect.left - sRect.left + view.scrollLeft,
+      y: elRect.top - sRect.top + view.scrollTop
+    }
+    const scale = anchor.fromWidth > 0 ? pageWidth / anchor.fromWidth : 1
+    const inside = {
+      x: anchor.inside.x * scale,
+      y: scrollForPlace({ place: anchor.place, pages: boxes })
+    }
+    const target = anchorScroll({ point: anchor.point, origin, inside })
+    view.scrollLeft = target.x
+    view.scrollTop = target.y
+    geometry.current = origin
+  }, [zoom, boxes, pageWidth, contentWidth, scroller])
+
+  // Scroll a new layout into place before the reader sees it, then remember
+  // where the untransformed stack sits for the next pinch.
+  useLayoutEffect(() => {
+    if (preview.current) return
+    measureGeometry()
+  }, [boxes, contentWidth, measureGeometry])
+
+  const clearPreview = useCallback(() => {
+    if (idle.current !== null) {
+      window.clearTimeout(idle.current)
+      idle.current = null
+    }
+    preview.current = null
+    pending.current = null
+    const element = stack.current
+    if (element) {
+      element.style.transform = ''
+      element.style.transformOrigin = ''
+    }
+  }, [])
+
+  const applyZoom = useCallback(
+    (next: number, anchor: PendingZoom | null) => {
+      const value = clampZoom(next)
+      if (value === zoomRef.current) {
+        pending.current = null
+        return
+      }
+      zoomRef.current = value
+      pending.current = anchor
+      rememberZoom(memoryKey, value)
+      setZoomState(value)
+    },
+    [memoryKey]
+  )
+
+  /** The viewport centre as an anchor; the keys and the header use it. */
+  const centreAnchor = useCallback((): PendingZoom | null => {
+    const view = scroller
+    const element = stack.current
+    if (!view || !element || !boxesRef.current.length) return null
+    const point = { x: view.clientWidth / 2, y: view.clientHeight / 2 }
+    const inside = {
+      x: point.x - (geometry.current.x - view.scrollLeft),
+      y: point.y - (geometry.current.y - view.scrollTop)
+    }
+    return {
+      point,
+      inside,
+      place: placeFromScroll({ scrollTop: inside.y, pages: boxesRef.current }),
+      fromWidth: pageWidthRef.current
+    }
+  }, [scroller])
+
+  const step = useCallback(
+    (direction: 1 | -1) => {
+      clearPreview()
+      applyZoom(
+        direction > 0 ? zoomIn(zoomRef.current) : zoomOut(zoomRef.current),
+        centreAnchor()
+      )
+    },
+    [applyZoom, centreAnchor, clearPreview]
+  )
+
+  const fit = useCallback(() => {
+    clearPreview()
+    applyZoom(1, centreAnchor())
+  }, [applyZoom, centreAnchor, clearPreview])
+
+  const jump = useCallback(
+    (page: number) => {
+      clearPreview()
+      const view = scroller
+      const element = stack.current
+      if (!view || !element || !boxesRef.current.length) return
+      const target = Math.min(boxesRef.current.length, Math.max(1, Math.round(page)))
+      const inside = scrollForPlace({
+        place: { page: target, fraction: 0 },
+        pages: boxesRef.current
+      })
+      const sRect = view.getBoundingClientRect()
+      const elRect = element.getBoundingClientRect()
+      view.scrollTop = elRect.top - sRect.top + view.scrollTop + inside
+    },
+    [clearPreview, scroller]
+  )
+
+  useEffect(() => {
+    control.current = { step, fit, jump }
+    return () => {
+      if (control.current) control.current = null
+    }
+  }, [control, step, fit, jump])
+
+  useEffect(() => {
+    onZoom(zoom)
+  }, [zoom, onZoom])
+
+  useZoomKeys({ step, fit })
+
+  // A trackpad pinch arrives as ctrl+wheel. It previews with a transform about
+  // the cursor and commits once the gesture is still: the canvases re-render
+  // at the new width then, not on every event.
+  useEffect(() => {
+    const view = scroller
+    if (!view) return
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || event.defaultPrevented) return
+      // Never let Chromium turn the pinch into a whole-window zoom, even while
+      // the document is still loading.
+      event.preventDefault()
+      const element = stack.current
+      if (!element || !boxesRef.current.length || !(pageWidthRef.current > 0)) return
+      const committed = zoomRef.current
+      const current = preview.current
+      const scale = current ? current.zoom / committed : 1
+      const origin = current?.origin ?? { x: 0, y: 0 }
+      const sRect = view.getBoundingClientRect()
+      const at = {
+        x: event.clientX - (sRect.left + geometry.current.x - view.scrollLeft),
+        y: event.clientY - (sRect.top + geometry.current.y - view.scrollTop)
+      }
+      // The document point under the cursor, with the transform already there
+      // undone; making it the new origin keeps that point under the cursor.
+      const local = untransformPoint({ at, origin, scale })
+      const live = pinchZoom(current?.zoom ?? committed, event.deltaY, event.deltaMode)
+      element.style.transformOrigin = `${local.x}px ${local.y}px`
+      element.style.transform = `scale(${live / committed})`
+      preview.current = { zoom: live, origin: local }
+      pending.current = {
+        point: { x: event.clientX - sRect.left, y: event.clientY - sRect.top },
+        inside: local,
+        place: placeFromScroll({ scrollTop: local.y, pages: boxesRef.current }),
+        fromWidth: pageWidthRef.current
+      }
+      if (idle.current !== null) window.clearTimeout(idle.current)
+      idle.current = window.setTimeout(() => {
+        idle.current = null
+        const shown = preview.current
+        preview.current = null
+        if (!shown) return
+        if (shown.zoom === zoomRef.current) {
+          // A pinch that came back to where it started has nothing to commit.
+          element.style.transform = ''
+          element.style.transformOrigin = ''
+          pending.current = null
+          return
+        }
+        applyZoom(shown.zoom, pending.current)
+      }, PINCH_SETTLE)
+    }
+    view.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      view.removeEventListener('wheel', onWheel)
+      if (idle.current !== null) {
+        window.clearTimeout(idle.current)
+        idle.current = null
+      }
+    }
+  }, [scroller, applyZoom])
 
   // The slots are mounted a viewport above and below the reader. One observer
   // for all of them: it reports the two crossings that matter, not every pixel
@@ -228,7 +544,12 @@ export function PdfView({
       frame = 0
       const element = stack.current
       if (!element) return
-      const top = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      // A pinch scales the stack with a transform; the page under the viewport
+      // is still the untransformed box, so use the measured origin while a
+      // preview is up instead of the scaled rect.
+      const top = preview.current
+        ? scroller.scrollTop - geometry.current.y
+        : element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
       setCurrent(pageAtScroll({ scrollTop: -top, pages: boxes }))
     }
     const onScroll = () => {
@@ -254,32 +575,52 @@ export function PdfView({
     )
 
   return (
-    <div className="pdf-pages" ref={stack}>
-      {laidOut &&
-        pdf &&
-        boxes.map((box, index) => {
-          const page = index + 1
-          return (
-            <div
-              key={page}
-              className="pdf-page"
-              data-page={page}
-              // The slot is the placeholder and the page: its height is the
-              // same number the scroll arithmetic uses, so they cannot drift.
-              style={{ height: `${box.height}px` }}
-            >
-              {mounted.has(page) && (
-                <PageCanvas
-                  pdf={pdf}
-                  page={page}
-                  width={width}
-                  paper={paper}
-                  onRatio={noteRatio}
-                />
-              )}
-            </div>
-          )
-        })}
+    <div className="pdf-pages" ref={pages}>
+      <div className="doc-fit pdf-fit" ref={ruler} aria-hidden="true" />
+      <div
+        className="pdf-stack"
+        ref={stack}
+        style={
+          {
+            width: pageWidth > 0 ? `${pageWidth}px` : undefined,
+            marginLeft: pageWidth > 0 ? `${origin}px` : undefined,
+            ['--pdf-gap' as string]: `${gap}px`
+          } as CSSProperties
+        }
+      >
+        {laidOut &&
+          pdf &&
+          boxes.map((box, index) => {
+            const page = index + 1
+            return (
+              <div
+                key={page}
+                className="pdf-page"
+                data-page={page}
+                // The slot is the placeholder and the page: its height is the
+                // same number the scroll arithmetic uses, so they cannot drift.
+                style={{ height: `${box.height}px` }}
+              >
+                {mounted.has(page) && (
+                  <PageCanvas
+                    pdf={pdf}
+                    page={page}
+                    width={pageWidth}
+                    paper={paper}
+                    onRatio={noteRatio}
+                  />
+                )}
+              </div>
+            )
+          })}
+      </div>
+      {contentWidth > 0 && pageWidth > contentWidth && (
+        <div
+          className="doc-tail"
+          aria-hidden="true"
+          style={{ marginLeft: `${origin + pageWidth}px` }}
+        />
+      )}
     </div>
   )
 }
@@ -288,6 +629,10 @@ export function PdfView({
  * One page's canvas. It is mounted only inside the overscan, so the effect's
  * lifetime is the page's lifetime on screen: leaving the range cancels a render
  * in flight and the canvas is dropped with the component.
+ *
+ * The canvas fills its slot with CSS, not with an inline pixel size: when a
+ * zoom changes the slot, the previous bitmap stretches to the new page until
+ * the full-resolution render replaces it, instead of leaving blank paper.
  */
 function PageCanvas({
   pdf,
@@ -327,13 +672,16 @@ function PageCanvas({
       // limitCanvas lowers both scales to the largest the limits allow.
       const output = new pdf.pdfjs.OutputScale()
       output.limitCanvas(viewport.width, viewport.height, MAX_CANVAS_PIXELS, MAX_CANVAS_EDGE)
-      element.width = Math.max(1, Math.round(viewport.width * output.sx))
-      element.height = Math.max(1, Math.round(viewport.height * output.sy))
-      element.style.width = `${viewport.width}px`
-      element.style.height = `${viewport.height}px`
+      // Render into a detached canvas first. Resizing the visible one would
+      // clear its pixels on the spot; keeping the old bitmap until the new one
+      // is finished means a zoom never shows a blank page, and swapping the
+      // pixels is one synchronous draw inside a task, so no frame sees the gap.
+      const target = document.createElement('canvas')
+      target.width = Math.max(1, Math.round(viewport.width * output.sx))
+      target.height = Math.max(1, Math.round(viewport.height * output.sy))
       try {
         task = proxy.render({
-          canvas: element,
+          canvas: target,
           viewport,
           transform: [output.sx, 0, 0, output.sy, 0, 0],
           background: paper,
@@ -342,8 +690,13 @@ function PageCanvas({
           annotationMode: pdf.pdfjs.AnnotationMode.DISABLE
         })
         await task.promise
+        if (!live) return
+        element.width = target.width
+        element.height = target.height
+        element.getContext('2d')?.drawImage(target, 0, 0)
       } catch {
-        // A cancelled render is a page that left the viewport, not a failure.
+        // A cancelled render is a page that left the viewport or a zoom that
+        // moved on, not a failure.
       }
     })()
     return () => {

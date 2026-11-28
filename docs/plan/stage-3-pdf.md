@@ -10,11 +10,11 @@
 
 | 做 | 不做 |
 |---|---|
-| PDF 在 `FileView` 里按页读：一页一张纸，纵向滚动，fit-width | PDF 大纲、页缩略图、页内搜索、批注、表单、链接跳转 |
+| PDF 在 `FileView` 里按页读：一页一张纸，纵向滚动，fit-width 起步，可缩放 0.5–4 | PDF 大纲、页缩略图、页内搜索、批注、表单、链接跳转 |
 | 文字层可选中；选中 → `旁问` → 以 `{ page, 页内文本偏移 }` 为锚点开旁问 | 跨页选择一个锚点；整篇 PDF 一个旁问 |
 | 文字层上画 `--pdf-wash` 浅底；点浅底聚焦最新那条旁问 | 高亮持久化到 PDF 文件本身（不写回 PDF） |
 | `框选` 模式或 `Alt` / `Option` 拖拽 → PNG → 以 `{ page, rect }` 为锚点开旁问，图片作为首问附件 | PDF 页面编辑、OCR、扫描件文字识别 |
-| 图片（png / jpg / jpeg / gif / webp / svg）在纸面里看；栅格图支持框选 | 图片编辑、缩放控件、图片批注 |
+| 图片（png / jpg / jpeg / gif / webp / svg）在纸面里看；栅格图支持框选；与 PDF 共用缩放 | 图片编辑、图片批注 |
 | 其它二进制仍是 `不是文本文件` | 视频、音频、Office 文档 |
 
 ---
@@ -71,7 +71,7 @@ PDF 不产生新的栏、不产生新的会话。PDF 里的旁问和文本文件
 
 - 页眉沿用现有 `FileView` 的页眉：滚动区外，读者感觉上是固定的；内容从下面经 `.page-head::after` 淡出，不加分隔线。页眉动作与文件名同一基线。
 - 页眉右侧：`3 / 12`（当前页 / 总页数，数据）、`框选`（模式）、`对话`（右栏收起时）、`✕`。
-- 纸面区域是 PDF 页的堆栈。每页是一张 `--pdf-paper` 的纸，`--r-xs` 圆角，`--shadow-1` 阴影，页与页之间 24px。页本身不带内边距：PDF 自己的页边距就是内容的一部分。
+- 纸面区域是 PDF 页的堆栈。每页是一张 `--pdf-paper` 的纸，`--r-md` 圆角，`--shadow-sheet` 阴影（与 `.file-sheet` 同一浮起纸面），页与页之间 24px。页本身不带内边距：PDF 自己的页边距就是内容的一部分。
 - 页的宽度是 `min(纸面可用宽度, var(--col))`；和文本纸面的内文宽度对齐。fit-width：页宽定了，页高按视口比例算。
 - 页眉的 `3 / 12` 随滚动更新；只有一页时写 `1 页`。加载完成前不显示页数。
 - 页堆栈里没有页脚、没有页码条、没有缩略图栏。读者要知道在哪一页，看页眉。
@@ -321,7 +321,15 @@ protocol.registerSchemesAsPrivileged([{
   - 未挂载的页是占位 `div`，高度按第一页比例估；挂载后按真实比例修正。
   - 离开范围的页：`renderTask.cancel()`、移除 canvas、`textLayer.cancel()`、清文字层 DOM；页代理保留。`PDFPageProxy.cleanup()` 只对已远离且没有被锚点引用的页调用，避免反复解析。
   - 页文本缓存最多 48 页（LRU）；锚点页超出缓存时按需重取。
-- 缩放：**这一版只有 fit-width，不做缩放控件**。页宽由阅读栏宽度和窗口决定；`--col` 是读者在设置里选的阅读宽度，已经是一个缩放维度。理由：多一个缩放状态会同时影响页高、滚动锚点、文字层重排和框选坐标，收益不抵复杂度；真遇到小字论文，先用设置里的阅读宽度或窗口大小。以后要加，也只加「适应宽度 / 100% / 150%」这类离散档位，不做连续滑块。
+- 缩放：读者可以缩放，倍数相对 fit-width：`1` 就是这一版的页宽，范围 `0.5–4`。所有尺寸只有一个来源：有效页宽 = fit 宽 × zoom；页高、页间距、canvas 分辨率、文字层的 `--scale-factor` 和框选坐标都从这个数来，没有第二条尺寸路径。
+  - 输入：触控板捏合（`wheel` + `ctrlKey`，`passive: false`），以指针为锚点；⌘= / ⌘- / ⌘0 走离散档位 `0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3, 4`，以视口中心为锚点；页眉 `− 100% +`，百分比相对 fit，点数字回到 fit。快捷键只在 PDF / 图片文件视图可见、焦点不在输入框时生效；应用菜单不再保留 `zoomIn` / `zoomOut` / `resetZoom` 角色，否则整窗缩放会和文件缩放同时发生。
+  - 捏合时只给页栈加 CSS transform，不重渲染 canvas；约 150 ms 静止后才提交真实页宽并重渲染。新位图完成前旧位图拉伸占位，canvas 的尺寸切换和绘制在同一次任务里，不出现空白页。
+  - 缩放后保持读者位置：捏合锚在指针下的文档点，键盘和页眉锚在视口中心；纵向仍用「页号 + 页内比例」恢复，横向按新旧页宽的比例。
+  - `zoom < 1` 页窄于阅读栏，居中；`zoom > 1` 页以阅读栏中心为心继续向左右长，左沿到滚动区左内边距（`--page-pad`）后钉住，只向右溢出；超过中栏宽度后整个页栈横向滚动，页眉和渐隐不动。
+  - 左沿在 `scrollLeft: 0` 处就是页的左沿（左内边距之外没有第二层居中留白）；滚动宽度在页的右端补同样的 `--page-pad`（`.doc-tail`），最右端与最左端的留白一致。缩放锚点和页的左沿用同一个 `pageOrigin` 计算，连续，不在阅读栏宽 / 中栏宽处跳。
+  - 缩放按文件记在内存里（本窗口会话）；另一个文件用自己的记忆值，没记过就是 fit。
+  - 图片共用同一套：档位、锚点、页眉百分比、横向滚动；小于阅读栏的图片在 fit 时保持原始尺寸，不放大。页眉仍显示图片像素尺寸。
+- 页跳转：页眉的 `3 / 12` 点数字变成输入框，Enter 跳到该页顶部，Esc / 失焦取消，越界夹到 `1..numPages`。
 - fit-width 变化（窗口或右栏宽度）时，可见页重新渲染 canvas **和文字层**；`TextLayer.update({ viewport })` 只更新内部 scale，容器尺寸仍是构造时 `setLayerDimensions()` 设的，不能只调 update 就以为页宽变了。重挂载前记下当前页和页内比例，重排后恢复。
 - 页眉页数：`PDFDocumentProxy.numPages`；当前页由 `pageTops` + `scrollTop` 算，滚动时用 `requestAnimationFrame` 节流。
 
@@ -749,7 +757,7 @@ PDF 页在深色主题下仍然是浅色纸。如果直接复用 `--aside-wash`�
 
 - 这三个是「纸面上的纸」和「纸面上的标记」，不随应用深色主题反转；PDF 里的照片、图表、颜色不能被主题改掉。
 - 框选过程框的 1px 边用 `--aside`；这是朱色的一次新用途（标记「从这里旁问」），要写进 `design.md` 的朱色清单。
-- 其余全部用现有 token：页阴影 `--shadow-1`，圆角 `--r-xs`，页间距 24px（4px 网格），缩略图 `--thumb`，浅底文字 `--pdf-wash`，页眉页数 `--fs-2xs` + `--ink-3` + `tabular-nums`。
+- 其余全部用现有 token：页阴影 `--shadow-sheet`，圆角 `--r-md`（图片纸面同），页间距 24px（4px 网格），缩略图 `--thumb`，浅底文字 `--pdf-wash`，页眉页数 `--fs-2xs` + `--ink-3` + `tabular-nums`。
 
 ### 7.2 布局
 
@@ -782,10 +790,10 @@ PDF 页在深色主题下仍然是浅色纸。如果直接复用 `--aside-wash`�
 </div>
 ```
 
-- 页眉和纸面的左边缘对齐规则沿用 `.file-head-row` / `.file-sheet`：页眉内层 `max-width: calc(var(--col) + 64px)`、`padding-inline: 32px`；PDF 页宽 `var(--col)` 居中，页的左边缘和文本纸面的第一行字对齐。
-- 页堆栈外层 `padding: 24px … var(--note-dock-clear)`；页与页 `margin-top: 24px`。
-- 页纸：`background: var(--pdf-paper)`、`border-radius: var(--r-xs)`、`box-shadow: var(--shadow-1)`、`overflow: hidden`。页内没有额外 padding。
-- 图片纸面：`.file-sheet.file-image`，padding 32px；图片 `display: block; max-width: 100%; width: auto; height: auto; margin-inline: auto;`。图片宽度跟着纸面；高度超过纸面可用高度时由滚动区接住。不要写 `100vh - 260px` 这种魔数：整张图在首屏内的上限用纸面现有的高度变量算，实在需要新变量就先写进 `:root` 和 `design.md`。
+- 页眉和纸面的左边缘对齐规则沿用 `.file-head-row` / `.file-sheet`：页眉内层 `max-width: calc(var(--col) + 64px)`、`padding-inline: 32px`；PDF 页宽 `var(--col)` 时页的左边缘和文本纸面的第一行字对齐。放大后页以阅读栏中心为心向左右长，左沿到滚动区左内边距后钉住（`pageOrigin`），不再整页居中于中栏。
+- 页堆栈外层 `padding: 24px … var(--note-dock-clear)`；左右内边距是 `--page-pad: clamp(24px, 5vw, 56px)`。页与页 `margin-top: 24px`。
+- 页纸：`background: var(--pdf-paper)`、`border-radius: var(--r-md)`、`box-shadow: var(--shadow-sheet)`（与 `.file-sheet` 同一浮起纸面；canvas 仍是 `--pdf-paper`，不染色）、`overflow: hidden`。页内没有额外 padding。
+- 图片纸面：`.file-sheet.file-image`，padding 32px，与页纸同一半径和阴影；图片 `display: block; max-width: 100%; width: auto; height: auto; margin-inline: auto;`。图片宽度跟着纸面；高度超过纸面可用高度时由滚动区接住。不要写 `100vh - 260px` 这种魔数：整张图在首屏内的上限用纸面现有的高度变量算，实在需要新变量就先写进 `:root` 和 `design.md`。
 - 栅格图的 `<img>` 要带 `crossOrigin="anonymous"`：图片从 `aside://doc`（和 `file://` 页面不同源）取，不加这个属性 `drawImage()` 会把 canvas 标成 tainted，框选截图就 `toBlob()` 不出来。`aside://doc` 已经返回 `Access-Control-Allow-Origin: *`，两条一起才成立；CORS 失败时框选不出现，图片本身仍能看。
 - 文字层 z-index：canvas 0、wash 1、文字层 2。wash `pointer-events: none`，文字仍可选中；点击由页容器统一命中。
 - 页眉的 `3 / 12` 只在页数已知时出现；只有一页写 `1 页`。
@@ -920,7 +928,7 @@ PDF 页在深色主题下仍然是浅色纸。如果直接复用 `--aside-wash`�
    - 手工：在 DevTools 里 `fetch('aside://pdfjs/cmaps/…')` / `fetch('aside://doc/…')` 能取到（开发窗口）；打开一份 PDF 的 URL 能下载 / 预览头正确；关文件后 token 失效。
 
 3. **PDF 页堆栈**
-   - `pdf.ts` 懒加载、worker、`PdfView` 的占位 / IntersectionObserver / canvas / DPR / fit-width / 页眉页数；
+   - `pdf.ts` 懒加载、worker、`PdfView` 的占位 / IntersectionObserver / canvas / DPR / fit-width / 缩放 / 页眉页数 / 页跳转；
    - 先不做文字层和框选。
    - 验收：`panes` / `pdfScroll` 测试；入口 chunk 检查。
    - 手工：30 页论文和 300 页书各开一次；滚到底再回来；DevTools 里确认 pdf.js 在独立 chunk、worker 不在主线程、同时 canvas 数 ≤ 5；打包构建里 worker 仍是真的 worker（不是 `Setting up fake worker`）；CJK 页能显示。
@@ -983,7 +991,7 @@ PDF 页在深色主题下仍然是浅色纸。如果直接复用 `--aside-wash`�
 | # | 问题 | 推荐 | 理由 |
 |---|---|---|---|
 | 1 | 框选完成后，截图是立即作为首问发出去，还是放进输入框等读者打字？ | **放进输入框，等读者发送。** 截图在托盘里不可移除，读者写字后按发送 | 读者框一块通常是因为有问题要问；自动发一张没有问题的图只会换来一段描述。预置附件仍然满足「首问带图」，视觉闸门也在发送时照常生效 |
-| 2 | 要不要缩放控件？ | **这一版不做，只 fit-width。** | 阅读宽度设置已经能放大页；多一个缩放状态会牵动页高、滚动锚点、文字层重排和框选坐标。以后只考虑离散档位 |
+| 2 | 要不要缩放控件？ | **做，倍数相对 fit-width，0.5–4，离散档位 + 捏合。** | 小字论文需要；所有尺寸仍从一个有效页宽出发，锚点用页号 + 页内比例，文字层和框选跟着这个宽度走，不新增第二条尺寸路径 |
 | 3 | 深色主题下 PDF 页反色还是保持浅色？ | **保持浅色纸，不反色。** | 反色会毁掉照片、图表和彩色标注；PDF 是纸的复印件，应该像纸一样待在暖色桌面上。用 `--pdf-paper` 降低纯白刺眼 |
 | 4 | 跨页选择文字能不能开一条旁问？ | **这一版只支持同页。** | locator 是「页 + 页内偏移」，摘录也是页窗口；跨页要另一种锚点和更长的上下文，先不为少数情况加第四种形状 |
 | 5 | 图片也支持框选吗？ | **栅格图（png / jpg / jpeg / gif / webp）支持；SVG 只读。** | canvas 裁剪栅格图很便宜，和 PDF 共用一套矩形 / 附件；SVG 光栅化会碰到外部资源和 taint，收益不抵成本 |
@@ -1049,7 +1057,7 @@ PDF 页在深色主题下仍然是浅色纸。如果直接复用 `--aside-wash`�
 ## 十四、决策摘要
 
 1. PDF / 图片打开在现有 `FileView`：页眉 + 纸面，右栏仍是同一场对话；关文件 / Esc 规则不变。
-2. PDF 一页一张纸，纵向滚动，fit-width；只挂载视口附近 ±1 屏的页；canvas 按 DPR 渲染并封顶；页眉 `3 / 12` + `框选` + `✕`。
+2. PDF 一页一张纸，纵向滚动，fit-width 起步、0.5–4 缩放（档位 + 捏合 + 页眉 `− 100% +`）、页跳转；只挂载视口附近 ±1 屏的页；canvas 按 DPR 渲染并封顶；页眉 `3 / 12` + `框选` + `✕`。
 3. 用 `pdfjs-dist` 的显示层（`pdf.mjs` 的 `TextLayer`），不引 `web/pdf_viewer.mjs`；pdf.js 和 worker 懒加载；worker 用 Vite `?url` + `workerPort`，避开 `file://` 的 `workerSrc` Blob 包装。
 4. CMaps / standard fonts / wasm / iccs 由本地 Vite 插件复制到 `out/renderer/pdfjs`，由 `aside://pdfjs` 提供；CSP 这一阶段不加。
 5. 字节不走 IPC：`aside://doc/<token>` 流式 + Range 提供 PDF / 图片；IPC 只传元数据、哈希和 token；containment 每次请求都用 `existingInside()`。

@@ -15,6 +15,7 @@ import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMem
 import { watchSelection, type PickedPassage } from './selection'
 import { SourceCode } from './SourceCode'
 import { useChat } from './store'
+import { zoomPercent, type ZoomControl } from './zoom'
 
 /** No snapshot to resolve against: every aside reads as moved away from its text. */
 const NO_TEXT = { text: '', hash: '' }
@@ -88,6 +89,12 @@ export function FileView({
   // on, the image's natural size. The head shows them like any other datum.
   const [pdfPage, setPdfPage] = useState<PdfPageState | null>(null)
   const [imageSize, setImageSize] = useState<ImageSize | null>(null)
+  // The zoom the file's view is showing, and the control it fills in. The view
+  // owns the anchor and the scroll; the head only names the step.
+  const [zoom, setZoom] = useState<number | null>(null)
+  const zoomControl = useRef<ZoomControl | null>(null)
+  // A page number being typed over the counter; null when the counter is text.
+  const [pageJump, setPageJump] = useState<string | null>(null)
   // Which file a remembered place was restored for: a re-read changes the
   // snapshot but not the reader's place, so it must not restore again.
   const restored = useRef<string | null>(null)
@@ -105,12 +112,17 @@ export function FileView({
   }, [key, hasSnapshot, ensureDoc])
 
   // A chip measured against another file would fork the wrong passage, and a
-  // page number or image size belongs to the file it was read from.
-  useEffect(() => {
+  // page number or image size belongs to the file it was read from. This is a
+  // layout effect so it clears before the new view's passive effects report
+  // their first page and zoom; otherwise the reset would land after the report
+  // and leave the head at 100% until the reader moved.
+  useLayoutEffect(() => {
     setPick(null)
     setCopied(false)
     setPdfPage(null)
     setImageSize(null)
+    setZoom(null)
+    setPageJump(null)
   }, [key])
 
   // The file can change under the reader. The main process watches its folder,
@@ -292,6 +304,17 @@ export function FileView({
     window.setTimeout(() => setCopied(false), 1400)
   }
 
+  /** Enter a page number: out-of-range clamps, an empty field just closes. */
+  const commitPageJump = () => {
+    if (!pdfPage) return
+    const parsed = Number.parseInt(pageJump ?? '', 10)
+    if (Number.isFinite(parsed)) {
+      const target = Math.min(pdfPage.pages, Math.max(1, parsed))
+      zoomControl.current?.jump?.(target)
+    }
+    setPageJump(null)
+  }
+
   const name = fileName(doc)
   const folder = folderName(doc, projectName)
   const encoding = text && text.encoding !== 'utf-8' ? ENCODING_LABEL[text.encoding] : undefined
@@ -327,10 +350,84 @@ export function FileView({
             {encoding && <span>{encoding}</span>}
             {text?.truncated && <span>已截断</span>}
             {pdf && pdfPage && (
-              <span>{pdfPage.pages > 1 ? `${pdfPage.page} / ${pdfPage.pages}` : '1 页'}</span>
+              <span className="file-pages">
+                {pdfPage.pages > 1 ? (
+                  pageJump !== null ? (
+                    <>
+                      <input
+                        className="file-page-input"
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={pdfPage.pages}
+                        value={pageJump}
+                        autoFocus
+                        aria-label="跳到页"
+                        onFocus={(event) => event.currentTarget.select()}
+                        onChange={(event) => setPageJump(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            commitPageJump()
+                          } else if (event.key === 'Escape') {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            setPageJump(null)
+                          }
+                        }}
+                        onBlur={() => setPageJump(null)}
+                      />
+                      <span>/ {pdfPage.pages}</span>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="file-pages-now"
+                      onClick={() => setPageJump(String(pdfPage.page))}
+                      aria-label="跳到指定页"
+                      data-name="跳到指定页"
+                    >
+                      {`${pdfPage.page} / ${pdfPage.pages}`}
+                    </button>
+                  )
+                ) : (
+                  <span>1 页</span>
+                )}
+              </span>
             )}
             {image && imageSize && (
               <span>{`${imageSize.width} × ${imageSize.height}`}</span>
+            )}
+            {((pdf && pdfPage) || (image && imageSize)) && (
+              <span className="file-zoom">
+                <button
+                  type="button"
+                  className="file-zoom-step"
+                  onClick={() => zoomControl.current?.step(-1)}
+                  aria-label="缩小"
+                  data-name="缩小"
+                >
+                  <Icon name="minus" size="sm" />
+                </button>
+                <button
+                  type="button"
+                  className="file-zoom-value"
+                  onClick={() => zoomControl.current?.fit()}
+                  aria-label="适应宽度"
+                  data-name="适应宽度"
+                >
+                  {zoomPercent(zoom ?? 1)}%
+                </button>
+                <button
+                  type="button"
+                  className="file-zoom-step"
+                  onClick={() => zoomControl.current?.step(1)}
+                  aria-label="放大"
+                  data-name="放大"
+                >
+                  <Icon name="plus" size="sm" />
+                </button>
+              </span>
             )}
             {!convoOpen && focusThreadId === null && (
               <button type="button" className="file-act" onClick={() => setConvoOpen(true)}>
@@ -376,9 +473,25 @@ export function FileView({
             // Keyed by URL: a reload is a new hash and a new document, and the
             // old one's transport must not outlive it. The view reports the
             // page count and the page under the reader's top edge to the head.
-            <PdfView key={pdf.url} file={pdf} scroller={scroller} onPage={setPdfPage} />
+            <PdfView
+              key={pdf.url}
+              file={pdf}
+              scroller={scroller}
+              memoryKey={key}
+              control={zoomControl}
+              onPage={setPdfPage}
+              onZoom={setZoom}
+            />
           ) : image ? (
-            <ImageView key={image.url} file={image} onSize={setImageSize} />
+            <ImageView
+              key={image.url}
+              file={image}
+              scroller={scroller}
+              memoryKey={key}
+              control={zoomControl}
+              onSize={setImageSize}
+              onZoom={setZoom}
+            />
           ) : (
             <article className="file-sheet" />
           )

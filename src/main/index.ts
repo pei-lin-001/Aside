@@ -3,10 +3,12 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  Menu,
   nativeTheme,
   protocol,
   safeStorage,
   shell,
+  type MenuItemConstructorOptions,
   type WebContents
 } from 'electron'
 import { createReadStream, watch, type FSWatcher } from 'node:fs'
@@ -458,6 +460,39 @@ app.whenReady().then(async () => {
   // the system theme; the renderer reports the real error on boot.
   const saved = await getSettings().catch(() => null)
   nativeTheme.themeSource = normalizeTheme(saved?.preferences?.theme)
+
+  // The file view owns ⌘= / ⌘− / ⌘0: they zoom the PDF or image relative to
+  // fit. Electron's default menu gives the same keys to webContents zoom, which
+  // would also scale the head and the panes; this template keeps the default
+  // menu's other items without the three zoom roles. Building the menu here
+  // also stops a later `role: 'viewMenu'` from bringing them back.
+  const view: MenuItemConstructorOptions = {
+    label: 'View',
+    submenu: [
+      { role: 'reload' },
+      { role: 'forceReload' },
+      { role: 'toggleDevTools' },
+      { type: 'separator' },
+      { role: 'togglefullscreen' }
+    ]
+  }
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      [
+        ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
+        { role: 'fileMenu' },
+        { role: 'editMenu' },
+        view,
+        { role: 'windowMenu' },
+        {
+          role: 'help',
+          submenu: [
+            { label: 'Learn More', click: () => void shell.openExternal('https://electronjs.org') }
+          ]
+        }
+      ] satisfies MenuItemConstructorOptions[]
+    )
+  )
 
   // The bytes path for PDFs and images: `aside://doc/<token>` and
   // `aside://pdfjs/...`. Registered before the window exists, so its first

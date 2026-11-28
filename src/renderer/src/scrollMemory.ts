@@ -46,3 +46,17 @@ export function restoreTop(
   if (spot.atBottom) return { top: end, stick: true }
   return { top: Math.min(Math.max(0, spot.top), end), stick: false }
 }
+
+/** The zoom the reader chose for one file; the file view's own scale, not the window's. */
+const zooms = new Map<string, number>()
+
+/** Remembers a file's zoom for this window; another file keeps its own. */
+export function rememberZoom(key: string, zoom: number): void {
+  if (!key) return
+  zooms.set(key, zoom)
+}
+
+/** A file never zoomed opens at fit (1), not at whatever the last file used. */
+export function recallZoom(key: string): number {
+  return (key ? zooms.get(key) : undefined) ?? 1
+}

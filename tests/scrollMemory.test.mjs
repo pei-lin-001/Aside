@@ -3,7 +3,9 @@ import test from 'node:test'
 
 import {
   recallScroll,
+  recallZoom,
   rememberScroll,
+  rememberZoom,
   restoreTop
 } from '../src/renderer/src/scrollMemory.ts'
 
@@ -43,4 +45,15 @@ test('每个键各记各的，后一次覆盖前一次', () => {
   // An empty key is not a place.
   rememberScroll('', { top: 500, atBottom: false })
   assert.equal(recallScroll(''), undefined)
+})
+
+test('缩放按文件记住：没缩放过的文件回到 fit', () => {
+  assert.equal(recallZoom('pdf:a'), 1)
+  rememberZoom('pdf:a', 1.5)
+  assert.equal(recallZoom('pdf:a'), 1.5)
+  rememberZoom('pdf:b', 0.67)
+  assert.equal(recallZoom('pdf:a'), 1.5)
+  assert.equal(recallZoom('pdf:b'), 0.67)
+  rememberZoom('pdf:a', 1)
+  assert.equal(recallZoom('pdf:a'), 1)
 })

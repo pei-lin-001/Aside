@@ -246,6 +246,42 @@ test('PDF 与图片各走自己的视图，pdfjs-dist 只在 pdf.ts', async () =
   assert.deepEqual(mentions, ['pdf.ts'], 'pdfjs-dist 出现在 pdf.ts 之外')
 })
 
+// Zoom belongs to the file, not the window: the head names the stops, the
+// view owns the anchor, the shortcuts stay out of text fields, and the menu
+// carries no webContents zoom role that would fire beside the renderer.
+test('文件缩放接管页眉与 ⌘ 键，菜单不再整窗缩放', async () => {
+  const view = await read('FileView.tsx')
+  assert.match(view, /className="file-zoom"/, '页眉没有缩放控件')
+  assert.match(view, /zoomControl\.current\?\.step\(-1\)/, '页眉缩小没有连到视图')
+  assert.match(view, /zoomControl\.current\?\.fit\(\)/, '页眉百分比没有回到 fit')
+  assert.match(view, /zoomPercent\(/, '页眉没有显示相对 fit 的百分比')
+  assert.match(view, /memoryKey=\{key\}/, '缩放没有按文件记忆')
+  assert.match(view, /className="file-page-input"/, '页数不是可跳转的输入框')
+  assert.match(view, /commitPageJump\(/, '页跳转没有提交')
+
+  const pdfView = await read('PdfView.tsx')
+  assert.match(pdfView, /event\.ctrlKey/, 'PDF 没有接住触控板捏合')
+  assert.match(pdfView, /PINCH_SETTLE = 150/, '捏合没有等到静止再提交')
+  assert.match(pdfView, /untransformPoint\(/, '捏合没有把指针换算回文档坐标')
+  assert.match(pdfView, /element\.style\.transform = `scale/, '捏合没有先用 transform 预览')
+  assert.match(pdfView, /anchorScroll\(/, '缩放后没有恢复锚点')
+  assert.match(pdfView, /document\.createElement\('canvas'\)/, '缩放重渲染会先清空旧位图')
+
+  const imageView = await read('ImageView.tsx')
+  assert.match(imageView, /event\.ctrlKey/, '图片没有接住触控板捏合')
+  assert.match(imageView, /pinchZoom\(/, '图片捏合没有走同一套档位')
+  assert.match(imageView, /anchorScroll\(/, '图片缩放后没有恢复锚点')
+
+  const keys = await read('useZoomKeys.ts')
+  assert.match(keys, /event\.isComposing/, '快捷键没有避开输入法组合')
+  assert.match(keys, /tagName === 'INPUT'/, '快捷键在输入框里也会触发')
+  assert.match(keys, /settingsOpen/, '快捷键没有避开设置')
+
+  const main = await readFile(join(src, '..', '..', 'main', 'index.ts'), 'utf8')
+  assert.match(main, /Menu\.setApplicationMenu\(/, '应用菜单没有被接管')
+  assert.doesNotMatch(main, /role: 'zoom(In|Out)'|role: 'resetZoom'/, '菜单还留着整窗缩放')
+})
+
 /** Every TypeScript source under the renderer, at any depth. */
 async function rendererSources(dir) {
   const out = []

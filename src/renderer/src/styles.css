@@ -171,6 +171,9 @@
   --fs-stat: 28px; /* a number that is the point of the panel */
 
   --col: 700px;
+  /* The page's horizontal inset: the head, the scroller and the composer share
+     it, and a wide document's scroll tail repeats it on the far side. */
+  --page-pad: clamp(24px, 5vw, 56px);
   /* Reading preferences: a multiplier on the designed sizes, and the leading. */
   --reader-scale: 1;
   --reader-leading: 1.78;
@@ -821,7 +824,7 @@
   /* Above the scroller, so the fade can sit over it; popovers inside the pane
      keep their own, higher layers. */
   z-index: 2;
-  padding: 40px clamp(24px, 5vw, 56px) 0;
+  padding: 40px var(--page-pad) 0;
   background: var(--paper);
 }
 
@@ -840,8 +843,8 @@
    Reserve its column on both sides so a centred title keeps its centre while
    there is room, and only starts after the button when the pane is narrow. */
 .shell.rail-folded .page-head {
-  padding-left: max(clamp(24px, 5vw, 56px), var(--rail-unfold-clear));
-  padding-right: max(clamp(24px, 5vw, 56px), var(--rail-unfold-clear));
+  padding-left: max(var(--page-pad), var(--rail-unfold-clear));
+  padding-right: max(var(--page-pad), var(--rail-unfold-clear));
 }
 
 .page-title {
@@ -858,7 +861,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px clamp(24px, 5vw, 56px);
+  padding: 24px var(--page-pad);
   /* Scrolled to the end, the last action row clears the floating note button
      above the composer instead of landing underneath it. */
   padding-bottom: var(--note-dock-clear);
@@ -2155,7 +2158,7 @@ button.branch-doc:hover {
 
 .composer-page {
   position: relative;
-  padding: 6px clamp(24px, 5vw, 56px) 18px;
+  padding: 6px var(--page-pad) 18px;
 }
 
 /* Scroll edge effect: content fades out under the composer instead of being cut. */
@@ -5875,6 +5878,87 @@ button.crumb:hover {
   color: var(--ink);
 }
 
+/* The page counter is a control when the document has more than one page:
+   clicking the number turns it into a field, so a 300-page file can be reached
+   without a scroll wheel. The zoom beside it is the same quiet grammar — two
+   steps and the number between them, the number itself returning to fit. */
+.file-pages {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+}
+
+.file-pages-now {
+  display: inline-flex;
+  align-items: center;
+  height: var(--ctl-sm);
+  padding: 0 3px;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.file-pages-now:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.file-page-input {
+  width: 4.2ch;
+  height: var(--ctl-xs);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--fill-hover);
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+}
+
+.file-page-input::-webkit-inner-spin-button,
+.file-page-input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.file-zoom {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.file-zoom-step,
+.file-zoom-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--ctl-sm);
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.file-zoom-step {
+  width: var(--ctl-sm);
+}
+
+.file-zoom-value {
+  min-width: 4.4ch;
+  padding: 0 3px;
+}
+
+.file-zoom-step:hover,
+.file-zoom-value:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
 /* The sheet: the reader's own reading width plus its padding, lifted off the
    page by tone and a wide, soft shadow — the same raised paper the composer
    uses, so the file reads as a document laid on the desk rather than as an
@@ -5934,39 +6018,86 @@ button.crumb:hover {
    PDF 与图片（第三阶段）
 
    A PDF page is a sheet of its own paper laid on the page: the same raised
-   sheet language as a text file, one sheet per page, sized to the reading
-   column. The page's own margins are part of the document, so the sheet adds
-   none. `--pdf-paper` keeps the same value in both themes.
+   sheet language as a text file, one sheet per page, sized to one number — the
+   fit width times the reader's zoom. A zoom above fit may carry the stack past
+   the reading column and past the pane; the file then scrolls sideways as one
+   piece while its head stays put. The page's own margins are part of the
+   document, so the sheet adds none. `--pdf-paper` keeps the same value in both
+   themes: the document's colours are not the app's to invert.
 --------------------------------------------------------------------------- */
 
-.pdf-pages {
-  max-width: var(--col);
-  margin-inline: auto;
+/* The pane is a viewport; the stack inside is the page column. Both axes
+   scroll in the same element so a page wider than the pane pans as a whole. */
+.file-scroll {
+  overflow-x: auto;
+}
+
+/* A zero-height ruler with no content is the fit width: min(pane, --col) for a
+   PDF, and for an image the same less the sheet's paper margin. The views
+   measure it instead of re-deriving the column from the pane's inset. */
+.doc-fit {
+  height: 0;
+}
+
+.pdf-fit {
+  width: min(100%, var(--col));
+}
+
+.image-fit {
+  width: min(calc(100% - 64px), var(--col));
+}
+
+/* The stack's left margin is set by the view from pageOrigin: the page is
+   centred on the reading column while it fits, then slides left as it grows
+   until it is pinned at the scroll content's edge. Auto margins would centre it
+   against the whole pane and leave a left gutter once it outgrew the column. */
+.pdf-page,
+.file-image {
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-sheet);
 }
 
 .pdf-page {
   position: relative;
   width: 100%;
   overflow: hidden;
-  border-radius: var(--r-xs);
   background: var(--pdf-paper);
-  box-shadow: var(--shadow-1);
 }
 
+/* The air between pages scales with the zoom like the pages; the stack's
+   scroll arithmetic and the slots share this one number. */
 .pdf-page + .pdf-page {
-  margin-top: 24px;
+  margin-top: var(--pdf-gap, 24px);
 }
 
-/* pdf.js writes into the canvas' pixels; its CSS size comes from the page's
-   own viewport, so a slot's rounding can never stretch the image. */
+/* pdf.js writes into the canvas' pixels. Its CSS box fills the slot in both
+   directions, so a bitmap rendered at the previous width is stretched to the
+   new page until the committed render replaces it — never blank paper. */
 .pdf-canvas {
   display: block;
-  max-width: 100%;
+  width: 100%;
+  height: 100%;
 }
 
-/* An image is the sheet's only content: fitted to the column, never enlarged,
-   and centred when it is smaller than the sheet. */
+/* A wide page ends its scroll with the same inset it starts with. The
+   scroller's own right padding is outside its scrollable overflow, so a
+   hairline tail after the page carries that width into the scroll; the view
+   puts its left edge at the page's right. */
+.doc-tail {
+  /* One pixel tall, pulled back by its own height: a zero-height box is not
+     part of Chromium's scrollable overflow, so the tail would not widen the
+     scroll. Its right edge carries the padding; its top leaves no line. */
+  height: 1px;
+  margin-top: -1px;
+  width: var(--page-pad);
+}
+
+/* An image is the sheet's only content, on the document's own paper. The
+   sheet is the page: the reading column times the zoom, with the same radius
+   and sheet shadow as a PDF page. A picture narrower than the page keeps paper
+   on both sides; a wider one is fitted to it, so the image is never clipped. */
 .file-image {
+  max-width: none;
   padding: 32px;
   background: var(--pdf-paper);
 }

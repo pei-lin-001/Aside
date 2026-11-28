@@ -30,6 +30,7 @@ const UNIVERSAL = [
   'file',
   'file-plus',
   'plus',
+  'minus',
   'chevron',
   'chevron-left',
   'chevron-right',
