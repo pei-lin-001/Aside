@@ -1,0 +1,11 @@
+# 文档
+
+面向使用者的说明在仓库根目录的 [`README.md`](../README.md)。这里放开发时需要保持一致的东西。
+
+- [`design.md`](design.md) — 设计语言：原则、纸 · 墨 · 朱、字体、形状、组件和文案。改界面之前先读。
+- [`architecture.md`](architecture.md) — 结构、主对话与分支、上下文预算、提示词、供应商与协议、能力缓存、项目工具、用量与缓存。
+- [`figures.md`](figures.md) — 图示系统：围栏、DOM 与作用域、色调与零件、运行时、widget、安全。
+- [`development.md`](development.md) — 跑起来、打包、测试、数据位置、仓库约定。
+- [`tradeoffs.md`](tradeoffs.md) — 已知取舍和有意不做的东西。
+
+只改文档时也要跑 `pnpm -s typecheck` 和 `pnpm -s test`；它们保护的是代码，不是文档。

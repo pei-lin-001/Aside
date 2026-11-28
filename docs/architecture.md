@@ -1,0 +1,308 @@
+# 架构
+
+## 目录
+
+```
+src/main/       Electron 主进程
+  index.ts      窗口、IPC、请求取消、项目根目录二次校验
+  agent.ts      ReAct 工具循环、写前审批、轮次上限（24）
+  turn.ts       纯工具循环辅助：结果裁剪、工具行 id
+  providers.ts  三种协议的请求与流、用量映射、断线重试
+  protocol.ts   请求体拼装：三种协议与五种思考写法
+  streamParsers.ts  NDJSON / SSE 增量解析
+  store.ts      设置、项目、会话、笔记和 key 的持久化
+  atomicJson.ts 原子 JSON 写入、排队删除与损坏文件报错
+  models.ts     模型能力解析、模型列表、Ollama Cloud 额度
+  modelCapabilityCache.ts  能力的内存去重、刷新与磁盘缓存
+  openaiCapability.ts      OpenAI 兼容端点的档位探测与错误文案解析
+  secretRecord.ts  key 的加密记录与绑定校验
+  tools.ts      项目内的文件工具、写前预览与安全边界
+src/preload/    contextBridge，只暴露 src/shared/types.ts 里的 Api
+src/renderer/src/  React 界面
+  App.tsx       外壳：左栏、主栏、分支栏、笔记、设置
+  Conversation.tsx  一个面板的全部骨架：头 + 滚动区 + 输入框
+  Thread.tsx    消息列表与滚动跟随
+  Composer.tsx  输入框、预设与思考选择、发送 / 停止
+  StatsLine.tsx 输入框下面的统计行
+  Message.tsx   一条消息、工具行、复制 / 重试 / 开分支
+  Margin.tsx    右侧分支面板：继承条、面包屑、分支树、拖拽宽度
+  JumpRail.tsx  右侧跳转栏
+  Notebook.tsx  笔记面板
+  Markdown.tsx  流式 Markdown、公式、代码高亮、图示接入
+  session.ts    纯函数：会话树、上下文继承、裁剪、token 估算
+  store.ts      zustand：状态 + 流式增量按帧合并
+  figure*.ts    图示解析、样式作用域、运行时
+  richText.ts   正文与内联 SVG 的白名单
+  usageStats.ts 用量页的纯统计
+src/shared/     共用类型和纯规则
+  types.ts      Api、Session、Thread、MessageNode、Note 等
+  prompts.ts    一套系统提示词与三处可改写文本
+  providerConfig.ts  地址规范化、认证头、思考写法
+  reading.ts    阅读字体与字号 / 行距 / 栏宽的缺省值
+  usageRecords.ts    会话里的用量记录展开
+  notes.ts      笔记的纯规则（可见范围、引文、排序）
+tests/          Node 内置测试（含 127.0.0.1 模拟服务）
+```
+
+`src/main/` 里 `agent.ts` 和 `store.ts` 直接 import Electron，测试不能加载；能测的纯逻辑都拆在别的模块里。
+
+## 一个面板，两个声音
+
+主对话列和右侧分支面板不是两套界面，都通过 `Conversation` 渲染。传进去的只有头（页眉 / 面包屑）、`prefix`（引文 + 继承条，仅分支）和输入框占位文字。滚动区、输入框、空状态、工具行折叠、复制 / 重试按钮全在共用代码里。
+
+两条机械约束由 `tests/panes.test.mjs` 钉住：
+
+- `App.tsx` 和 `Margin.tsx` 只能通过 `<Conversation>` 渲染，不许自己组合 `<Thread>` / `<Composer>`；
+- 滚动容器只有一个类名 `.pane-scroll`（`Thread.tsx` 的 `SCROLLER`），加第三个面板时不会静默失去滚动跟随。
+
+空对话在两个面板里都是空的：只有输入框，没有示例问题、占位标题或产品说明。
+
+## 会话是一棵树
+
+一个 `Session` 包含 `nodes` 和 `threads`，`threads` 是一棵树。主线程没有 `parentThreadId`；每条分支记住：
+
+- `parentThreadId`：从哪条线程分出来；
+- `forkFromNodeId`：从那一条消息分出来；
+- `quote?`：开分支时选中的那段话，只在界面上显示，拼请求时也作为引文带上；
+- `nodeIds`：这条线程自己的消息；
+- `presetId?` / `thinking?`：这条线程临时选用的预设与思考档位。
+
+### 上下文继承
+
+取上下文时沿着线程链往上走，每条祖先线程只取到「下一层分叉点的那个节点（含）」，再拼上自己的消息：
+
+```
+主对话   u1 a1 u2 a2
+            └─⑂ 分支 1:  forkFromNodeId = a1  →  上下文 = u1 a1 + 分支 1 自己的消息
+                  └─⑂ 分支 2:  从分支 1 的某节点 fork
+                                      →  上下文 = u1 a1 + 分支 1 到分叉点 + 分支 2 自己的
+```
+
+实现是 `session.ts` 的 `walk()`。继承来的这一段和主对话自己的请求逐字节相同（系统提示词也一样），所以分支的第一条提问之前就是一个现成的缓存前缀。
+
+分支自己的话（`BRANCH_PROMPT`）不放在系统提示词里：它作为一段括号旁注，加在这条分支第一条提问的前面，排在继承的全部历史之后；如果有引文，再接「针对这段：> …」。旁注不存进节点，只在拼请求时加，所以界面里看到的还是读者自己打的字。它只在首问出现一次，此后每轮原样重放，分支自己的缓存前缀也稳定。
+
+空内容的节点（被停止、报错的回答）不回放给模型；但如果一轮里已经有工具结果，会保留有 `wire` 的部分。丢掉一条失败回答后，可能会出现两条连续的用户消息，供应商会拒绝（DeepSeek 的推理模型直接 400），所以在拼接时补一条合成的「（这一轮没有回答。）」。这条不计入界面历史，但按实际发送的字节计入 `contextSize()`。
+
+### 裁剪与预算
+
+`上下文` 是预设的 token 上限：留空或 0 表示按模型公布的上下文长度；本机 Ollama 再封顶 32k（`OLLAMA_CTX_CAP`），因为模型自报 128k 也不代表本机显存放得下。模型没公布长度、又不是本机地址时没有上限，页眉只显示消息数。
+
+超出预算时从最旧的消息开始整条丢弃，最新一条永远保留，不做摘要。裁剪点不是每轮往前挪一条：那样每轮前缀都变，供应商的缓存永远命中不了。`keptEntries()` 按整段历史重放，越界后把裁剪点向前推到剩余预算的 60%（`TRIM_TARGET`），于是裁剪点大约每增长 40% 移动一次，两次移动之间前缀完全一致；裁剪点落在一条用户消息上，请求仍以用户消息开头。
+
+`contextMessages()` 和 `contextSize()` 用同一套计算；页眉的「已用 / 上限」也用它。`promptReserve()` 先扣掉系统提示词的成本，项目对话再扣工具 schema（`TOOL_SCHEMA_TOKENS = 520`，实测 JSON 大小）。没有有效上限时不显示 `used / 0`。
+
+### 命名
+
+对话不单独配命名模型：主对话第一次答完，用设置里「分支与命名所用」那个预设（`branchPresetId`，默认「速答」）发一次非流式短请求拿标题（25 秒超时，取首行、去引号标点、截 24 字）。命名一次就记 `session.named = true` 落盘，失败不重试；在它返回之前，首条提问的前 40 字充当标题（`appendNode`）。
+
+## 提示词
+
+`src/shared/prompts.ts` 放在 shared，因为渲染层也要读默认文本。系统提示词只有一套，主对话和分支发的是同一串字节：供应商按前缀缓存，分支继承的正好是主对话那一大段历史，system prompt 一变整段缓存就作废。
+
+顺序是：
+
+1. `MAIN_PROMPT`（角色 + 怎么讲，读者可改写）；
+2. `PLAIN_RULES`（说人话：默认读者聪明但不是行家、术语第一次出现就解释、先具体例子后一般结论、一句一事、公式前说要算什么、不写「显然」）；
+3. 项目对话才有的沙箱与工具段；
+4. `FIGURE_RULES`（什么时候画、怎么放、能用什么，读者可改写）。
+
+主对话和分支共用同一份 `PLAIN_RULES` 与图示契约，分开写一定会漂。`systemPromptFor({ root, prompts })` 是唯一拼装点；`promptReserve()` 和主进程的 `runTurn` 用它，渲染层估预算、主进程拼真正发出的 system 消息。
+
+注入点在 `runTurn`：`history = [system, ...req.messages]`，之后每一轮工具调用都往同一个 `history` 里 push，所以 system 始终是第一条，位置稳定。OpenAI 兼容和 Ollama 放在 `messages[0]`；Anthropic 不接受 `role=system` 的消息，由 `anthropicMessages()` 过滤掉，放在顶层 `system`。
+
+设置 → 指令里可以改写三段：主对话、分支、图示。改写只替换那一段，`PLAIN_RULES`、项目沙箱这些共享规矩不开放改写——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩；编辑框显示的是此刻真正发给模型的文本，点「恢复内置」是把这个键删掉。
+
+## 供应商与协议
+
+一个预设 = 供应商 + 模型 + 温度 + 上下文上限 + 思考档位。供应商是连接信息（协议、地址、key、思考声明）。
+
+### 三种协议
+
+| kind | 端点 | 流格式 | 思考 |
+|---|---|---|---|
+| `openai` | `{base}/chat/completions` | SSE | 按 `provider.thinking.format` 发，见下 |
+| `anthropic` | `{base}/messages` | SSE | 不发（要 `{type, budget_tokens}`，暂不支持） |
+| `ollama` | `{base}/api/chat` | NDJSON | `think` 字段；`message.thinking` / `message.content` 分流 |
+
+`buildProtocolBody` 只认 `format`，不用 `kind` 决定思考写法——DeepSeek / Qwen / OpenRouter / 中转各家的差异都在这里。温度对 Anthropic 钳到 1，其余钳到 2；回答上限 `ANSWER_TOKENS = 8192`。
+
+### 思考档位
+
+档位不内置，按这个顺序拿：**供应商声明的 `thinking.levels` → Ollama `/api/show` → 探测 → 无控件**。OpenAI 兼容供应商声明了档位就直接显示，一个请求都不发；Ollama 即使声明了档位，仍会取一次 `/api/show` 拿上下文窗口。
+
+| format | 写进请求的样子 |
+|---|---|
+| `reasoning_effort` | `reasoning_effort: "high"` |
+| `deepseek` | `thinking: {type:"enabled"}` + `reasoning_effort` |
+| `qwen` | `enable_thinking: true` + `reasoning_effort` |
+| `openrouter` | `reasoning: {effort:"high"}` |
+| `think` | `think: "high"`（Ollama 方言） |
+| `none` | 什么都不发 |
+
+`thinkingFormatOf()` 在 `shared/providerConfig.ts`，缺省按 kind 推：ollama → think、anthropic → none、openai → reasoning_effort。Anthropic 协议里没有可查询的档位，`thinkingFormatOf()` 永远返回 `none`，不显示控件也不发字段。
+
+档位原样使用声明或探测到的值（`"true"` / `"false"` 转成布尔，其余转字符串）；留空表示交给模型默认。`false` 一律表示关闭：`deepseek` 发 `thinking:{type:"disabled"}`，`qwen` / `openrouter` 什么都不发——不会被翻译成「开启」。
+
+### 能力从哪来
+
+- **声明**：设置里每个 OpenAI 兼容供应商有一行「思考格式 + 可选档位」，写进 `provider.thinking`。
+- **Ollama**：`POST {baseURL}/api/show` 带 `{model}`，取 `thinking.values`、`thinking.default`，同时取 `model_info["<arch>.context_length"]`（arch 前缀因模型而异，按后缀匹配）。只返回 `context_length` 时，更新上下文窗口但保留之前确认过的思考档位。
+- **OpenAI 兼容**：`/models` 不公布思考能力；用一次 `reasoning_effort: "__probe__"` 的短请求读取服务端拒绝信息里给出的合法值。只有写法是 `reasoning_effort` 或 `deepseek` 才探测——别的写法下服务端拒绝的是另一个字段名，探出来的「不支持」是错的。
+- **Anthropic**：不探测，也不显示档位。
+
+`values: [false]` 表示该模型不能思考：主进程把它整理成空档位列表，界面不会出现具体等级（只剩「默认」）；没有 metadata 时才完全不显示档位，也不发 `think`。探测返回 HTTP 200 只说明请求被接受，不能证明服务应用或支持了 `reasoning_effort`，这种情况报告「无法确认」；手动刷新时保留已有成功档位。
+
+### 能力缓存
+
+拿到了明确档位（非空 `values`）后，按 `供应商 id + 协议 + 规范化地址 + 模型 + key 摘要` 的 SHA-256 作用域写入 `model-capabilities.json`，下次启动直接读取，不再重复探测。文件里只有作用域哈希和 metadata，不含接口地址、模型名或 key。
+
+- 只有非空 `values` 会跨启动保存；临时失败、无法解析的响应、明确「无思考能力」和只在本次进程有效的 `null` 都不落盘。Ollama 只返回 `contextLength` 时是部分成功：合并新的窗口信息并保留旧档位；没有旧档位时只把窗口用于本次进程。
+- 服务端明确表示完全不支持 `reasoning_effort` 时返回「无思考档位」，只在本次运行内缓存这个确定结果；错误提到该参数但没有列出可解析的档位时视为不确定，不缓存。手动刷新成功并返回明确的「无档位」时，才删掉磁盘上的旧记录。
+- HTTP 200、网络错误、认证错误和无法解析的校验错误都属于不确定结果；刷新失败不会删除上次成功档位，只显示可重试错误。设置里的思考控件旁有「重新读取」按钮，会绕过内存和磁盘缓存重新探测。
+- 同一请求在途时去重。改供应商名字或预设名不会让缓存失效；`id` / `kind` / `baseURL` 变化或 key 更新才清对应供应商的能力、模型列表和额度缓存。
+- 预设里切换供应商会清空 `model` 和 `thinking`；切换模型会清空 `thinking`；新预设的 `thinking` 为空。线程切换预设时清掉该线程的显式思考覆盖，让新预设自己的默认值生效。
+- 模型列表取不到时，字段下面会出现一行「取不到模型列表 · 重试」，而不是悄悄退化成输入框让人猜；还没保存 key 时提示的是「先在供应商里保存 Key」。缓存是可选数据，损坏或不可写时退化为本次重新探测，不影响设置和对话。
+
+模型目录与上下文窗口不内置，只认服务端或用户声明的值；OpenAI / Anthropic 的 `/models` 不公布窗口，只能靠预设手填。
+
+### 地址、凭据与流错误
+
+接口地址先 trim，并去掉路径末尾的 `/`；只接受 `http://` 和 `https://`，不允许用户名 / 密码、query 或 hash。应用不强制非 loopback 地址使用 HTTPS：RFC1918、link-local、局域网 hostname 和公网 hostname 的 HTTP 地址都合法，设置界面对非规范 loopback 的 HTTP 显示「API key 与对话内容会明文经过网络」的警告。`localhost`、`127.0.0.1`、`[::1]` 是三个明确的 loopback host；`localhost.` 等其他写法不会自动视为本机。
+
+新保存的 API key 只经系统 `safeStorage` 加密后写入 `secrets.json`，明文不落盘；在支持文件权限的平台以 `0600` 创建。记录绑定 `kind + 规范化 baseURL`；改协议或地址后旧 key 会被标为不可用，必须重新保存。读取 key 状态是纯读取，不会清理或迁移记录；只有用户显式移除 key 或删除供应商时才删除对应记录。
+
+旧版本保存的裸 `safeStorage` 密文会在第一次实际请求时兼容读取：密文保持不变，只补充当前绑定并原子写回。旧版没有历史地址信息，所以第一次只能绑定读取时的当前地址；迁移完成后若再修改协议或地址，仍需重新保存。旧版 `plain:` 回退格式会在系统安全存储可用时重新加密；安全存储不可用时保持原记录并明确提示。`null`、空字符串、缺字段、version 不匹配或无法解密的记录也会原样保留，但不会发送。
+
+Anthropic 使用 `x-api-key`，OpenAI 兼容与 Ollama 使用 `Authorization: Bearer`；没有 key 时请求不带认证头，由自托管服务决定是否允许，云服务通常会返回 401。模型能力、模型列表和 Ollama Cloud 额度请求都有 12 秒超时。
+
+网页打开请求只在协议为 `http:` 或 `https:` 时交给系统浏览器，其他协议直接拒绝。
+
+### 流与重试
+
+SSE 支持 CRLF、一个事件内多行 `data:`、跨 chunk 的 UTF-8 和最后一个没有尾随空行的事件。NDJSON 按行增量解析，损坏行会带上行号报错，非对象 JSON 也会拒绝。解析器不会吞掉回调里抛出的协议错误。
+
+- 连接在尚未收到任何字节时遇到 `UND_ERR_SOCKET`，换新连接重试一次；已经输出内容后断流直接报错，避免重复回答。错误框会带上原因（`terminated（UND_ERR_SOCKET）`）。
+- 400 且报错点名 `reasoning_effort` / `reasoning` / `enable_thinking` / `thinking` / `stream_options` 任一字段时，删掉这些字段重试一次；Anthropic 的请求若被拒 `cache_control`，退回纯文本、去掉断点再试一次。
+- OpenAI 兼容请求带 `stream_options.include_usage`，没有它流里不会报告 token；服务端不认识这个字段时按上面那条重试。
+- 并行工具调用按槽位累积；缺 `index` 的调用按新槽位处理，不会并成一个非法 JSON。
+
+### Ollama 接口
+
+| 接口 | 用途 | 落在哪 |
+|---|---|---|
+| `POST /api/chat` | 对话，NDJSON 流，`think` 原样透传 | 主流程 |
+| `POST /api/show` | `thinking.values`、`context_length` | 思考档位与上下文上限 |
+| `GET /api/tags` | 模型清单 | 模型下拉 |
+| `GET /api/balance` | 额度余额（`included` / 旧版 `session`+`weekly` / `purchased`） | 设置·供应商行 |
+| `GET /api/usage?range=24h` | 24 小时请求数、花费 | 同上 |
+
+`balance` / `usage` 限流 10 次/分钟，所以只在打开设置时取一次，不轮询；非 `ollama` 供应商直接返回 `null`，不显示这一行。
+
+其余接口（`/api/generate`、`/api/embed`、`/v1/systemone`、web search/fetch、`pull`/`push`/`create`/`copy`/`delete`/`ps`）是推理模式与模型管理，聊天客户端用不上，没有实现。
+
+Ollama Cloud 就是 `kind: 'ollama'` + `baseURL: https://ollama.com` + Bearer key，与本机 `http://localhost:11434` 同一套代码。
+
+## 用量与缓存
+
+**token 数来自供应商，不估算。** `Usage = {input?, output?, cached?, cacheWrite?}`，四个字段各自独立：供应商没说的字段就是没有，界面显示 `—`，不拿一个像样的数字顶上。
+
+| 协议 | 输入 / 输出从哪来 | 缓存命中 / 写入 |
+|---|---|---|
+| OpenAI 兼容 | 请求带 `stream_options.include_usage`，最后一个 chunk 的 `usage` | `prompt_tokens_details.cached_tokens` |
+| Anthropic | `message_start.usage.input_tokens`、`message_delta.usage.output_tokens`；输入把 fresh + read + write 合起来 | `cache_read_input_tokens` / `cache_creation_input_tokens` |
+| Ollama | 终止对象的 `prompt_eval_count` / `eval_count` | `prompt_eval_cached_count`（服务端报告时） |
+
+`streamChat` 返回 `{calls, usage}`；每一轮结束就发一条 `usage` 事件（调用了工具的轮次也算钱），渲染层把它加到当前节点上。**会话总额是推导出来的**（遍历节点求和），不是累加的——重试会替换节点的 usage，累加会把上一轮永久算进去。
+
+每条回答把首个 token 到达和完成的时间存进 `timing`；tok/s 用供应商报告的 `output` 除以这段时长，工具循环会拉低它（暂停生成的时间也算在内）。流式期间显示的是按已出现字符估算的实时值，窗口不足 500ms 时不显示，免得一个抖动读出 75 tok/s。
+
+缓存分成三类，只有第三类是真的省钱：
+
+1. **进程内**：`modelMeta` / 模型列表 / 账号信息的 Map，加上 in-flight 去重（同一个模型不会并发探测两次）；`nodeCosts` 是 WeakMap，节点不可变所以成本只算一次；`MarkdownView` 是 memo，流式时不会重新解析整段历史。
+2. **磁盘**：`model-capabilities.json`，键是「地址 + 模型」的哈希，不含明文。设置里的用量页能看到条数与体积，可清空。
+3. **供应商侧的 prompt 缓存**：应用不做请求缓存，每轮把完整上下文整段重发。前缀不变时由供应商自己命中——OpenAI、DeepSeek 是自动的；Anthropic 必须显式打断点。
+
+Anthropic 的请求打两个断点：`system` 块（提示词和排在它前面的工具 schema，每轮相同）和消息历史的最后一个块。工具循环每轮重发整段历史，第二个断点省下的是大部分。若中转拒绝 `cache_control`，去掉断点后重试一次。
+
+Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，一个 20GB 的模型在对话中途重载比一直驻留贵得多。`num_ctx` 只由预设、模型和地址决定，不随消息变化，否则模型会在请求之间反复重载。
+
+## 项目与文件工具
+
+项目根目录加入时先做 `realpath`，聊天请求还会再次确认它仍在 `projects.json` 中；模型只能看到这个根目录内的文件。现有工具是 `ls`、`read`、`grep`、`write`、`edit`，没有 `bash` 或 `find`。
+
+- `ls` 列目录，`read` 按行号和 `offset` / `limit` 读取文本，`grep` 用大小写不敏感正则搜索；`grep` 跳过常见依赖 / 构建目录、二进制和大文件，并限制命中数与访问文件数。
+- `write` 可创建父目录并整文件覆盖，`edit` 只替换唯一原文；两者都需要用户批准。
+- 写前审批行展示统一 diff 预览，并生成覆盖完整规范化路径、目标是否存在、完整修改前内容和完整修改后内容的 SHA-256 fingerprint；批准后执行前会重新预览并比对。审批期间目标被修改、创建或删除时取消写入，要求重新读取。16k 预览截断不影响 fingerprint。
+- 参数按 schema 校验：`read.path`、`grep.pattern`，以及 `write` 的 `path/content`、`edit` 的 `path/old/new` 都必须是字符串。缺失的 `content` / `new` 会报参数错误，不会被当成空串或字符串 `"undefined"` 写入。
+- 文件路径统一相对项目根目录解析，绝对路径、`..` 越界和 Windows 盘符绝对路径都会被拒绝；指向项目外的符号链接也会被拒绝。本机没有 shell 注入面。
+- 单次读取 / 预览 / 修改有大小上限（读取约 240KB，写入约 2MB），写入不留临时文件。
+
+## 设置与偏好
+
+设置不是一张长列表，是六页（`Settings.tsx` 只负责外壳，右侧独立滚动）：
+
+| 页 | 内容 |
+|---|---|
+| 模型预设 | 预设（模型、温度、上下文预算、思考档位）、默认主对话 / 分支预设 |
+| 供应商 | 地址、key、协议、思考格式与可选档位、key 状态、Ollama Cloud 额度 |
+| 指令 | 三段可改写的提示词：主对话、分支、图示 |
+| 阅读 | 字体、字号、行距、栏宽，下方是同一套排版管道的实时预览 |
+| 用量 | 按范围的总输入 / 输出、缓存命中、回答次数与每日图表、本对话的缓存命中率、按模型统计、能力缓存与会话文件 |
+| 数据 | 数据目录与「在 Finder 中显示」、导出全部对话、清空全部对话、版本 |
+
+设置项分两类落点：
+
+- **模型相关的留在预设里**，不进全局默认。同一件事只有一个地方能改，否则两处必然打架。
+- **其余都进 `settings.preferences`**，每个字段可选，缺省就是内置默认值，所以旧 profile 不需要迁移代码，只是读起来像默认。
+
+阅读四项是 `--read`、`--reader-scale`、`--reader-leading`、`--col` 几个 CSS 变量，由 `App.tsx` 写进 `:root`，两个面板同时生效，不需要重渲染散文。主进程读取时做范围钳制（字号 0.85–1.25、行距 1.5–2.1、栏宽 560–880、字体必须是已知的一项），手改坏的文件不会把正文变成 2px。分支面板的字号是 `calc(14.7px * var(--reader-scale))`，行高在 `--reader-leading` 上加 0.07。
+
+页面里没有卡片：一个 section 是「小标题 + 一组行」，行之间一条 hairline；每个设置项是左边一行字、右边一个控件，代价或说明作为第二行灰字。输入框是无边框的填充块。设置面板高度固定，切换分页时外框不动。预设是两行：上行是名字、供应商、模型和删除，下行是温度、上下文、思考这些带小标签的行内字段；七列挤一行时思考控件的刷新按钮会溢出到删除按钮那一格——这不是样式问题，是放不下。完整规则见 [`design.md`](design.md)。
+
+**深色主题没有做**：读起来不是加一组变量，KaTeX、shiki、图示里允许的 `style`、`#` / `data:` 图片都要逐个过对比度，工作量接近其余所有设置之和。阅读页因此没有留一个死控件。
+
+## 界面与渲染
+
+### 流式 Markdown
+
+渲染侧：`remark-gfm` + `remark-math` + `rehype-katex` + shiki。流式输出边到边排：delta 每帧合并后就地重排 Markdown，公式、表格、列表都是长出来的；代价是每帧重新解析，所以 shiki 高亮在流式期间退化成纯 `<pre>`（`live` 开关），写完才上色。
+
+`MarkdownView` 是 `memo`，已完成的回答不重解析。`Markdown.tsx` 的插件顺序是：`rehypeRaw` → `sanitizeFigures` → `figureFence` → `displayMath` → `rehypeKatex`。顺序有意义：先让模型写的 HTML 成为节点，再过滤，再把图示围栏换成 DOM，最后 KaTeX 才能看到图示里创建的公式节点。
+
+模型爱写 `\[...\]` / `\(...\)`，而 `remark-math` 只认 `$` / `$$`，所以 `normalizeMath()` 先把这两种定界符换算过去——只改围栏代码段和行内代码之外的部分。`displayMath.ts` 在 KaTeX 之前扶正独立公式：一段里只有一个公式就是独立公式；句中用 `$$` 写的公式按源码位置识别，原地按独立公式排。`latex` / `tex` / `math` / `katex` / `amsmath` 围栏也走 KaTeX。
+
+KaTeX 的 `trust` 只放行 `\htmlData` 和 `\htmlClass`——这两个命令让正文、公式和图示共享 `data-link` 与色调 class；`\href`、`\url`、`\includegraphics` 都不放行。
+
+### 滚动
+
+滚动跟随由尺寸变化驱动，不是每次渲染后滚一下：Markdown、KaTeX、高亮代码、图示都是在 React 画完之后才把高度撑开的，所以在 effect 里滚一次总是差一截。`Thread` 给内容和滚动容器各挂一个 `ResizeObserver`，只要内容长高就补一次；是否补由滚动事件决定（阈值 96px，往上翻就停，翻回底部恢复）。
+
+两个例外：刚发出问题时强制贴底（发送是一个动作，不是漂移的滚动）；新消息流开始时不重新测量，以免拽走正在读历史的视角。思考区有自己的 40vh 滚动条，跟着自己的 `stick` 走，主滚动区够不到它。
+
+### 分支面板
+
+`Margin.tsx` 负责右侧面板：
+
+- 宽度可拖拽（330–800，按窗口宽度钳制），存在 `localStorage`；
+- 顶部是面包屑（从主对话到当前分支）和 `⑂ n` 分支树按钮；
+- 分支树是整棵树的深度优先列表（按分叉时间排序、当前条目高亮、空分支带一个小圆点、右侧是消息数），点一行就跳过去，上下方向键移动，Esc 关闭，打开时焦点落在当前分支上；
+- 引文在顶部（4 行截断），继承条可以展开看继承来的消息；
+- 关闭按钮把 `focusThreadId` 置空。
+
+选择一段回答里的文字后，选区末尾会浮出 `⑂ 分支`；点它就是从这个节点开一条分支，选中的那段话作为出处留在面板顶部。每条回答右侧的 `⑂` 按钮是整条开分支的快捷方式。引用来自回答的 DOM（包括图里的文字），所以划选图示文字和划选正文没有区别。
+
+### 跳转栏与统计行
+
+`JumpRail` 在主栏和分支栏都有，锚在 `.pane-frame` 上，不随消息滚动。每一轮对话对应一道短横，悬停或聚焦时出现卡片显示这一轮的问题，当前所在的一轮颜色加深；少于两轮时不显示。跳转只滚动面板自己的 `.pane-scroll`，窗口不动。
+
+`StatsLine` 在输入框下方居中，分三组：本线程的轮数与 tok/s、整场对话的 token 与缓存命中、本线程的上下文圆环和百分比。哪一组没有数据就不显示；行高固定，内容变化时输入框不上下跳。
+
+### 其他行为
+
+- 答案靠左、提问靠右成一枚圆角气泡（最大宽度 78%）；每条消息下面有复制按钮（复制原始 Markdown），最后一条回答在没有后代分支时还有重试按钮。用户气泡上的复制按钮只在 hover 或聚焦时出现。重试会清空该节点的正文、思考、工具记录和 `wire`，原地重发，不追加新的提问节点；发送上下文排除目标节点和它在同线程中的后代。已有分支的答案隐藏重试，避免悄悄改变分支继承点。两个按钮等回答流完才出现。
+- 标题、正文、输入框共用 `--col` 一个宽度，三条左边缘必须重合。
+- 一次工具来回折叠成一行（`64 次调用 列目录 ×38 · 读取 ×19 · 搜索 ×7 2 失败`），点开才是逐个调用；等待审批的那一条永远单独一行，允许 / 拒绝两个按钮只在那一行。
+- 左栏收起按钮在栏头（`旁问` 右边），收起后同一个方框图标落到页面左上角，再点展开。收起用 `margin-left` 滑出，不是 `display:none`，正文区跟着平滑变宽；`visibility` 延迟到动画结束，配合 `inert` 把按钮移出 Tab 序。
+- 删除确认是应用自己的对话框（`Confirm.tsx`，`role="alertdialog"`），不是系统 `confirm()`：标题写删什么、副标题写代价，Esc 或点遮罩取消，焦点落在对话框本身（Enter 不会误删），z-index 在设置面板之上。
+- `.page-head` / `.margin-head` 是 macOS 拖拽区；设置面板的遮罩显式 `-webkit-app-region: no-drag`，否则表头的关闭按钮会落进拖拽区被系统吃掉，只有全屏才点得动。
