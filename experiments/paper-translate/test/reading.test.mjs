@@ -103,7 +103,7 @@ test('阅读页：每个译文的块都带英文原文，点开就在下面', ()
     { type: 'equation', latex: 'Y = UV', number: '2' }
   ]))
 
-  const pairs = [...html.matchAll(/<summary>([\s\S]*?)<\/summary><div class="source" lang="en">([\s\S]*?)<\/div><\/details>/g)]
+  const pairs = [...html.matchAll(/<div class="block[^"]*"[^>]*>([\s\S]*?)<div class="source-wrap"[\s\S]*?<div class="source" lang="en"><div class="source-text">([\s\S]*?)<\/div><\/div><\/div>/g)]
     .map((match) => ({ zh: match[1], source: match[2] }))
 
   const sourceOf = (needle) => {
@@ -115,13 +115,14 @@ test('阅读页：每个译文的块都带英文原文，点开就在下面', ()
   assert.equal(sourceOf('连续的阅读页'), 'A Continuous Reading Page')
   assert.equal(sourceOf('摘要正文'), 'The abstract in English.')
   assert.equal(sourceOf('关键词'), 'Reading, typesetting.')
-  assert.equal(sourceOf('I. 引言'), 'I. INTRODUCTION')
+  assert.equal(sourceOf('引言'), 'I. INTRODUCTION')
   assert.ok(sourceOf('第一段').startsWith('First paragraph <span class="cite">[1]</span> with <span class="katex">'))
   assert.equal(sourceOf('图 1'), 'Fig. 1. Caption 1.')
   assert.equal(sourceOf('表 2'), 'TABLE 2 Caption 2.')
   // The heading keeps its own number, the caption its 图/表 label.
-  assert.ok(!sourceOf('I. 引言').includes('>I.'))
-  assert.ok(html.includes('I. 引言'))
+  assert.ok(!sourceOf('引言').includes('>I.'))
+  assert.ok(html.includes('<span class="heading-number">I.</span><span class="heading-text">引言</span>'))
+  assert.ok(html.includes('<span class="caption-label">图 1</span> <span class="caption-text">说明 1。</span>'))
   // Equations are math, not a translated block: KaTeX renders them at build time.
   assert.match(html, /<span class="katex">/)
   assert.match(html, /class="equation-number">\(2\)/)
@@ -236,8 +237,9 @@ test('阅读页：图题的公式从缓存复原后由 KaTeX 排出来', async (
     assert.equal((figure.captionZh.match(/class="katex"/g) || []).length, 2)
 
     const html = readingPageHtml(paper)
-    const block = html.match(/<details class="block caption-block">([\s\S]*?)<\/details>/)[1]
-    const [summary, source] = block.split('<div class="source"')
+    const start = html.indexOf('class="block caption-block"')
+    const block = html.slice(start, html.indexOf('</figure>', start))
+    const [summary, source] = block.split('<div class="source-wrap"')
     assert.ok((summary.match(/class="katex"/g) || []).length >= 2)
     assert.ok((source.match(/class="katex"/g) || []).length >= 2)
   } finally {
@@ -270,7 +272,7 @@ test('离线重排：图内标签挂到 Fig. 7 下面，缓存仍然全中', { s
   assert.deepEqual([...strip.matchAll(/style="left: ([\d.]+)%">([^<]+)</g)].map((match) => [match[2], Number(match[1])]), [
     ['ERCSR', 12.3], ['Bi-3DQRNN', 37.6], ['DLGNN', 62.8], ['Ours', 88]
   ])
-  assert.ok(!/class="figure-label" style="[^"]*"><details/.test(strip), 'labels carry no source toggle')
+  assert.equal(/source-wrap|<details/.test(strip), false, 'labels carry no source toggle')
 })
 
 test('两份论文的图表题：原文里有多少公式，译文里就排出来多少', { skip: !existsSync(liangDir) || !existsSync(cacheDir) }, async () => {
@@ -311,5 +313,45 @@ test('阅读页：图内标签在图下面排成一行，不带原文开关', ()
   const block = html.slice(strip, html.indexOf('</div>', strip))
   assert.ok(block.includes('style="left: 12.3%">ERCSR<'))
   assert.ok(block.includes('style="left: 88%">Ours<'))
-  assert.equal(block.includes('<details'), false)
+  assert.equal(block.includes('source-wrap'), false)
+})
+
+test('阅读页：块本身就是开关，标题号挂到左边', () => {
+  const html = readingPageHtml(paper([
+    { type: 'heading', level: 1, source: 'I. INTRODUCTION', zh: 'I. 引言' },
+    { type: 'text', source: 'First paragraph.', zh: '第一段。' },
+    { type: 'heading', level: 2, source: 'A. Settings', zh: 'A. 设置' }
+  ]))
+  // No native disclosure widgets: every translated block is its own control.
+  assert.doesNotMatch(html, /<details|<summary/)
+  // Title, abstract, keywords, two headings and one paragraph.
+  assert.equal((html.match(/tabindex="0" role="button" aria-expanded="false"/g) || []).length, 6)
+  assert.match(html, /<span class="heading-number">I\.<\/span><span class="heading-text">引言<\/span>/)
+  assert.match(html, /<span class="heading-number">A\.<\/span><span class="heading-text">设置<\/span>/)
+  // The source is English, folded away, and clipped to nothing while closed.
+  assert.match(html, /<div class="source-wrap" aria-hidden="true"><div class="source" lang="en"><div class="source-text">First paragraph\.<\/div>/)
+  // The gutter bar: 2px accent, faint on hover, solid when open or focused.
+  assert.match(html, /\.block\[tabindex\]::before \{[^}]*left: -14px;[^}]*width: 2px;/)
+  assert.match(html, /\.block\[tabindex\]:hover::before \{ opacity: 0\.4; \}/)
+  assert.match(html, /\.block\[tabindex\]\[aria-expanded='true'\]::before \{ opacity: 1; \}/)
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{\s*\.source-wrap \{ transition: none; \}/)
+  // A references heading has no source, so it is not a control.
+  const refs = readingPageHtml(paper([
+    { type: 'heading', level: 1, source: 'REFERENCES', references: true },
+    { type: 'references', entries: ['[1] A paper.'] }
+  ]))
+  assert.match(refs, /<div class="heading-block references-heading"><h2 class="section-title references-title">参考文献<\/h2><\/div>/)
+  assert.equal((refs.match(/tabindex="0"/g) || []).length, 3)
+})
+
+test('阅读页：颜色只在 :root 里定义', () => {
+  const html = readingPageHtml(paper([]))
+  const css = html.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '')
+  const outside = css.replace(/:root\s*\{[^}]*\}/g, '')
+  assert.doesNotMatch(outside, /#[0-9a-f]{3,8}\b/i, 'no hex colours outside :root')
+  assert.doesNotMatch(outside, /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix)\(/i, 'no colour functions outside :root')
+  // The tokens themselves live in :root, in both schemes.
+  assert.match(css, /:root \{[^}]*--paper: #ffffff;[^}]*--accent: #1d5e4d;/)
+  assert.match(css, /@media \(prefers-color-scheme: dark\) \{\s*:root \{[^}]*--paper: #16181b;[^}]*--accent: #7db8a1;/)
+  assert.match(css, /--figure-bg: #ffffff;\s*--figure-ink: #1b1f24;/)
 })
