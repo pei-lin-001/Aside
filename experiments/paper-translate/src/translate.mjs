@@ -351,6 +351,38 @@ function applyUnit(paper, unit, translated, tokens) {
   unit.sourceHtml = sourceHtml
 }
 
+/**
+ * The document-level pass after every unit has a raw translation: normalized
+ * units win over the raw ones, then the few things no model sees (a caption's
+ * bare label, the known table headers).
+ */
+function finalizePaper(paper, units, glossary) {
+  const normalizedUnits = normalizeTranslatedUnits(units, glossary)
+  for (const unit of normalizedUnits) {
+    if (!unit.tokens) unit.tokens = protectText(unit.body).tokens
+    applyUnit(paper, unit, unit.normalized, unit.tokens)
+  }
+
+  for (const block of paper.body) {
+    if (block.type === 'figure' && block.caption && !block.captionZh) {
+      block.captionZh = localizedCaptionLabel(captionParts(block.caption, 'figure').label)
+    }
+    if (block.type === 'table' && block.caption && !block.captionZh) {
+      block.captionZh = localizedCaptionLabel(captionParts(block.caption, 'table').label)
+    }
+  }
+  // A table header known in the local dictionary does not need a model call.
+  paper.tableHeaders = paper.tableHeaders ?? new Map()
+  for (const block of paper.body) {
+    if (block.type !== 'table') continue
+    for (const text of tableHeaderTextsFor(block.html)) {
+      const known = headerTranslation(text)
+      if (known) paper.tableHeaders.set(text, known)
+    }
+  }
+  return normalizedUnits
+}
+
 export async function translatePaper(paper, { translator, cacheDir, log = console.log }) {
   const run = {
     calls: 0,
@@ -452,29 +484,7 @@ export async function translatePaper(paper, { translator, cacheDir, log = consol
     applyUnit(paper, unit, protectedSource.text, protectedSource.tokens)
   }
 
-  const normalizedUnits = normalizeTranslatedUnits(units, glossary)
-  for (const unit of normalizedUnits) {
-    if (!unit.tokens) unit.tokens = protectText(unit.body).tokens
-    applyUnit(paper, unit, unit.normalized, unit.tokens)
-  }
-
-  for (const block of paper.body) {
-    if (block.type === 'figure' && block.caption && !block.captionZh) {
-      block.captionZh = localizedCaptionLabel(captionParts(block.caption, 'figure').label)
-    }
-    if (block.type === 'table' && block.caption && !block.captionZh) {
-      block.captionZh = localizedCaptionLabel(captionParts(block.caption, 'table').label)
-    }
-  }
-  // A table header known in the local dictionary does not need a model call.
-  paper.tableHeaders = paper.tableHeaders ?? new Map()
-  for (const block of paper.body) {
-    if (block.type !== 'table') continue
-    for (const text of tableHeaderTextsFor(block.html)) {
-      const known = headerTranslation(text)
-      if (known) paper.tableHeaders.set(text, known)
-    }
-  }
+  finalizePaper(paper, units, glossary)
 
   run.calls += translator.usage.calls
   run.promptTokens += translator.usage.promptTokens
@@ -488,4 +498,87 @@ export async function translatePaper(paper, { translator, cacheDir, log = consol
     translatedCount: units.filter((unit) => !unit.failed).length,
     sourceUnits: units
   }
+}
+
+/**
+ * Model ids the cache was written with, in preference order. The model is part
+ * of the cache key and an old cache does not record it, so the ids this
+ * experiment has been run with are listed here; --model or TRANSLATE_MODEL
+ * names any other one.
+ */
+export const CACHE_MODELS = ['openai:ollama-cloud/gemma4:31b']
+
+/** The cacheModel a translator would report for a bare model name. */
+export function cacheModelId(name) {
+  const value = String(name ?? '').trim()
+  if (!value) return ''
+  // `mock` is its own translator, and a cache model for a served model is
+  // always `openai:<id>`; a model id may itself contain a colon (gemma4:31b).
+  if (value === 'mock' || value.startsWith('openai:')) return value
+  return `openai:${value}`
+}
+
+export class CacheMissError extends Error {
+  constructor(paperId, attempts) {
+    const tried = attempts.map((attempt) => `${attempt.model}: ${attempt.missing.length} missing`).join('; ')
+    const best = [...attempts].sort((a, b) => a.missing.length - b.missing.length)[0]
+    const sample = best?.missing.slice(0, 4).join(', ') ?? ''
+    super(`no complete translation cache for ${paperId} (${tried}). ${sample ? `Missing e.g. ${sample}. ` : ''}Translate the paper once with the same model, or name it with --model; render never calls a model.`)
+    this.name = 'CacheMissError'
+    this.attempts = attempts
+  }
+}
+
+/**
+ * Rebuild the translated paper from `.cache/<paper>/` only: every unit has to
+ * be there already. A miss throws instead of asking a translator, so a rebuild
+ * can never change the text the page was laid out from.
+ */
+export async function loadCachedPaper(paper, { cacheDir, models = CACHE_MODELS } = {}) {
+  const attempts = []
+  for (const model of models) {
+    const glossaryKey = cacheKey({
+      source: glossarySource(paper),
+      kind: 'glossary',
+      model,
+      promptVersion: PROMPT_VERSION
+    })
+    const glossaryEntry = await readCache(cacheDir, paper.paperId, glossaryKey)
+    if (!glossaryEntry) {
+      attempts.push({ model, missing: ['glossary'] })
+      continue
+    }
+    const glossary = parseGlossary(glossaryEntry.text)
+    const units = buildTranslationUnits(paper)
+    const found = []
+    const missing = []
+    for (const unit of units) {
+      const key = cacheKey({
+        source: unit.body,
+        context: unit.context ?? '',
+        sectionPath: unit.sectionPath ?? [],
+        glossary: formatGlossary(relevantGlossary(glossary, unit.body)),
+        model,
+        kind: unit.kind,
+        promptVersion: PROMPT_VERSION
+      })
+      const cached = await readCache(cacheDir, paper.paperId, key)
+      if (cached) found.push({ unit, text: cached.text })
+      else missing.push(unit.id)
+    }
+    if (missing.length) {
+      attempts.push({ model, missing })
+      continue
+    }
+    // An entry is only written after its placeholders validated, so the cached
+    // text is applied as it is.
+    for (const { unit, text } of found) {
+      const protectedSource = protectText(unit.body)
+      unit.tokens = protectedSource.tokens
+      applyUnit(paper, unit, text, protectedSource.tokens)
+    }
+    finalizePaper(paper, units, glossary)
+    return { model, glossary, units: units.length, cacheHits: found.length + 1 }
+  }
+  throw new CacheMissError(paper.paperId, attempts.map(({ model, missing }) => ({ model, missing })))
 }
