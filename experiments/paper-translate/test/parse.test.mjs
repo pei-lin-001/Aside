@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  attachFigureLabels,
   captionNumber,
   headingLevel,
   isFigureLabel,
@@ -159,4 +160,24 @@ test('liang2023：图例行被标成图内标签，正文一段不动', { skip: 
 test('eigensr2025：没有图内标签混进正文', { skip: !existsSync(eigenDir) }, async () => {
   const paper = await parsePaper(eigenDir, 'eigensr2025')
   assert.equal(paper.body.filter((block) => block.figureLabel).length, 0)
+})
+
+test('图内标签挂到所属图上：位置按图的宽度换成百分比，找不到图就不丢', () => {
+  const figure = { type: 'figure', pageIdx: 3, bbox: [400, 100, 800, 300], panels: [{ src: 'images/a.jpg', label: '' }], caption: '' }
+  const other = { type: 'figure', pageIdx: 3, bbox: [40, 100, 380, 300], panels: [{ src: 'images/b.jpg', label: '' }], caption: '' }
+  const paper = {
+    body: [
+      { type: 'text', source: 'Before.', sectionPath: [] },
+      { type: 'text', source: 'Ours', sectionPath: [], pageIdx: 3, figureLabel: { src: 'images/a.jpg', box: [560, 300, 600, 312] } },
+      { type: 'text', source: 'ERCSR', sectionPath: [], pageIdx: 3, figureLabel: { src: 'images/a.jpg', box: [420, 300, 470, 312] } },
+      figure,
+      other,
+      { type: 'text', source: 'Orphan', sectionPath: [], pageIdx: 3, figureLabel: { src: 'images/missing.jpg', box: [700, 300, 760, 312] } }
+    ]
+  }
+  attachFigureLabels(paper)
+  assert.deepEqual(paper.body.map((block) => block.source ?? block.type), ['Before.', 'figure', 'figure', 'Orphan'])
+  // Left to right, not the order the blocks arrived in; percent of the figure width.
+  assert.deepEqual(figure.labels, [{ text: 'ERCSR', x: 11.3 }, { text: 'Ours', x: 45 }])
+  assert.equal(other.labels, undefined)
 })

@@ -552,22 +552,29 @@ const FIGURE_LABEL_CHARS = 60
 const FIGURE_LABEL_REACH = 8
 
 /**
- * MinerU sometimes emits text from inside a figure as its own text block: a
- * legend row under a plot, an axis label, the "(a) input (b) output" line.
- * Such a label is one short line at the figure's edge or inside it and is not a
- * sentence; running text is multi-line, punctuated or away from any figure.
+ * The figure a text block belongs to, if any. MinerU sometimes emits text from
+ * inside a figure as a text block of its own: a legend row under a plot, an
+ * axis label, the "(a) input (b) output" line. Such a label is one short line
+ * at the figure's edge or inside it and is not a sentence; running text is
+ * multi-line, punctuated or away from any figure.
  * `box` and `figures` are in points, `lineBox` is the paper's median line box.
+ * A region is either a box or `{ src, box }`.
  */
-export function isFigureLabel(text, box, figures, lineBox) {
+function labelFigure(text, box, figures, lineBox) {
   const value = clean(text)
-  if (!value || value.length > FIGURE_LABEL_CHARS || SENTENCE_PUNCTUATION.test(value)) return false
-  if (!Array.isArray(box) || box.length < 4 || !figures?.length) return false
-  if (box[3] - box[1] > lineBox * 1.5) return false
-  return figures.some((figure) => {
-    const inside = box[0] >= figure[0] - FIGURE_LABEL_REACH && box[2] <= figure[2] + FIGURE_LABEL_REACH
-    const gap = Math.max(0, figure[1] - box[3], box[1] - figure[3])
+  if (!value || value.length > FIGURE_LABEL_CHARS || SENTENCE_PUNCTUATION.test(value)) return null
+  if (!Array.isArray(box) || box.length < 4 || !figures?.length) return null
+  if (box[3] - box[1] > lineBox * 1.5) return null
+  return figures.find((figure) => {
+    const region = Array.isArray(figure) ? figure : figure.box
+    const inside = box[0] >= region[0] - FIGURE_LABEL_REACH && box[2] <= region[2] + FIGURE_LABEL_REACH
+    const gap = Math.max(0, region[1] - box[3], box[1] - region[3])
     return inside && gap <= lineBox * 1.2
-  })
+  }) ?? null
+}
+
+export function isFigureLabel(text, box, figures, lineBox) {
+  return Boolean(labelFigure(text, box, figures, lineBox))
 }
 
 /** content_list boxes are page fractions in thousandths, layout boxes are points. */
@@ -582,7 +589,7 @@ function boxInPoints(bbox, pageSize) {
   ]
 }
 
-function figureBoxes(contentList, pageSize) {
+function figureRegions(contentList, pageSize) {
   const pages = new Map()
   for (const block of contentList) {
     if (block.type !== 'image' && block.type !== 'chart') continue
@@ -590,23 +597,59 @@ function figureBoxes(contentList, pageSize) {
     if (!box) continue
     const page = Number(block.page_idx ?? 0)
     if (!pages.has(page)) pages.set(page, [])
-    pages.get(page).push(box)
+    pages.get(page).push({ src: block.img_path ?? '', box })
   }
   return pages
 }
 
+function figureForLabel(figures, block) {
+  const { src } = block.figureLabel
+  return figures.find((figure) => (
+    figure.pageIdx === block.pageIdx && figure.panels.some((panel) => panel.src === src)
+  )) ?? null
+}
+
+/** Where a label sits in the figure's own width, as a percentage. */
+function labelPosition(figure, block) {
+  const box = figure.bbox
+  const label = block.figureLabel.box
+  if (!Array.isArray(box) || box[2] <= box[0] || !Array.isArray(label)) return 50
+  const centre = (label[0] + label[2]) / 2
+  const percent = ((centre - box[0]) / (box[2] - box[0])) * 100
+  return Math.round(Math.min(100, Math.max(0, percent)) * 10) / 10
+}
+
 /**
- * Drop the labels marked by parseContentBlocks. The pipeline calls this after
- * the translation units are built: a label is the "previous paragraph" of the
- * text that follows it, and that context is part of that text's cache key.
+ * Move the labels marked by parseContentBlocks onto the figure they belong to
+ * and out of the running text. The pipeline calls this after the translation
+ * units are built: a label is the "previous paragraph" of the text that
+ * follows it, and that context is part of that text's cache key. A label whose
+ * figure cannot be found stays in the flow: losing it would lose information.
  */
-export function dropFigureLabels(paper) {
-  paper.body = paper.body.filter((block) => !block.figureLabel)
+export function attachFigureLabels(paper) {
+  const figures = paper.body.filter((block) => block.type === 'figure')
+  const body = []
+  for (const block of paper.body) {
+    if (!block.figureLabel) {
+      body.push(block)
+      continue
+    }
+    const figure = figureForLabel(figures, block)
+    if (!figure) {
+      body.push(block)
+      continue
+    }
+    figure.labels = [...(figure.labels ?? []), { text: block.source, x: labelPosition(figure, block) }]
+  }
+  paper.body = body
+  for (const figure of figures) {
+    if (figure.labels) figure.labels.sort((a, b) => a.x - b.x)
+  }
   return paper
 }
 
 function parseContentBlocks(contentList, { pageSize, lineBox }) {
-  const figureRegions = figureBoxes(contentList, pageSize)
+  const regions = figureRegions(contentList, pageSize)
   const items = []
   let top = ''
   let sub = ''
@@ -731,18 +774,23 @@ function parseContentBlocks(contentList, { pageSize, lineBox }) {
         pending = null
         continue
       }
-      if (block.type === 'text' && isFigureLabel(text, boxInPoints(block.bbox, pageSize), figureRegions.get(Number(block.page_idx ?? 0)), lineBox)) {
-        // Stays in the flow until the translation units are built, so the
-        // paragraph after it keeps the context its cache entry was keyed on.
-        items.push({
-          type: 'text',
-          source: text,
-          sectionPath: [top, sub].filter(Boolean),
-          pageIdx: Number(block.page_idx ?? 0),
-          figureLabel: true
-        })
-        pending = null
-        continue
+      if (block.type === 'text') {
+        const page = Number(block.page_idx ?? 0)
+        const region = labelFigure(text, boxInPoints(block.bbox, pageSize), regions.get(page), lineBox)
+        if (region) {
+          // Stays in the flow until the translation units are built, so the
+          // paragraph after it keeps the context its cache entry was keyed on;
+          // attachFigureLabels then hangs it under the figure.
+          items.push({
+            type: 'text',
+            source: text,
+            sectionPath: [top, sub].filter(Boolean),
+            pageIdx: page,
+            figureLabel: { src: region.src, box: block.bbox }
+          })
+          pending = null
+          continue
+        }
       }
       if (block.type === 'list') {
         if (block.sub_type === 'ref_text') {

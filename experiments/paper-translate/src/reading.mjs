@@ -50,18 +50,30 @@ function captionBlock(captionZh, caption) {
   return sourceBlock(`<span class="caption-text">${zh}</span>`, source === zh ? '' : source, 'caption-block')
 }
 
+/** Labels MinerU cut out of the figure: placed back under it at their own x. */
+function labelStrip(block) {
+  if (!block.labels?.length) return ''
+  const items = block.labels
+    .map((label) => `<span class="figure-label" style="left: ${label.x}%">${escapeText(label.text)}</span>`)
+    .join('')
+  return `<div class="figure-labels">${items}</div>`
+}
+
 function figureBlock(block) {
   const panels = block.panels.map((panel) => {
     const img = panel.src ? `<img src="${imageHref(panel.src)}" alt="">` : ''
     const label = panel.label ? `<div class="panel-label">${inline(panel.label)}</div>` : ''
     return `<figure class="panel">${img}${label}</figure>`
   }).join('')
-  const classes = ['panels', block.wide ? 'breakout' : ''].filter(Boolean).join(' ')
+  const media = ['figure-media', block.wide ? 'breakout' : ''].filter(Boolean).join(' ')
   const caption = block.caption
     ? `<figcaption>${captionBlock(block.captionZh, block.caption)}</figcaption>`
     : ''
   return `<figure class="figure${block.panels.length > 1 ? ' multipanel' : ''}">
-<div class="${classes}">${panels}</div>
+<div class="${media}">
+<div class="panels">${panels}</div>
+${labelStrip(block)}
+</div>
 ${caption}
 </figure>`
 }
@@ -168,6 +180,9 @@ const STYLES = `
     'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC',
     'Source Han Sans SC', system-ui, sans-serif;
   --mono: 'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace;
+  /* The face a figure's own labels are set in, used to put a cut-off label row
+     back under the image. */
+  --serif: 'Times New Roman', Times, 'Songti SC', 'Noto Serif SC', serif;
 
   --col: 40em;
   --pad: clamp(24px, 5vw, 56px);
@@ -279,6 +294,23 @@ body {
 /* --- figures ------------------------------------------------------------- */
 
 .figure { margin: 1.9em 0; }
+
+/* The strip of labels belongs to the image, so it shares the image's box. */
+.figure-media { position: relative; container-type: inline-size; }
+
+.figure-labels {
+  position: relative;
+  height: 1.6em;
+  margin-top: 5px;
+  color: var(--ink);
+  font-family: var(--serif);
+  /* Scales with the figure: the same share of the width at every viewport. */
+  font-size: 13px;
+  font-size: clamp(9px, 2cqw, 13px);
+  line-height: 1.35;
+}
+
+.figure-label { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 
 .panels {
   display: grid;

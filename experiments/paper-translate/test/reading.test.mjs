@@ -87,7 +87,7 @@ test('阅读页：图表按正文顺序出现，不分栏、不浮动', () => {
     assert.ok(at > previous, `${name} appears after the block before it`)
     previous = at
   }
-  assert.match(html, /class="panels breakout"/)
+  assert.match(html, /class="figure-media breakout"/)
   // No print pagination: nothing floats, nothing spans columns, no page boxes.
   assert.doesNotMatch(html, /float\s*:/)
   assert.doesNotMatch(html, /column-count|column-span|column-fill/)
@@ -245,16 +245,32 @@ test('阅读页：图题的公式从缓存复原后由 KaTeX 排出来', async (
   }
 })
 
-test('离线重排：图内标签不进阅读页，缓存仍然全中', { skip: !existsSync(liangDir) || !existsSync(cacheDir) }, async () => {
+test('离线重排：图内标签挂到 Fig. 7 下面，缓存仍然全中', { skip: !existsSync(liangDir) || !existsSync(cacheDir) }, async () => {
   const paper = await parsePaper(liangDir, 'liang2023')
+  const marked = paper.body.filter((block) => block.figureLabel)
   // loadCachedPaper throws on any miss, so reaching the next line is the check.
   await loadCachedPaper(paper, { cacheDir })
-  const labels = ['ERCSR', 'Bi-3DQRNN', 'DLGNN', 'Ours']
-  assert.equal(paper.body.some((block) => labels.includes(block.source)), false)
+  assert.equal(paper.body.some((block) => block.figureLabel), false)
+  const figure = paper.body.find((block) => block.type === 'figure' && block.number === 7)
+  assert.deepEqual(figure.labels, [
+    { text: 'ERCSR', x: 12.3 },
+    { text: 'Bi-3DQRNN', x: 37.6 },
+    { text: 'DLGNN', x: 62.8 },
+    { text: 'Ours', x: 88 }
+  ])
+  // Every marked label ended up on a figure, in source order and none lost.
+  const attached = paper.body.flatMap((block) => block.labels ?? [])
+  assert.equal(attached.length, marked.length)
+  assert.deepEqual(attached.map((label) => label.text), marked.map((block) => block.source))
   const after = paper.body.find((block) => block.type === 'text' && block.source.startsWith('In Fig. 7, we show'))
   assert.ok(after?.zh, 'the paragraph after the legend keeps its translation')
+
   const html = readingPageHtml(paper)
-  assert.equal(labels.some((text) => html.includes(`>${text}<`)), false)
+  const strip = html.match(/<div class="figure-labels">([\s\S]*?)<\/div>/)[1]
+  assert.deepEqual([...strip.matchAll(/style="left: ([\d.]+)%">([^<]+)</g)].map((match) => [match[2], Number(match[1])]), [
+    ['ERCSR', 12.3], ['Bi-3DQRNN', 37.6], ['DLGNN', 62.8], ['Ours', 88]
+  ])
+  assert.ok(!/class="figure-label" style="[^"]*"><details/.test(strip), 'labels carry no source toggle')
 })
 
 test('两份论文的图表题：原文里有多少公式，译文里就排出来多少', { skip: !existsSync(liangDir) || !existsSync(cacheDir) }, async () => {
@@ -274,4 +290,25 @@ test('两份论文的图表题：原文里有多少公式，译文里就排出�
     }
   }
   assert.equal(checked, 6)
+})
+
+test('阅读页：图内标签在图下面排成一行，不带原文开关', () => {
+  const html = readingPageHtml(paper([
+    { type: 'text', source: 'One paragraph.', zh: '一段。' },
+    {
+      type: 'figure',
+      number: 1,
+      panels: [{ src: 'images/figure-1.jpg', label: '' }],
+      caption: 'Fig. 1. Caption.',
+      captionZh: '图 1 说明。',
+      labels: [{ text: 'ERCSR', x: 12.3 }, { text: 'Ours', x: 88 }]
+    }
+  ]))
+  const strip = html.indexOf('<div class="figure-labels">')
+  assert.ok(strip > html.indexOf('<div class="panels">'))
+  assert.ok(strip < html.indexOf('<figcaption>'))
+  const block = html.slice(strip, html.indexOf('</div>', strip))
+  assert.ok(block.includes('style="left: 12.3%">ERCSR<'))
+  assert.ok(block.includes('style="left: 88%">Ours<'))
+  assert.equal(block.includes('<details'), false)
 })
