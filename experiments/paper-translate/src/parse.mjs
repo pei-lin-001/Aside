@@ -547,7 +547,66 @@ export function placeReferences(items) {
   return result
 }
 
-function parseContentBlocks(contentList) {
+const SENTENCE_PUNCTUATION = /[.!?。！？;；]/
+const FIGURE_LABEL_CHARS = 60
+const FIGURE_LABEL_REACH = 8
+
+/**
+ * MinerU sometimes emits text from inside a figure as its own text block: a
+ * legend row under a plot, an axis label, the "(a) input (b) output" line.
+ * Such a label is one short line at the figure's edge or inside it and is not a
+ * sentence; running text is multi-line, punctuated or away from any figure.
+ * `box` and `figures` are in points, `lineBox` is the paper's median line box.
+ */
+export function isFigureLabel(text, box, figures, lineBox) {
+  const value = clean(text)
+  if (!value || value.length > FIGURE_LABEL_CHARS || SENTENCE_PUNCTUATION.test(value)) return false
+  if (!Array.isArray(box) || box.length < 4 || !figures?.length) return false
+  if (box[3] - box[1] > lineBox * 1.5) return false
+  return figures.some((figure) => {
+    const inside = box[0] >= figure[0] - FIGURE_LABEL_REACH && box[2] <= figure[2] + FIGURE_LABEL_REACH
+    const gap = Math.max(0, figure[1] - box[3], box[1] - figure[3])
+    return inside && gap <= lineBox * 1.2
+  })
+}
+
+/** content_list boxes are page fractions in thousandths, layout boxes are points. */
+function boxInPoints(bbox, pageSize) {
+  if (!Array.isArray(bbox) || bbox.length < 4) return null
+  const [width, height] = pageSize
+  return [
+    (bbox[0] / 1000) * width,
+    (bbox[1] / 1000) * height,
+    (bbox[2] / 1000) * width,
+    (bbox[3] / 1000) * height
+  ]
+}
+
+function figureBoxes(contentList, pageSize) {
+  const pages = new Map()
+  for (const block of contentList) {
+    if (block.type !== 'image' && block.type !== 'chart') continue
+    const box = boxInPoints(block.bbox, pageSize)
+    if (!box) continue
+    const page = Number(block.page_idx ?? 0)
+    if (!pages.has(page)) pages.set(page, [])
+    pages.get(page).push(box)
+  }
+  return pages
+}
+
+/**
+ * Drop the labels marked by parseContentBlocks. The pipeline calls this after
+ * the translation units are built: a label is the "previous paragraph" of the
+ * text that follows it, and that context is part of that text's cache key.
+ */
+export function dropFigureLabels(paper) {
+  paper.body = paper.body.filter((block) => !block.figureLabel)
+  return paper
+}
+
+function parseContentBlocks(contentList, { pageSize, lineBox }) {
+  const figureRegions = figureBoxes(contentList, pageSize)
   const items = []
   let top = ''
   let sub = ''
@@ -672,6 +731,19 @@ function parseContentBlocks(contentList) {
         pending = null
         continue
       }
+      if (block.type === 'text' && isFigureLabel(text, boxInPoints(block.bbox, pageSize), figureRegions.get(Number(block.page_idx ?? 0)), lineBox)) {
+        // Stays in the flow until the translation units are built, so the
+        // paragraph after it keeps the context its cache entry was keyed on.
+        items.push({
+          type: 'text',
+          source: text,
+          sectionPath: [top, sub].filter(Boolean),
+          pageIdx: Number(block.page_idx ?? 0),
+          figureLabel: true
+        })
+        pending = null
+        continue
+      }
       if (block.type === 'list') {
         if (block.sub_type === 'ref_text') {
           const entries = textArray(block.list_items)
@@ -743,7 +815,7 @@ export async function parsePaper(dataDir, paperId = basename(dataDir)) {
   const contentList = JSON.parse(await readFile(join(dataDir, name), 'utf8'))
   const counts = {}
   for (const block of contentList) counts[block.type] = (counts[block.type] ?? 0) + 1
-  const parsed = parseContentBlocks(contentList)
+  const parsed = parseContentBlocks(contentList, { pageSize, lineBox: typography.lineBox })
   const titleWidth = contentList.find((block) => block.type === 'text' && Number(block.text_level) === 1)?.bbox
   const authorWidths = contentList
     .filter((block) => block.type === 'text' && block.text_level == null)

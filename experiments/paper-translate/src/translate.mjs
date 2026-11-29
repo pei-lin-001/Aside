@@ -7,6 +7,7 @@ import { parseGlossary, buildGlossaryMessages, buildTranslationMessages, formatG
 import { protectText, validatePlaceholders } from './protect.mjs'
 import { renderRich } from './rich.mjs'
 import { normalizeTranslatedUnits } from './normalize.mjs'
+import { dropFigureLabels } from './parse.mjs'
 import { headerTranslation, shouldTranslateHeader } from './tables.mjs'
 
 const FIGURE_CAPTION = /^(Fig(?:ure)?\.?\s*\d+[.:]?)\s*(.*)$/i
@@ -380,6 +381,7 @@ function finalizePaper(paper, units, glossary) {
       if (known) paper.tableHeaders.set(text, known)
     }
   }
+  dropFigureLabels(paper)
   return normalizedUnits
 }
 

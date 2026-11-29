@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,10 +9,17 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
 import { readingPageHtml } from '../src/reading.mjs'
-import { CacheMissError, cacheModelId, loadCachedPaper } from '../src/translate.mjs'
+import { parsePaper } from '../src/parse.mjs'
+import { buildTranslationUnits, CacheMissError, cacheModelId, captionParts, loadCachedPaper } from '../src/translate.mjs'
+import { cacheKey } from '../src/cache.mjs'
+import { glossarySource, formatGlossary, relevantGlossary, PROMPT_VERSION } from '../src/prompt.mjs'
+import { protectText } from '../src/protect.mjs'
 
 const exec = promisify(execFile)
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
+const liangDir = fileURLToPath(new URL('../data/liang2023', import.meta.url))
+const eigenDir = fileURLToPath(new URL('../data/eigensr2025', import.meta.url))
+const cacheDir = fileURLToPath(new URL('../.cache', import.meta.url))
 
 const TABLE = '<table><tr><td>Dataset</td><td>Scale</td></tr><tr><td>Pavia</td><td>×4</td></tr></table>'
 
@@ -182,4 +190,88 @@ test('render 子命令：缓存缺失时退出码为 1，不产生页面', async
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+async function fillCache(paper, cacheDir, model) {
+  const dir = join(cacheDir, paper.paperId)
+  await mkdir(dir, { recursive: true })
+  const write = (key, text) => writeFile(join(dir, `${key}.json`), JSON.stringify({ key, text, at: 'test' }))
+  await write(cacheKey({ source: glossarySource(paper), kind: 'glossary', model, promptVersion: PROMPT_VERSION }), '[]')
+  for (const unit of buildTranslationUnits(paper)) {
+    const key = cacheKey({
+      source: unit.body,
+      context: unit.context ?? '',
+      sectionPath: unit.sectionPath ?? [],
+      glossary: formatGlossary(relevantGlossary([], unit.body)),
+      model,
+      kind: unit.kind,
+      promptVersion: PROMPT_VERSION
+    })
+    const parts = protectText(unit.body)
+    await write(key, ['译文', ...parts.tokens.map((token) => token.token)].join(' '))
+  }
+}
+
+test('阅读页：图题的公式从缓存复原后由 KaTeX 排出来', async () => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'paper-translate-caption-'))
+  try {
+    const paper = {
+      paperId: 'tiny',
+      dataDir: '/tmp/paper-translate-none',
+      title: 'A Paper',
+      authors: ['Ada Lovelace'],
+      abstract: 'An abstract.',
+      indexTerms: '',
+      meta: [],
+      footnotes: [],
+      body: [
+        { type: 'heading', level: 1, source: 'I. INTRODUCTION', sectionPath: ['I. INTRODUCTION'] },
+        { type: 'text', source: 'A paragraph.', sectionPath: ['I. INTRODUCTION'] },
+        { type: 'figure', number: 1, panels: [{ src: '', label: '' }], caption: 'Fig. 1. Results for $k_1$ and $\\sigma$.', sectionPath: ['I. INTRODUCTION'] }
+      ]
+    }
+    await fillCache(paper, cacheDir, 'mock')
+    await loadCachedPaper(paper, { cacheDir, models: ['mock'] })
+    const figure = paper.body.find((block) => block.type === 'figure')
+    assert.equal((figure.captionZh.match(/class="katex"/g) || []).length, 2)
+
+    const html = readingPageHtml(paper)
+    const block = html.match(/<details class="block caption-block">([\s\S]*?)<\/details>/)[1]
+    const [summary, source] = block.split('<div class="source"')
+    assert.ok((summary.match(/class="katex"/g) || []).length >= 2)
+    assert.ok((source.match(/class="katex"/g) || []).length >= 2)
+  } finally {
+    await rm(cacheDir, { recursive: true, force: true })
+  }
+})
+
+test('离线重排：图内标签不进阅读页，缓存仍然全中', { skip: !existsSync(liangDir) || !existsSync(cacheDir) }, async () => {
+  const paper = await parsePaper(liangDir, 'liang2023')
+  // loadCachedPaper throws on any miss, so reaching the next line is the check.
+  await loadCachedPaper(paper, { cacheDir })
+  const labels = ['ERCSR', 'Bi-3DQRNN', 'DLGNN', 'Ours']
+  assert.equal(paper.body.some((block) => labels.includes(block.source)), false)
+  const after = paper.body.find((block) => block.type === 'text' && block.source.startsWith('In Fig. 7, we show'))
+  assert.ok(after?.zh, 'the paragraph after the legend keeps its translation')
+  const html = readingPageHtml(paper)
+  assert.equal(labels.some((text) => html.includes(`>${text}<`)), false)
+})
+
+test('两份论文的图表题：原文里有多少公式，译文里就排出来多少', { skip: !existsSync(liangDir) || !existsSync(cacheDir) }, async () => {
+  const papers = [[liangDir, 'liang2023'], [eigenDir, 'eigensr2025']]
+  let checked = 0
+  for (const [dir, id] of papers) {
+    const paper = await parsePaper(dir, id)
+    await loadCachedPaper(paper, { cacheDir })
+    for (const block of paper.body) {
+      if (block.type !== 'figure' && block.type !== 'table') continue
+      const body = captionParts(block.caption ?? '', block.type === 'table' ? 'table' : 'figure').body
+      const math = protectText(body).tokens.length
+      if (!math) continue
+      checked += 1
+      const rendered = (block.captionZh?.match(/class="katex"/g) || []).length
+      assert.ok(rendered >= math, `${id} ${block.type} ${block.number}: ${rendered} of ${math} formulas`)
+    }
+  }
+  assert.equal(checked, 6)
 })

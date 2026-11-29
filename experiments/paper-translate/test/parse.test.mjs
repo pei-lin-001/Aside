@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   captionNumber,
   headingLevel,
+  isFigureLabel,
   isReferencesHeading,
   mergeParagraphTexts,
   numberToRoman,
@@ -128,4 +129,34 @@ test('eigensr2025 解析结构：标题、摘要、两级标题、图表和参�
   assert.equal(paper.geometry.gap, 21)
   assert.equal(paper.geometry.marginLeft, 50)
   assert.equal(paper.geometry.marginRight, 52)
+})
+
+test('图内标签：只有贴着图、单行、不成句的短字才算', () => {
+  const lineBox = 10
+  const figures = [[300, 100, 500, 300]]
+  // A legend row under the figure, and text inside the figure.
+  assert.equal(isFigureLabel('ERCSR', [330, 300, 380, 310], figures, lineBox), true)
+  assert.equal(isFigureLabel('Ours', [430, 300, 460, 311], figures, lineBox), true)
+  assert.equal(isFigureLabel('k', [310, 200, 330, 210], figures, lineBox), true)
+  // Real running text: too far away, a sentence, beside the figure or two lines.
+  assert.equal(isFigureLabel('approximated as', [330, 340, 420, 350], figures, lineBox), false)
+  assert.equal(isFigureLabel('This paragraph is a sentence.', [330, 300, 480, 310], figures, lineBox), false)
+  assert.equal(isFigureLabel('ERCSR', [600, 300, 650, 310], figures, lineBox), false)
+  assert.equal(isFigureLabel('ERCSR', [330, 300, 480, 330], figures, lineBox), false)
+  assert.equal(isFigureLabel('ERCSR', [330, 300, 380, 310], [], lineBox), false)
+})
+
+test('liang2023：图例行被标成图内标签，正文一段不动', { skip: !existsSync(liangDir) }, async () => {
+  const paper = await parsePaper(liangDir, 'liang2023')
+  const labels = paper.body.filter((block) => block.figureLabel)
+  assert.deepEqual(labels.map((block) => block.source), ['ERCSR', 'Bi-3DQRNN', 'DLGNN', 'Ours'])
+  assert.ok(labels.every((block) => block.type === 'text' && block.pageIdx === 10))
+  // The paragraphs on both sides of the legend are still there.
+  assert.ok(paper.body.some((block) => block.type === 'text' && block.source.startsWith('The testing data is from Pavia University')))
+  assert.ok(paper.body.some((block) => block.type === 'text' && block.source.startsWith('In Fig. 7, we show the reconstruction results')))
+})
+
+test('eigensr2025：没有图内标签混进正文', { skip: !existsSync(eigenDir) }, async () => {
+  const paper = await parsePaper(eigenDir, 'eigensr2025')
+  assert.equal(paper.body.filter((block) => block.figureLabel).length, 0)
 })
