@@ -3,6 +3,7 @@
 面向使用者的说明在仓库根目录的 [`README.md`](../README.md)。这里放开发时需要保持一致的东西。
 
 - [`vision.md`](vision.md) — 产品方向：定位、准入规则、布局和路线。加功能之前先读。
+- [`model.md`](model.md) — 领域模型：术语、归属、生命周期、旧数据迁移。
 - [`plan/platform.md`](plan/platform.md) — 平台化方向：课题空间、自托管架构与阶段路线。
 - [`plan/`](plan/) — 每个阶段开工前的技术设计；第一阶段见 [`stage-1-documents.md`](plan/stage-1-documents.md)。
 - [`design.md`](design.md) — 设计语言：原则、纸 · 墨 · 朱、字体、形状、组件和文案。改界面之前先读。
