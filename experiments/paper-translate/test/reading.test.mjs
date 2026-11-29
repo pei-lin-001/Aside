@@ -266,7 +266,7 @@ test('离线重排：图内标签挂到 Fig. 7 下面，缓存仍然全中', { s
   assert.ok(after?.zh, 'the paragraph after the legend keeps its translation')
 
   const html = readingPageHtml(paper)
-  const strip = html.match(/<div class="figure-labels">([\s\S]*?)<\/div>/)[1]
+  const strip = html.match(/<div class="figure-labels"[^>]*>([\s\S]*?)<\/div>/)[1]
   assert.deepEqual([...strip.matchAll(/style="left: ([\d.]+)%">([^<]+)</g)].map((match) => [match[2], Number(match[1])]), [
     ['ERCSR', 12.3], ['Bi-3DQRNN', 37.6], ['DLGNN', 62.8], ['Ours', 88]
   ])
@@ -301,10 +301,11 @@ test('阅读页：图内标签在图下面排成一行，不带原文开关', ()
       panels: [{ src: 'images/figure-1.jpg', label: '' }],
       caption: 'Fig. 1. Caption.',
       captionZh: '图 1 说明。',
+      labelSize: 3.18,
       labels: [{ text: 'ERCSR', x: 12.3 }, { text: 'Ours', x: 88 }]
     }
   ]))
-  const strip = html.indexOf('<div class="figure-labels">')
+  const strip = html.indexOf('<div class="figure-labels" style="font-size: 3.18cqw">')
   assert.ok(strip > html.indexOf('<div class="panels">'))
   assert.ok(strip < html.indexOf('<figcaption>'))
   const block = html.slice(strip, html.indexOf('</div>', strip))

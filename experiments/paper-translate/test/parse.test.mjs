@@ -179,5 +179,22 @@ test('图内标签挂到所属图上：位置按图的宽度换成百分比，�
   assert.deepEqual(paper.body.map((block) => block.source ?? block.type), ['Before.', 'figure', 'figure', 'Orphan'])
   // Left to right, not the order the blocks arrived in; percent of the figure width.
   assert.deepEqual(figure.labels, [{ text: 'ERCSR', x: 11.3 }, { text: 'Ours', x: 45 }])
+  // The row's line box (12/1000 of the page height) as a share of the figure
+  // width (400/1000 of the page width), over the 1.2 leading: 3.24 cqw.
+  assert.equal(figure.labelSize, 3.24)
   assert.equal(other.labels, undefined)
+})
+
+test('标签挤在一起时，字号只缩到不重叠为止', () => {
+  const figure = { type: 'figure', pageIdx: 1, bbox: [100, 100, 500, 300], panels: [{ src: 'images/a.jpg', label: '' }], caption: '' }
+  const label = (text, box) => ({ type: 'text', source: text, sectionPath: [], pageIdx: 1, figureLabel: { src: 'images/a.jpg', box } })
+  const paper = {
+    pageSize: [612, 792],
+    body: [figure, label('ABCDEFGHIJ', [180, 300, 280, 312]), label('ABCDEFGHIJ', [260, 300, 360, 312])]
+  }
+  attachFigureLabels(paper)
+  // A 20 cqw gap for two ten-letter labels.
+  assert.deepEqual(figure.labels.map((label) => label.x), [32.5, 52.5])
+  assert.ok(figure.labelSize < 3.24)
+  assert.ok(figure.labelSize > 3.24 * 0.8, 'shrinks no further than the overlap needs')
 })

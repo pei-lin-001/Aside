@@ -619,6 +619,42 @@ function labelPosition(figure, block) {
   return Math.round(Math.min(100, Math.max(0, percent)) * 10) / 10
 }
 
+/** The line box a label row is set in, as a share of the figure width (cqw). */
+function labelLine(figure, blocks, pageSize) {
+  const box = figure.bbox
+  if (!Array.isArray(box) || box[2] <= box[0]) return null
+  const width = ((box[2] - box[0]) / 1000) * pageSize[0]
+  const heights = blocks.map((block) => ((block.figureLabel.box[3] - block.figureLabel.box[1]) / 1000) * pageSize[1])
+  const height = Math.max(...heights)
+  if (!(width > 0) || !(height > 0)) return null
+  return (height / width) * 100
+}
+
+/**
+ * The label block's bbox is the row's line box, not its type size: the font is
+ * that box over the leading the strip sets the row in (kept in step with
+ * `.figure-labels` line-height), which gives the size printed in the image.
+ */
+const LABEL_LEADING = 1.2
+
+/** Rough advance of a serif label, enough to tell that two labels collide. */
+const LABEL_ADVANCE = 0.62
+
+/**
+ * A row can be crowded. Widths and gaps are both shares of the figure width, so
+ * shrinking for one viewport shrinks for all of them; shrink just enough.
+ */
+function fitLabelSize(labels, size) {
+  let fitted = size
+  for (let i = 1; i < labels.length; i += 1) {
+    const gap = labels[i].x - labels[i - 1].x
+    if (!(gap > 0)) continue
+    const need = ((labels[i - 1].text.length + labels[i].text.length) / 2) * LABEL_ADVANCE * fitted
+    if (need > gap) fitted *= gap / need
+  }
+  return Math.round(fitted * 100) / 100
+}
+
 /**
  * Move the labels marked by parseContentBlocks onto the figure they belong to
  * and out of the running text. The pipeline calls this after the translation
@@ -627,7 +663,9 @@ function labelPosition(figure, block) {
  * figure cannot be found stays in the flow: losing it would lose information.
  */
 export function attachFigureLabels(paper) {
+  const pageSize = paper.pageSize ?? [612, 792]
   const figures = paper.body.filter((block) => block.type === 'figure')
+  const attached = new Map()
   const body = []
   for (const block of paper.body) {
     if (!block.figureLabel) {
@@ -639,11 +677,17 @@ export function attachFigureLabels(paper) {
       body.push(block)
       continue
     }
-    figure.labels = [...(figure.labels ?? []), { text: block.source, x: labelPosition(figure, block) }]
+    if (!attached.has(figure)) attached.set(figure, [])
+    attached.get(figure).push(block)
   }
   paper.body = body
-  for (const figure of figures) {
-    if (figure.labels) figure.labels.sort((a, b) => a.x - b.x)
+  for (const [figure, blocks] of attached) {
+    const labels = blocks
+      .map((block) => ({ text: block.source, x: labelPosition(figure, block) }))
+      .sort((a, b) => a.x - b.x)
+    figure.labels = labels
+    const line = labelLine(figure, blocks, pageSize)
+    if (line) figure.labelSize = fitLabelSize(labels, Math.round((line / LABEL_LEADING) * 100) / 100)
   }
   return paper
 }

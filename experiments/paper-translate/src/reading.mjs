@@ -53,10 +53,11 @@ function captionBlock(captionZh, caption) {
 /** Labels MinerU cut out of the figure: placed back under it at their own x. */
 function labelStrip(block) {
   if (!block.labels?.length) return ''
+  const size = block.labelSize ? ` style="font-size: ${block.labelSize}cqw"` : ''
   const items = block.labels
     .map((label) => `<span class="figure-label" style="left: ${label.x}%">${escapeText(label.text)}</span>`)
     .join('')
-  return `<div class="figure-labels">${items}</div>`
+  return `<div class="figure-labels"${size}>${items}</div>`
 }
 
 function figureBlock(block) {
@@ -175,6 +176,11 @@ const STYLES = `
   /* A three-line table needs a rule the page can still show; it is ink thinned
      towards paper, so both schemes keep the same weight. */
   --rule-strong: color-mix(in srgb, var(--ink) 42%, var(--paper));
+
+  /* A figure is a photographed sheet of paper: its white and its own labels
+     stay as they were printed, in both schemes. */
+  --figure-bg: #fff;
+  --figure-ink: #1d211e;
 
   --read: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
     'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC',
@@ -298,16 +304,19 @@ body {
 /* The strip of labels belongs to the image, so it shares the image's box. */
 .figure-media { position: relative; container-type: inline-size; }
 
+/* One line tall, flush with the image, on the figure's own paper: the strip and
+   the image read as one card, and the image's rounded corners land on white. */
 .figure-labels {
   position: relative;
-  height: 1.6em;
-  margin-top: 5px;
-  color: var(--ink);
+  height: 1.2em;
+  background: var(--figure-bg);
+  border-radius: 0 0 4px 4px;
+  color: var(--figure-ink);
   font-family: var(--serif);
-  /* Scales with the figure: the same share of the width at every viewport. */
-  font-size: 13px;
-  font-size: clamp(9px, 2cqw, 13px);
-  line-height: 1.35;
+  /* The label row's line box as a share of the figure width; the strip carries
+     its figure's measured size inline and so scales with the image. */
+  font-size: 3cqw;
+  line-height: 1.2;
 }
 
 .figure-label { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
