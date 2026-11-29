@@ -344,6 +344,20 @@ test('阅读页：块本身就是开关，标题号挂到左边', () => {
   assert.equal((refs.match(/tabindex="0"/g) || []).length, 3)
 })
 
+test('阅读页：展开只靠左侧那一条竖线，行内公式不比正文大', () => {
+  const html = readingPageHtml(paper([{ type: 'text', source: 'A paragraph.', zh: '一段。' }]))
+  const css = html.match(/<style>([\s\S]*?)<\/style>/)[1]
+  // The open block is marked by the gutter bar alone; the English changes type
+  // and ink and starts at the translation's edge, with no rule of its own.
+  const source = css.match(/\.source-text \{[^}]*\}/)[0]
+  assert.doesNotMatch(source, /border-left|padding[^;]*\d+px/)
+  assert.match(source, /padding: 0\.5em 0 0\.9em;/)
+  // KaTeX's own 1.21em is larger than the text it sits in.
+  assert.match(css, /\.katex \{ font-size: 1\.05em; \}/)
+  assert.match(css, /\.katex-display \.katex \{ font-size: 1\.1em; \}/)
+  assert.match(css, /table \.katex \{ font-size: 1em; \}/)
+})
+
 test('阅读页：颜色只在 :root 里定义', () => {
   const html = readingPageHtml(paper([]))
   const css = html.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '')

@@ -294,8 +294,7 @@ body {
 
 .source-text {
   margin: 0;
-  padding: 0.5em 0 0.9em 14px;
-  border-left: 2px solid var(--accent);
+  padding: 0.5em 0 0.9em;
   color: var(--ink-2);
   font-family: var(--serif);
   font-size: 15px;
@@ -452,6 +451,15 @@ body {
   .figure-media { padding: 12px; border-radius: 6px; }
 }
 
+/* --- math ---------------------------------------------------------------- */
+
+/* KaTeX sets its own 1.21em, which reads as a jump beside 17px text: inline
+   maths stays a whisker above the text it sits in, a display equation still
+   reads as display, and table maths keeps the table's own size. */
+.katex { font-size: 1.05em; }
+.katex-display .katex { font-size: 1.1em; }
+table .katex { font-size: 1em; }
+
 /* --- tables -------------------------------------------------------------- */
 
 .table-block { margin: 2em 0; }
@@ -485,8 +493,6 @@ table tr:first-child > td {
 
 table tr:last-child > th,
 table tr:last-child > td { border-bottom: 1.5px solid var(--ink); }
-
-table .katex { font-size: 1em; }
 
 /* --- display math -------------------------------------------------------- */
 
