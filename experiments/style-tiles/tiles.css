@@ -1,0 +1,1949 @@
+/* ===========================================================================
+   㫄问 · design-direction tiles
+   A static experiment. Three directions share one set of component rules; a
+   direction only supplies tokens. Nothing in a component rule may name a colour,
+   a radius or a size — those live in the token blocks.
+   =========================================================================== */
+
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')
+    format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F,
+    U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../../node_modules/@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2')
+    format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308,
+    U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113,
+    U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Noto Serif SC';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../../node_modules/@fontsource/noto-serif-sc/files/noto-serif-sc-chinese-simplified-400-normal.woff2')
+    format('woff2');
+}
+@font-face {
+  font-family: 'Noto Serif SC';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../../node_modules/@fontsource/noto-serif-sc/files/noto-serif-sc-chinese-simplified-600-normal.woff2')
+    format('woff2');
+}
+
+/* ---------------------------------------------------------------------------
+   Geometry
+
+   One window radius, and every nested corner derived from it by the HIG rule:
+   inner radius = outer radius − the inset between the two. The chains that are
+   visible in the sample are written as calc() so the derivation can be read:
+
+     window 12 − rail inset 8            → rail rows 4
+     sheet 12 − card inset 6             → blocks inside the paper 6
+     composer 18 − composer padding 10   → send button 8
+     popover 12 − popover padding 4      → popover rows 8
+   --------------------------------------------------------------------------- */
+
+:root {
+  --R-win: 12px;
+  --rail-pad: 8px;
+  --r-rail: calc(var(--R-win) - var(--rail-pad));
+
+  --r-sheet: 12px;
+  --sheet-card-pad: 6px;
+  --r-block: calc(var(--r-sheet) - var(--sheet-card-pad));
+
+  --r-composer: 18px;
+  --composer-pad: 10px;
+  --r-send: calc(var(--r-composer) - var(--composer-pad));
+  --r-composer-btn: calc(var(--r-composer) - var(--composer-pad) - 2px);
+
+  --pop-h: calc(26px + var(--pop-pad) * 2);
+  --pop-gap: var(--s2);
+  /* The strip of desk left visible under the sheet. */
+  --sheet-lip: 10px;
+  --r-pop: 12px;
+  --pop-pad: 4px;
+  --r-pop-in: calc(var(--r-pop) - var(--pop-pad));
+
+  --r-card: 12px;
+  --r-chip: 6px;
+  --r-bubble: 14px;
+
+  /* spacing: a 4px grid, named by step so no rule carries a raw number */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s7: 32px;
+
+  /* type: 13 is the interface base, 10 the floor, 15 the reading size */
+  --fs-ui: 13px;
+  --fs-2xs: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 14px;
+  --fs-xl: 15px;
+  --fs-title: 22px;
+
+  --win-w: 1280px;
+  --win-h: 800px;
+  --rail-w: 232px;
+  --aside-w: 336px;
+  --tabbar-h: 44px;
+
+  --lab-bar-h: 48px;
+  --lab-w: 1280px;
+
+  /* motion defaults; tiles.js rewrites these from the chosen spring */
+  --dur-fast: 0.14s;
+  --dur-med: 0.24s;
+  --dur-slow: 0.36s;
+  --ease-out: cubic-bezier(0.32, 0.72, 0, 1);
+  --spring: var(--ease-out);
+}
+
+/* ---------------------------------------------------------------------------
+   Direction A — 延续: the product's own palette, unchanged.
+   Warm paper, ink green, vermilion for asides only, serif Chinese.
+   Values are lifted from src/renderer/src/styles.css (:root and the dark block),
+   so this direction is what the app already looks like.
+   ------------------------------------------------------------------------- */
+
+[data-dir='A'][data-theme='light'] {
+  --canvas: #f3f0e8; /* --paper */
+  --sheet: #fbf9f4; /* --paper-raise */
+  --sheet-inner: #ece8de; /* --margin, a shade inside the sheet */
+  --rail: #ece8de; /* --margin */
+  --rail-raise: #e4dfd2; /* --margin-raise */
+  --tabbar: #f3f0e8;
+  --aside-bg: #ece8de;
+  --bubble: #e4dfd2;
+
+  --ink: #1d211e;
+  --ink-2: #454c46;
+  --ink-3: #5f695e;
+
+  --accent: #1d5e4d;
+  --accent-ink: #16493c;
+  --accent-wash: #d7ddd4;
+  --on-accent: #fbf9f4;
+
+  --aside: #d95a3a;
+  --aside-ink: #a2411f;
+  --aside-wash: #efdace;
+
+  --hair: rgba(29, 33, 30, 0.06);
+  --rule: #d9d2c2;
+  --shade: #2b2119;
+  --mat-tint: #f3f0e8;
+  --mat-alpha: 0.94;
+
+  --desk-1: #c9a86f;
+  --desk-2: #7f9670;
+  --desk-3: #e0c9a3;
+
+  --ui: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    sans-serif;
+  --read: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --display: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --mono: 'SF Mono', ui-monospace, Menlo, monospace;
+  --tab-active: var(--sheet);
+}
+
+[data-dir='A'][data-theme='dark'] {
+  --canvas: #1d1c19;
+  --sheet: #272622;
+  --sheet-inner: #211f1c;
+  --rail: #181715;
+  --rail-raise: #211f1c;
+  --tabbar: #1d1c19;
+  --aside-bg: #181715;
+  --bubble: #211f1c;
+
+  --ink: #e7e3d8;
+  --ink-2: #bdb7aa;
+  --ink-3: #969084;
+
+  --accent: #7db8a1;
+  --accent-ink: #9ccbb8;
+  --accent-wash: #25332d;
+  --on-accent: #10140f;
+
+  --aside: #e8714f;
+  --aside-ink: #f1916f;
+  --aside-wash: #3b2720;
+
+  --hair: rgba(231, 227, 216, 0.08);
+  --rule: #3a3832;
+  --shade: #050403;
+  --mat-tint: #1d1c19;
+  --mat-alpha: 0.72;
+
+  --desk-1: #4a3524;
+  --desk-2: #2c3a30;
+  --desk-3: #5b452c;
+
+  --ui: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    sans-serif;
+  --read: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --display: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --mono: 'SF Mono', ui-monospace, Menlo, monospace;
+  --tab-active: #2b2a26;
+}
+
+/* ---------------------------------------------------------------------------
+   Direction B — Apple neutral: white and grey, one system blue, no paper.
+   The aside marks are blue here too: the vermilion is A's mark, and a direction
+   that mixes it with system blue is not a choice a reader can make.
+   ------------------------------------------------------------------------- */
+
+[data-dir='B'][data-theme='light'] {
+  --canvas: #f5f5f7;
+  --sheet: #ffffff;
+  --sheet-inner: #f5f5f7;
+  --rail: #f5f5f7;
+  --rail-raise: #e8e8ea;
+  --tabbar: #f5f5f7;
+  --aside-bg: #f5f5f7;
+  --bubble: #e8e8ea;
+
+  --ink: #1d1d1f;
+  --ink-2: #4c4c50;
+  --ink-3: #68686e;
+
+  --accent: #0066cc;
+  --accent-ink: #0059b8;
+  --accent-wash: #e5effc;
+  --on-accent: #ffffff;
+
+  --aside: #0a84ff;
+  --aside-ink: #0059b8;
+  --aside-wash: #e5effc;
+
+  --hair: rgba(0, 0, 0, 0.1);
+  --rule: #dedee2;
+  --shade: #14151a;
+  --mat-tint: #fbfbfd;
+  --mat-alpha: 0.94;
+
+  --desk-1: #8fb0ec;
+  --desk-2: #c79ad0;
+  --desk-3: #efc383;
+
+  --ui: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    sans-serif;
+  --read: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Noto Sans CJK SC', sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Noto Sans CJK SC', sans-serif;
+  --mono: 'SF Mono', ui-monospace, Menlo, monospace;
+  --tab-active: #ffffff;
+}
+
+[data-dir='B'][data-theme='dark'] {
+  --canvas: #1e1e1e;
+  --sheet: #2a2a2a;
+  --sheet-inner: #232323;
+  --rail: #1b1b1b;
+  --rail-raise: #2a2a2a;
+  --tabbar: #1a1a1a;
+  --aside-bg: #1b1b1b;
+  --bubble: #2a2a2a;
+
+  --ink: #f2f2f5;
+  --ink-2: #b8b8bd;
+  --ink-3: #9a9aa1;
+
+  --accent: #1a6fe0;
+  --accent-ink: #5aa9ff;
+  --accent-wash: #17263c;
+  --on-accent: #ffffff;
+
+  --aside: #5aa9ff;
+  --aside-ink: #5aa9ff;
+  --aside-wash: #17263c;
+
+  --hair: rgba(255, 255, 255, 0.1);
+  --rule: #3a3a3a;
+  --shade: #000000;
+  --mat-tint: #1b1b1b;
+  --mat-alpha: 0.72;
+
+  --desk-1: #2b4a86;
+  --desk-2: #6b3560;
+  --desk-3: #7d5330;
+
+  --ui: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    sans-serif;
+  --read: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Noto Sans CJK SC', sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Noto Sans CJK SC', sans-serif;
+  --mono: 'SF Mono', ui-monospace, Menlo, monospace;
+  --tab-active: #2f2f2f;
+}
+
+/* ---------------------------------------------------------------------------
+   Direction C — mixed: B's neutral chrome, a white sheet that floats on a cool
+   grey desk, serif Chinese on the sheet, and ONE restrained deep blue.
+   No warm colour in the chrome at all: C's difference from A is that the paper
+   is white and the surround is cool, not that the accent is duller.
+   ------------------------------------------------------------------------- */
+
+[data-dir='C'][data-theme='light'] {
+  --canvas: #e7e8ea;
+  --sheet: #ffffff;
+  --sheet-inner: #f4f5f6;
+  --rail: #f2f3f4;
+  --rail-raise: #e5e6e9;
+  --tabbar: #f4f5f6;
+  --aside-bg: #f2f3f4;
+  --bubble: #e5e6e9;
+
+  --ink: #1a1d1e;
+  --ink-2: #4a5052;
+  --ink-3: #5c6264;
+
+  --accent: #33587a;
+  --accent-ink: #2c4e6d;
+  --accent-wash: #e2e8ee;
+  --on-accent: #ffffff;
+
+  /* The one warm thing in C is the aside mark, and it stays quiet. */
+  --aside: #9d4b34;
+  --aside-ink: #8c4530;
+  --aside-wash: #f2e6e0;
+
+  --hair: rgba(0, 0, 0, 0.09);
+  --rule: #dcdde0;
+  --shade: #141720;
+  --mat-tint: #f4f5f6;
+  --mat-alpha: 0.94;
+
+  --desk-1: #9fb6c2;
+  --desk-2: #c7bda6;
+  --desk-3: #8697a3;
+
+  --ui: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    sans-serif;
+  --read: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --display: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --mono: 'SF Mono', ui-monospace, Menlo, monospace;
+  --tab-active: #ffffff;
+}
+
+[data-dir='C'][data-theme='dark'] {
+  --canvas: #101112;
+  --sheet: #1c1f20;
+  --sheet-inner: #171a1b;
+  --rail: #141516;
+  --rail-raise: #202324;
+  --tabbar: #131415;
+  --aside-bg: #141516;
+  --bubble: #202324;
+
+  --ink: #eceeea;
+  --ink-2: #b4b8b6;
+  --ink-3: #949896;
+
+  --accent: #a8c6dd;
+  --accent-ink: #b7d0e2;
+  --accent-wash: #1d2a34;
+  --on-accent: #0c1519;
+
+  --aside: #d68f75;
+  --aside-ink: #e5a088;
+  --aside-wash: #392722;
+
+  --hair: rgba(236, 238, 234, 0.09);
+  --rule: #323536;
+  --shade: #000000;
+  --mat-tint: #141516;
+  --mat-alpha: 0.7;
+
+  --desk-1: #27404a;
+  --desk-2: #3b352c;
+  --desk-3: #1d323a;
+
+  --ui: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    sans-serif;
+  --read: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --display: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --mono: 'SF Mono', ui-monospace, Menlo, monospace;
+  --tab-active: #232627;
+}
+
+/* The interface face is a choice of its own; it does not touch the reading face. */
+[data-ui='system'] {
+  --ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI',
+    sans-serif;
+}
+
+/* Shadows are derived from each direction's shade, so a palette change cannot
+   leave a hard black shadow behind. */
+[data-dir] {
+  --shadow-1: 0 1px 2px color-mix(in srgb, var(--shade) 10%, transparent);
+  --shadow-card: 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent),
+    0 8px 24px -14px color-mix(in srgb, var(--shade) 26%, transparent);
+  --shadow-sheet: 0 24px 60px -30px color-mix(in srgb, var(--shade) 38%, transparent),
+    0 2px 6px color-mix(in srgb, var(--shade) 8%, transparent);
+  --shadow-pop: 0 10px 28px -10px color-mix(in srgb, var(--shade) 32%, transparent),
+    0 1px 2px color-mix(in srgb, var(--shade) 8%, transparent);
+  --shadow-win: 0 40px 90px -40px color-mix(in srgb, var(--shade) 55%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+   Reset and page frame
+   ------------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: var(--fs-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+kbd,
+.serif,
+.paper,
+.quote-text,
+.ask-text,
+.msg-answer,
+.branch-q,
+.branch-a,
+.read {
+  font-family: var(--read);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.i {
+  width: 16px;
+  height: 16px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: 0 0 auto;
+}
+
+.dot {
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+  flex: 0 0 auto;
+}
+
+/* ---------------------------------------------------------------------------
+   Lab bar — the tool, deliberately outside the sample's vocabulary
+   ------------------------------------------------------------------------- */
+
+.lab-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  height: var(--lab-bar-h);
+  padding: 0 var(--s5);
+  background: color-mix(in srgb, var(--canvas) 88%, var(--shade) 6%);
+  border-bottom: 1px solid var(--hair);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.lab-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.lab-brand {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.ctl {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  white-space: nowrap;
+}
+
+.ctl-label {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.seg {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.seg button {
+  height: 22px;
+  padding: 0 var(--s2);
+  border-radius: 5px;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.seg button:hover {
+  color: var(--ink);
+}
+
+.seg button.is-on {
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--shade) 14%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+   Stage and window
+   ------------------------------------------------------------------------- */
+
+.stage {
+  padding: var(--s6) var(--s5) var(--s7);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s7);
+}
+
+[data-embed='1'] .lab-bar {
+  display: none;
+}
+
+[data-embed='1'] .stage {
+  padding: 0;
+}
+
+[data-embed='1'] .bench,
+[data-embed='1'] .side {
+  display: none !important;
+}
+
+.synthesis {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s7);
+  width: var(--win-w);
+}
+
+.canvas {
+  position: relative;
+  width: var(--win-w);
+  height: var(--win-h);
+}
+
+/* The desktop behind the window: without something coloured under it a blurred
+   material has nothing to show. Only visible while 材质 is on. */
+.desk {
+  position: absolute;
+  /* The same margin on every side: the desk is the window's backdrop, not a
+     second box shifted under it. */
+  inset: calc(-1 * var(--s5));
+  border-radius: calc(var(--R-win) + var(--s5));
+  /* Four soft fields, positioned so each chrome region sits over a different
+     one; a single flat gradient made the blur invisible. */
+  background:
+    radial-gradient(52% 62% at 4% 6%, var(--desk-1) 0%, transparent 70%),
+    radial-gradient(46% 80% at 40% 100%, var(--desk-2) 0%, transparent 68%),
+    radial-gradient(52% 68% at 96% 8%, var(--desk-3) 0%, transparent 66%),
+    radial-gradient(60% 70% at 88% 96%, var(--desk-1) 0%, transparent 70%),
+    linear-gradient(126deg, var(--desk-3) 0%, var(--desk-1) 52%, var(--desk-2) 100%);
+  opacity: 0;
+  transition: opacity var(--dur-slow) var(--ease-out);
+}
+[data-mat='1'] .desk {
+  opacity: 1;
+}
+
+.win {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--aside-w);
+  /* One row exactly as tall as the window: an auto row would grow to the
+     tallest column's content and push the window's own bottom out of view. */
+  grid-template-rows: minmax(0, 1fr);
+  width: var(--win-w);
+  height: var(--win-h);
+  border-radius: var(--R-win);
+  overflow: hidden;
+  background: var(--canvas);
+  box-shadow: var(--shadow-win);
+  isolation: isolate;
+}
+
+/* The material layer: only chrome (rail, tab bar, aside) may use it. The sheet
+   and the reading text never do — they are solid in every direction. */
+[data-mat='1'] .rail,
+[data-mat='1'] .tabbar,
+[data-mat='1'] .aside-head {
+  background: color-mix(in srgb, var(--mat-tint) calc(var(--mat-alpha) * 100%), transparent);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+}
+
+/* The shell itself stops painting a background in material mode, or the blur
+   would sample the window instead of the desk behind it. Only the chrome is
+   translucent; the sheet and both reading columns stay solid. */
+[data-mat='1'] .win {
+  background: transparent;
+}
+/* The aside's head and composer are controls and take the material; the thread
+   between them is the reader's text and stays on solid ground. */
+[data-mat='1'] .composer {
+  background: color-mix(in srgb, var(--mat-tint) calc(var(--mat-alpha) * 100%), transparent);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+}
+
+/* ---------------------------------------------------------------------------
+   Rail — "where to go"
+   ------------------------------------------------------------------------- */
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--rail-pad);
+  padding-top: 0;
+  background: var(--rail);
+  border-right: 1px solid var(--hair);
+  font-size: var(--fs-md);
+  overflow: hidden;
+}
+
+.rail-top {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 44px;
+  padding: 0 var(--s1) 0 2px;
+  flex: 0 0 auto;
+}
+
+.lights {
+  display: flex;
+  gap: 6px;
+  padding: 0 6px 0 4px;
+}
+.lights i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
+.rail-mark {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  margin-right: auto;
+}
+
+.icon-btn {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-rail);
+  color: var(--ink-3);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.icon-btn:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+.icon-btn.sm {
+  width: 22px;
+  height: 22px;
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: var(--s2);
+  margin-bottom: var(--s2);
+  border-bottom: 1px solid var(--hair);
+}
+
+.nav-row,
+.kid-row,
+.proj-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 28px;
+  padding: 0 var(--s2);
+  border-radius: var(--r-rail);
+  text-align: left;
+  color: var(--ink-2);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.nav-row:hover,
+.kid-row:hover,
+.proj-row:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink);
+}
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-data {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+kbd {
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+}
+
+.rail-sec {
+  flex: 0 0 auto;
+  padding-bottom: var(--s2);
+}
+.rail-sec:first-of-type {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.sec-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 28px;
+  padding: 0 var(--s2) 0 var(--s2);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  letter-spacing: 0.01em;
+}
+.sec-head > span {
+  flex: 1;
+}
+
+.proj-row {
+  font-weight: 500;
+  color: var(--ink);
+  min-height: 30px;
+}
+.proj-row .chev {
+  color: var(--ink-3);
+  transition: transform var(--dur-med) var(--ease-out);
+}
+.proj-row[aria-expanded='false'] .chev {
+  /* One glyph, two states: the open chevron points down, the closed one right. */
+  transform: rotate(-90deg);
+}
+.proj-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proj-kids {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 1px 0 2px;
+  /* The children sit one step in from the project row's own inset. */
+  padding-left: calc(var(--s2) + 10px);
+}
+
+.kid-row {
+  min-height: 26px;
+  font-size: var(--fs-sm);
+  padding: 0 var(--s2);
+}
+.kid-row.is-active {
+  background: var(--rail-raise);
+  color: var(--ink);
+}
+.kid-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spin {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.rail-foot {
+  margin-top: auto;
+  padding-top: var(--s2);
+  border-top: 1px solid var(--hair);
+  flex: 0 0 auto;
+}
+
+/* ---------------------------------------------------------------------------
+   Main column: tab bar + paper
+   ------------------------------------------------------------------------- */
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas);
+}
+
+.tabbar {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  height: var(--tabbar-h);
+  /* The same 20px gutter the sheet gets: the first tab chip and the sheet's
+     left edge sit on one line. */
+  padding: 0 var(--s5);
+  background: var(--tabbar);
+  border-bottom: 1px solid var(--hair);
+}
+
+.tab {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 var(--s3);
+  border-radius: var(--r-rail);
+  font-size: var(--fs-md);
+  color: var(--ink-3);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.tab:hover {
+  color: var(--ink-2);
+}
+.tab.is-on {
+  background: var(--tab-active);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: var(--shadow-1);
+}
+.tab .i {
+  width: 14px;
+  height: 14px;
+  opacity: 0.75;
+}
+.tab-fill {
+  flex: 1;
+}
+
+/* The column scrolls; the sheet is a sheet inside it, with the page colour
+   showing above and below. No scrollbar is drawn, as in the product. */
+.paper-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: var(--s3) var(--s5) var(--s1);
+}
+.paper-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.paper {
+  position: relative;
+  width: calc(100% - var(--s2));
+  max-width: 648px;
+  margin: 0 auto;
+  /* Fills the column, so all three directions end their sheet on the same
+     line; the sheet still leaves a strip of desk below it. */
+  min-height: calc(100% - var(--s3) - var(--sheet-lip));
+  padding: var(--s4) var(--s6) var(--s3);
+  border-radius: var(--r-sheet);
+  border: 1px solid var(--hair);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+  color: var(--ink);
+  font-size: var(--fs-xl);
+  line-height: 1.7;
+}
+
+/* B: the sheet stops being an object. Paper, radius, border and shadow all go;
+   what is left is the reading plane itself, edge to edge, like Safari Reader. */
+[data-dir='B'] .paper-scroll {
+  padding: 0;
+  background: var(--sheet);
+}
+[data-dir='B'] .paper {
+  width: 100%;
+  max-width: none;
+  min-height: 100%;
+  padding: var(--s6) var(--s7) var(--s5);
+  border: 0;
+  border-radius: 0;
+  background: var(--sheet);
+  box-shadow: none;
+}
+
+
+.paper-head {
+  padding-bottom: var(--s2);
+}
+
+.paper-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-family: var(--ui);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  letter-spacing: 0.01em;
+}
+
+.paper-title {
+  margin: var(--s2) 0 0;
+  font-family: var(--display);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 1.42;
+  letter-spacing: 0.005em;
+  text-wrap: balance;
+}
+
+/* The title is the one place besides the sheet where the reading face shows
+   through the paper: a serif title over a sans body is the point of C, and it
+   is a defensible choice in A too. In B the whole page stays sans. */
+[data-dir='B'] .paper-title {
+  font-family: var(--ui);
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+.paper-sub {
+  margin: 2px 0 0;
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-3);
+  letter-spacing: 0.002em;
+}
+
+.paper-authors {
+  margin: var(--s2) 0 0;
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.paper-tools {
+  display: flex;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+.tag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px 0 7px;
+  border-radius: var(--r-chip);
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.tag-btn:hover {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+}
+.tag-btn .i {
+  width: 13px;
+  height: 13px;
+  color: var(--ink-3);
+}
+
+/* --- chapter with a hanging number --------------------------------------- */
+
+.chap {
+  position: relative;
+  padding-top: var(--s2);
+}
+
+.chap-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  margin: 0 0 var(--s2);
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 16px;
+  line-height: 1.4;
+}
+[data-dir='B'] .chap-head {
+  font-family: var(--ui);
+  font-weight: 600;
+  font-size: var(--fs-lg);
+  letter-spacing: -0.005em;
+}
+.chap-num {
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
+  /* Hangs into the margin, so the text edge of the heading lines up with the
+     body copy. */
+  margin-left: -18px;
+  width: 18px;
+  text-align: left;
+}
+[data-dir='B'] .chap-num {
+  color: var(--accent-ink);
+}
+
+.para {
+  margin: 0 0 var(--s2);
+  text-wrap: pretty;
+  color: var(--ink);
+  /* The running text is the 15–16px band; the sheet sets it once. */
+  font-size: inherit;
+}
+
+.para em {
+  font-style: normal;
+  /* A quoted phrase is emphasised by its own weight, not by a colour. */
+  font-weight: 600;
+}
+
+.en-terms {
+  font-family: var(--mono);
+  font-size: 0.86em;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.en-terms sup {
+  font-size: 0.72em;
+}
+
+.math-inline {
+  white-space: nowrap;
+}
+.math-inline .katex {
+  font-size: 1em;
+}
+
+.equation {
+  margin: var(--s2) 0 var(--s3);
+  padding: var(--s2) var(--s4);
+  border-radius: var(--r-block);
+  background: var(--sheet-inner);
+  text-align: center;
+}
+[data-dir='B'] .equation {
+  background: var(--sheet-inner);
+  border-radius: calc(var(--r-block) + 2px);
+}
+.eq-body {
+  font-size: 1.05em;
+  color: var(--ink);
+  overflow-x: auto;
+}
+.eq-body .katex {
+  font-size: 1.02em;
+}
+.eq-cap {
+  margin-top: var(--s2);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  letter-spacing: 0.01em;
+}
+
+/* --- the paragraph block with its English original ------------------------ */
+
+.para-block {
+  margin: 0 0 var(--s3);
+  padding: 0;
+  border-radius: var(--r-block);
+}
+.para-block .para {
+  margin-bottom: var(--s2);
+}
+
+.orig {
+  margin: 0 0 var(--s2);
+  padding: 10px var(--s4) var(--s3);
+  border-radius: var(--r-block);
+  background: var(--sheet-inner);
+  /* A hairline only, because the block sits inside the sheet's own border. */
+  border: 1px solid var(--hair);
+}
+[data-dir='B'] .orig,
+[data-dir='B'] .fig-frame {
+  background: var(--sheet-inner);
+  border-color: transparent;
+}
+
+.orig-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: 6px;
+}
+
+.orig-label {
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.mini-btn {
+  font-family: var(--ui);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  padding: 2px 6px;
+  border-radius: var(--r-chip);
+}
+.mini-btn:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.orig-text {
+  margin: 0;
+  font-family: var(--read);
+  font-size: var(--fs-xl);
+  line-height: 1.68;
+  color: var(--ink-2);
+}
+[data-dir='B'] .orig-text {
+  font-family: var(--ui);
+  font-size: var(--fs-md);
+  line-height: 1.72;
+}
+
+/* --- figure and table ---------------------------------------------------- */
+
+.fig {
+  margin: var(--s2) 0 var(--s3);
+}
+
+.fig-frame {
+  padding: var(--s2);
+  border-radius: var(--r-block);
+  background: var(--sheet-inner);
+  border: 1px solid var(--hair);
+  color: var(--ink);
+}
+
+.fig-art {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.fig-cap {
+  margin-top: var(--s2);
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+.fig-no {
+  color: var(--ink-2);
+  font-weight: 500;
+  margin-right: 6px;
+}
+
+.table-wrap {
+  margin: 0 0 var(--s4);
+  border-radius: var(--r-block);
+  overflow: hidden;
+  border: 1px solid var(--hair);
+}
+
+.tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.tbl th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.02em;
+}
+.tbl th,
+.tbl td {
+  padding: 7px var(--s3);
+}
+.tbl td {
+  color: var(--ink-2);
+}
+.tbl tbody tr + tr td {
+  border-top: 1px solid var(--hair);
+}
+.tbl .is-best td {
+  color: var(--accent-ink);
+  font-weight: 600;
+  background: var(--accent-wash);
+}
+.tbl td:first-child {
+  color: var(--ink);
+}
+.tbl .is-best td:first-child {
+  color: var(--accent-ink);
+}
+
+/* --- the selection popover, parked beside a sentence --------------------- */
+
+/* The selection popover in its static state: it hangs under the selected
+   sentence, and the wrapper reserves the band it occupies, so it floats over
+   blank paper instead of covering the English card below. */
+.para-wrap {
+  position: relative;
+  /* The band the popover occupies, plus its air on both sides. The reserved
+     band is why the floating layer can never sit on top of the card below. */
+  padding-bottom: calc(var(--pop-h) + var(--pop-gap) * 3);
+}
+
+.sel {
+  background: var(--aside-wash);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px var(--aside-wash);
+  /* A selected run keeps its own line box; the padding is horizontal only. */
+  padding: 1px 0;
+}
+
+.fork-menu {
+  position: absolute;
+  z-index: 4;
+  /* Sits in the band the wrapper reserved, one step under the sentence, with
+     its own air above the next block. */
+  top: calc(100% - var(--pop-h) - var(--pop-gap) * 2);
+  right: var(--s2);
+  display: flex;
+  gap: 2px;
+  padding: var(--pop-pad);
+  border-radius: var(--r-pop);
+  background: var(--sheet);
+  border: 1px solid var(--hair);
+  box-shadow: var(--shadow-pop);
+  transform-origin: 12% 0;
+}
+
+.fork-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--r-pop-in);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.fork-btn .i {
+  width: 14px;
+  height: 14px;
+}
+.fork-btn:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+/* Only the aside action takes the vermilion, as the product does. */
+.fork-btn.is-aside {
+  color: var(--aside-ink);
+}
+.fork-btn.is-aside:hover {
+  background: var(--aside-wash);
+  color: var(--aside-ink);
+}
+
+/* ---------------------------------------------------------------------------
+   Aside column: quote card, exchange, composer
+   ------------------------------------------------------------------------- */
+
+.aside-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--aside-bg);
+  border-left: 1px solid var(--hair);
+}
+
+.thread::-webkit-scrollbar {
+  display: none;
+}
+
+.aside-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 var(--s3) 0 var(--s4);
+  background: var(--aside-bg);
+  border-bottom: 1px solid var(--hair);
+}
+
+.aside-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--ink);
+}
+.fork-mark {
+  color: var(--aside);
+}
+
+.aside-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.crumb-count {
+  font-size: var(--fs-xs);
+  color: var(--aside-ink);
+  padding: 2px 6px;
+  border-radius: var(--r-chip);
+  background: var(--aside-wash);
+  font-variant-numeric: tabular-nums;
+}
+
+.thread {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: var(--s4) var(--s4) var(--s2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+/* The quote card: what this aside was forked from. */
+.quote-card {
+  display: flex;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-card);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border: 1px solid var(--hair);
+}
+.quote-bar {
+  flex: 0 0 2px;
+  border-radius: 1px;
+  background: var(--aside);
+  opacity: 0.85;
+}
+.quote-body {
+  min-width: 0;
+}
+.quote-text {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.66;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.quote-src {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  letter-spacing: 0.01em;
+}
+
+.msg-ask {
+  display: flex;
+  justify-content: flex-end;
+}
+.ask-text {
+  max-width: 92%;
+  margin: 0;
+  padding: 9px var(--s3);
+  border-radius: var(--r-bubble);
+  border-bottom-right-radius: var(--r-chip);
+  background: var(--bubble);
+  font-size: var(--fs-lg);
+  line-height: 1.68;
+  color: var(--ink);
+}
+
+.msg-answer {
+  min-width: 0;
+  font-size: var(--fs-lg);
+  line-height: 1.74;
+  color: var(--ink);
+}
+.msg-answer p {
+  margin: 0 0 var(--s2);
+}
+.msg-answer p:last-of-type {
+  margin-bottom: 0;
+}
+.msg-answer strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ans-list {
+  margin: 0 0 var(--s2);
+  padding-left: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ans-list li {
+  position: relative;
+  padding-left: var(--s3);
+  color: var(--ink);
+}
+.ans-list li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.72em;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+
+.fork-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: var(--s3);
+}
+
+.fork-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--r-chip);
+  font-size: var(--fs-sm);
+  color: var(--aside-ink);
+  background: var(--aside-wash);
+  border: 1px solid color-mix(in srgb, var(--aside) 26%, transparent);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.fork-chip:hover {
+  background: color-mix(in srgb, var(--aside) 16%, transparent);
+}
+.fork-chip-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--aside);
+}
+
+/* --- composer ------------------------------------------------------------- */
+
+.composer {
+  flex: 0 0 auto;
+  padding: var(--s2) var(--s4) var(--s3);
+  background: var(--aside-bg);
+}
+
+.composer-box {
+  padding: var(--composer-pad);
+  border-radius: var(--r-composer);
+  background: var(--sheet);
+  border: 1px solid var(--hair);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow var(--dur-fast) var(--ease-out);
+}
+.composer-box:focus-within {
+  box-shadow: var(--shadow-pop);
+}
+
+.composer-input {
+  display: block;
+  width: 100%;
+  padding: 0 2px;
+  border: none;
+  background: none;
+  resize: none;
+  font-family: var(--ui);
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  color: var(--ink);
+  outline: none;
+}
+.composer-input::placeholder {
+  color: var(--ink-3);
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-top: 6px;
+}
+
+.composer-left {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.composer-left .icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-composer-btn);
+}
+
+/* Concentric: 18 − 10 = 8. The send button is a rounded square, not a pill, so
+   its corner visibly follows the box's. */
+.send {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-send);
+  background: var(--accent);
+  color: var(--on-accent);
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.send .i {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.9;
+}
+.send:hover {
+  background: var(--accent-ink);
+}
+.send:active {
+  transform: scale(0.96);
+}
+
+.composer-stats {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 7px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------------------
+   Motion bench
+   ------------------------------------------------------------------------- */
+
+.bench {
+  width: var(--win-w);
+  padding: var(--s5);
+  border-radius: var(--r-sheet);
+  background: color-mix(in srgb, var(--sheet) 60%, var(--canvas));
+  border: 1px solid var(--hair);
+}
+
+.bench-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-bottom: var(--s4);
+}
+.bench-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0.02em;
+}
+.bench-params {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+
+.bench-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s3);
+}
+
+.demo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--r-block);
+  background: var(--sheet);
+  border: 1px solid var(--hair);
+  overflow: hidden;
+}
+
+.demo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--hair);
+}
+.demo-name {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.play {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--r-chip);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.play:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+
+.demo-stage {
+  position: relative;
+  height: 148px;
+  padding: var(--s3);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--s2);
+  overflow: hidden;
+}
+
+.pop-line {
+  margin: 0;
+  font-family: var(--read);
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+/* Demo 1 — the popover that grows out of its anchor. */
+.pop-anchor {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.pop {
+  display: flex;
+  gap: 2px;
+  align-self: flex-start;
+  padding: var(--pop-pad);
+  border-radius: var(--r-pop);
+  background: var(--sheet);
+  border: 1px solid var(--hair);
+  box-shadow: var(--shadow-pop);
+  transform-origin: 18% 0;
+}
+.pop-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px 0 7px;
+  border-radius: var(--r-pop-in);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.pop-item .i {
+  width: 13px;
+  height: 13px;
+}
+.pop-item.is-aside {
+  color: var(--aside-ink);
+}
+.pop-item:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+/* Demo 2 — the tab pill. */
+.mini-tabs {
+  position: relative;
+  display: flex;
+  align-self: flex-start;
+  gap: 1px;
+  padding: 2px;
+  border-radius: calc(var(--r-chip) + 2px);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.mini-pill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: 44px;
+  border-radius: var(--r-chip);
+  background: var(--sheet);
+  box-shadow: var(--shadow-1);
+  transform-origin: left center;
+}
+.mini-tab {
+  position: relative;
+  z-index: 1;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: var(--r-chip);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+  transition: color var(--dur-med) var(--ease-out);
+}
+.mini-tab.is-on {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.mini-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: var(--s1);
+}
+.mini-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.mini-bar.w70 {
+  width: 70%;
+}
+.mini-bar.w90 {
+  width: 90%;
+}
+.mini-bar.w55 {
+  width: 55%;
+}
+
+/* Demo 3 — the row that opens and closes. */
+.mini-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mini-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-chip);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  overflow: hidden;
+  will-change: height, opacity;
+}
+.mini-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  flex: 0 0 auto;
+}
+.mini-label {
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-row.is-enter {
+  opacity: 0;
+}
+
+/* Demo 4 — the branch card unfolding under its sentence. */
+.branch-card {
+  display: flex;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-card);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border: 1px solid var(--hair);
+  transform-origin: 12% 0;
+}
+.branch-rule {
+  flex: 0 0 2px;
+  border-radius: 1px;
+  background: var(--aside);
+  opacity: 0.8;
+}
+.branch-body {
+  min-width: 0;
+}
+.branch-q {
+  margin: 0 0 3px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--ink);
+}
+.branch-a {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+/* ---------------------------------------------------------------------------
+   Side-by-side view
+   --------------------------------------------------------------------------- */
+
+.side {
+  display: flex;
+  gap: var(--s4);
+  width: 100%;
+  max-width: 1920px;
+  justify-content: center;
+  align-items: flex-start;
+}
+.side-frame {
+  /* tiles.js sets both dimensions from the scale; the frame itself never
+     reflows, only the painted size changes. */
+  flex: 0 0 auto;
+  width: var(--side-w, 560px);
+  height: var(--side-h, 400px);
+  overflow: hidden;
+  border-radius: var(--r-sheet);
+  border: 1px solid var(--hair);
+  background: var(--canvas);
+  box-shadow: var(--shadow-sheet);
+}
+.side-frame iframe {
+  display: block;
+  width: 1280px;
+  height: 1216px;
+  border: 0;
+  transform-origin: 0 0;
+}
+
+[data-view='side'] .synthesis {
+  display: none;
+}
+[data-view='single'] .side {
+  display: none;
+}
+
+/* ---------------------------------------------------------------------------
+   Reduced motion: every demo and every transition falls back to 150ms fades.
+   --------------------------------------------------------------------------- */
+
+[data-rm='1'] .spin {
+  animation-duration: 2.4s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation-duration: 2.4s;
+  }
+}

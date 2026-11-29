@@ -1,0 +1,526 @@
+<!doctype html>
+<html
+  lang="zh-CN"
+  data-dir="A"
+  data-theme="light"
+  data-ui="inter"
+  data-mat="0"
+  data-spring="smooth"
+  data-rm="0"
+  data-view="single"
+  data-embed="0"
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>旁问 · 设计方向样张</title>
+    <link rel="stylesheet" href="../../node_modules/katex/dist/katex.min.css" />
+    <link rel="stylesheet" href="tiles.css" />
+    <script defer src="../../node_modules/katex/dist/katex.min.js"></script>
+    <script defer src="tiles.js"></script>
+  </head>
+  <body>
+    <!-- ------------------------------------------------------------------ -->
+    <!-- The control strip is a tool, not part of the sample: it may carry    -->
+    <!-- words. Everything inside .win is the product mock.                  -->
+    <!-- ------------------------------------------------------------------ -->
+    <header class="lab-bar" id="lab-bar">
+      <div class="lab-brand">旁问 · 方向样张</div>
+
+      <div class="ctl" role="group" aria-label="方向">
+        <span class="ctl-label">方向</span>
+        <div class="seg" data-key="dir">
+          <button type="button" data-v="A" class="is-on">A</button>
+          <button type="button" data-v="B">B</button>
+          <button type="button" data-v="C">C</button>
+        </div>
+      </div>
+
+      <div class="ctl" role="group" aria-label="主题">
+        <span class="ctl-label">主题</span>
+        <div class="seg" data-key="theme">
+          <button type="button" data-v="light" class="is-on">浅色</button>
+          <button type="button" data-v="dark">深色</button>
+        </div>
+      </div>
+
+      <div class="ctl" role="group" aria-label="界面字体">
+        <span class="ctl-label">界面字体</span>
+        <div class="seg" data-key="ui">
+          <button type="button" data-v="inter" class="is-on">Inter</button>
+          <button type="button" data-v="system">系统</button>
+        </div>
+      </div>
+
+      <div class="ctl" role="group" aria-label="半透明材质">
+        <span class="ctl-label">材质</span>
+        <div class="seg" data-key="mat">
+          <button type="button" data-v="1">开</button>
+          <button type="button" data-v="0" class="is-on">关</button>
+        </div>
+      </div>
+
+      <div class="ctl" role="group" aria-label="弹性">
+        <span class="ctl-label">弹性</span>
+        <div class="seg" data-key="spring">
+          <button type="button" data-v="smooth" class="is-on">smooth</button>
+          <button type="button" data-v="snappy">snappy</button>
+          <button type="button" data-v="bouncy">bouncy</button>
+        </div>
+      </div>
+
+      <div class="ctl" role="group" aria-label="减少动态效果">
+        <span class="ctl-label">减少动态效果</span>
+        <div class="seg" data-key="rm">
+          <button type="button" data-v="0" class="is-on">关</button>
+          <button type="button" data-v="1">开</button>
+        </div>
+      </div>
+
+      <div class="ctl" role="group" aria-label="视图">
+        <span class="ctl-label">视图</span>
+        <div class="seg" data-key="view">
+          <button type="button" data-v="single" class="is-on">单个</button>
+          <button type="button" data-v="side">并排</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="stage">
+      <div class="synthesis" id="synthesis">
+        <div class="canvas">
+          <div class="desk" aria-hidden="true"></div>
+
+          <!-- ============================================================ -->
+          <!-- 1280 × 800 application window                                -->
+          <!-- ============================================================ -->
+          <section class="win" aria-label="旁问窗口">
+            <!-- ------------------------------------------------------ -->
+            <!-- Rail: where to go                                       -->
+            <!-- ------------------------------------------------------ -->
+            <aside class="rail">
+              <div class="rail-top">
+                <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="rail-mark">旁问</span>
+                <button type="button" class="icon-btn" aria-label="新建对话">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                </button>
+              </div>
+
+              <nav class="rail-nav" aria-label="入口">
+                <button type="button" class="nav-row">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H19v16H6.5A1.5 1.5 0 0 1 5 18.5zM9 4v16" />
+                  </svg>
+                  <span class="nav-label">论文库</span>
+                  <span class="nav-data">12</span>
+                </button>
+                <button type="button" class="nav-row">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 4h12v13l-3 3H6zM15 20v-3h3M9 9h6M9 13h4" />
+                  </svg>
+                  <span class="nav-label">笔记</span>
+                  <span class="nav-data">7</span>
+                </button>
+                <button type="button" class="nav-row">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="11" cy="11" r="6.5" />
+                    <path d="m16 16 4.5 4.5" />
+                  </svg>
+                  <span class="nav-label">搜索</span>
+                  <kbd>⌘K</kbd>
+                </button>
+              </nav>
+
+              <div class="rail-sec">
+                <div class="sec-head">
+                  <span>项目</span>
+                  <button type="button" class="icon-btn sm" aria-label="新建项目">
+                    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12" /></svg>
+                  </button>
+                </div>
+
+                <button type="button" class="proj-row" aria-expanded="true">
+                  <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 8V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />
+                  </svg>
+                  <span class="proj-name">NOBLE</span>
+                  <span class="nav-data">5</span>
+                </button>
+                <div class="proj-kids">
+                  <button type="button" class="kid-row">文献调研与方案</button>
+                  <button type="button" class="kid-row is-active">
+                    <span class="kid-label">训练不收敛排查</span>
+                    <span class="spin" aria-hidden="true"></span>
+                  </button>
+                  <button type="button" class="kid-row">光谱先验与退化核</button>
+                </div>
+
+                <button type="button" class="proj-row" aria-expanded="false">
+                  <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 8V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />
+                  </svg>
+                  <span class="proj-name">HSISR</span>
+                  <span class="nav-data">3</span>
+                </button>
+              </div>
+
+              <div class="rail-sec">
+                <div class="sec-head"><span>对话</span></div>
+                <button type="button" class="kid-row">自注意力入门</button>
+                <button type="button" class="kid-row">为什么残差好训练</button>
+              </div>
+
+              <div class="rail-foot">
+                <button type="button" class="nav-row">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3.2" />
+                    <path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M18 6l-1.4 1.4M7.4 16.6 6 18" />
+                  </svg>
+                  <span class="nav-label">设置</span>
+                  <kbd>⌘,</kbd>
+                </button>
+              </div>
+            </aside>
+
+            <!-- ------------------------------------------------------ -->
+            <!-- Center: the page being read                             -->
+            <!-- ------------------------------------------------------ -->
+            <section class="main">
+              <div class="tabbar" role="tablist" aria-label="打开的文档">
+                <button type="button" class="tab is-on" role="tab" aria-selected="true">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6M9 15.5h6" />
+                  </svg>
+                  <span>论文</span>
+                </button>
+                <button type="button" class="tab" role="tab" aria-selected="false">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 4h12v16H6zM9 8h6M9 12h6M9 16h3" />
+                  </svg>
+                  <span>笔记</span>
+                </button>
+                <button type="button" class="tab" role="tab" aria-selected="false">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />
+                  </svg>
+                  <span>文件</span>
+                </button>
+                <div class="tab-fill"></div>
+                <button type="button" class="icon-btn sm" aria-label="文档操作">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="6" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="18" cy="12" r="1.3" />
+                  </svg>
+                </button>
+              </div>
+
+              <div class="paper-scroll">
+                <article class="paper">
+                  <header class="paper-head">
+                    <div class="paper-meta">
+                      <span>arXiv 2411.08217</span>
+                      <span class="dot" aria-hidden="true"></span>
+                      <span>2024</span>
+                      <span class="dot" aria-hidden="true"></span>
+                      <span>遥感 · 高光谱</span>
+                    </div>
+                    <h1 class="paper-title">单幅遥感高光谱图像的盲超分辨率</h1>
+                    <p class="paper-sub">Blind Hyperspectral Super-Resolution from a Single Remote-Sensing Image</p>
+                    <p class="paper-authors">L. Liang, Y. Wei, H. Chen, S. Rao</p>
+                  </header>
+
+                  <section class="chap">
+                    <h2 class="chap-head">
+                      <span class="chap-num">2</span>
+                      <span class="chap-text">退化模型与盲设定</span>
+                    </h2>
+
+                    <p class="para">
+                      观测到的低分辨率高光谱图像记作 <span class="en-terms">Y ∈ ℝ<sup>h×w×B</sup></span>，
+                      待恢复的高分辨率图像记作 <span class="en-terms">X ∈ ℝ<sup>H×W×b</sup></span>。
+                      两者的空间尺寸相差一个退化核，光谱波段则从 <span class="math-inline" data-tex="B"></span> 降到
+                      <span class="math-inline" data-tex="b"></span>。
+                    </p>
+
+                    <div class="equation">
+                      <div class="eq-body" data-tex="\mathcal{L} = \lVert Y - H(X)\rVert_2^2 + \lambda \lVert \nabla X \rVert_1" data-display="1"></div>
+                      <div class="eq-cap">目标函数 · 式 3</div>
+                    </div>
+
+                    <div class="para-block">
+                      <div class="para-wrap">
+                        <p class="para">
+                          其中 <span class="math-inline" data-tex="H(\cdot)"></span>
+                          同时包含空间模糊、下采样与光谱响应，三者在盲设定下都未知。重建不是把一张小图放大，
+                          <span class="sel">而是把细的空间结构与密的光谱分开补回来</span>。
+                        </p>
+                        <div class="fork-menu" role="menu" aria-label="选区操作">
+                          <button type="button" class="fork-btn is-aside" role="menuitem">
+                            <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                              <path d="M6 5v9a3 3 0 0 0 3 3h5" /><path d="m11 14 3 3-3 3" />
+                              <rect x="15" y="4" width="5" height="5" rx="1.2" />
+                            </svg>
+                            分支
+                          </button>
+                          <button type="button" class="fork-btn" role="menuitem">
+                            <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                              <path d="M7 8.5H5.5A1.5 1.5 0 0 0 4 10v8.5A1.5 1.5 0 0 0 5.5 20H14a1.5 1.5 0 0 0 1.5-1.5V17" />
+                              <path d="M10 4h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" />
+                            </svg>
+                            引用
+                          </button>
+                        </div>
+                      </div>
+                      <div class="orig">
+                        <div class="orig-head">
+                          <span class="orig-label">原文 · §2.1</span>
+                          <button type="button" class="mini-btn">收起</button>
+                        </div>
+                        <p class="orig-text">
+                          Here <span class="en-terms">H(·)</span> couples spatial blur, downsampling and spectral
+                          response; none of the three is known. Reconstruction is not an upscale but a separate
+                          recovery of structure and spectrum.
+                        </p>
+                      </div>
+                    </div>
+
+                    <figure class="fig">
+                      <div class="fig-frame">
+                        <svg viewBox="0 0 520 66" aria-hidden="true" class="fig-art">
+                          <defs>
+                            <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+                              <stop offset="0" stop-color="currentColor" stop-opacity=".14" />
+                              <stop offset="1" stop-color="currentColor" stop-opacity=".02" />
+                            </linearGradient>
+                          </defs>
+                          <g fill="url(#g1)" stroke="currentColor" stroke-opacity=".28" stroke-width="1">
+                            <rect x="14" y="6" width="86" height="40" rx="5" />
+                            <rect x="212" y="6" width="86" height="40" rx="5" />
+                            <rect x="410" y="6" width="86" height="40" rx="5" />
+                          </g>
+                          <g stroke="currentColor" stroke-opacity=".4" stroke-width="1.3" fill="none">
+                            <path d="M108 26h94" /><path d="m195 22 7 4-7 4" />
+                            <path d="M306 26h94" /><path d="m393 22 7 4-7 4" />
+                          </g>
+                          <g fill="currentColor" fill-opacity=".26">
+                            <rect x="30" y="16" width="14" height="10" rx="2" />
+                            <rect x="48" y="16" width="14" height="10" rx="2" />
+                            <rect x="66" y="16" width="14" height="10" rx="2" />
+                            <rect x="30" y="30" width="14" height="10" rx="2" />
+                            <rect x="48" y="30" width="14" height="10" rx="2" />
+                            <rect x="66" y="30" width="14" height="10" rx="2" />
+                            <circle cx="255" cy="26" r="9" />
+                            <circle cx="453" cy="26" r="9" />
+                          </g>
+                          <g
+                            fill="currentColor"
+                            fill-opacity=".42"
+                            font-size="9.5"
+                            text-anchor="middle"
+                            font-family="Inter Variable, PingFang SC, sans-serif"
+                          >
+                            <text x="57" y="57">低分辨率立方体</text>
+                            <text x="255" y="57">估计核 · 退化</text>
+                            <text x="453" y="57">重建</text>
+                          </g>
+                        </svg>
+                      </div>
+                      <figcaption class="fig-cap">
+                        <span class="fig-no">图 1</span>
+                        盲超分辨率的交替优化链路：核估计、退化与重建。
+                      </figcaption>
+                    </figure>
+                  </section>
+                </article>
+              </div>
+            </section>
+
+            <!-- ------------------------------------------------------ -->
+            <!-- Right: aside conversation                               -->
+            <!-- ------------------------------------------------------ -->
+            <section class="aside-col">
+              <div class="aside-head">
+                <div class="aside-title">
+                  <svg class="i fork-mark" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 5v9a3 3 0 0 0 3 3h5" /><path d="m11 14 3 3-3 3" />
+                    <rect x="15" y="4" width="5" height="5" rx="1.2" />
+                  </svg>
+                  <span>旁问</span>
+                </div>
+                <div class="aside-acts">
+                  <span class="crumb-count">⑂ 2</span>
+                  <button type="button" class="icon-btn sm" aria-label="分支树">
+                    <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 5v6a3 3 0 0 0 3 3h6M15 3.5h4v4h-4zM15 17h4v4h-4zM6 3.5h4v4H6z" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="thread">
+                <div class="quote-card">
+                  <div class="quote-bar" aria-hidden="true"></div>
+                  <div class="quote-body">
+                    <p class="quote-text">监督只通过估计结果的再退化完成，并在此基础上对空间梯度加稀疏先验。</p>
+                    <div class="quote-src">
+                      <span>§2.1 · 第 2 段</span>
+                      <span class="dot" aria-hidden="true"></span>
+                      <span>arXiv 2411.08217</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="msg-ask">
+                  <p class="ask-text">为什么盲设定下还能用 <span class="en-terms">L</span> 监督？核都未知，重建出来的东西不会和真值差一个尺度吗？</p>
+                </div>
+
+                <div class="msg-answer">
+                  <p>不会差一个尺度，原因有两层：</p>
+                  <ul class="ans-list">
+                    <li><strong>监督在观测域，不在真值域。</strong>目标是让 <span class="math-inline" data-tex="H(X)"></span> 回到 <span class="en-terms">Y</span>，所以 <span class="en-terms">X</span> 只被要求「退化回去对得上」，不被要求和真值逐像素接近。</li>
+                    <li><strong>正则项把尺度钉住。</strong><span class="math-inline" data-tex="\lVert \nabla X \rVert_1"></span> 惩罚空间梯度，平滑解的代价更低，而整幅图乘 <span class="en-terms">k</span> 会让梯度也乘 <span class="en-terms">k</span>。</li>
+                  </ul>
+                  <p>核与尺度是耦合的：<span class="en-terms">H</span> 缩小一半、<span class="en-terms">X</span> 放大一倍，残差不变。所以交替优化时要固定核的能量，每轮归一化一次。</p>
+                  <div class="fork-row">
+                    <button type="button" class="fork-chip">
+                      <span class="fork-chip-dot" aria-hidden="true"></span>
+                      尺度与核的耦合
+                    </button>
+                    <button type="button" class="fork-chip">
+                      <span class="fork-chip-dot" aria-hidden="true"></span>
+                      为什么是 L1
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="composer">
+                <div class="composer-box">
+                  <textarea class="composer-input" rows="1" placeholder="追问…" aria-label="追问"></textarea>
+                  <div class="composer-foot">
+                    <div class="composer-left">
+                      <button type="button" class="icon-btn" aria-label="添加附件">
+                        <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M19 11.5 12 18.5a4.2 4.2 0 0 1-6-6l7.4-7.4a2.8 2.8 0 0 1 4 4l-7.4 7.4a1.4 1.4 0 0 1-2-2l6.7-6.7" />
+                        </svg>
+                      </button>
+                    </div>
+                    <button type="button" class="send" aria-label="发送">
+                      <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 19V6M6.5 11.5 12 6l5.5 5.5" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="composer-stats">
+                  <span>3 轮</span><span class="dot" aria-hidden="true"></span><span>42 tok/s</span>
+                  <span class="dot" aria-hidden="true"></span><span>缓存命中 81%</span>
+                </div>
+              </div>
+            </section>
+          </section>
+        </div>
+
+        <!-- ============================================================== -->
+        <!-- Motion bench: four demos, each with its own play button         -->
+        <!-- ============================================================== -->
+        <section class="bench" aria-label="动效演示">
+          <div class="bench-head">
+            <span class="bench-title">动效</span>
+            <span class="bench-params" id="bench-params">smooth · 0.4 s · bounce 0</span>
+          </div>
+
+          <div class="bench-grid">
+            <!-- 1. popover -->
+            <article class="demo" data-demo="pop">
+              <div class="demo-head">
+                <span class="demo-name">浮层</span>
+                <button type="button" class="play" data-play="pop">播放</button>
+              </div>
+              <div class="demo-stage">
+                <div class="pop-anchor">
+                  <p class="pop-line">监督在观测域，不在真值域。</p>
+                  <div class="pop" data-pop>
+                    <button type="button" class="pop-item is-aside">
+                      <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M6 5v9a3 3 0 0 0 3 3h5" /><path d="m11 14 3 3-3 3" />
+                        <rect x="15" y="4" width="5" height="5" rx="1.2" />
+                      </svg>
+                      分支
+                    </button>
+                    <button type="button" class="pop-item">
+                      <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M7 8.5H5.5A1.5 1.5 0 0 0 4 10v8.5A1.5 1.5 0 0 0 5.5 20H14a1.5 1.5 0 0 0 1.5-1.5V17" />
+                        <path d="M10 4h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" />
+                      </svg>
+                      引用
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- 2. tabs -->
+            <article class="demo" data-demo="tabs">
+              <div class="demo-head">
+                <span class="demo-name">标签</span>
+                <button type="button" class="play" data-play="tabs">播放</button>
+              </div>
+              <div class="demo-stage">
+                <div class="mini-tabs" role="tablist" aria-label="示例标签" data-tabs>
+                  <span class="mini-pill" data-pill aria-hidden="true"></span>
+                  <button type="button" class="mini-tab is-on" role="tab" aria-selected="true">论文</button>
+                  <button type="button" class="mini-tab" role="tab" aria-selected="false">笔记</button>
+                  <button type="button" class="mini-tab" role="tab" aria-selected="false">文件</button>
+                </div>
+                <div class="mini-pane" data-pane>
+                  <div class="mini-bar w70"></div>
+                  <div class="mini-bar w90"></div>
+                  <div class="mini-bar w55"></div>
+                </div>
+              </div>
+            </article>
+
+            <!-- 3. list insert / delete -->
+            <article class="demo" data-demo="list">
+              <div class="demo-head">
+                <span class="demo-name">列表增删</span>
+                <button type="button" class="play" data-play="list">播放</button>
+              </div>
+              <div class="demo-stage">
+                <div class="mini-list" data-list>
+                  <div class="mini-row"><span class="mini-dot" aria-hidden="true"></span><span class="mini-label">文献调研与方案</span></div>
+                  <div class="mini-row"><span class="mini-dot" aria-hidden="true"></span><span class="mini-label">训练不收敛排查</span></div>
+                  <div class="mini-row"><span class="mini-dot" aria-hidden="true"></span><span class="mini-label">光谱先验与退化核</span></div>
+                </div>
+              </div>
+            </article>
+
+            <!-- 4. branch card -->
+            <article class="demo" data-demo="branch">
+              <div class="demo-head">
+                <span class="demo-name">分支展开</span>
+                <button type="button" class="play" data-play="branch">播放</button>
+              </div>
+              <div class="demo-stage">
+                <p class="pop-line" data-branch-anchor>核与尺度是耦合的。</p>
+                <div class="branch-card" data-branch>
+                  <span class="branch-rule" aria-hidden="true"></span>
+                  <div class="branch-body">
+                    <p class="branch-q">固定核能量，每轮归一化。</p>
+                    <p class="branch-a">残差对 <span class="en-terms">k</span> 的梯度会与 <span class="en-terms">X</span> 的尺度抵消。</p>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+      </div>
+
+      <!-- Side-by-side view: three real iframes of this same page. -->
+      <div class="side" id="side" hidden></div>
+    </main>
+  </body>
+</html>
