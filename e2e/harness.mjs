@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright-core'
 import {
   E2E_DIR,
@@ -12,6 +12,7 @@ import {
   writeSettings
 } from './fixtures.mjs'
 import { startFakeModel } from './fakeModel.mjs'
+import { startFakeMineru } from './fakeMineru.mjs'
 
 /**
  * Launching the app the harness drives.
@@ -94,7 +95,7 @@ async function electronPath() {
  * any file the app reads; whatever it returns comes back as `seed` on the
  * handle. `env` adds to the app's environment.
  */
-export async function launchApp({ seed, env = {}, label = 'app' } = {}) {
+export async function launchApp({ seed, env = {}, label = 'app', mineru = true, dataDir } = {}) {
   if (!existsSync(OUT))
     throw new Error(`没有找到 ${OUT}，先运行 pnpm e2e:build（out-e2e 是 e2e 专用的构建）`)
   // A run that crashed before its `finally` may have left the previous app
@@ -103,15 +104,23 @@ export async function launchApp({ seed, env = {}, label = 'app' } = {}) {
   reapLeftovers()
 
   const fake = await startFakeModel()
+  // Every run gets its own MinerU stand-in: a scenario that imports a paper
+  // must never reach the real service, and the address is only honoured under
+  // ASIDE_E2E anyway.
+  const mineruServer = mineru ? await startFakeMineru() : null
   const root = await tempRoot(label)
-  const userData = join(root, 'data')
+  // A scenario that relaunches the app passes the first run's folder: the
+  // point of the second launch is what the first one left on disk.
+  const userData = dataDir ?? join(root, 'data')
   mkdirSync(userData, { recursive: true })
   // The main process refuses anything outside a real folder, but a scenario
   // that already pointed this at the reader's own data must not even launch.
-  if (!userData.startsWith(`${E2E_DIR}/`))
+  if (!resolve(userData).startsWith(`${E2E_DIR}/`) && !userData.startsWith(`${E2E_DIR}/`))
     throw new Error(`userData 必须在 ${E2E_DIR} 下：${userData}`)
   const folder = await makeProjectFolder('folder')
-  const seeded = seed ? await seed({ userData, folder, fake, root }) : undefined
+  const seeded = seed
+    ? await seed({ userData, folder, fake, mineru: mineruServer, root })
+    : undefined
 
   let child
   let page
@@ -129,8 +138,16 @@ export async function launchApp({ seed, env = {}, label = 'app' } = {}) {
         ...process.env,
         ASIDE_E2E: '1',
         ASIDE_E2E_KEY: 'e2e-key',
+        // Only the fake MinerU answers; the real key is never in the harness.
+        ASIDE_E2E_MINERU_KEY: 'e2e-mineru-key',
         ASIDE_USER_DATA: userData,
         ASIDE_PROJECT_ROOT: ROOT,
+        ...(mineruServer
+          ? {
+              ASIDE_MINERU_API: `${mineruServer.baseUrl}/api/v4`,
+              ASIDE_MINERU_POLL_MS: '40'
+            }
+          : {}),
         ...env
       }
     })
@@ -142,6 +159,7 @@ export async function launchApp({ seed, env = {}, label = 'app' } = {}) {
     // either behind would make the next run fight it for the machine.
     await child?.close().catch(() => undefined)
     await fake.close().catch(() => undefined)
+    await mineruServer?.close().catch(() => undefined)
     throw error
   }
 
@@ -149,6 +167,7 @@ export async function launchApp({ seed, env = {}, label = 'app' } = {}) {
     app: child,
     page,
     fake,
+    mineru: mineruServer,
     userData,
     folder,
     seed: seeded,
@@ -161,6 +180,7 @@ export async function launchApp({ seed, env = {}, label = 'app' } = {}) {
     async close() {
       await child.close().catch(() => undefined)
       await fake.close().catch(() => undefined)
+      await mineruServer?.close().catch(() => undefined)
     },
     /** A screenshot into /tmp/aside-e2e/shots, for a failure's evidence. */
     async screenshot(name) {

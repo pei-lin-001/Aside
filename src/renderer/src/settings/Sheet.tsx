@@ -6,6 +6,7 @@ import type { IconName } from '../icons/icons'
 import { useChat } from '../store'
 import { DataPage } from './Data'
 import { InstructionPage } from './Instruction'
+import { PaperSettings } from './Paper'
 import { PresetsPage } from './Presets'
 import { ProvidersPage } from './Providers'
 import { ReadingPage } from './Reading'
@@ -23,7 +24,19 @@ const PAGES = [
   { id: 'presets', label: '模型预设', icon: 'sliders', Page: PresetsPage },
   { id: 'providers', label: '供应商', icon: 'server', Page: ProvidersPage },
   { id: 'instruction', label: '指令', icon: 'quote', Page: InstructionPage },
-  { id: 'reading', label: '阅读', icon: 'book', Page: ReadingPage },
+  {
+    id: 'reading',
+    label: '阅读',
+    icon: 'book',
+    // Papers belong to how the page reads: the key that parses them and the
+    // model that translates them sit beside 正文 rather than on a page of their own.
+    Page: () => (
+      <>
+        <ReadingPage />
+        <PaperSettings />
+      </>
+    )
+  },
   { id: 'usage', label: '用量', icon: 'chart', Page: UsagePage },
   { id: 'data', label: '数据', icon: 'database', Page: DataPage }
 ] as const satisfies readonly {

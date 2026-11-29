@@ -179,7 +179,17 @@ export function saveSettings(settings: Settings): Promise<void> {
       ids.add(clean.id)
       return clean
     })
-    const clean: Settings = { ...settings, schema: SCHEMA, providers }
+    // A translation model is a pair of ids; a blank half means "the main
+    // preset", the same as the field being absent, so it is never stored.
+    const { paperTranslateModel, ...rest } = settings
+    const clean: Settings = {
+      ...rest,
+      schema: SCHEMA,
+      providers,
+      ...(paperTranslateModel?.providerId && paperTranslateModel.model
+        ? { paperTranslateModel }
+        : {})
+    }
     const previous = await getSettings()
     await writeJSONFile(settingsPath(), clean)
     const removed = previous.providers
@@ -400,6 +410,88 @@ async function sweepSessionNotes(): Promise<boolean> {
     }
   }
   return complete
+}
+
+// --- MinerU key: the same encrypted record as a provider's ----------------
+
+/**
+ * The MinerU credential is not a provider: it has no address and no protocol,
+ * so its record carries a fixed binding. It uses the same encrypted record, the
+ * same `safeStorage` and the same reading rules as a provider key — a separate
+ * store would be a second place where a credential could be written in clear.
+ */
+export const MINERU_SECRET_ID = 'mineru'
+const MINERU_BINDING = 'mineru.net/api/v4'
+
+/** Saved/usable, never the key itself: the window has no way to read it back. */
+export async function mineruKeyStatus(): Promise<KeyStatus> {
+  return mutateSecrets(async () => {
+    const secrets = await readSecrets()
+    if (!Object.prototype.hasOwnProperty.call(secrets, MINERU_SECRET_ID))
+      return { saved: false, usable: false }
+    if (!safeStorage.isEncryptionAvailable())
+      return { saved: true, usable: false, reason: '系统安全存储不可用，读不了已保存的 Key' }
+    try {
+      const opened = openSecretRecord(secrets[MINERU_SECRET_ID], MINERU_BINDING, secretCrypto())
+      if (!opened.key) return { saved: true, usable: false, reason: '保存的 Key 为空，请重新保存' }
+      return { saved: true, usable: true }
+    } catch (error) {
+      return {
+        saved: true,
+        usable: false,
+        reason: `Key 读取失败，请重新保存：${error instanceof Error ? error.message : String(error)}`
+      }
+    }
+  })
+}
+
+export function setMineruKey(key: string): Promise<void> {
+  return mutateSecrets(async () => {
+    const secrets = await readSecrets()
+    if (!key) {
+      delete secrets[MINERU_SECRET_ID]
+      await writeSecrets(secrets)
+      return
+    }
+    if (!safeStorage.isEncryptionAvailable())
+      throw new Error('系统安全存储不可用，未保存 MinerU key；启用钥匙串或系统凭据存储后重试')
+    let encrypted: string
+    try {
+      encrypted = safeStorage.encryptString(key).toString('base64')
+    } catch (error) {
+      throw new Error(
+        `系统安全存储加密失败，未保存 MinerU key：${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+    secrets[MINERU_SECRET_ID] = { version: 1, binding: MINERU_BINDING, encrypted }
+    await writeSecrets(secrets)
+  })
+}
+
+/**
+ * The decrypted MinerU key, or ''. The end-to-end harness has no keychain entry
+ * and its MinerU is a local fake, so a fixed credential stands in for the
+ * reader's — the same rule `keyForProvider` follows, and only under the test
+ * flag.
+ */
+export async function mineruKey(): Promise<string> {
+  if (process.env.ASIDE_E2E === '1' && process.env.ASIDE_E2E_MINERU_KEY)
+    return process.env.ASIDE_E2E_MINERU_KEY
+  return mutateSecrets(async () => {
+    const secrets = await readSecrets()
+    if (!Object.prototype.hasOwnProperty.call(secrets, MINERU_SECRET_ID)) return ''
+    const record = secrets[MINERU_SECRET_ID]
+    if (!isBoundSecret(record) && typeof record !== 'string')
+      throw new Error('MinerU key 记录格式异常，请重新保存')
+    if (!safeStorage.isEncryptionAvailable())
+      throw new Error('系统安全存储不可用，读不了 MinerU key；启用钥匙串或系统凭据存储后重试')
+    const opened = openSecretRecord(record, MINERU_BINDING, secretCrypto())
+    if (opened.migrated) {
+      secrets[MINERU_SECRET_ID] = opened.migrated
+      await writeSecrets(secrets)
+    }
+    return opened.key
+  })
 }
 
 // --- API keys: encrypted at rest through the OS keychain -------------------

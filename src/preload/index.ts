@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { PaperApi, PaperEvent } from '../shared/paper'
 import type {
   Api,
   AttachmentRef,
@@ -10,6 +11,40 @@ import type {
   Session,
   Settings
 } from '../shared/types'
+
+/**
+ * The paper half of `window.api`.
+ *
+ * One subscriber, ever, for the same reason `onChatEvent` has one: a store
+ * re-created by a reload would otherwise apply every event twice. The event
+ * carries the paper id, so a reader who is looking at another paper drops it.
+ */
+const papers: PaperApi = {
+  list: () => ipcRenderer.invoke('paper:list'),
+  get: (id: string) => ipcRenderer.invoke('paper:get', id),
+  import: (paths: string[]) => ipcRenderer.invoke('paper:import', paths),
+  pickAndImport: () => ipcRenderer.invoke('paper:pick'),
+  retry: (id: string) => ipcRenderer.invoke('paper:retry', id),
+  retryBlock: (id: string, blockId: string) => ipcRenderer.invoke('paper:retry-block', id, blockId),
+  delete: (id: string) => ipcRenderer.invoke('paper:delete', id),
+  setProjects: (id: string, projectIds: string[]) =>
+    ipcRenderer.invoke('paper:projects', id, projectIds),
+  // A URL, not a read: the bytes go over `aside://paper`, so a figure is not
+  // copied through IPC into a string first.
+  assetUrl: (id: string, src: string) =>
+    `aside://paper/${encodeURIComponent(id)}/${String(src)
+      .split('/')
+      .map((part) => encodeURIComponent(part))
+      .join('/')}`,
+  onChanged: (listener: (event: PaperEvent) => void) => {
+    const handler = (_e: unknown, payload: PaperEvent) => listener(payload)
+    ipcRenderer.removeAllListeners('papers:changed')
+    ipcRenderer.on('papers:changed', handler)
+    return () => ipcRenderer.off('papers:changed', handler)
+  },
+  mineruKeyStatus: () => ipcRenderer.invoke('paper:mineru-status'),
+  setMineruKey: (key: string) => ipcRenderer.invoke('paper:mineru-key', key)
+}
 
 const api: Api = {
   platform: process.platform,
@@ -79,7 +114,8 @@ const api: Api = {
     ipcRenderer.removeAllListeners('chat:event')
     ipcRenderer.on('chat:event', handler)
     return () => ipcRenderer.off('chat:event', handler)
-  }
+  },
+  papers
 }
 
 contextBridge.exposeInMainWorld('api', api)

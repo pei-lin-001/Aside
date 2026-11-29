@@ -557,3 +557,64 @@ test('schema 1–3 的旧文件照常读，新的 4 也照常读', () => {
   delete legacy.schema
   assert.equal(normalizeSession(legacy).schema, 1)
 })
+
+test('paper 字段：旧文件没有它，读写成同样的形状', () => {
+  const legacy = newFile()
+  const session = normalizeSession(legacy)
+  assert.equal(session.paper, undefined)
+  assert.equal('paper' in storedSession(session), false)
+
+  const attached = normalizeSession({ ...newFile(), paper: { paperId: 'abcdef0123456789' } })
+  assert.deepEqual(attached.paper, { paperId: 'abcdef0123456789' })
+  assert.deepEqual(storedSession(attached).paper, { paperId: 'abcdef0123456789' })
+})
+
+test('paper 字段：手改坏的 paper 丢掉链接，不丢整场对话', () => {
+  const session = normalizeSession({ ...newFile(), paper: { paperId: 42 } })
+  assert.ok(session)
+  assert.equal(session.paper, undefined)
+  assert.equal(session.threads.aside.quote, '梯度下降')
+})
+
+test('论文锚点：kind 为 paper 的 doc 与 paperText 的 locator 原样读回', () => {
+  const locator = { kind: 'paperText', blockId: 'b003-1a2b3c4d', lang: 'zh', start: 2, end: 6 }
+  const file = newFile()
+  file.threads.aside.anchor = {
+    kind: 'doc',
+    doc: { kind: 'paper', paperId: 'abcdef0123456789' },
+    locator,
+    after: 'a1'
+  }
+  const session = normalizeSession(file)
+  assert.deepEqual(session.threads.aside.anchor.doc, { kind: 'paper', paperId: 'abcdef0123456789' })
+  assert.deepEqual(session.threads.aside.anchor.locator, locator)
+  assert.deepEqual(storedSession(session).threads.aside.anchor.locator, locator)
+})
+
+test('论文锚点：坏的 offset 与未知语言丢掉锚点，线程与引文留下', () => {
+  const base = newFile()
+  for (const locator of [
+    { kind: 'paperText', blockId: 'b1', lang: 'fr', start: 0, end: 2 },
+    { kind: 'paperText', blockId: 'b1', lang: 'zh', start: 2, end: 2 },
+    { kind: 'paperText', blockId: '', lang: 'en', start: 0, end: 2 }
+  ]) {
+    const file = {
+      ...base,
+      threads: {
+        ...base.threads,
+        aside: {
+          ...base.threads.aside,
+          anchor: {
+            kind: 'doc',
+            doc: { kind: 'paper', paperId: 'abcdef0123456789' },
+            locator
+          }
+        }
+      }
+    }
+    const session = normalizeSession(file)
+    assert.ok(session.threads.aside)
+    assert.equal(session.threads.aside.quote, '梯度下降')
+    assert.notEqual(session.threads.aside.anchor?.kind, 'doc')
+  }
+})

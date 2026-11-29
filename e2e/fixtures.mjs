@@ -15,6 +15,46 @@ import { SESSION_SCHEMA } from '../src/shared/sessionSchema.ts'
 
 export const E2E_DIR = '/tmp/aside-e2e'
 
+/**
+ * A one-page PDF with real text, so the import's page count and the reader's
+ * own PDF view have something to work on. Built here rather than checked in as
+ * bytes: a fixture a person can read in the source is one that can be reviewed.
+ */
+export function tinyPdf(text = 'A fixture sentence.') {
+  const objects = []
+  const add = (value) => {
+    objects.push(value)
+    return objects.length
+  }
+  add('<< /Type /Catalog /Pages 2 0 R >>')
+  add('<< /Type /Pages /Kids [3 0 R] /Count 1 >>')
+  add(
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>'
+  )
+  const stream = `BT /F1 12 Tf 72 700 Td (${text.replace(/[()\\]/g, ' ')}) Tj ET`
+  add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`)
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+  let pdf = '%PDF-1.4\n'
+  const offsets = []
+  for (let i = 0; i < objects.length; i += 1) {
+    offsets.push(pdf.length)
+    pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`
+  }
+  const xref = pdf.length
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  for (const offset of offsets) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(pdf, 'latin1')
+}
+
+/** A PDF a reader drags in; different text means different bytes, so another paper. */
+export async function writePdf(dir, name, text) {
+  await mkdir(dir, { recursive: true })
+  const path = join(dir, name)
+  await writeFile(path, tinyPdf(text))
+  return path
+}
+
 /** A fresh root for one app run, under /tmp/aside-e2e so a failed run leaves its files. */
 export async function tempRoot(label = 'run') {
   await mkdir(E2E_DIR, { recursive: true })

@@ -1,4 +1,5 @@
 import type { DocumentExcerpt } from './docExcerpt'
+import type { PaperApi, PaperTranslateModel } from './paper'
 import type { PromptOverrides } from './prompts'
 import type { ThemePreference } from './theme'
 import type { TextEncoding } from './textEncoding'
@@ -123,6 +124,11 @@ export interface Settings {
   branchPresetId: string
   activeSessionId: string | null
   preferences?: Preferences
+  /**
+   * The model papers are translated with. Absent means the main preset's own
+   * model, so a profile written before papers existed needs nothing.
+   */
+  paperTranslateModel?: PaperTranslateModel
 }
 
 /**
@@ -310,6 +316,19 @@ export type DocLocator =
       rect: DocRect
       docHash: string
     }
+  | {
+      /**
+       * A passage of a paper's structured text. A paper has no page geometry to
+       * point at, so the block and the offsets inside it are the position;
+       * `lang` says whether the reader selected the Chinese or the English.
+       */
+      kind: 'paperText'
+      blockId: string
+      lang: 'zh' | 'en'
+      /** UTF-16 offsets into that block's text in that language. */
+      start: number
+      end: number
+    }
 
 /**
  * A conversation is a tree of threads. The main thread has no parent;
@@ -475,6 +494,12 @@ export interface Session {
   schema?: number
   /** Set once the title model has had its one shot at naming this session. */
   named?: boolean
+  /**
+   * The paper this conversation is about, when it is one of a paper's
+   * conversations: project id (or none) plus this id is which conversation it
+   * is. Absent in every file written before papers existed.
+   */
+  paper?: { paperId: string }
   /** Running total over every node, recomputed when a node's usage changes. */
   usage?: Usage
 }
@@ -703,6 +728,8 @@ export interface Api {
   readAttachmentImage(ref: AttachmentRef): Promise<string>
   /** Opens the stored copy in the system's default app. */
   openAttachment(ref: AttachmentRef): Promise<void>
+  /** The paper library: import, read, retry, delete. */
+  papers: PaperApi
 }
 
 export interface AppInfo {

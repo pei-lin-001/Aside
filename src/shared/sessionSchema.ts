@@ -73,6 +73,15 @@ function pdfRegionLocator(value: Record<string, unknown>): DocLocator | undefine
   return { kind: 'pdfRegion', page, rect: box, docHash }
 }
 
+/** A passage of a paper's structured text: the block and the offsets in it. */
+function paperTextLocator(value: Record<string, unknown>): DocLocator | undefined {
+  const { blockId, lang, start, end } = value
+  if (!filled(blockId)) return undefined
+  if (lang !== 'zh' && lang !== 'en') return undefined
+  if (!integer(start) || !integer(end) || start < 0 || start >= end) return undefined
+  return { kind: 'paperText', blockId, lang, start, end }
+}
+
 /** A rectangle on an image. */
 function imageRegionLocator(value: Record<string, unknown>): DocLocator | undefined {
   const { rect, docHash } = value
@@ -159,6 +168,10 @@ function anchorFrom(value: unknown, sessionDoc: DocRef | undefined): Anchor | un
     const region = imageRegionLocator(locator)
     return region ? { kind: 'doc', doc, locator: region, ...after } : undefined
   }
+  if (locator.kind === 'paperText') {
+    const passage = paperTextLocator(locator)
+    return passage ? { kind: 'doc', doc, locator: passage, ...after } : undefined
+  }
   if (!filled(locator.kind)) return undefined
   return { kind: 'doc', doc, locator: locator as unknown as DocLocator, ...after }
 }
@@ -213,13 +226,24 @@ export function normalizeSession(stored: unknown): Session | null {
     const thread = normalizeThread(value, document)
     if (thread) threads[id] = thread
   }
-  const { schema, doc, threads: _threads, ...rest } = stored
+  const { schema, doc, threads: _threads, paper: rawPaper, ...rest } = stored
+  const paper = paperOf(rawPaper)
   return {
     ...(rest as unknown as Session),
     schema: finite(schema) ? schema : 1,
     threads,
-    ...(document ? { doc: document } : {})
+    ...(document ? { doc: document } : {}),
+    ...(paper ? { paper } : {})
   }
+}
+
+/**
+ * The paper a conversation belongs to. Older files have no field at all; a
+ * hand-edited one with a bad id loses the link rather than the conversation.
+ */
+function paperOf(value: unknown): { paperId: string } | undefined {
+  if (!isRecord(value)) return undefined
+  return filled(value.paperId) ? { paperId: value.paperId } : undefined
 }
 
 /**
@@ -242,10 +266,13 @@ export function storedSession(session: Session): StoredSession {
       forkFromNodeId: anchor?.kind === 'node' ? anchor.nodeId : null
     }
   }
+  const { paper: rawPaper, ...rest } = session
+  const paper = paperOf(rawPaper)
   return {
-    ...session,
+    ...rest,
     schema: SESSION_SCHEMA,
     threads,
-    ...(doc ? { doc } : {})
+    ...(doc ? { doc } : {}),
+    ...(paper ? { paper } : {})
   }
 }

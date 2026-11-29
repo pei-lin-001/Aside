@@ -15,6 +15,7 @@ import { createReadStream, realpathSync, watch, type FSWatcher } from 'node:fs'
 import { open, realpath, rm, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { Readable } from 'node:stream'
+import type { PaperEvent } from '../shared/paper'
 import type {
   AttachmentRef,
   AttachmentUpload,
@@ -60,15 +61,20 @@ import {
   listSessions,
   loadSession,
   migrateNotes,
+  mineruKey,
+  mineruKeyStatus,
   saveNote,
   saveSession,
   saveSettings,
   searchNotes,
   sessionStorage,
   setKey,
+  setMineruKey,
   updateProjects,
   usageHistory
 } from './store'
+import { createPapers, paperAssetPath, resolveTranslationModel } from './papers/ipc'
+import { ImportRejected } from './papers/library'
 
 // Without this, dev runs write to Application Support/Electron while a packaged
 // build would write to .../study-chat, so sessions would seem to vanish.
@@ -169,6 +175,47 @@ function cleanTitle(raw: string) {
 const inflight = new Map<string, AbortController>()
 /** Writes wait here for the reader's click; a stop drains its own request. */
 const approvals = new Approvals()
+
+/**
+ * The papers pipeline and its window. The service is created once the app has a
+ * data folder; `papersWindow` is whichever webContents asked last, so an event
+ * after a reload reaches the window that is there now rather than the one that
+ * was.
+ */
+let papers: ReturnType<typeof createPapers> | null = null
+let papersWindow: WebContents | null = null
+
+/**
+ * Events are coalesced for a moment before they cross to the window: a parse
+ * reports page counts every five seconds, and translation reports whole batches
+ * on its own timer. Papers that changed in the same moment arrive together.
+ */
+let papersPending: PaperEvent[] = []
+let papersTimer: NodeJS.Timeout | null = null
+
+function sendPaperEvent(event: PaperEvent): void {
+  papersPending.push(event)
+  papersTimer ??= setTimeout(() => {
+    papersTimer = null
+    const batch = papersPending
+    papersPending = []
+    if (papersWindow && !papersWindow.isDestroyed())
+      for (const item of batch) papersWindow.send('papers:changed', item)
+  }, 120)
+}
+
+/** The pipeline, created on first use so every read sees the real data folder. */
+function papersService(): ReturnType<typeof createPapers> {
+  papers ??= createPapers({
+    userData: app.getPath('userData'),
+    settings: () => getSettings(),
+    mineruKey: () => mineruKey(),
+    resolveModel: (settings) => resolveTranslationModel(settings, keyForProvider),
+    send: sendPaperEvent,
+    log: (line) => console.log(line)
+  })
+  return papers
+}
 
 async function trustedProjectRoot(raw?: string): Promise<string | undefined> {
   if (!raw) return undefined
@@ -373,7 +420,36 @@ async function handleAside(request: Request): Promise<Response> {
   if (url.hostname === 'doc')
     return serveDoc(request.method, url, request.headers.get('range'))
   if (url.hostname === 'pdfjs') return servePdfjs(request.method, url)
+  if (url.hostname === 'paper') return servePaper(request.method, url)
   return asideNotFound()
+}
+
+/**
+ * A figure inside one paper's folder. The structure step stores the path
+ * relative to that folder, so the renderer only ever names a file the paper
+ * itself carries; `paperAssetPath` refuses anything that resolves outside it.
+ */
+async function servePaper(method: string, url: URL): Promise<Response> {
+  const target = paperAssetPath(join(app.getPath('userData'), 'library'), url)
+  if (!target) return asideNotFound()
+  let size: number
+  try {
+    const info = await stat(target.path)
+    if (!info.isFile()) return asideNotFound()
+    size = info.size
+  } catch {
+    return asideNotFound()
+  }
+  const headers: Record<string, string> = {
+    ...ASIDE_HEADERS,
+    'Content-Type': target.mime,
+    'Content-Length': String(size)
+  }
+  if (method === 'HEAD' || size === 0) return new Response(null, { status: 200, headers })
+  return new Response(Readable.toWeb(createReadStream(target.path)) as unknown as BodyInit, {
+    status: 200,
+    headers
+  })
 }
 
 // --- document watchers ------------------------------------------------------
@@ -563,6 +639,48 @@ app.whenReady().then(async () => {
   ipcMain.handle('model:meta', (_e, provider: Provider, model: string, refresh = false) =>
     modelMeta(provider, model, refresh === true)
   )
+
+  // --- papers ---------------------------------------------------------------
+
+  const library = papersService()
+  // The window that receives events is the one that last asked: a reload creates
+  // a new webContents and the old one is gone.
+  const bindPapersWindow = (sender: WebContents) => {
+    papersWindow = sender
+  }
+  ipcMain.handle('paper:list', (event) => {
+    bindPapersWindow(event.sender)
+    return library.service.list()
+  })
+  ipcMain.handle('paper:get', (_e, id: string) => library.service.get(id))
+  // Import takes absolute paths the renderer already chose (a drop); a refused
+  // file rejects with a reason the caller shows as it is.
+  ipcMain.handle('paper:import', async (_e, paths: string[]) => {
+    try {
+      return await library.service.import(Array.isArray(paths) ? paths : [])
+    } catch (error) {
+      if (error instanceof ImportRejected) throw new Error(error.message)
+      throw error
+    }
+  })
+  ipcMain.handle('paper:pick', async () => {
+    const picked = await dialog.showOpenDialog({
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    })
+    if (picked.canceled || !picked.filePaths.length) return []
+    return library.service.import(picked.filePaths)
+  })
+  ipcMain.handle('paper:retry', (_e, id: string) => library.service.retry(id))
+  ipcMain.handle('paper:retry-block', (_e, id: string, blockId: string) =>
+    library.service.retryBlock(id, blockId)
+  )
+  ipcMain.handle('paper:delete', (_e, id: string) => library.service.delete(id))
+  ipcMain.handle('paper:projects', (_e, id: string, projectIds: string[]) =>
+    library.service.setProjects(id, projectIds)
+  )
+  ipcMain.handle('paper:mineru-status', () => mineruKeyStatus())
+  ipcMain.handle('paper:mineru-key', (_e, key: string) => setMineruKey(String(key ?? '')))
   ipcMain.handle('model:catalog', (_e, provider: Provider) => modelCatalog(provider))
   ipcMain.handle('cloud:account', (_e, provider: Provider) => cloudAccount(provider))
 
@@ -883,6 +1001,13 @@ app.whenReady().then(async () => {
 
   createWindow()
 
+  // Anything the last run left mid-parse or mid-translation continues; a failed
+  // paper waits for the reader's retry, so a missing key cannot fail it again on
+  // every launch. A resume failure is the paper's own problem, not the app's.
+  void papersService()
+    .resume()
+    .catch((error: unknown) => console.warn(`论文任务没有恢复：${String(error)}`))
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
@@ -890,4 +1015,11 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+// A quit stops the pipeline on purpose rather than leaving a request in flight:
+// the next launch resumes from the meta files, which is the same path a crash
+// takes and the only one that is tested.
+app.on('before-quit', () => {
+  papers?.dispose()
 })

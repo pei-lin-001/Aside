@@ -35,6 +35,8 @@ export function quotePlace(locator: DocLocator): string {
       return [pageOf(locator.page), linesOf(locator)].filter(Boolean).join(' · ')
     case 'pdfRegion':
       return pageOf(locator.page)
+    case 'paperText':
+      return locator.lang === 'zh' ? '' : '(原文)'
     default:
       return ''
   }
