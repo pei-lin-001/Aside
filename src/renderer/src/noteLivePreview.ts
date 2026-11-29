@@ -2,9 +2,9 @@
  * What a note's markdown looks like around the caret.
  *
  * The editor keeps the source as the only truth. This module only says which
- * source ranges should read as type and which marks are hidden while the
- * reader is elsewhere. It parses with the same GFM language the editor uses,
- * and it never rewrites the note.
+ * source ranges should read as type, which marks are hidden while the reader is
+ * elsewhere, and which runs of source are a formula or a table. It parses with
+ * the same GFM language the editor uses, and it never rewrites the note.
  */
 
 import { markdownLanguage } from '@codemirror/lang-markdown'
@@ -37,6 +37,38 @@ export interface PreviewLink extends TextRange {
   href: string
 }
 
+export interface PreviewMath extends TextRange {
+  kind: 'inline' | 'display'
+  /** The TeX between the delimiters. */
+  tex: string
+  /** The formula as the note wrote it, which is what an error shows instead. */
+  source: string
+  /** True while a caret is inside it: the source shows instead of a widget. */
+  active: boolean
+}
+
+export interface PreviewCellMath extends TextRange {
+  tex: string
+}
+
+export interface PreviewCell extends TextRange {
+  /** The cell's source text; `math` offsets are relative to it. */
+  text: string
+  math: PreviewCellMath[]
+}
+
+export type PreviewAlign = 'left' | 'center' | 'right'
+
+export interface PreviewTable extends TextRange {
+  /** The whole table as written, for the widget that replaces it. */
+  source: string
+  align: PreviewAlign[]
+  header: PreviewCell[]
+  rows: PreviewCell[][]
+  /** True while a caret is on one of its lines: the source shows instead. */
+  active: boolean
+}
+
 export interface LivePreview {
   /** Syntax marks that disappear while the caret is on another line. */
   hidden: TextRange[]
@@ -47,6 +79,10 @@ export interface LivePreview {
   lines: PreviewLine[]
   widgets: PreviewWidget[]
   links: PreviewLink[]
+  /** Formulas, inline and display, with their source. */
+  math: PreviewMath[]
+  /** GFM tables, with their cells already split. */
+  tables: PreviewTable[]
 }
 
 interface MarkdownNode {
@@ -117,6 +153,175 @@ function activeLines(
   return active
 }
 
+/** A dollar escaped by an odd run of backslashes is literal text. */
+function escaped(text: string, at: number): boolean {
+  let count = 0
+  for (let index = at - 1; index >= 0 && text[index] === '\\'; index--) count++
+  return count % 2 === 1
+}
+
+const inside = (ranges: readonly TextRange[], at: number): boolean =>
+  ranges.some((range) => at >= range.from && at < range.to)
+
+const overlaps = (ranges: readonly TextRange[], from: number, to: number): boolean =>
+  ranges.some((range) => range.from < to && from < range.to)
+
+/** Where the next excluded run starts, so a delimiter is never looked for past it. */
+function nextStart(text: string, ranges: readonly TextRange[], from: number): number {
+  let limit = text.length
+  for (const range of ranges) if (range.from > from && range.from < limit) limit = range.from
+  return limit
+}
+
+/**
+ * `$$…$$`, on one line or across several. remark-math only calls a block a
+ * formula when the fences stand on their own lines, but `$$E=mc^2$$` mid-line
+ * is the same formula to the reader, so both are found here.
+ */
+const DISPLAY_MATH = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/g
+
+function displayRanges(text: string, excluded: readonly TextRange[]): TextRange[] {
+  const found: TextRange[] = []
+  for (const match of text.matchAll(DISPLAY_MATH)) {
+    const from = match.index ?? 0
+    const to = from + match[0].length
+    if (inside(excluded, from) || overlaps(excluded, from, to)) continue
+    found.push({ from, to })
+  }
+  return found
+}
+
+/**
+ * `$…$` within one line. The guards are the app's own (a figure's text goes
+ * through the same rule): no space just inside the delimiters, no digit right
+ * after the closing dollar — what keeps `$5 到 $10` prose — and an escaped
+ * dollar is never a delimiter.
+ */
+function inlineRanges(text: string, excluded: readonly TextRange[]): TextRange[] {
+  const found: TextRange[] = []
+  let at = 0
+  while (at < text.length) {
+    const open = text.indexOf('$', at)
+    if (open < 0) break
+    at = open + 1
+    if (inside(excluded, open) || escaped(text, open)) continue
+    const first = text[open + 1]
+    if (first === undefined || first === '$' || /\s/.test(first)) continue
+    const newline = text.indexOf('\n', open + 1)
+    const limit = Math.min(
+      newline < 0 ? text.length : newline,
+      nextStart(text, excluded, open)
+    )
+    let search = open + 2
+    let close = -1
+    while (search < limit) {
+      const dollar = text.indexOf('$', search)
+      if (dollar < 0 || dollar >= limit) break
+      search = dollar + 1
+      if (escaped(text, dollar)) continue
+      const after = text[dollar + 1]
+      if (after === '$') continue
+      if (after !== undefined && /\d/.test(after)) continue
+      const last = text[dollar - 1]
+      if (last === '\\' || /\s/.test(last)) continue
+      close = dollar
+      break
+    }
+    if (close < 0) continue
+    found.push({ from: open, to: close + 1 })
+    at = close + 1
+  }
+  return found
+}
+
+const ALIGN = /^:?-+:?$/
+
+/** The delimiter row's `:--` cells, in header order. */
+function alignments(source: string, columns: number): PreviewAlign[] {
+  const cells = source
+    .split('|')
+    .map((cell) => cell.trim())
+    .filter((cell) => cell.length > 0)
+    .map((cell) => {
+      if (!ALIGN.test(cell)) return 'left' as PreviewAlign
+      const left = cell.startsWith(':')
+      const right = cell.endsWith(':')
+      return left && right ? 'center' : right ? 'right' : 'left'
+    })
+  while (cells.length < columns) cells.push('left')
+  return cells.slice(0, columns)
+}
+
+/** Inline formulas inside one cell; offsets are relative to the cell's text. */
+function cellMath(source: string, cell: MarkdownNode): PreviewCellMath[] {
+  const code: TextRange[] = []
+  const collect = (node: MarkdownNode) => {
+    switch (node.name) {
+      case 'InlineCode':
+      case 'FencedCode':
+      case 'CodeBlock':
+        code.push({ from: node.from - cell.from, to: node.to - cell.from })
+        return
+    }
+    for (let child = node.firstChild; child; child = child.nextSibling) collect(child)
+  }
+  collect(cell)
+  return inlineRanges(source, code).map((range) => ({
+    from: range.from,
+    to: range.to,
+    tex: source.slice(range.from + 1, range.to - 1)
+  }))
+}
+
+function cellModel(cell: MarkdownNode, text: string): PreviewCell {
+  const source = text.slice(cell.from, cell.to)
+  return { from: cell.from, to: cell.to, text: source, math: cellMath(source, cell) }
+}
+
+function tableModel(node: MarkdownNode, text: string, active: boolean): PreviewTable {
+  const headerNode = childNamed(node, 'TableHeader')
+  const header = headerNode
+    ? childrenNamed(headerNode, 'TableCell').map((cell) => cellModel(cell, text))
+    : []
+  const rows = childrenNamed(node, 'TableRow').map((row) =>
+    childrenNamed(row, 'TableCell').map((cell) => cellModel(cell, text))
+  )
+  const delimiter = childrenNamed(node, 'TableDelimiter')[0]
+  return {
+    from: node.from,
+    to: node.to,
+    source: text.slice(node.from, node.to),
+    align: alignments(delimiter ? text.slice(delimiter.from, delimiter.to) : '', header.length),
+    header,
+    rows,
+    active
+  }
+}
+
+/**
+ * The code runs and table nodes of a document. A table is one block, so its
+ * cells are not part of the outer scan: they get their own pass, and the four
+ * spaces of an indented code block are code like any fence.
+ */
+function collectBlocks(
+  node: MarkdownNode,
+  code: TextRange[],
+  tables: MarkdownNode[]
+): void {
+  switch (node.name) {
+    case 'InlineCode':
+    case 'FencedCode':
+    case 'CodeBlock':
+      code.push({ from: node.from, to: node.to })
+      return
+    case 'Table':
+      tables.push(node)
+      return
+  }
+  for (let child = node.firstChild; child; child = child.nextSibling)
+    collectBlocks(child, code, tables)
+}
+
 /**
  * The live-preview decorations for a text and its selections. With no
  * selection there is no active line, so every mark is hidden: callers should
@@ -135,7 +340,8 @@ export function computeLivePreview(
   const links: PreviewLink[] = []
   const lineClasses = new Map<number, Set<string>>()
 
-  const lineOf = (pos: number) => lineAt(starts, Math.min(Math.max(pos, 0), text.length))
+  const clamp = (pos: number) => Math.min(Math.max(Math.trunc(pos), 0), text.length)
+  const lineOf = (pos: number) => lineAt(starts, clamp(pos))
   const addLine = (line: number, className: string) => {
     const classes = lineClasses.get(line) ?? new Set<string>()
     classes.add(className)
@@ -165,6 +371,51 @@ export function computeLivePreview(
 
   const tree = markdownLanguage.parser.parse(text)
   const root = tree.topNode as unknown as MarkdownNode
+
+  /** True when a caret or selection sits on one of these lines. */
+  const linesTouched = (from: number, to: number): boolean => {
+    const first = lineOf(from)
+    const last = lineOf(Math.max(from, to - 1))
+    for (let line = first; line <= last; line++) if (active.has(line)) return true
+    return false
+  }
+  /** True when a caret is strictly between the delimiters, or a selection covers them. */
+  const cursorInside = (from: number, to: number): boolean =>
+    selections.some((selection) => {
+      const start = clamp(selection.from)
+      const end = clamp(selection.to)
+      return start === end ? start > from && start < to : end > from && start < to
+    })
+
+  const code: TextRange[] = []
+  const tableNodes: MarkdownNode[] = []
+  collectBlocks(root, code, tableNodes)
+  const tables = tableNodes.map((node) =>
+    tableModel(node, text, linesTouched(node.from, node.to))
+  )
+  // A rendered table is one widget, so nothing inside it may carry a decoration.
+  const renderedTables = new Set(tables.filter((table) => !table.active).map((table) => table.from))
+
+  const mathAt = (range: TextRange, kind: PreviewMath['kind']): PreviewMath => ({
+    from: range.from,
+    to: range.to,
+    kind,
+    tex:
+      kind === 'inline'
+        ? text.slice(range.from + 1, range.to - 1)
+        : text.slice(range.from + 2, range.to - 2).trim(),
+    source: text.slice(range.from, range.to),
+    active:
+      kind === 'inline'
+        ? cursorInside(range.from, range.to)
+        : linesTouched(range.from, range.to)
+  })
+  const excluded: TextRange[] = [...code, ...tables.map(({ from, to }) => ({ from, to }))]
+  const display = displayRanges(text, excluded)
+  const math = [
+    ...display.map((range) => mathAt(range, 'display')),
+    ...inlineRanges(text, [...excluded, ...display]).map((range) => mathAt(range, 'inline'))
+  ].sort((a, b) => a.from - b.from)
 
   const inline = (node: MarkdownNode, className: string) => {
     addMark(node, className)
@@ -271,6 +522,11 @@ export function computeLivePreview(
         }
         return
       }
+      case 'Table':
+        // Under the caret the table is source, so its cells keep the usual
+        // marks; away from it the block widget replaces all of them.
+        if (renderedTables.has(node.from)) return
+        break
       case 'StrongEmphasis':
         inline(node, 'cm-note-strong')
         break
@@ -317,8 +573,33 @@ export function computeLivePreview(
 
   visit(root)
 
-  hidden.sort((a, b) => a.from - b.from || a.to - b.to)
-  dimmed.sort((a, b) => a.from - b.from || a.to - b.to)
+  // A formula swallowed by a hidden mark (a link's address, a heading's `# `)
+  // is prose, not math. A mark inside a formula is TeX, so it stays: only the
+  // reverse case is dropped.
+  const swallowed = (range: TextRange) =>
+    hidden.some(
+      (mark) =>
+        mark.from < range.to &&
+        range.from < mark.to &&
+        !(mark.from >= range.from && mark.to <= range.to)
+    )
+  const keptMath = math.filter((formula) => !swallowed(formula))
+  const keptTables = tables.filter((table) => !swallowed(table))
+  // Inside a rendered widget only the widget shows, so the syntax marks and
+  // small replacements inside it go: they would be invisible anyway, and a
+  // replacement nested in a replacement is not worth the risk.
+  const covered: TextRange[] = [
+    ...keptMath,
+    ...keptTables.filter((table) => !table.active)
+  ]
+  const outside = (range: TextRange) =>
+    !covered.some((block) => range.from < block.to && block.from < range.to)
+  const hiddenKept = hidden.filter(outside)
+  const dimmedKept = dimmed.filter(outside)
+  const widgetsKept = widgets.filter(outside)
+
+  hiddenKept.sort((a, b) => a.from - b.from || a.to - b.to)
+  dimmedKept.sort((a, b) => a.from - b.from || a.to - b.to)
   marks.sort((a, b) => a.from - b.from || a.to - b.to)
   links.sort((a, b) => a.from - b.from || a.to - b.to)
 
@@ -330,7 +611,16 @@ export function computeLivePreview(
       className: [...classes].join(' ')
     }))
 
-  return { hidden, dimmed, marks, lines, widgets, links }
+  return {
+    hidden: hiddenKept,
+    dimmed: dimmedKept,
+    marks,
+    lines,
+    widgets: widgetsKept,
+    links,
+    math: keptMath,
+    tables: keptTables
+  }
 }
 
 /**

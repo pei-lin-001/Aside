@@ -219,3 +219,150 @@ test('列表：回车续写；空项回车结束列表', () => {
   const ordered = run('1. one', 6)
   assert.equal(ordered.next?.doc.toString(), '1. one\n2. ')
 })
+
+const formulas = (preview) => preview.math.map((math) => [math.kind, math.tex, math.active])
+
+test('实时预览：行内公式在光标外换成公式，在光标里露出原文', () => {
+  const text = '前 $E=mc^2$ 后\n'
+  const away = computeLivePreview(text, [cursorAt(text, '后')])
+  assert.deepEqual(formulas(away), [['inline', 'E=mc^2', false]])
+
+  const inside = computeLivePreview(text, [cursorAt(text, 'E=mc^2', 2)])
+  assert.deepEqual(formulas(inside), [['inline', 'E=mc^2', true]])
+
+  // The widget is drawn while the caret is outside the formula's own text: a
+  // caret on the closing `$` is inside it, one just before the opening `$` is
+  // outside, and clicking the widget is what moves the caret in.
+  assert.equal(computeLivePreview(text, [cursorAt(text, '$')]).math[0].active, false)
+  const close = text.lastIndexOf('$')
+  assert.equal(computeLivePreview(text, [{ from: close, to: close }]).math[0].active, true)
+  assert.equal(computeLivePreview(text, [{ from: close + 1, to: close + 1 }]).math[0].active, false)
+})
+
+test('实时预览：代码里的美元符号不是公式，转义的也不是', () => {
+  const text = [
+    '`$inline$` and ```$fence$```',
+    '',
+    '```js',
+    'const price = "$code$"',
+    '```',
+    '',
+    '    $indented$',
+    '',
+    'escaped \\$x\\$ still text, $real$ here',
+    ''
+  ].join('\n')
+  const preview = computeLivePreview(text, [{ from: text.length, to: text.length }])
+  assert.deepEqual(formulas(preview), [['inline', 'real', false]])
+})
+
+test('实时预览：价格的美元符号不是公式', () => {
+  for (const text of [
+    '价格 $5 到 $10，转义 \\$x\\$ 也不算\n',
+    'it costs $5 and $6 today\n',
+    'a padded $ x $ formula\n'
+  ]) {
+    assert.deepEqual(formulas(computeLivePreview(text, [{ from: 0, to: 0 }])), [], text)
+  }
+})
+
+test('实时预览：$$…$$ 是块级公式，光标进入任一行就显示原文', () => {
+  const text = '前文\n\n$$\n\\frac{a}{b}\n$$\n\n后文\n'
+  const away = computeLivePreview(text, [cursorAt(text, '后文')])
+  assert.deepEqual(formulas(away), [['display', '\\frac{a}{b}', false]])
+
+  const single = '$$E=mc^2$$\n\n后文\n'
+  assert.deepEqual(formulas(computeLivePreview(single, [cursorAt(single, '后文')])), [
+    ['display', 'E=mc^2', false]
+  ])
+
+  for (const needle of ['$$\n\\frac', '\\frac', '$$\n\n后文']) {
+    const preview = computeLivePreview(text, [cursorAt(text, needle)])
+    assert.equal(preview.math[0].active, true, needle)
+  }
+  assert.equal(computeLivePreview(text, [cursorAt(text, '前文')]).math[0].active, false)
+})
+
+test('实时预览：两个公式首尾相接时各算各的，不会连成一个', () => {
+  const text = '$$\na\n$$\n$$\nb\n$$\n'
+  const preview = computeLivePreview(text, [{ from: text.length, to: text.length }])
+  assert.deepEqual(formulas(preview), [
+    ['display', 'a', false],
+    ['display', 'b', false]
+  ])
+})
+
+const table = [
+  '| 量 | 值 |',
+  '| :--- | ---: |',
+  '| 能量 | $E=mc^2$ |',
+  '| 质量 | **m** |',
+  ''
+].join('\n')
+
+test('实时预览：表格拆出表头、对齐、行和每格里的公式', () => {
+  const preview = computeLivePreview(table, [cursorAt(table, '| 量')])
+  const [found] = preview.tables
+  assert.ok(found)
+  assert.equal(found.source, table.trimEnd())
+  assert.deepEqual(found.align, ['left', 'right'])
+  assert.deepEqual(found.header.map((cell) => cell.text), ['量', '值'])
+  assert.deepEqual(found.rows.map((row) => row.map((cell) => cell.text)), [
+    ['能量', '$E=mc^2$'],
+    ['质量', '**m**']
+  ])
+  const formula = found.rows[0][1].math[0]
+  assert.equal(formula.tex, 'E=mc^2')
+  assert.equal(found.rows[0][1].text.slice(formula.from, formula.to), '$E=mc^2$')
+})
+
+test('实时预览：光标在表格里显示原文，在表格外整块换成表格', () => {
+  const text = `${table}\n后文\n`
+  const away = computeLivePreview(text, [cursorAt(text, '后文')])
+  assert.equal(away.tables[0].active, false)
+  // Nothing inside a rendered table carries a mark of its own.
+  assert.equal(away.marks.length, 0)
+  assert.equal(away.hidden.length, 0)
+
+  const inside = computeLivePreview(text, [cursorAt(text, '| 能量')])
+  assert.equal(inside.tables[0].active, true)
+  assert.ok(inside.marks.some((mark) => mark.className === 'cm-note-strong'))
+
+  // A caret on the header or on a body row keeps the source too.
+  assert.equal(computeLivePreview(text, [cursorAt(text, '| 量')]).tables[0].active, true)
+})
+
+test('实时预览：公式和表格的替换区间与其他替换不重叠', () => {
+  const text = [
+    '# 标题 $a^2$',
+    '',
+    '**粗** 与 $x$ 和 $$y$$',
+    '',
+    '$$\n\\frac{a}{b}\n$$',
+    '',
+    table,
+    '- 列表 $z$',
+    '> 引用 $w$',
+    ''
+  ].join('\n')
+  const starts = [0]
+  for (let at = 0; at < text.length; at++) if (text[at] === '\n') starts.push(at + 1)
+  for (const at of [...starts, text.length]) {
+    const preview = computeLivePreview(text, [{ from: at, to: at }])
+    const ranges = [
+      ...preview.hidden,
+      ...preview.widgets,
+      ...preview.math.filter((math) => !math.active),
+      ...preview.tables.filter((entry) => !entry.active)
+    ].sort((a, b) => a.from - b.from || a.to - b.to)
+    for (let index = 1; index < ranges.length; index++) {
+      assert.ok(
+        ranges[index].from >= ranges[index - 1].to,
+        `overlap at ${at}: ${text.slice(ranges[index - 1].from, ranges[index - 1].to)} / ${text.slice(
+          ranges[index].from,
+          ranges[index].to
+        )}`
+      )
+    }
+  }
+})

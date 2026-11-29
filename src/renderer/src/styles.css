@@ -6142,6 +6142,54 @@ button.crumb:hover {
   background: var(--rule);
 }
 
+/* A formula or a table the note copied from an answer: away from the caret it
+   reads as the rendered page, and under it the source comes back. */
+.note-editor .cm-note-math {
+  font-size: 1.02em;
+}
+.note-editor .cm-note-math-block {
+  padding: 6px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+.note-editor .cm-note-math-block .katex-display {
+  margin: 0;
+}
+.note-editor .cm-note-math-error {
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+}
+.note-editor .cm-note-table {
+  padding: 6px 0;
+}
+.note-editor .cm-note-table .table-wrap {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.note-editor .cm-note-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.94em;
+  font-variant-numeric: tabular-nums;
+}
+.note-editor .cm-note-table th,
+.note-editor .cm-note-table td {
+  padding: 6px 12px 6px 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--rule);
+}
+.note-editor .cm-note-table th {
+  font-weight: 600;
+  border-bottom-color: var(--rule-2);
+}
+.note-editor .cm-note-table .katex {
+  font-size: 1.02em;
+}
+
 /* ---------------------------------------------------------------------------
    Browsing rows (第二阶段修订 5): a real directory entry, opened by a click.
 

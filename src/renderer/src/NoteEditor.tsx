@@ -1,13 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
-import { EditorSelection, EditorState, StateEffect, type Range } from '@codemirror/state'
+import {
+  EditorSelection,
+  EditorState,
+  StateEffect,
+  StateField,
+  type Range
+} from '@codemirror/state'
 import {
   Decoration,
   EditorView,
-  ViewPlugin,
   WidgetType,
   keymap,
-  type DecorationSet,
-  type ViewUpdate
+  type DecorationSet
 } from '@codemirror/view'
 import {
   defaultKeymap,
@@ -22,15 +26,26 @@ import {
   markdownLanguage
 } from '@codemirror/lang-markdown'
 import { insertQuote as quoteAt } from '../../shared/notes'
+import { renderMath } from './mathRender'
 import {
   computeLivePreview,
   toggleTask,
   type LivePreview,
-  type PreviewWidget
+  type PreviewCell,
+  type PreviewMath,
+  type PreviewTable,
+  type PreviewWidget,
+  type TextRange
 } from './noteLivePreview'
 
 /** A no-op transaction that rebuilds preview decorations after an IME ends. */
 const refreshPreview = StateEffect.define<null>()
+/** Whether the editor holds the caret: one without focus reads as a page. */
+const previewFocus = StateEffect.define<boolean>()
+/** An IME composition is in flight; the preview waits for it to settle. */
+const previewComposing = StateEffect.define<boolean>()
+/** What the editor draws right now: only those ranges get a widget. */
+const previewViewport = StateEffect.define<readonly TextRange[]>()
 
 const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false })
 
@@ -170,16 +185,138 @@ class TaskWidget extends WidgetType {
   }
 }
 
-function decorationsFor(view: EditorView): DecorationSet {
-  const text = view.state.doc.toString()
-  const preview: LivePreview = computeLivePreview(
-    text,
-    // An unfocused editor has no visible caret; opening a note reads as the
-    // rendered page until the reader clicks into it.
-    view.hasFocus
-      ? view.state.selection.ranges.map((range) => ({ from: range.from, to: range.to }))
-      : []
-  )
+class InlineMathWidget extends WidgetType {
+  constructor(readonly math: PreviewMath) {
+    super()
+  }
+
+  eq(other: InlineMathWidget): boolean {
+    return other.math.from === this.math.from && other.math.tex === this.math.tex
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const formula = document.createElement('span')
+    formula.className = 'cm-note-math'
+    fillMath(formula, this.math.tex, this.math.source, false)
+    // Clicking a formula asks to edit it, so the widget becomes its source.
+    formula.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      placeCaret(view, this.math.from + 1)
+    })
+    return formula
+  }
+}
+
+class DisplayMathWidget extends WidgetType {
+  constructor(readonly math: PreviewMath) {
+    super()
+  }
+
+  eq(other: DisplayMathWidget): boolean {
+    return other.math.from === this.math.from && other.math.tex === this.math.tex
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const block = document.createElement('div')
+    block.className = 'cm-note-math-block'
+    fillMath(block, this.math.tex, this.math.source, true)
+    block.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      placeCaret(view, this.math.from + 2)
+    })
+    return block
+  }
+}
+
+class TableWidget extends WidgetType {
+  constructor(readonly table: PreviewTable) {
+    super()
+  }
+
+  eq(other: TableWidget): boolean {
+    // The source decides every cell, so an unchanged table keeps its DOM.
+    return other.table.from === this.table.from && other.table.source === this.table.source
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const host = document.createElement('div')
+    host.className = 'cm-note-table'
+    const wrap = document.createElement('div')
+    wrap.className = 'table-wrap'
+    const table = document.createElement('table')
+    const head = document.createElement('thead')
+    head.append(this.row(view, this.table.header, 'th'))
+    table.append(head)
+    if (this.table.rows.length > 0) {
+      const body = document.createElement('tbody')
+      for (const row of this.table.rows) body.append(this.row(view, row, 'td'))
+      table.append(body)
+    }
+    wrap.append(table)
+    host.append(wrap)
+    return host
+  }
+
+  /** A row of cells with their formulas drawn; a click edits that cell's source. */
+  private row(view: EditorView, cells: PreviewCell[], tag: 'th' | 'td'): HTMLElement {
+    const row = document.createElement('tr')
+    cells.forEach((cell, index) => {
+      const node = document.createElement(tag)
+      node.style.textAlign = this.table.align[index] ?? 'left'
+      let at = 0
+      for (const math of cell.math) {
+        if (math.from > at) node.append(document.createTextNode(cell.text.slice(at, math.from)))
+        const formula = document.createElement('span')
+        formula.className = 'cm-note-math'
+        fillMath(formula, math.tex, cell.text.slice(math.from, math.to), false)
+        node.append(formula)
+        at = math.to
+      }
+      if (at < cell.text.length) node.append(document.createTextNode(cell.text.slice(at)))
+      node.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        placeCaret(view, cell.from)
+      })
+      row.append(node)
+    })
+    return row
+  }
+}
+
+/** Puts the caret into the source a widget stands for, and takes the keyboard. */
+function placeCaret(view: EditorView, at: number): void {
+  view.dispatch({
+    selection: EditorSelection.cursor(Math.min(Math.max(at, 0), view.state.doc.length)),
+    scrollIntoView: true,
+    userEvent: 'select.pointer'
+  })
+  view.focus()
+}
+
+/**
+ * KaTeX reports a formula it cannot parse as markup rather than by throwing
+ * (`throwOnError: false`). Such a formula is shown as the source it came from,
+ * in the error ink; the same options as the answer's formulas are used.
+ */
+function fillMath(host: HTMLElement, tex: string, source: string, display: boolean): void {
+  const html = renderMath(tex, display)
+  if (html.includes('class="katex-error"')) {
+    host.classList.add('cm-note-math-error')
+    host.textContent = source
+    return
+  }
+  host.innerHTML = html
+}
+
+/** Only the ranges the editor draws get a widget; the rest stay source. */
+const onScreen = (range: TextRange, viewport: readonly TextRange[]): boolean =>
+  viewport.length === 0 ||
+  viewport.some((visible) => range.from <= visible.to && visible.from <= range.to)
+
+function decorationsFor(preview: LivePreview, viewport: readonly TextRange[]): DecorationSet {
   const ranges: Range<Decoration>[] = []
 
   for (const range of preview.hidden)
@@ -216,38 +353,125 @@ function decorationsFor(view: EditorView): DecorationSet {
         attributes: { 'data-href': link.href }
       }).range(link.from, link.to)
     )
+  for (const math of preview.math) {
+    if (math.active || !onScreen(math, viewport)) continue
+    ranges.push(
+      math.kind === 'inline'
+        ? Decoration.replace({ widget: new InlineMathWidget(math) }).range(math.from, math.to)
+        : Decoration.replace({
+            widget: new DisplayMathWidget(math),
+            block: true
+          }).range(math.from, math.to)
+    )
+  }
+  for (const table of preview.tables) {
+    if (table.active || !onScreen(table, viewport)) continue
+    ranges.push(
+      Decoration.replace({ widget: new TableWidget(table), block: true }).range(
+        table.from,
+        table.to
+      )
+    )
+  }
 
   return Decoration.set(ranges, true)
 }
 
-const livePreview = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet
+/** What the editor draws: the offsets a block widget is built for. */
+const visibleRanges = (view: EditorView): TextRange[] =>
+  view.visibleRanges.map((range) => ({ from: range.from, to: range.to }))
 
-    constructor(view: EditorView) {
-      this.decorations = decorationsFor(view)
-    }
+const sameRanges = (a: readonly TextRange[], b: readonly TextRange[]): boolean =>
+  a.length === b.length &&
+  a.every((range, index) => range.from === b[index].from && range.to === b[index].to)
 
-    update(update: ViewUpdate) {
-      const refresh = update.transactions.some((transaction) =>
-        transaction.effects.some((effect) => effect.is(refreshPreview))
-      )
-      if (update.docChanged || update.selectionSet) {
-        if (update.view.composing) {
-          // IME composition changes the document several times before the
-          // final text settles. Mapping the old marks keeps the caret and the
-          // visible text still; compositionend rebuilds them once.
-          this.decorations = this.decorations.map(update.changes)
-          return
-        }
-        this.decorations = decorationsFor(update.view)
-      } else if (refresh && !update.view.composing) {
-        this.decorations = decorationsFor(update.view)
-      }
+interface PreviewField {
+  preview: LivePreview
+  focused: boolean
+  composing: boolean
+  viewport: readonly TextRange[]
+  decorations: DecorationSet
+}
+
+function buildPreview(state: EditorState, focused: boolean): LivePreview {
+  return computeLivePreview(
+    state.doc.toString(),
+    // An unfocused editor has no visible caret; opening a note reads as the
+    // rendered page until the reader clicks into it.
+    focused
+      ? state.selection.ranges.map((range) => ({ from: range.from, to: range.to }))
+      : []
+  )
+}
+
+/**
+ * The preview lives in a state field, not a view plugin: a table or a display
+ * formula is a block widget, and CodeMirror only accepts those from a field. It
+ * also means the whole markdown is parsed once per transaction, and the field
+ * can keep the previous decorations while an IME composition is in flight.
+ */
+const previewField = StateField.define<PreviewField>({
+  create(state) {
+    const preview = buildPreview(state, false)
+    return {
+      preview,
+      focused: false,
+      composing: false,
+      viewport: [],
+      decorations: decorationsFor(preview, [])
     }
   },
-  { decorations: (value) => value.decorations }
-)
+  update(value, transaction) {
+    let focused = value.focused
+    let composing = value.composing
+    let viewport = value.viewport
+    let viewportChanged = false
+    let refresh = false
+    for (const effect of transaction.effects) {
+      if (effect.is(previewFocus)) focused = effect.value
+      else if (effect.is(previewComposing)) composing = effect.value
+      else if (effect.is(previewViewport)) {
+        viewport = effect.value
+        viewportChanged = true
+      } else if (effect.is(refreshPreview)) refresh = true
+    }
+    if (transaction.docChanged)
+      viewport = viewport.map((range) => ({
+        from: transaction.changes.mapPos(range.from, 1),
+        to: transaction.changes.mapPos(range.to, -1)
+      }))
+    if (composing && !refresh) {
+      // A composition changes the document several times before the text
+      // settles; rebuilding around it would move the words under the IME. The
+      // `compositionend` handler refreshes the preview once.
+      if (!transaction.docChanged)
+        return { ...value, focused, composing, viewport }
+      return {
+        ...value,
+        focused,
+        composing,
+        viewport,
+        decorations: value.decorations.map(transaction.changes)
+      }
+    }
+    const previewChanged =
+      transaction.docChanged ||
+      transaction.selection !== undefined ||
+      refresh ||
+      focused !== value.focused
+    const preview = previewChanged ? buildPreview(transaction.state, focused) : value.preview
+    if (!previewChanged && !viewportChanged)
+      return { ...value, focused, composing, viewport }
+    return {
+      preview,
+      focused,
+      composing,
+      viewport,
+      decorations: decorationsFor(preview, viewport)
+    }
+  },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations)
+})
 
 /** The small, exact change that turns `before` into `after`. */
 function changeBetween(
@@ -339,17 +563,17 @@ export function NoteEditor({
           spellcheck: 'false'
         }),
         editorTheme,
-        livePreview,
+        previewField,
         EditorView.domEventHandlers({
           focus: (_event, view) => {
-            view.dispatch({ effects: refreshPreview.of(null) })
+            view.dispatch({ effects: previewFocus.of(true) })
             return false
           },
           blur: (_event, view) => {
             onBlurRef.current()
             queueMicrotask(() => {
               if (view.dom.isConnected)
-                view.dispatch({ effects: refreshPreview.of(null) })
+                view.dispatch({ effects: previewFocus.of(false) })
             })
             return false
           },
@@ -364,15 +588,40 @@ export function NoteEditor({
             window.api.openLink(href)
             return true
           },
+          compositionstart: (_event, view) => {
+            // The preview maps its ranges through the composition instead of
+            // reparsing them, so the text under the IME stays where it is.
+            view.dispatch({ effects: previewComposing.of(true) })
+            return false
+          },
           compositionend: (_event, view) => {
             // A composition that ends without another document change still
             // deserves the settled decorations.
             queueMicrotask(() => {
               if (view.dom.isConnected)
-                view.dispatch({ effects: refreshPreview.of(null) })
+                view.dispatch({
+                  effects: [previewComposing.of(false), refreshPreview.of(null)]
+                })
             })
             return false
           }
+        }),
+        EditorView.updateListener.of((update) => {
+          const field = update.state.field(previewField)
+          if (field.composing && !update.view.compositionStarted) {
+            // A lost compositionend would otherwise leave the preview frozen;
+            // CodeMirror knows the composition is over even when we missed it.
+            update.view.dispatch({
+              effects: [previewComposing.of(false), refreshPreview.of(null)]
+            })
+            return
+          }
+          // Scrolling and resizing move what is drawn; the block widgets follow
+          // it in a second transaction rather than being built for the whole
+          // note at once.
+          const ranges = visibleRanges(update.view)
+          if (sameRanges(ranges, field.viewport)) return
+          update.view.dispatch({ effects: previewViewport.of(ranges) })
         }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onTextRef.current(update.state.doc.toString())
@@ -396,6 +645,11 @@ export function NoteEditor({
       parent: host
     })
     viewRef.current = view
+    // The state is made without a view: focus decides whether the caret's
+    // line shows its source, and the viewport decides which widgets exist.
+    view.dispatch({
+      effects: [previewFocus.of(view.hasFocus), previewViewport.of(visibleRanges(view))]
+    })
     // Reader fonts can arrive after the first layout; a second measure keeps
     // the caret and selection boxes on the lines once the face has settled.
     void document.fonts?.ready.then(() => {
@@ -418,6 +672,9 @@ export function NoteEditor({
     if (!view) return
     caretRef.current = initialCaretRef.current
     view.setState(stateFor(textRef.current, caretRef.current))
+    view.dispatch({
+      effects: [previewFocus.of(view.hasFocus), previewViewport.of(visibleRanges(view))]
+    })
   }, [noteId])
 
   useEffect(() => {
