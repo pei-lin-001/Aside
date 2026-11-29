@@ -173,7 +173,7 @@
   --col: 700px;
   /* The page's horizontal inset: the head, the scroller and the composer share
      it, and a wide document's scroll tail repeats it on the far side. */
-  --page-pad: clamp(24px, 5vw, 56px);
+  --page-pad: clamp(12px, 2vw, 28px);
   /* Reading preferences: a multiplier on the designed sizes, and the leading. */
   --reader-scale: 1;
   --reader-leading: 1.78;
@@ -2299,28 +2299,30 @@ button.branch-doc:hover {
 }
 
 /* --- attachments ----------------------------------------------------------
-   Images are thumbnails, files are chips; the tray sits inside the composer
-   surface, above the words. Nothing explains itself, and the only muted state
-   is a file the current model cannot take. */
+   One row inside the composer's own surface, directly above the words: 56px
+   squares for pictures, 56px chips for files. The row scrolls sideways and
+   never wraps, so the text area keeps its place however many there are. The
+   only muted state is a file the current model cannot take. */
 
 .attach-tray {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
-}
-
-.attach-thumbs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  /* The padding holds the remove button's focus ring; the negative margin
+     keeps the first item on the text's own edge. */
+  margin: 0 -4px 4px;
+  padding: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
 }
 
 .attach-files {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
 }
 
 .attach-thumb {
@@ -2354,11 +2356,39 @@ button.branch-doc:hover {
   background: var(--margin-raise);
 }
 
+/* A file still being read wears its busy state on the item itself. */
+.attach-thumb.is-reading .attach-thumb-open {
+  display: grid;
+  place-items: center;
+}
+
+.attach-spin {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  border-top-color: var(--ink-2);
+  animation: attach-spin 0.9s linear infinite;
+}
+
+@keyframes attach-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .attach-spin {
+    animation-duration: 2.4s;
+  }
+}
+
 .attach-thumb .attach-remove,
 .attach-chip .attach-remove {
   position: absolute;
-  top: -4px;
-  right: -4px;
+  top: 4px;
+  right: 4px;
   width: var(--ctl-xs);
   height: var(--ctl-xs);
   display: grid;
@@ -2384,7 +2414,9 @@ button.branch-doc:hover {
 
 .attach-chip {
   position: relative;
-  max-width: 100%;
+  flex: 0 0 auto;
+  width: 200px;
+  height: var(--thumb);
   border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
@@ -2392,13 +2424,15 @@ button.branch-doc:hover {
 .attach-chip-open {
   display: flex;
   align-items: center;
-  gap: var(--icon-gap);
-  max-width: 100%;
-  padding: 4px 8px;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  /* The last 24px are the remove button's corner. */
+  padding: 0 24px 0 10px;
   border-radius: var(--r-sm);
+  text-align: left;
   color: var(--ink-2);
-  font-size: var(--fs-xs);
-  line-height: 1.5;
   transition: color var(--fast) var(--ease);
 }
 
@@ -2406,21 +2440,30 @@ button.branch-doc:hover {
   color: var(--ink);
 }
 
-.attach-chip-open svg {
+.attach-chip-glyph {
   flex: 0 0 auto;
-  opacity: 0.8;
+  display: grid;
+  place-items: center;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--ink-3);
+}
+
+.attach-chip-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 
 .attach-chip-name {
-  min-width: 0;
-  max-width: 180px;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
 }
 
 .attach-chip-size {
-  flex: 0 0 auto;
   color: var(--ink-3);
   font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
@@ -2446,8 +2489,85 @@ button.branch-doc:hover {
 .ask-attachments {
   display: flex;
   flex-direction: column;
+  /* A single image keeps its own width instead of stretching to the bubble. */
+  align-items: flex-start;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+/* One image is a paper tile at its own aspect; the message sets its width. */
+.attach-single {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--margin);
+  box-shadow: var(--shadow-1);
+}
+
+.attach-single.is-sized {
+  display: block;
+}
+
+.attach-single.is-sized img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.attach-single:not(.is-sized) img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 320px;
+  max-height: 240px;
+}
+
+.attach-single-empty {
+  display: block;
+  width: var(--thumb);
+  height: var(--thumb);
+}
+
+/* Two to four images (and the first four of a longer set) are equal squares.
+   A narrow pane shrinks both tracks rather than letting them overflow. */
+.attach-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 120px));
+  gap: 8px;
+  max-width: 100%;
+}
+
+.attach-tile {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--margin);
+  box-shadow: var(--shadow-1);
+}
+
+.attach-tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The count of images that do not get a tile of their own. */
+.attach-more {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--scrim);
+  color: var(--paper-raise);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 /* --- attachment viewer ---------------------------------------------------- */
@@ -2478,6 +2598,8 @@ button.branch-doc:hover {
   position: absolute;
   top: 20px;
   right: 20px;
+  /* Above the sheet, which can reach under the corner on a small window. */
+  z-index: 1;
   width: var(--ctl);
   height: var(--ctl);
   display: grid;
@@ -2491,6 +2613,41 @@ button.branch-doc:hover {
 
 .attach-viewer-close:hover {
   color: var(--ink);
+}
+
+/* Left and right step through the set the viewer was opened with. */
+.attach-viewer-step {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  width: var(--ctl);
+  height: var(--ctl);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--paper-raise);
+  color: var(--ink-2);
+  box-shadow: var(--shadow-1), 0 0 0 1px var(--hair);
+  transform: translateY(-50%);
+}
+
+.attach-viewer-step:hover {
+  color: var(--ink);
+}
+
+.attach-viewer-step.is-prev {
+  left: 20px;
+}
+
+.attach-viewer-step.is-next {
+  right: 20px;
+}
+
+.attach-viewer-empty {
+  display: grid;
+  place-items: center;
+  width: var(--ctl);
+  height: var(--ctl);
 }
 
 .composer-picks {
@@ -5328,7 +5485,9 @@ button.crumb:hover {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 40px;
+  /* The whole bar is the handle: the 6px north grip lies over its top edge,
+     so the bar stays tall enough that the drag strip itself is over 36px. */
+  min-height: 44px;
   padding: 8px 8px 6px 14px;
   cursor: grab;
   touch-action: none;
@@ -5526,22 +5685,22 @@ button.crumb:hover {
   outline: none;
 }
 
-.note-tools {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px 4px 10px;
-}
-
-.note-saved {
-  margin-left: auto;
+.note-save-error {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  z-index: 4;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--danger-wash);
   font-size: var(--fs-2xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
-}
-.note-saved.is-bad {
+  line-height: 1.5;
   color: var(--danger);
+  /* It covers the sheet's last lines only while a save is failing; it is a
+     layer of its own so the body never moves when it appears or goes. */
+  pointer-events: none;
 }
 
 /* The body is the sheet: the reading face, the reader's leading, and all the

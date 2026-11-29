@@ -51,6 +51,34 @@ export function createSession(projectId?: string): Session {
   }
 }
 
+/** What a conversation owns outside its own file, for the delete guard. */
+export interface ConversationExtras {
+  /** Notes written in this conversation; they outlive it and are still a loss. */
+  notes?: number
+  /** An unsent sentence in this conversation's composer. */
+  draft?: boolean
+}
+
+/**
+ * A conversation with nothing to lose: no message, no aside, no attachment on
+ * either, no note written from it, no unsent sentence in its composer.
+ * Deleting one of these can skip the confirmation, because the only thing lost
+ * is an empty file.
+ *
+ * Attachments live on message nodes and on capture threads, so an empty
+ * `nodes`/`threads` already covers them; notes and drafts live outside the
+ * session and have to be counted by the caller.
+ */
+export function isEmptyConversation(
+  session: Pick<Session, 'nodes' | 'threads' | 'mainThreadId'>,
+  extras: ConversationExtras = {}
+): boolean {
+  if (Object.keys(session.nodes).length > 0) return false
+  for (const id of Object.keys(session.threads)) if (id !== session.mainThreadId) return false
+  if ((extras.notes ?? 0) > 0) return false
+  return !extras.draft
+}
+
 /** Root-first list of threads: [main, ..., threadId]. */
 export function threadChain(session: Session, threadId: string): Thread[] {
   const chain: Thread[] = []

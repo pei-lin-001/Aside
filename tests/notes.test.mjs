@@ -199,6 +199,23 @@ test('笔记：时间说人话——刚刚、分钟、小时、昨天、几天�
   assert.equal(relativeStamp(Number.NaN, now), '')
 })
 
+test('笔记：相对时间在分钟、小时、天的边界上换说法', () => {
+  const now = new Date(2024, 2, 8, 14, 32).getTime()
+
+  // The first whole minute changes the words; a second less is still 刚刚.
+  assert.equal(relativeStamp(now - 59_999, now), '刚刚')
+  assert.equal(relativeStamp(now - 60_000, now), '1 分钟前')
+  assert.equal(relativeStamp(now - 3_599_999, now), '59 分钟前')
+  assert.equal(relativeStamp(now - 3_600_000, now), '1 小时前')
+  // A millisecond short of a day still counts hours; a full day is 昨天.
+  assert.equal(relativeStamp(now - 24 * 3_600_000 + 1, now), '23 小时前')
+  assert.equal(relativeStamp(now - 24 * 3_600_000, now), '昨天')
+
+  // From a day back the calendar answers; the seventh day is a date again.
+  assert.equal(relativeStamp(new Date(2024, 2, 6, 10, 0).getTime(), now), '2 天前')
+  assert.equal(relativeStamp(new Date(2024, 2, 1, 10, 0).getTime(), now), '3月1日')
+})
+
 test('笔记：选中的文字变成引用，插在光标处，光标留在引用后', () => {
   assert.equal(quoteSelection('第一行\n第二行'), '> 第一行\n> 第二行')
   assert.equal(quoteSelection('  前后空白  '), '> 前后空白')

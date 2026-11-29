@@ -10,11 +10,13 @@ import {
   launcherSpot,
   LAUNCHER_MARGIN,
   movePanel,
+  PANEL_GAP,
   PANEL_HEIGHT,
   PANEL_MARGIN,
   PANEL_MIN_HEIGHT,
   PANEL_MIN_WIDTH,
   PANEL_WIDTH,
+  panelFromLauncher,
   parseLauncherSpot,
   placeLauncher,
   resizePanel,
@@ -196,6 +198,118 @@ test('笔记面板：记住的尺寸只认四个有限的数', () => {
 })
 
 const pen = { width: 32, height: 32 }
+
+/** The sheet a pen unfolds, and the size it asks for. */
+const sheet = { width: PANEL_WIDTH, height: PANEL_HEIGHT }
+const unfolds = (x, y, guard) =>
+  panelFromLauncher({
+    launcher: { x, y },
+    launcherSize: pen,
+    size: sheet,
+    viewport,
+    guard
+  })
+
+const clearOfPen = (rect, x, y) =>
+  rect.x + rect.width <= x || x + pen.width <= rect.x || rect.y + rect.height <= y || y + pen.height <= rect.y
+
+test('笔记面板：从笔钮的四角展开，开向空的那一侧', () => {
+  const left = LAUNCHER_MARGIN
+  const top = LAUNCHER_MARGIN
+  const right = viewport.width - LAUNCHER_MARGIN - pen.width
+  const bottom = viewport.height - LAUNCHER_MARGIN - pen.height
+  // Where a sheet opening left and up ends: its bottom right corner keeps the
+  // gap to the pen's top left corner.
+  const leftX = right - PANEL_GAP - PANEL_WIDTH
+  const upY = bottom - PANEL_GAP - PANEL_HEIGHT
+  const corners = [
+    { x: right, y: bottom, rect: { x: leftX, y: upY } },
+    { x: left, y: bottom, rect: { x: left + pen.width + PANEL_GAP, y: upY } },
+    { x: left, y: top, rect: { x: left + pen.width + PANEL_GAP, y: top + pen.height + PANEL_GAP } },
+    { x: right, y: top, rect: { x: leftX, y: top + pen.height + PANEL_GAP } }
+  ]
+  for (const corner of corners) {
+    const rect = unfolds(corner.x, corner.y)
+    assert.equal(rect.x, corner.rect.x)
+    assert.equal(rect.y, corner.rect.y)
+    assert.equal(rect.width, PANEL_WIDTH)
+    assert.equal(rect.height, PANEL_HEIGHT)
+    // The sheet unfolds out of the pen, never on top of it.
+    assert.ok(clearOfPen(rect, corner.x, corner.y))
+    // And it stays inside the window's own margin.
+    assert.ok(rect.x >= PANEL_MARGIN && rect.y >= PANEL_MARGIN)
+    assert.ok(rect.x + rect.width <= viewport.width - PANEL_MARGIN)
+    assert.ok(rect.y + rect.height <= viewport.height - PANEL_MARGIN)
+  }
+})
+
+test('笔记面板：笔钮贴着边时，朝另一边开，进窗时让出边距', () => {
+  // Near the bottom edge, not in a corner: up and left, clear of the pen.
+  const bottom = unfolds(700, viewport.height - LAUNCHER_MARGIN - pen.height)
+  assert.deepEqual(bottom, { x: 288, y: 288, width: PANEL_WIDTH, height: PANEL_HEIGHT })
+  assert.ok(clearOfPen(bottom, 700, viewport.height - LAUNCHER_MARGIN - pen.height))
+
+  // Near the right edge, halfway down: the taller side is below, so the sheet
+  // opens down and is then pulled up by the window margin.
+  const right = unfolds(viewport.width - LAUNCHER_MARGIN - pen.width, 400)
+  assert.deepEqual(right, { x: 948, y: 328, width: PANEL_WIDTH, height: PANEL_HEIGHT })
+  assert.ok(right.y + right.height <= viewport.height - PANEL_MARGIN)
+
+  // A pen already at the margin: no negative position escapes the window.
+  const left = unfolds(LAUNCHER_MARGIN, 400)
+  assert.equal(left.x, LAUNCHER_MARGIN + pen.width + PANEL_GAP)
+  assert.ok(left.y >= PANEL_MARGIN)
+})
+
+test('笔记面板：展开时保留读者调过的尺寸，并把大小收进窗内', () => {
+  const resized = panelFromLauncher({
+    launcher: { x: 1360, y: 860 },
+    launcherSize: pen,
+    size: { width: 520, height: 640 },
+    viewport
+  })
+  assert.equal(resized.width, 520)
+  assert.equal(resized.height, 640)
+  assert.equal(resized.x + resized.width, 1360 - PANEL_GAP)
+  assert.equal(resized.y + resized.height, 860 - PANEL_GAP)
+
+  // A window smaller than the size keeps the sheet on screen.
+  const tiny = panelFromLauncher({
+    launcher: { x: 460, y: 460 },
+    launcherSize: pen,
+    size: sheet,
+    viewport: { width: 500, height: 500 }
+  })
+  assert.deepEqual(tiny, { x: 48, y: 12, width: 400, height: 476 })
+})
+
+test('笔记面板：展开时让开窗口按钮', () => {
+  const controls = { x: 0, y: 0, width: 80, height: 40 }
+  const guardOf = (rect) =>
+    rect.x < controls.width && rect.x + rect.width > 0 && rect.y < controls.height && rect.y + rect.height > 0
+
+  // Enough room to the right: the sheet clears the controls at every corner.
+  for (const [x, y] of [
+    [LAUNCHER_MARGIN, LAUNCHER_MARGIN],
+    [viewport.width - LAUNCHER_MARGIN - pen.width, LAUNCHER_MARGIN],
+    [LAUNCHER_MARGIN, viewport.height - LAUNCHER_MARGIN - pen.height],
+    [viewport.width - LAUNCHER_MARGIN - pen.width, viewport.height - LAUNCHER_MARGIN - pen.height]
+  ]) {
+    assert.equal(guardOf(unfolds(x, y, controls)), false)
+  }
+
+  // A narrow window cannot pass the controls sideways: the sheet drops below
+  // them, and still keeps its margin.
+  const narrow = panelFromLauncher({
+    launcher: { x: LAUNCHER_MARGIN, y: 300 },
+    launcherSize: pen,
+    size: { width: PANEL_MIN_WIDTH, height: PANEL_HEIGHT },
+    viewport: { width: 360, height: 620 },
+    guard: controls
+  })
+  assert.equal(narrow.y, 48)
+  assert.equal(guardOf(narrow), false)
+})
 
 test('笔记笔：拖到四边都留在窗内', () => {
   const small = clampLauncher({ x: -200, y: -200 }, pen, viewport)

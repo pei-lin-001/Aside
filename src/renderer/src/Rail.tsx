@@ -1,21 +1,49 @@
 import { useState } from 'react'
+import { relativeStamp } from '../../shared/notes'
 import { sessionProjectId } from '../../shared/docRef'
-import type { Project, SessionMeta } from '../../shared/types'
+import type { Project, Session, SessionMeta } from '../../shared/types'
 import { Icon } from './icons/Icon'
 import { askConfirm } from './Confirm'
+import { hasDraftForSession } from './composerDraft'
+import { useNow } from './relativeClock'
+import { isEmptyConversation } from './session'
 import { useChat } from './store'
 
 /** Whether the loose conversations are folded; a reader choice, so it survives restarts. */
 const CHATS_KEY = 'study-rail-chats'
 const PROJECTS_KEY = 'study-rail-projects'
 
-const dateLabel = (ts: number) => {
-  const minutes = Math.round((Date.now() - ts) / 60000)
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours} 小时前`
-  return `${Math.round(hours / 24)} 天前`
+/** Only the spans that print a time subscribe to the clock; the list does not. */
+function RailDate({ at }: { at: number }) {
+  const now = useNow()
+  return <span className="rail-date">{relativeStamp(at, now)}</span>
+}
+
+/**
+ * Whether deleting this conversation would lose anything: its messages and
+ * asides are in its file, notes name it, and a composer may still hold an
+ * unsent sentence. Attachment bytes ride on message nodes and capture threads,
+ * so the session's own content already covers them.
+ */
+async function conversationEmpty(id: string): Promise<boolean> {
+  const current = useChat.getState().session
+  let session: Session | null = current?.id === id ? current : null
+  if (!session) {
+    try {
+      session = await window.api.loadSession(id)
+    } catch {
+      // Without the file there is no way to know; ask as before.
+      return false
+    }
+  }
+  if (!session) return false
+  let notes = 0
+  try {
+    notes = (await window.api.listNotes()).filter((note) => note.sessionId === id).length
+  } catch {
+    return false
+  }
+  return isEmptyConversation(session, { notes, draft: hasDraftForSession(id) })
 }
 
 export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }) {
@@ -43,6 +71,19 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
     () => localStorage.getItem(PROJECTS_KEY) !== 'closed'
   )
 
+  /** An empty conversation is deletable without a question: nothing would be lost. */
+  const deleteChat = async (session: SessionMeta) => {
+    if (!(await conversationEmpty(session.id))) {
+      const title = session.title || '未命名的钻研'
+      const yes = await askConfirm({
+        title: `删除「${title}」？`,
+        detail: '这场对话的全文会从磁盘上删除。'
+      })
+      if (!yes) return
+    }
+    await removeSession(session.id)
+  }
+
   // A chat whose project is gone is still readable; it falls back to the top list.
   const known = new Set(projects.map((project) => project.id))
   const loose = sessions.filter((session) => !session.projectId || !known.has(session.projectId))
@@ -56,18 +97,13 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       >
         <button className="rail-open" onClick={() => void openSession(session.id)} title={title}>
           <span className="rail-title">{title}</span>
-          <span className="rail-date">{dateLabel(session.updatedAt)}</span>
+          <RailDate at={session.updatedAt} />
         </button>
         <button
           className="rail-del"
           aria-label="删除这场对话"
           data-name="删除对话"
-          onClick={() => {
-            void askConfirm({
-              title: `删除「${title}」？`,
-              detail: '这场对话的全文会从磁盘上删除。'
-            }).then((yes) => yes && void removeSession(session.id))
-          }}
+          onClick={() => void deleteChat(session)}
         >
           <Icon name="trash" size="sm" />
         </button>

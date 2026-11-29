@@ -31,3 +31,11 @@ export function writeDraft(key: string, text: string): void {
 export function clearDraft(key: string): void {
   drafts.delete(key)
 }
+
+/** Whether this conversation's composer holds an unsent sentence. */
+export function hasDraftForSession(sessionId: string): boolean {
+  if (!sessionId) return false
+  const prefix = `${sessionId}:`
+  for (const [key, text] of drafts) if (key.startsWith(prefix) && text.trim()) return true
+  return false
+}

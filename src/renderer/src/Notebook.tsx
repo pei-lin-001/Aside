@@ -24,6 +24,9 @@ import {
   launcherDragged,
   launcherSpot,
   movePanel,
+  PANEL_HEIGHT,
+  PANEL_WIDTH,
+  panelFromLauncher,
   parseLauncherSpot,
   placeLauncher,
   resizePanel,
@@ -149,7 +152,10 @@ export function Notebook() {
   const [scope, setScope] = useState<NoteScope>(restored.scope)
   const [openId, setOpenId] = useState<string | null>(restored.id)
   const [query, setQuery] = useState('')
-  const [saved, setSaved] = useState<{ id: string; ok: boolean } | null>(null)
+  const [saveError, setSaveError] = useState<{ id: string; text: string } | null>(null)
+  // Autosave says nothing on the page; this only tells the disk search that
+  // the note it read before the write has changed.
+  const [savedVersion, setSavedVersion] = useState(0)
   const [focusAt, setFocusAt] = useState<number | null>(null)
   const [dragging, setDragging] = useState(false)
   const [launchDragging, setLaunchDragging] = useState(false)
@@ -223,10 +229,11 @@ export function Notebook() {
         if (!note || gone.current.has(id)) continue
         try {
           await writeNote(note)
-          setSaved({ id, ok: true })
-        } catch {
+          setSaveError((state) => (state?.id === id ? null : state))
+          setSavedVersion((version) => version + 1)
+        } catch (failure) {
           pendingId.current = id
-          setSaved({ id, ok: false })
+          setSaveError({ id, text: reason(failure, '保存笔记') })
           break
         }
       }
@@ -262,7 +269,7 @@ export function Notebook() {
       )
       summariesRef.current = list
       setSummaries(list)
-      setSaved((state) => (state?.id === id ? null : state))
+      setSaveError((state) => (state?.id === id ? null : state))
       schedule(next)
       return next
     },
@@ -316,7 +323,7 @@ export function Notebook() {
       setDraft(note)
       setOpenId(note.id)
       caretRef.current = null
-      setSaved(null)
+      setSaveError(null)
       // An empty note is not worth a file until it has a word: one left open
       // when the app quits would come back as an 未命名 row for nothing.
       if (note.text.trim()) {
@@ -408,9 +415,9 @@ export function Notebook() {
       alive = false
       window.clearTimeout(timer)
     }
-    // `saved` is in the list so a note whose autosave lands after the reader
-    // came back finds its way into the results.
-  }, [query, openId, summaries, saved])
+    // `savedVersion` is in the list so a note whose autosave lands after the
+    // reader came back finds its way into the results.
+  }, [query, openId, summaries, savedVersion])
 
   // A remembered pen is placed against the window once its real size is
   // known; its edge distance came from the last drop, not from the composer.
@@ -501,6 +508,32 @@ export function Notebook() {
     setFocusAt(null)
   }
 
+  /**
+   * The sheet unfolds from the pen as it sits now: the side with room on each
+   * axis. Only its size is remembered, so a fold and unfold never undoes a
+   * resize but also never reopens it in a corner the pen has left.
+   */
+  const openingRect = (): PanelRect | null => {
+    const current = rectRef.current
+    const size = current
+      ? { width: current.width, height: current.height }
+      : { width: PANEL_WIDTH, height: PANEL_HEIGHT }
+    const node = launchRef.current
+    const box = node?.getBoundingClientRect()
+    if (box && box.width > 0 && box.height > 0) {
+      return panelFromLauncher({
+        launcher: { x: box.left, y: box.top },
+        launcherSize: { width: box.width, height: box.height },
+        size,
+        viewport: viewport(),
+        guard: launcherGuard()
+      })
+    }
+    // No laid-out pen to unfold from: fall back to the page's own gutter.
+    const metrics = panelMetrics(dockRef.current)
+    return metrics ? defaultPanel(metrics) : clampPanel({ x: 40, y: 40, ...size }, viewport())
+  }
+
   const unfold = () => {
     // A passage selected in a reply comes along as a quote: notes are not
     // anchored to text, so the text itself has to be carried in.
@@ -508,20 +541,10 @@ export function Notebook() {
     if (passage) window.getSelection()?.removeAllRanges()
 
     const current = rectRef.current
-    if (!current) {
-      const metrics = panelMetrics(dockRef.current)
-      const next = metrics
-        ? defaultPanel(metrics)
-        : clampPanel({ x: 40, y: 40, width: 400, height: 560 }, viewport())
+    const next = openingRect()
+    if (next && (!current || !sameRect(next, current))) {
       setPanel(next)
       remember(GEOMETRY_KEY, next)
-    } else {
-      // The window may have changed while the sheet was away.
-      const next = clampPanel(current, viewport())
-      if (!sameRect(next, current)) {
-        setPanel(next)
-        remember(GEOMETRY_KEY, next)
-      }
     }
 
     setOpen(true)
@@ -609,7 +632,7 @@ export function Notebook() {
     setOpenId(row.id)
     caretRef.current = carets.current.get(row.id) ?? null
     setFocusAt(null)
-    setSaved((state) => (state?.id === row.id ? state : null))
+    setSaveError((state) => (state?.id === row.id ? state : null))
     setError(null)
     // A slow read for a row the reader has already left must not open it.
     const seq = ++opening.current
@@ -668,7 +691,7 @@ export function Notebook() {
       await dropNote(note.id)
       forget(note.id)
       setOpenId(null)
-      setSaved(null)
+      setSaveError(null)
       requestAnimationFrame(() => panelRef.current?.focus())
     } catch (failure) {
       // The note is still there, so it must be writable again.
@@ -684,6 +707,7 @@ export function Notebook() {
     x: number
     y: number
     rect: PanelRect
+    moved: boolean
   } | null>(null)
   const resizeStart = useRef<{
     pointerId: number
@@ -705,27 +729,35 @@ export function Notebook() {
       pointerId: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      rect: current
+      rect: current,
+      moved: false
     }
     event.currentTarget.setPointerCapture(event.pointerId)
-    setDragging(true)
   }
 
   const dragMove = (event: ReactPointerEvent<HTMLElement>) => {
     const start = dragStart.current
     if (!start || start.pointerId !== event.pointerId) return
-    setPanel(
-      movePanel(start.rect, event.clientX - start.x, event.clientY - start.y, viewport())
-    )
+    const dx = event.clientX - start.x
+    const dy = event.clientY - start.y
+    // The same 4px as the pen: a press on the header that ends as a click (or
+    // a double click on a control's neighbour) must not move the sheet.
+    if (!start.moved) {
+      if (!launcherDragged(dx, dy)) return
+      start.moved = true
+      setDragging(true)
+    }
+    setPanel(movePanel(start.rect, dx, dy, viewport()))
   }
 
   const endDrag = (event: ReactPointerEvent<HTMLElement>) => {
     const start = dragStart.current
     if (!start || start.pointerId !== event.pointerId) return
     dragStart.current = null
-    setDragging(false)
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId)
+    if (!start.moved) return
+    setDragging(false)
     if (rectRef.current) remember(GEOMETRY_KEY, rectRef.current)
   }
 
@@ -1024,13 +1056,6 @@ export function Notebook() {
         </button>
       </header>
       {error && <p className="note-error">{error}</p>}
-      <div className="note-tools">
-        {saved?.id === note.id && (
-          <span className={`note-saved${saved.ok ? '' : ' is-bad'}`} aria-live="polite">
-            {saved.ok ? '已保存' : '保存失败'}
-          </span>
-        )}
-      </div>
       <NoteEditor
         noteId={note.id}
         text={note.text}
@@ -1097,6 +1122,11 @@ export function Notebook() {
         tabIndex={-1}
       >
         {note ? editorView : listView}
+        {saveError && (
+          <p className="note-save-error" role="alert">
+            {saveError.text}
+          </p>
+        )}
         {EDGES.map((edge) => (
           <div
             key={edge}

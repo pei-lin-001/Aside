@@ -120,10 +120,11 @@ export interface PanelMetrics {
 }
 
 /**
- * The first place the panel appears in. The gutter beside the reading column
- * is the right home when it can hold a real note — it never covers the text.
- * Otherwise the panel floats above the composer at the page's right edge, its
- * bottom just above the launcher that opened it.
+ * Where the panel appears when there is no pen to unfold from (the page was
+ * not laid out yet). The gutter beside the reading column is the right home
+ * when it can hold a real note — it never covers the text. Otherwise the panel
+ * floats above the composer at the page's right edge, its bottom just above
+ * where the launcher would be.
  *
  * Either way the panel keeps clear of the jump rail at the pane's edge: the
  * rail is the reader's way through the round, and a default that hid it would
@@ -150,6 +151,65 @@ export function defaultPanel(metrics: PanelMetrics): PanelRect {
     { x: metrics.pageRight - FLOAT_INSET - width, y: bottom - height, width, height },
     viewport
   )
+}
+
+/**
+ * What an opening sheet is placed against: the pen as it sits now and the size
+ * the sheet wants. The size is the reader's own after they resized it, so a
+ * fold and unfold never undoes a resize.
+ */
+export interface PanelOpening {
+  launcher: LauncherPoint
+  launcherSize: LauncherSize
+  size: LauncherSize
+  viewport: PanelViewport
+  guard?: LauncherGuard | null
+}
+
+/**
+ * Where a folded sheet unfolds from the pen: on the side of it with more room
+ * on each axis, so the sheet never leans off the nearer window edge. The two
+ * axes are chosen apart — a pen at the right edge opens left, a pen at the
+ * bottom opens up — which is what makes the sheet feel like it grows out of
+ * the pen rather than out of a remembered corner.
+ *
+ * The window's margin wins over the pen's side when both are impossible; the
+ * macOS window controls are stepped around the same way the pen steps around
+ * them.
+ */
+export function panelFromLauncher(opening: PanelOpening): PanelRect {
+  const { launcher, launcherSize, viewport } = opening
+  const margin = PANEL_MARGIN
+  const launcherRight = launcher.x + launcherSize.width
+  const launcherBottom = launcher.y + launcherSize.height
+  const freeLeft = launcher.x - margin
+  const freeRight = viewport.width - launcherRight - margin
+  const freeTop = launcher.y - margin
+  const freeBottom = viewport.height - launcherBottom - margin
+
+  // Ties open right and down: the reading direction, and the pen's usual
+  // home at the bottom right then unfolds up and to the left.
+  const x =
+    freeRight >= freeLeft
+      ? launcherRight + PANEL_GAP
+      : launcher.x - PANEL_GAP - opening.size.width
+  const y =
+    freeBottom >= freeTop
+      ? launcherBottom + PANEL_GAP
+      : launcher.y - PANEL_GAP - opening.size.height
+
+  let rect = clampPanel({ x, y, ...opening.size }, viewport)
+  const guard = opening.guard
+  if (guard && overlaps(rect, guard)) {
+    const beside = Math.round(guard.x + guard.width + margin)
+    const under = Math.round(guard.y + guard.height + margin)
+    if (beside + rect.width <= viewport.width - margin) rect = { ...rect, x: beside }
+    else if (under + rect.height <= viewport.height - margin) rect = { ...rect, y: under }
+    // A window too small for either step still keeps the sheet on screen; the
+    // margin is the promise that matters then.
+    else rect = clampPanel({ ...rect, x: beside, y: under }, viewport)
+  }
+  return rect
 }
 
 export interface LauncherPoint {

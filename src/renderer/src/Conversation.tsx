@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { prepareFiles, type PendingAttachment } from './attachmentView'
+import { describeError } from '../../shared/errors'
+import { pendingAttachment, prepareFile, type PendingAttachment } from './attachmentView'
 import { Composer } from './Composer'
 import { JumpRail } from './JumpRail'
 import { Thread } from './Thread'
 import { useChat } from './store'
+
+/** Two intakes in the same millisecond still get keys of their own. */
+let fileTicket = 0
 
 /**
  * One pane of a conversation: a head, the scrollable thread, the composer.
@@ -38,7 +42,6 @@ export function Conversation({
   const draftKey = `${sessionId ?? ''}:${threadId}`
   const draftKeyRef = useRef(draftKey)
   draftKeyRef.current = draftKey
-
   // A draft belongs to one conversation and thread. The main thread id is the
   // same in every session, so the session id has to be part of the key: an
   // image attached in one conversation must not follow the reader to the next.
@@ -48,34 +51,52 @@ export function Conversation({
   }, [threadId, sessionId])
 
   // The conversation column and the composer share one intake, so a drop
-  // anywhere over the pane lands in the same tray.
+  // anywhere over the pane lands in the same tray. Every file is on screen
+  // before its bytes are read; the stored ref replaces its placeholder in
+  // place, and one bad file removes only its own item.
   const takeFiles = (files: File[]) => {
     setDropping(false)
     if (!files.length) return
     const owner = draftKey
-    void prepareFiles(files).then(({ items, errors }) => {
-      // The reader may have switched conversation while a large file was being
-      // read; its tray is gone, and the new one must not inherit the result.
-      if (draftKeyRef.current !== owner) return
-      if (items.length)
-        setAttachments((current) => {
-          const seen = new Set(current.map((item) => item.ref.id))
-          const fresh: PendingAttachment[] = []
-          for (const item of items) {
-            if (seen.has(item.ref.id)) continue
-            seen.add(item.ref.id)
-            fresh.push(item)
-          }
-          return [...current, ...fresh]
-        })
-      if (errors.length) {
-        const first = errors[0]
-        useChat.getState().notify(first.text, {
-          kind: 'error',
-          ...(first.detail ? { detail: first.detail } : {})
-        })
+    const stamp = ++fileTicket
+    const batch = files.map((file, index) => ({
+      file,
+      holder: pendingAttachment(file, `${stamp}:${index}`)
+    }))
+    setAttachments((current) => [...current, ...batch.map((entry) => entry.holder)])
+    void (async () => {
+      const errors: unknown[] = []
+      for (const { file, holder } of batch) {
+        try {
+          const prepared = await prepareFile(file)
+          // The reader may have switched conversation while a large file was
+          // being read; its tray is gone, and the new one must not inherit it.
+          if (draftKeyRef.current !== owner) return
+          setAttachments((current) => {
+            // The item may have been removed while it was being read.
+            if (!current.some((item) => item.key === holder.key)) return current
+            // The same bytes attached twice are drawn once, at the first place.
+            const duplicate = current.some(
+              (item) => item.key !== holder.key && item.ref?.id === prepared.ref.id
+            )
+            return current.flatMap((item) => {
+              if (item.key !== holder.key) return [item]
+              return duplicate ? [] : [{ ...holder, ...prepared }]
+            })
+          })
+        } catch (error) {
+          if (draftKeyRef.current !== owner) return
+          setAttachments((current) => current.filter((item) => item.key !== holder.key))
+          errors.push(error)
+        }
       }
-    })
+      if (!errors.length || draftKeyRef.current !== owner) return
+      const first = describeError(errors[0], { what: '添加附件' })
+      useChat.getState().notify(first.text, {
+        kind: 'error',
+        ...(first.detail ? { detail: first.detail } : {})
+      })
+    })()
   }
 
   const carriesFiles = (event: DragEvent) =>

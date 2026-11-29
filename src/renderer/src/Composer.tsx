@@ -11,6 +11,7 @@ import type { AttachmentRef, Provider } from '../../shared/types'
 import { attachmentBlocked, attachmentGate, attachmentRefusal } from '../../shared/attachments'
 import {
   AttachmentChip,
+  AttachmentReading,
   AttachmentThumb,
   AttachmentViewer,
   type PendingAttachment,
@@ -56,7 +57,7 @@ export function Composer({
   const composerKey = draftKey(sessionId, threadId)
   const [text, setText] = useState(() => readDraft(composerKey))
   const [dropping, setDropping] = useState(false)
-  const [viewing, setViewing] = useState<AttachmentRef | null>(null)
+  const [viewing, setViewing] = useState<{ images: AttachmentRef[]; index: number } | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const ownerRef = useRef('')
   // The text as of the last render: a refused send puts its words back only if
@@ -90,7 +91,11 @@ export function Composer({
     preset ? s.modelMeta[`${preset.providerId}:${preset.model}`] : undefined
   )
   const gate = preset && provider ? attachmentGate(provider, preset.model, meta?.vision) : undefined
-  const refs = attachments.map((item) => item.ref)
+  const refs = attachments.flatMap((item) => (item.ref ? [item.ref] : []))
+  // A file still being read is not on disk yet: it is visible in the tray but
+  // cannot be sent, and the Send disc waits for it.
+  const reading = attachments.length > refs.length
+  const images = refs.filter((ref) => ref.kind === 'image')
   const blocked = new Set(
     gate ? refs.filter((ref) => attachmentBlocked(ref, gate)).map((ref) => ref.id) : []
   )
@@ -159,8 +164,13 @@ export function Composer({
     grow()
   }, [text])
 
-  const remove = (id: string) =>
-    setAttachments((current) => current.filter((item) => item.ref.id !== id))
+  const remove = (key: string) =>
+    setAttachments((current) => current.filter((item) => item.key !== key))
+
+  const openImage = (image: AttachmentRef) => {
+    const index = images.findIndex((ref) => ref.id === image.id)
+    setViewing({ images, index: Math.max(0, index) })
+  }
 
   const pick = async () => {
     const owner = ownerRef.current
@@ -181,7 +191,7 @@ export function Composer({
   }
 
   const submit = () => {
-    if (streaming || (!text.trim() && !attachments.length)) return
+    if (streaming || reading || (!text.trim() && !refs.length)) return
     // The refusal is checked here, not by disabling the button: the reader
     // should be told what to change, not left with a dead disc.
     const refusal = gate ? attachmentRefusal(refs, gate) : undefined
@@ -236,26 +246,35 @@ export function Composer({
       >
         {attachments.length > 0 && (
           <div className="attach-tray">
-            {attachments.map((item) =>
-              item.ref.kind === 'image' ? (
+            {attachments.map((item) => {
+              const ref = item.ref
+              if (!ref)
+                return (
+                  <AttachmentReading
+                    key={item.key}
+                    item={item}
+                    onRemove={() => remove(item.key)}
+                  />
+                )
+              return ref.kind === 'image' ? (
                 <AttachmentThumb
-                  key={item.ref.id}
-                  ref={item.ref}
+                  key={item.key}
+                  image={ref}
                   preview={item.preview}
-                  muted={blocked.has(item.ref.id)}
-                  onRemove={() => remove(item.ref.id)}
-                  onOpen={() => setViewing(item.ref)}
+                  muted={blocked.has(ref.id)}
+                  onRemove={() => remove(item.key)}
+                  onOpen={() => openImage(ref)}
                 />
               ) : (
                 <AttachmentChip
-                  key={item.ref.id}
-                  ref={item.ref}
-                  muted={blocked.has(item.ref.id)}
-                  onRemove={() => remove(item.ref.id)}
-                  onOpen={() => openAttachment(item.ref)}
+                  key={item.key}
+                  file={ref}
+                  muted={blocked.has(ref.id)}
+                  onRemove={() => remove(item.key)}
+                  onOpen={() => openAttachment(ref)}
                 />
               )
-            )}
+            })}
           </div>
         )}
         <textarea
@@ -339,7 +358,7 @@ export function Composer({
               type="button"
               className="send"
               onClick={submit}
-              disabled={!text.trim() && !attachments.length}
+              disabled={(!text.trim() && !refs.length) || reading}
               aria-label="发送"
               data-name="发送"
             >
@@ -349,7 +368,13 @@ export function Composer({
         </div>
       </div>
       <StatsLine threadId={threadId} />
-      {viewing && <AttachmentViewer ref={viewing} onClose={() => setViewing(null)} />}
+      {viewing && (
+        <AttachmentViewer
+          images={viewing.images}
+          start={viewing.index}
+          onClose={() => setViewing(null)}
+        />
+      )}
     </div>
   )
 }

@@ -15,6 +15,7 @@ import {
   forkDocThread,
   forkThread,
   inheritedNodes,
+  isEmptyConversation,
   NO_ANSWER_NOTE,
   onlyLiveChanged,
   patchNode,
@@ -1357,4 +1358,40 @@ test('只有图没有字的首问不留末尾空行，附件照常跟着', () =>
     }),
     messages
   )
+})
+
+test('对话：没有消息、旁支、笔记、草稿和附件才算空', () => {
+  const fresh = createSession()
+  assert.equal(isEmptyConversation(fresh), true)
+  assert.equal(isEmptyConversation(fresh, { notes: 0 }), true)
+
+  // Notes and a draft live outside the session file but are the reader's work.
+  assert.equal(isEmptyConversation(fresh, { notes: 1 }), false)
+  assert.equal(isEmptyConversation(fresh, { draft: true }), false)
+
+  // A question is content, whether it has words or only an attachment.
+  const asked = append(fresh, fresh.mainThreadId, message('u1', 'user', '问题'))
+  assert.equal(isEmptyConversation(asked), false)
+  const attached = append(
+    fresh,
+    fresh.mainThreadId,
+    message('u2', 'user', '', {
+      attachments: [{ id: 'a1', kind: 'image', name: 'a.png', mime: 'image/png', size: 1 }]
+    })
+  )
+  assert.equal(isEmptyConversation(attached), false)
+
+  // An aside with nothing asked yet is still a thread to lose.
+  const aside = forkThread(fresh, fresh.mainThreadId, 'u1', 'quick')
+  assert.equal(isEmptyConversation(aside.session), false)
+
+  // Any thread beside the main one is a branch, even a hand-edited one.
+  const stray = {
+    ...fresh,
+    threads: {
+      ...fresh.threads,
+      other: { ...fresh.threads[fresh.mainThreadId], id: 'other' }
+    }
+  }
+  assert.equal(isEmptyConversation(stray), false)
 })
