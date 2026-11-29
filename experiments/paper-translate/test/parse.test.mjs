@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  captionNumber,
+  headingLevel,
+  isReferencesHeading,
+  mergeParagraphTexts,
+  numberToRoman,
+  romanToNumber,
+  shouldMergeParagraph,
+  splitAbstract,
+  splitIndexTerms,
+  splitNumberPrefix
+} from '../src/parse.mjs'
+
+test('段落合并：没有句末标点 + 下段小写才合并', () => {
+  assert.equal(shouldMergeParagraph('the model is trained on', 'remotely sensed images.'), true)
+  assert.equal(shouldMergeParagraph('the model is trained.', 'remotely sensed images.'), false)
+  assert.equal(shouldMergeParagraph('the model is trained on', 'Remotely sensed images.'), false)
+  assert.equal(shouldMergeParagraph('', 'lowercase.'), false)
+  assert.equal(shouldMergeParagraph('not finished [12]', 'and continues.'), true)
+  assert.equal(shouldMergeParagraph('not finished. [12]', 'and continues.'), false)
+})
+
+test('段落合并：分页/分栏的碎片合成一段', () => {
+  const merged = mergeParagraphTexts([
+    'The model is trained on',
+    'remotely sensed color images and then',
+    'transferred to HSI.',
+    'A new sentence starts here.'
+  ])
+  assert.deepEqual(merged, [
+    'The model is trained on remotely sensed color images and then transferred to HSI.',
+    'A new sentence starts here.'
+  ])
+})
+
+test('参考文献标题：大写、混合大小写和带编号都识别', () => {
+  assert.equal(isReferencesHeading('REFERENCES'), true)
+  assert.equal(isReferencesHeading('References'), true)
+  assert.equal(isReferencesHeading('VI. REFERENCES'), true)
+  assert.equal(isReferencesHeading('Related Work'), false)
+  assert.equal(isReferencesHeading('Reference'), true)
+})
+
+test('摘要与关键词标签拆开，正文不丢', () => {
+  assert.deepEqual(splitAbstract('Abstract— This paper studies HSI.'), {
+    label: 'Abstract',
+    body: 'This paper studies HSI.'
+  })
+  assert.equal(splitIndexTerms('Index Terms— Blind SR, HSI.'), 'Blind SR, HSI.')
+})
+
+test('标题编号：罗马数字与字母层级', () => {
+  assert.equal(headingLevel('I. INTRODUCTION'), 1)
+  assert.equal(headingLevel('IV. EXPERIMENTS'), 1)
+  assert.equal(headingLevel('A. Supervised Learning'), 2)
+  assert.equal(headingLevel('C. Unsupervised Scheme'), 2)
+  assert.deepEqual(splitNumberPrefix('A. Problem Formulation'), {
+    prefix: 'A.',
+    rest: 'Problem Formulation'
+  })
+})
+
+test('表格/图编号：罗马数字与阿拉伯数字都能读', () => {
+  assert.equal(romanToNumber('XIV'), 14)
+  assert.equal(numberToRoman(14), 'XIV')
+  assert.equal(captionNumber('TABLE III DETAILS', 'table'), 3)
+  assert.equal(captionNumber('Table 12: Results', 'table'), 12)
+  assert.equal(captionNumber('Fig. 7. Results', 'figure'), 7)
+  assert.equal(captionNumber('Figure 9: Results', 'figure'), 9)
+})
+
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { parsePaper } from '../src/parse.mjs'
+import { buildTranslationUnits } from '../src/translate.mjs'
+
+const liangDir = fileURLToPath(new URL('../data/liang2023', import.meta.url))
+const eigenDir = fileURLToPath(new URL('../data/eigensr2025', import.meta.url))
+
+test('liang2023 解析结构：标题、摘要、层级、图表、参考文献和脚注', { skip: !existsSync(liangDir) }, async () => {
+  const paper = await parsePaper(liangDir, 'liang2023')
+  assert.match(paper.title, /^Blind Super-Resolution/)
+  assert.equal(paper.authors.length, 1)
+  assert.match(paper.abstract, /^Hyperspectral image/)
+  assert.match(paper.indexTerms, /^Blind super-resolution/)
+  assert.equal(paper.body.some((block) => block.type === 'heading' && /abstract/i.test(block.source)), false)
+  const headings = paper.body.filter((block) => block.type === 'heading')
+  assert.ok(headings.some((block) => block.source === 'I. INTRODUCTION' && block.level === 1))
+  assert.ok(headings.some((block) => block.source === 'A. Supervised Nonblind Single HSI Super-Resolution' && block.level === 2))
+  assert.ok(headings.some((block) => block.source === 'III. TSBSR FRAMEWORK' && block.level === 1))
+  const figures = paper.body.filter((block) => block.type === 'figure')
+  const tables = paper.body.filter((block) => block.type === 'table')
+  assert.deepEqual(figures.map((figure) => figure.number).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8, 9])
+  assert.deepEqual(tables.map((table) => table.number), [1, 2, 3, 4, 5, 6, 7])
+  assert.match(tables[3].caption, /^TABLE IV /)
+  assert.equal(paper.body.filter((block) => block.type === 'equation').length, 8)
+  assert.equal(paper.body.find((block) => block.type === 'references').entries.length, 53)
+  assert.equal(paper.footnotes.length, 4)
+  assert.equal(paper.typography.bodySize, 10)
+  assert.equal(paper.typography.linePitch, 12)
+  assert.equal(paper.geometry.gap, 6)
+  assert.equal(paper.geometry.marginLeft, 45)
+  assert.equal(paper.geometry.marginRight, 47)
+  const units = buildTranslationUnits(paper)
+  assert.equal(units.some((unit) => paper.footnotes.includes(unit.body)), false)
+  assert.ok(units.some((unit) => unit.id === 'heading:0' && unit.label === 'I.' && unit.body === 'INTRODUCTION'))
+})
+
+test('eigensr2025 解析结构：标题、摘要、两级标题、图表和参考文献', { skip: !existsSync(eigenDir) }, async () => {
+  const paper = await parsePaper(eigenDir, 'eigensr2025')
+  assert.match(paper.title, /^EigenSR/)
+  assert.equal(paper.authors.length, 2)
+  assert.match(paper.abstract, /^Single hyperspectral image/)
+  assert.equal(paper.meta[0].startsWith('Code —'), true)
+  const headings = paper.body.filter((block) => block.type === 'heading')
+  assert.ok(headings.some((block) => block.source === 'Methodology' && block.level === 1))
+  assert.ok(headings.some((block) => block.source === 'Problem Formulation' && block.level === 2))
+  assert.equal(paper.body.filter((block) => block.type === 'figure').length, 6)
+  assert.equal(paper.body.filter((block) => block.type === 'table').length, 5)
+  assert.equal(paper.body.filter((block) => block.type === 'equation').length, 5)
+  assert.equal(paper.body.find((block) => block.type === 'references').entries.length, 54)
+  assert.equal(paper.footnotes.length, 6)
+  assert.equal(paper.typography.bodySize, 10)
+  assert.equal(paper.typography.linePitch, 11)
+  assert.equal(paper.geometry.gap, 21)
+  assert.equal(paper.geometry.marginLeft, 50)
+  assert.equal(paper.geometry.marginRight, 52)
+})

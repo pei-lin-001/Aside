@@ -3,3 +3,8 @@ out
 dist
 .DS_Store
 *.log
+
+# paper-translate experiment: papers, MinerU output and results stay local
+experiments/*/data/
+experiments/*/out/
+experiments/*/.cache/
