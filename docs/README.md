@@ -11,6 +11,12 @@
 - [`interaction.md`](interaction.md) — 交互规则：浮层契约、Esc 归属、选区按钮、进行中的事情属于谁、中途发生什么。
 - [`architecture.md`](architecture.md) — 结构、主对话与分支、上下文预算、提示词、供应商与协议、能力缓存、项目工具、用量与缓存。
 - [`figures.md`](figures.md) — 图示系统：围栏、DOM 与作用域、色调与零件、运行时、widget、安全。
+- [`engineering.md`](engineering.md) — 工程约定：仓库结构与依赖方向、语言与注释、样式与构件、状态、依赖准入、命名、报错与日志、检查。
+- [`api.md`](api.md) — 接口约定：一份定义两种传输、HTTP、错误信封、事件流、长任务、版本、鉴权。
+- [`data.md`](data.md) — 数据约定：今天的数据文件与附件库、SQLite 与内容寻址、迁移、备份、导出、删除语义。
+- [`security.md`](security.md) — 安全：单用户的边界、秘密与令牌、传输、执行批准、审计。
+- [`testing.md`](testing.md) — 测试：单测与场景的分工、怎么写、怎么算通过。
+- [`process.md`](process.md) — 工作流程：任务怎么写、改动怎么提交与审。
 - [`development.md`](development.md) — 跑起来、打包、测试、数据位置、仓库约定。
 - [`tradeoffs.md`](tradeoffs.md) — 已知取舍和有意不做的东西。
 

@@ -9,3 +9,4 @@ dist
 experiments/*/data/
 experiments/*/out/
 experiments/*/.cache/
+.pnpm-store/
