@@ -1,0 +1,298 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { _electron as electron } from 'playwright-core'
+import {
+  E2E_DIR,
+  makeProjectFolder,
+  settingsFor,
+  tempRoot,
+  writeProject,
+  writeSession,
+  writeSettings
+} from './fixtures.mjs'
+import { startFakeModel } from './fakeModel.mjs'
+
+/**
+ * Launching the app the harness drives.
+ *
+ * The rules this file exists to keep:
+ *
+ * - It only ever runs the build in `out-e2e/`, never `out/` (the dev server's)
+ *   and never the app the reader has on screen.
+ * - `ASIDE_USER_DATA` is a folder it has just created under `/tmp/aside-e2e`;
+ *   the main process refuses anything else, and this refuses to start without
+ *   one, so a broken launch cannot silently reach the real data folder.
+ * - The window is created hidden by main (`ASIDE_E2E=1`), so nothing appears on
+ *   the reader's screen and no keystroke of theirs lands in the test.
+ */
+
+const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
+const OUT = join(ROOT, 'out-e2e', 'main', 'index.js')
+const SHOTS = join(E2E_DIR, 'shots')
+
+/**
+ * The PIDs a `ps -x -o pid=,command=` listing says belong to a leftover harness
+ * run.
+ *
+ * Pure, so the rule can be read (and checked) without a process table: a line
+ * has to be an Electron binary and has to carry a profile path under
+ * /tmp/aside-e2e. Nothing else is ever a candidate — in particular not the
+ * reader's own app, whose command line has neither.
+ */
+export function leftoverTargets(listing, { dir = E2E_DIR, self = process.pid } = {}) {
+  const out = []
+  for (const line of listing.split('\n')) {
+    const [pid, ...rest] = line.trim().split(/\s+/)
+    const command = rest.join(' ')
+    if (!pid || !/^\d+$/.test(pid) || Number(pid) === self) continue
+    if (!command.includes(dir)) continue
+    if (!/(^|\/)Electron(\s|$)/.test(command) && !command.includes('Electron Helper')) continue
+    out.push(Number(pid))
+  }
+  return out
+}
+
+/**
+ * Kills a harness app a crashed run left behind.
+ *
+ * A launch that throws between `electron.launch` and the test's own `finally`
+ * leaves a hidden Electron running, and the next run would then share the
+ * machine with it. `leftoverTargets` decides what is ours; this only sends the
+ * signal. A sandbox that forbids `ps` simply yields nothing to kill.
+ */
+function reapLeftovers() {
+  let listing = ''
+  try {
+    listing = execFileSync('ps', ['-x', '-o', 'pid=,command='], { encoding: 'utf8' })
+  } catch {
+    return []
+  }
+  const killed = []
+  for (const pid of leftoverTargets(listing)) {
+    try {
+      process.kill(pid, 'SIGKILL')
+      killed.push(pid)
+    } catch {
+      // Already gone.
+    }
+  }
+  return killed
+}
+
+/** Electron's own binary, resolved through its package rather than guessed. */
+async function electronPath() {
+  const { createRequire } = await import('node:module')
+  const require = createRequire(join(ROOT, 'package.json'))
+  return require('electron')
+}
+
+/**
+ * Launch with a seeded profile and a fake model.
+ *
+ * `seed({ userData, folder, fake })` runs before the app starts and may write
+ * any file the app reads; whatever it returns comes back as `seed` on the
+ * handle. `env` adds to the app's environment.
+ */
+export async function launchApp({ seed, env = {}, label = 'app' } = {}) {
+  if (!existsSync(OUT))
+    throw new Error(`没有找到 ${OUT}，先运行 pnpm e2e:build（out-e2e 是 e2e 专用的构建）`)
+  // A run that crashed before its `finally` may have left the previous app
+  // alive; it would share the machine (and the fake server's port budget) with
+  // this one. Only this build's processes with an e2e profile are reaped.
+  reapLeftovers()
+
+  const fake = await startFakeModel()
+  const root = await tempRoot(label)
+  const userData = join(root, 'data')
+  mkdirSync(userData, { recursive: true })
+  // The main process refuses anything outside a real folder, but a scenario
+  // that already pointed this at the reader's own data must not even launch.
+  if (!userData.startsWith(`${E2E_DIR}/`))
+    throw new Error(`userData 必须在 ${E2E_DIR} 下：${userData}`)
+  const folder = await makeProjectFolder('folder')
+  const seeded = seed ? await seed({ userData, folder, fake, root }) : undefined
+
+  let child
+  let page
+  let consoleLines = []
+  try {
+    child = await electron.launch({
+      executablePath: await electronPath(),
+      // `--user-data-dir` is Chromium's own profile; the app's files follow
+      // ASIDE_USER_DATA. Both point into the same throwaway root. The sandbox
+      // cannot initialise inside this environment and a headless GPU process
+      // would crash the browser before a page loads; neither flag changes what
+      // the renderer does, only how it is hosted.
+      args: [OUT, '--no-sandbox', '--disable-gpu', `--user-data-dir=${join(root, 'chromium')}`],
+      env: {
+        ...process.env,
+        ASIDE_E2E: '1',
+        ASIDE_E2E_KEY: 'e2e-key',
+        ASIDE_USER_DATA: userData,
+        ASIDE_PROJECT_ROOT: ROOT,
+        ...env
+      }
+    })
+    page = await child.firstWindow()
+    page.on('console', (message) => consoleLines.push(`[${message.type()}] ${message.text()}`))
+    page.on('pageerror', (error) => consoleLines.push(`[pageerror] ${error.stack ?? error.message}`))
+  } catch (error) {
+    // A launch that dies halfway still owns a process and a server; leaving
+    // either behind would make the next run fight it for the machine.
+    await child?.close().catch(() => undefined)
+    await fake.close().catch(() => undefined)
+    throw error
+  }
+
+  const handle = {
+    app: child,
+    page,
+    fake,
+    userData,
+    folder,
+    seed: seeded,
+    root,
+    consoleLines,
+    /**
+     * Closes the app first, then the server: a request in flight while the
+     * server dies would report a network error instead of the scenario's own.
+     */
+    async close() {
+      await child.close().catch(() => undefined)
+      await fake.close().catch(() => undefined)
+    },
+    /** A screenshot into /tmp/aside-e2e/shots, for a failure's evidence. */
+    async screenshot(name) {
+      mkdirSync(SHOTS, { recursive: true })
+      const path = join(SHOTS, `${name.replace(/[^\w.-]+/g, '_')}.png`)
+      await page.screenshot({ path }).catch(() => undefined)
+      return path
+    }
+  }
+  return handle
+}
+
+// --- page helpers ---------------------------------------------------------
+
+const COMPOSER = '.composer-page textarea.composer-input'
+
+/** Type a question and press Enter; resolves once the composer is empty again. */
+export async function ask(page, text) {
+  const box = page.locator(COMPOSER)
+  await box.click()
+  await box.fill(text)
+  await box.press('Enter')
+  await page.waitForFunction(
+    (selector) => document.querySelector(selector)?.value === '',
+    COMPOSER,
+    { timeout: 5000 }
+  )
+}
+
+/**
+ * Waits until no answer is streaming: the caret is the app's own "still
+ * arriving" marker, and the composer's stop button is gone.
+ */
+export async function waitForIdle(page, timeout = 20000) {
+  await page.waitForFunction(
+    () => !document.querySelector('.caret') && !document.querySelector('.send-stop'),
+    undefined,
+    { timeout }
+  )
+}
+
+/**
+ * The rail row of one conversation, by the id a scenario seeded. The title is
+ * not a handle: a conversation that has sent anything is renamed by the model.
+ */
+export function railRow(page, ref) {
+  return page.locator(`.rail-item[data-session-id="${ref}"]`)
+}
+
+/**
+ * Clicks a conversation in the rail and waits until it is the one on screen.
+ *
+ * The rail row turns active from the store before the session file is read, so
+ * the row alone is not proof; the column is. Either column counts: a file can
+ * stay open across a switch inside one project, and a conversation fills the
+ * middle column when there is none.
+ */
+export async function switchTo(page, id) {
+  await railRow(page, id).locator('.rail-open').click()
+  await page.waitForFunction(
+    (sessionId) => {
+      const active = document.querySelector('.rail-item.is-active')?.getAttribute('data-session-id')
+      if (active !== sessionId) return false
+      return Boolean(document.querySelector('.file-head') || document.querySelector('.composer-page'))
+    },
+    id,
+    { timeout: 15000 }
+  )
+  // A column can be in place while the session file is still being read; the
+  // rail row's spinner and the file read are the two slow paths, both short.
+  await page.waitForTimeout(150)
+}
+
+/**
+ * Waits until the app is actually showing the answer of a just-sent question,
+ * rather than the empty reply node that exists before the first frame.
+ */
+export async function waitForReply(page, timeout = 10000) {
+  await page.waitForFunction(
+    () => {
+      const carets = document.querySelectorAll('.msg-reply .caret').length
+      const reply = document.querySelector('.msg-reply .prose')
+      return carets > 0 && Boolean(reply)
+    },
+    undefined,
+    { timeout }
+  )
+}
+
+/** Frames, for work that a scenario must let the page finish (a chip, a wash). */
+export async function frames(page, count = 2) {
+  await page.evaluate(
+    (n) =>
+      new Promise((resolve) => {
+        let left = n
+        const tick = () => (--left <= 0 ? resolve() : requestAnimationFrame(tick))
+        requestAnimationFrame(tick)
+      }),
+    count
+  )
+}
+
+/** A press somewhere harmless that is not the selection chip. */
+export async function pressElsewhere(page) {
+  await page.mouse.click(8, 200)
+}
+
+/** The clipboard's text, read through Electron's own clipboard API. */
+async function clipboardText(app) {
+  return app.evaluate(async ({ clipboard }) => clipboard.readText())
+}
+
+/**
+ * A copy is asynchronous (`navigator.clipboard.writeText`), and the clipboard is
+ * shared with everything else on the machine, so reading it once right after a
+ * click can return the previous copy. This parks a sentinel there first and
+ * waits for it to be replaced.
+ */
+export async function copyWith(app, page, action, timeout = 5000) {
+  const SENTINEL = `aside-e2e-${Date.now()}`
+  await app.app.evaluate(({ clipboard }, text) => clipboard.writeText(text), SENTINEL)
+  await action()
+  const deadline = Date.now() + timeout
+  for (;;) {
+    const text = await clipboardText(app.app)
+    if (text && text !== SENTINEL) return text
+    if (Date.now() > deadline) throw new Error('剪贴板没有更新：复制事件没有写出内容')
+    await page.waitForTimeout(50)
+  }
+}
+
+/** Whether the given CSS highlight (the jump wash) is currently registered. */
+export async function hasJumpWash(page) {
+  return page.evaluate(() => Boolean(window.CSS?.highlights?.get('jump-wash')))
+}

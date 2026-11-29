@@ -7,6 +7,8 @@
     "dev": "electron-vite dev --watch",
     "build": "electron-vite build",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test",
+    "e2e": "pnpm -s e2e:build && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-concurrency=1 e2e/*.e2e.mjs",
+    "e2e:build": "electron-vite build --outDir out-e2e",
     "typecheck": "tsc --noEmit",
     "start": "electron-vite preview",
     "dist": "electron-vite build && electron-builder"
@@ -45,6 +47,7 @@
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "playwright-core": "^1.65.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
   }

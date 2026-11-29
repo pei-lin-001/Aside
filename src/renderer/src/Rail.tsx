@@ -100,6 +100,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       <div
         key={session.id}
         className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
+        data-session-id={session.id}
       >
         <button className="rail-open" onClick={() => void openSession(session.id)} title={title}>
           <span className="rail-title">{title}</span>

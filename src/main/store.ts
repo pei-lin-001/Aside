@@ -551,6 +551,12 @@ function secretCrypto(): SecretCrypto {
  */
 export async function keyForProvider(provider: Provider): Promise<string> {
   const clean = normalizeProvider(provider)
+  // The end-to-end harness has no keychain entry to read and its model is a
+  // local fake, so a fixed credential stands in for the reader's. Nothing else
+  // changes: the record is still bound to this endpoint and the header is
+  // built by the same code.
+  if (process.env.ASIDE_E2E === '1' && process.env.ASIDE_E2E_KEY)
+    return process.env.ASIDE_E2E_KEY
   return mutateSecrets(async () => {
     const secrets = await readSecrets()
     if (!Object.prototype.hasOwnProperty.call(secrets, clean.id)) return ''

@@ -11,9 +11,9 @@ import {
   type MenuItemConstructorOptions,
   type WebContents
 } from 'electron'
-import { createReadStream, watch, type FSWatcher } from 'node:fs'
+import { createReadStream, realpathSync, watch, type FSWatcher } from 'node:fs'
 import { open, realpath, rm, stat } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type {
   AttachmentRef,
@@ -75,6 +75,47 @@ import {
 // The folder name is permanent: renaming the product must not orphan sessions.
 app.setName('study-chat')
 
+/**
+ * The end-to-end harness runs the real app against a throwaway folder. The path
+ * has to be set before anything reads one — store.ts, notesStore, attachments
+ * and the capability cache all resolve `userData` lazily but from then on — so
+ * this sits immediately after the name and nowhere else.
+ *
+ * Refused when it is not a real absolute path, or when it would land in the
+ * reader's own data folder: a test run that wrote there would be worse than one
+ * that did not start at all.
+ */
+function applyUserDataOverride(): void {
+  const raw = process.env.ASIDE_USER_DATA
+  if (!raw) return
+  if (!isAbsolute(raw)) throw new Error(`ASIDE_USER_DATA 必须是绝对路径：${raw}`)
+  const real = realpathSync.native(raw)
+  const realAppData = realpathSync.native(app.getPath('appData'))
+  // `~/Library/Application Support/study-chat`, resolved the same way, must not
+  // be reachable through this variable.
+  const ownData = join(realAppData, 'study-chat')
+  if (real === ownData || real.startsWith(`${ownData}/`))
+    throw new Error(`ASIDE_USER_DATA 不能指向应用自己的数据目录：${real}`)
+  app.setPath('userData', real)
+}
+
+applyUserDataOverride()
+
+/**
+ * The e2e build sets this so the window never appears or takes focus: the test
+ * drives it through the DevTools protocol and a visible window would steal the
+ * reader's keyboard. Rendering still runs in full because the window is not
+ * occluded, only not shown.
+ */
+const E2E = process.env.ASIDE_E2E === '1'
+
+/**
+ * The repository the running code came from. A build written to another folder
+ * (`--outDir out-e2e`) still reads `build/` and `node_modules/` from the
+ * project, but `app.getAppPath()` only knows the bundle's own folder.
+ */
+const PROJECT_ROOT = process.env.ASIDE_PROJECT_ROOT ?? app.getAppPath()
+
 // The renderer fetches PDF and image bytes over `aside://` instead of receiving
 // them through IPC. Privileges are only read before `whenReady`, so this cannot
 // move next to the handler below. `standard` gives the two hosts real meaning;
@@ -96,7 +137,7 @@ protocol.registerSchemesAsPrivileged([
 // A packaged build takes its icon from the bundle; a dev window would otherwise
 // show Electron's own icon in the Dock.
 if (!app.isPackaged && process.platform === 'darwin')
-  app.dock?.setIcon(join(app.getAppPath(), 'build/icon.png'))
+  app.dock?.setIcon(join(PROJECT_ROOT, 'build/icon.png'))
 
 /**
  * `fetch` failures hide the real reason one level down, in `cause`; folding it
@@ -205,7 +246,7 @@ const asideForbidden = () => new Response(null, { status: 403, headers: ASIDE_HE
 function pdfjsRoot(): string {
   return app.isPackaged
     ? join(__dirname, '../renderer/pdfjs')
-    : join(app.getAppPath(), 'node_modules/pdfjs-dist')
+    : join(PROJECT_ROOT, 'node_modules/pdfjs-dist')
 }
 
 /**
@@ -414,15 +455,25 @@ function createWindow() {
     height: 860,
     minWidth: 900,
     minHeight: 560,
+    // The e2e harness drives the window without a human: it must never appear,
+    // and must never take the keyboard. `backgroundThrottling` keeps timers,
+    // rAF and paint running at full speed in an unshown window, so a scenario
+    // measures the same app a reader would get.
+    ...(E2E ? { show: false, skipTaskbar: true } : {}),
     backgroundColor: LAUNCH_BACKGROUND[theme],
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 16, y: 18 },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      ...(E2E ? { backgroundThrottling: false } : {})
     }
   })
+
+  // An unshown window must not become the focused one either: a click in the
+  // harness would otherwise be a click on the reader's desktop.
+  if (E2E) win.setFocusable(false)
 
   // External links open in the user's browser, never inside the app shell.
   win.webContents.setWindowOpenHandler(({ url }) => {
