@@ -13,6 +13,10 @@ asarUnpack:
 mac:
   target: dmg
   category: public.app-category.productivity
+  # No Developer ID: ad-hoc sign so the bundle seal is valid on Apple Silicon.
+  # Hardened runtime with an ad-hoc identity fails library validation, so off.
+  identity: '-'
+  hardenedRuntime: false
 win:
   target: nsis
 linux:
