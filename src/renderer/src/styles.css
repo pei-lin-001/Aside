@@ -632,6 +632,28 @@
   color: var(--ink-3);
 }
 
+/* A project that is not the conversation's: the folder is only the row's mark,
+   and the name is the group's disclosure (the chevron's twin). The glyph keeps
+   the same inset as the browsable row's icon; the name starts at the same x. */
+.rail-project-glyph {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding-left: 8px;
+  color: var(--ink-3);
+}
+
+.rail-project-toggle {
+  flex: 1;
+  min-width: 0;
+  height: var(--ctl);
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 var(--icon-gap);
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+}
+
 .rail-chevron-end {
   flex: 0 0 var(--ctl-sm);
   height: var(--ctl-sm);

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { sessionProjectId } from '../../shared/docRef'
 import type { Project, SessionMeta } from '../../shared/types'
 import { Icon } from './icons/Icon'
 import { askConfirm } from './Confirm'
@@ -23,6 +24,9 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   // Only the id matters here: subscribing to the whole session would re-render
   // this list on every streamed frame.
   const currentId = useChat((s) => s.session?.id)
+  // The one project whose files this conversation may browse. A legacy file
+  // session names it in `session.doc`; a plain conversation has none.
+  const currentProject = useChat((s) => (s.session ? sessionProjectId(s.session) : undefined))
   const openSession = useChat((s) => s.openSession)
   const browserProject = useChat((s) => s.browser?.projectId)
   const openBrowser = useChat((s) => s.openBrowser)
@@ -77,6 +81,17 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         ? previous.filter((id) => id !== project.id)
         : [...previous, project.id]
     )
+
+  /**
+   * A project's files belong to its conversations: only the current project's
+   * name opens the file browser. Every other name — and the folder glyph in
+   * it — is the group's disclosure, exactly like the chevron, not a browser
+   * door. A plain conversation therefore browses none of them.
+   */
+  const activateProject = (project: Project) => {
+    if (browserProject === project.id) closeBrowser()
+    else openBrowser(project.id)
+  }
 
   const toggleChats = () => {
     const next = !chatsOpen
@@ -185,18 +200,34 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           return (
             <div className="rail-project" key={project.id}>
               <div className="rail-project-row">
-                <button
-                  className="rail-project-open"
-                  onClick={() =>
-                    browserProject === project.id ? closeBrowser() : openBrowser(project.id)
-                  }
-                  title={project.root}
-                  aria-expanded={browserProject === project.id}
-                  data-browser-anchor={project.id}
-                >
-                  <Icon name="folder" size="sm" />
-                  <span className="rail-project-name">{project.name}</span>
-                </button>
+                {currentProject === project.id ? (
+                  <button
+                    className="rail-project-open"
+                    onClick={() => activateProject(project)}
+                    title={project.root}
+                    aria-expanded={browserProject === project.id}
+                    data-browser-anchor={project.id}
+                  >
+                    <Icon name="folder" size="sm" />
+                    <span className="rail-project-name">{project.name}</span>
+                  </button>
+                ) : (
+                  <>
+                    {/* Not the conversation's project: the folder is a plain
+                        glyph, and only the name discloses the group. */}
+                    <span className="rail-project-glyph" aria-hidden="true">
+                      <Icon name="folder" size="sm" />
+                    </span>
+                    <button
+                      type="button"
+                      className="rail-project-toggle"
+                      onClick={() => toggleProject(project)}
+                      aria-expanded={open}
+                    >
+                      <span className="rail-project-name">{project.name}</span>
+                    </button>
+                  </>
+                )}
                 <button
                   className="rail-del rail-project-new"
                   aria-label="在这个项目里新开对话"
@@ -213,8 +244,8 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                 >
                   <Icon name="trash" size="sm" />
                 </button>
-                {/* The name opens this project's files; this end cap is the
-                    folder's own fold, so both stay one click apart. */}
+                {/* The current project's name opens its files; another
+                    project's name folds the group like this chevron. */}
                 <button
                   type="button"
                   className="rail-chevron-end"

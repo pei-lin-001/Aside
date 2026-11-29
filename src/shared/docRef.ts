@@ -81,3 +81,19 @@ export function sessionProjectId(
   return filled(session.projectId) ? session.projectId : undefined
 }
 
+/**
+ * Whether the current conversation may open a project's file or folder.
+ *
+ * A project's files are its conversations' to read: a plain conversation has
+ * no project, and a conversation in one project must not open another's. An
+ * old file session counts as the project in its `doc`, the same rule the
+ * tools use.
+ */
+export function canOpenProjectFile(
+  session: Pick<Session, 'projectId' | 'doc'> | null | undefined,
+  projectId: string
+): boolean {
+  if (!session || !filled(projectId)) return false
+  return sessionProjectId(session) === projectId
+}
+

@@ -16,7 +16,7 @@
 | 右栏是当前会话的主对话；旁问按今天的规则一层盖一层（`主对话 › 旁问 › …`） | 文件标签页、多个文件并排 |
 | 选中一段 → 以当前对话为父、以文件段落为锚点开一条旁问，右栏打开它 | 整篇旁问、「本文的旁问」列表、文档输入框 |
 | 问过的段落在文件里用 `--aside-wash` 标出，点标记在右栏聚焦那条旁问 | 每份文件一场会话、左栏的文件会话行 |
-| 左栏项目名旁一个文件夹入口：弹出层文件列表（搜索、最近、进目录、返回） | 项目页（`ProjectView`）作为中栏 |
+| 当前对话所属项目的名字旁一个文件夹入口：弹出层文件列表（搜索、最近、进目录、返回） | 项目页（`ProjectView`）作为中栏 |
 | 有项目的对话里 ⌘P 打开文件的模糊搜索（`doc:index` + 本地排序） | 项目页的「最近」、`viewStack` / `返回` |
 | 分支树画真正的连线（├ └ │），当前线程高亮 | 目录树、拖拽、重命名 |
 
@@ -58,13 +58,14 @@
 |---|---|---|
 | 回答正文里的路径、行内代码、相对链接 | `findPathMentions()` / `codePath()`（不变），点击时 `doc:probe` | 文件 → 中栏；目录 → 左栏该项目弹出层停在这个目录 |
 | 工具折叠里的 `read` / `ls` / `grep` / `find` / `write` / `edit` 行 | `node.wire` 按 `ToolCall.id` 取 `path`（不变） | 同上 |
-| 左栏项目名旁的文件夹按钮 | 行自己的 `projectId` | 该项目根的弹出层 |
+| 左栏当前对话所属项目的名字（文件夹图标） | 行自己的 `projectId`，且必须是 `sessionProjectId(session)` 命中的项目 | 该项目根的弹出层；其他项目的名字只展开/收起 |
 | 弹出层 / ⌘P | 列表和索引都是主进程给的相对路径 | 文件 → 中栏 |
-| 旁问头部的文件行（`src/a.ts · L42–45`） | 锚点自带的 `doc` | 那份文件 |
-| 旧的文件会话（`Session.doc`） | 见 3.3 | 打开会话时顺带打开它的文件 |
+| 旁问头部的文件行（`src/a.ts · L42–45`） | 锚点自带的 `doc`；项目必须等于 `sessionProjectId(session)` | 那份文件；不匹配时路径仍是文字，不是入口 |
+| 旧的文件会话（`Session.doc`） | 见 3.3；项目来自 `session.doc` | 打开会话时顺带打开它的文件（仍通过守卫） |
 
 细节：
 
+- **只开当前对话所属项目的文件。** `openFile()` / `openProjectPath()` / `openBrowser()` 都先过 `canOpenProjectFile(session, projectId)`；不匹配静默返回，不弹提示。回答里的路径、工具行、弹出层、⌘P、旁问文件行和旧文件会话都走这三个动作；左栏只有当前对话所属项目的名字有文件入口（2.4）。
 - **一次只开一份文件。** 已经开着一份时，任何入口都替换它：`openFile(doc)` 先清快照（`openDoc = {status:'loading'}`），再读，读到才换 `view.doc`。旧文件的位置留在 `scrollMemory`（键 `docKey`）。同一份文件再点一次什么都不做（`docKey(view.doc) === docKey(doc)` 直接返回），快照、滚动位置、选区都还在。
 - **打开文件不动会话、不停流。** 今天的 `openDocument()` 要 `stop()`，因为它会换会话；现在打开文件只换中栏，右栏还在看同一条线程，正在流回来的回答必须继续（`flushDelta()` 读 `get().session`，没变）。这是这一版比今天简单的地方。
 - **不动右栏的焦点。** 读者正看着第 3 条旁问，从它的回答里点开一个文件：右栏仍是第 3 条，中栏换成那份文件。焦点只由读者自己的动作（面包屑、树、标记、`旁问`）改变。
@@ -72,7 +73,7 @@
 - **Esc 和 ✕ 都关文件。** Esc 只在没有别的东西认领时生效：设置面板、确认框、⌘P、弹出层、`⑂` 树、笔记卡、正在输入文字的输入框（`textarea` / `input`）都不算。实现沿用 `Notebook.tsx` 的写法：一个 window `keydown`，先看 `event.defaultPrevented` 和 `useChat.getState()` 里的几个开关。
 - **换会话关文件**：`openSession()` / `newSession()` 置 `view: {kind:'conversation'}`、`openDoc: null`、`browser: null`、`quickOpen: false`。今天的 `openDoc` 清理逻辑直接搬过来，`viewStack` 的清理删掉。
 - **移除项目**：如果开着的文件属于被移除的项目，关掉文件；弹出层 / ⌘P 也关掉。会话的处置沿用今天（`sessionProjectId()` 命中的会话被删，然后 `openFirst()` / `newSession()`）。
-- **没有项目的对话**：⌘P 不响应；回答里的路径不可点（`ProjectPaths` 为 null，和今天一样）；左栏的项目行仍然能开弹出层（浏览是按项目的，不按当前会话）。
+- **没有项目的对话**：⌘P 不响应；回答里的路径不可点（`ProjectPaths` 为 null，和今天一样）；左栏没有任何一行能开弹出层。项目名只在当前对话属于那个项目时才是文件入口，其余只展开/收起（2.4）。
 
 ### 2.2 右栏：对话与旁问的层叠
 
@@ -178,7 +179,7 @@ src/main
 
 ### 2.4 浏览：左栏弹出层与 ⌘P
 
-**左栏的项目行**：`[folder 图标 + 项目名]` 是打开这个项目的文件弹出层，行尾 `+`（在这个项目里新开对话）、`trash`、`chevron`（收起）不变。点名字不再换中栏（没有项目页了）。
+**左栏的项目行**：只有 `sessionProjectId(session)` 命中的那一行，`[folder 图标 + 项目名]` 打开这个项目的文件弹出层；行尾 `+`（在这个项目里新开对话）、`trash`、`chevron`（收起）不变。其他项目的名字只是一个展开/收起按钮，前面的文件夹图标只是字形：点名字只展开/收起这个项目，和 chevron 一样，没有浏览器的 tooltip、`aria-expanded` 浏览状态或弹出层锚点。没有项目的对话里，没有任何一行打开弹出层；要读一个项目的文件，先在那个项目里有一场对话。点名字不再换中栏（没有项目页了）。
 
 **弹出层** `RailBrowser`（`createPortal` 到 `document.body`，`position: fixed`）：
 
@@ -470,17 +471,17 @@ interface Store {
 
 | 动作 | 做什么 |
 |---|---|
-| `openFile(doc, file?)` | 同一份文件已经开着就直接返回；否则规范化路径 → 压快照（loading 或给定的 file）→ `view: {kind:'file', doc}`、`convoOpen = window.innerWidth >= 1040`、`browser: null`、`quickOpen: false`；**不动** `session`、`focusThreadId`、`stream`；`readFile()` 读到新内容时 `rememberFile()`；没给 `file` 就 `ensureDoc()` |
+| `openFile(doc, file?)` | 先 `canOpenProjectFile(get().session, doc.projectId)`（仅 `kind: 'file'`）；不匹配静默返回。同一份文件已经开着就直接返回；否则规范化路径 → 压快照（loading 或给定的 file）→ `view: {kind:'file', doc}`、`convoOpen = window.innerWidth >= 1040`、`browser: null`、`quickOpen: false`；**不动** `session`、`focusThreadId`、`stream`；`readFile()` 读到新内容时 `rememberFile()`；没给 `file` 就 `ensureDoc()` |
 | `closeFile()` | `view: {kind:'conversation'}`、`openDoc: null`；`focusThreadId` 保留 |
 | `ensureDoc(doc)` / `reloadDoc()` | 沿用今天的 `readFile()`（`reading` 去重、`readSeq` 代次、`missing` / `error` 判定） |
 | `forkDoc(doc, locator, quote)` | 见 5.3；放在 `threads.ts` 和 `fork()` 一起 |
-| `openProjectPath(projectId, path)` | probe：`dir` → `openBrowser()`；`file` → 读 → `openFile()`；`missing` → `文件不在了`；错误照旧 `notifyError` |
-| `openBrowser(projectId, path)` / `closeBrowser()` / `enterBrowserDir(path)` | 弹出层；`openBrowser` 顺带 `railOpen = true` 与 `ensureDir()` |
+| `openProjectPath(projectId, path)` | 先 `canOpenProjectFile(get().session, projectId)`；不匹配静默返回。probe：`dir` → `openBrowser()`；`file` → 读 → `openFile()`；`missing` → `文件不在了`；错误照旧 `notifyError` |
+| `openBrowser(projectId, path)` / `closeBrowser()` / `enterBrowserDir(path)` | 弹出层；`openBrowser` 先 `canOpenProjectFile(get().session, projectId)`，不匹配静默返回；打开时顺带 `railOpen = true` 与 `ensureDir()` |
 | `ensureDir(projectId, path)` | 不变（今天的实现直接用） |
 | `openQuickOpen()` / `closeQuickOpen()` / `setConvoOpen(open)` / `setRailOpen(open)` | 开关；`setRailOpen()` 同时写 `localStorage`（今天的 `study-rail` 键搬进 store） |
 | `setView` | 删（没有第二种 view 要单独设） |
 
-`openSession()` / `newSession()`：`view: {kind:'conversation'}`、`openDoc: null`、`browser: null`、`quickOpen: false`（不再碰 `viewStack` / `asidesOpen`）；`openSession()` 末尾 `if (session.doc) void get().openFile(session.doc)`（3.3）。`removeProject()`：删掉 `pageGone` 分支，加「开着的文件/弹出层属于这个项目就关掉」。
+`openSession()` / `newSession()`：`view: {kind:'conversation'}`、`openDoc: null`、`browser: null`、`quickOpen: false`（不再碰 `viewStack` / `asidesOpen`）；`openSession()` 末尾 `if (session.doc) void get().openFile(session.doc)`（3.3）。旧文件会话的项目来自 `session.doc`，所以这条 `openFile()` 仍通过守卫。`removeProject()`：删掉 `pageGone` 分支，加「开着的文件/弹出层属于这个项目就关掉」。
 
 ### 5.3 开一条文件旁问
 
@@ -576,7 +577,7 @@ forkDoc(doc, locator, quote) {
 |---|---|
 | `src/shared/types.ts` | `Anchor` 加 `doc` / `after`；`Thread.excerpt`；`DocIndex`；删 `ChatRequest.document`；`Api.indexDocFiles` |
 | `src/shared/sessionSchema.ts` | `SESSION_SCHEMA = 3`；锚点读写的 `doc` / `after`；`excerpt` 校验 |
-| `src/shared/docRef.ts` | 删 `docSessionMeta()` / `recentDocs()`；其余不动 |
+| `src/shared/docRef.ts` | 删 `docSessionMeta()` / `recentDocs()`；加 `canOpenProjectFile(session, projectId)` |
 | `src/shared/prompts.ts` | 删 `DocumentSection` / `documentSectionText()`、`systemPromptFor` 的 `document`；`DOC_ASIDE_PROMPT` 首句改写 |
 | `src/shared/toolSchemas.ts` | `toolSchemas()` 去掉 `readOnly`；`mutates` 保留 |
 | `src/main/agent.ts` | 删 `readOnly` / 只读拒绝 / `document`；`toolSchemas()` 无参 |
@@ -593,7 +594,7 @@ forkDoc(doc, locator, quote) {
 | `src/renderer/src/Composer.tsx` | 删 `onSend` / `onFocus` / `docLoading` |
 | `src/renderer/src/presets.ts` | `usesMainPreset(threadId, mainThreadId)`；`resolvePreset` 不再看 `session.doc` |
 | `src/renderer/src/App.tsx` | 两种视图；`FileView` + `QuickOpen` + `RailBrowser`；`railOpen` 从 store 来 |
-| `src/renderer/src/Rail.tsx` | 项目名打开弹出层；删 `session.doc` 的 `file` 图标与 `openProject`；删「对话」分组以外不变 |
+| `src/renderer/src/Rail.tsx` | 当前对话所属项目的名字打开弹出层，其他项目名只展开/收起（文件夹图标只是字形）；删 `session.doc` 的 `file` 图标与 `openProject`；删「对话」分组以外不变 |
 | `src/renderer/src/store/types.ts` | `View` 两种；store 字段与动作（5.2） |
 | `src/renderer/src/store/index.ts` | 新 slice、初始状态 |
 | `src/renderer/src/store/stream.ts` | 删 `documentSource()` / `documentBlocker()` / `askAside()` / 快照参数；`admit` / `writeTurn` / `send` / `retry` 瘦身 |
@@ -624,7 +625,7 @@ forkDoc(doc, locator, quote) {
 2. **上下文**：`planExcerpt`、`requestPlan` / `promptReserve`、`systemPromptFor` 去 `document`、`agent.ts` 去 `readOnly`、`toolSchemas()` 去参、`DOC_ASIDE_PROMPT` 首句、`store/stream.ts` 去快照与 `documentSource`、`StatsLine` 瘦身。验收：`docExcerpt` / `docContext` / `prompts` / `session`（首问字节）测试；手工：改一句主对话的系统提示来源后，主对话与旁问的 system 仍然相同（DevTools 里比一次）。
 3. **中栏**：`View` 两种、`store/file.ts`、`FileView` + 页眉 + 纸面 + 代码行号 + 标记 + 选区 `旁问` + watch / reload / 滚动 / Esc；`App` 的 switch；删 `DocumentView` / `ProjectView` / `view.ts` / `store/view.ts` / `viewStack` / `asidesOpen`；`panes.test.mjs` 改。验收：整套测试；手工：打开一份 README、一份千行 TS、一份 GBK 的 txt、一个空文件、一份 300 KB 的 md（`已截断`）、一个二进制（停在原处一句错误）；在每种里划选，`span[data-src]` 的值与源文件对得上；代码长行横向滚动时行号不动。
 4. **右栏**：`rightPane()`、`Margin` 的主对话层与文件行、`✕` 分层、标记点击、`forkDoc`、`Composer` / `Conversation` 去参、`presets` 去 `hasDoc`。验收：`rightPane` / `presets` 测试；手工：文件开着时右栏是主对话；划一段 → `旁问` → 右栏是它、原文出现朱色浅底；输入框连问两句都在同一条旁问里；`⑂` 里跳另一条、`✕` 回主对话、再 `✕` 收起、页眉 `对话` 叫回来；`✕` 关文件后右栏回到「没有焦点就收起」。
-5. **浏览**：`doc:index`、preload、`Api`、`fileBrowser.ts`、`recentFiles.ts`、`RailBrowser`、`QuickOpen`、`railOpen` 进 store、`openProjectPath` 的目录分支。验收：`fileBrowser` / `recentFiles` 测试；手工：项目行打开弹出层、进两级目录再返回、搜索过滤、最近列表；⌘P 在项目对话里有结果、在没有项目的对话里不响应、项目文件夹移走后一句 `项目文件夹不在了`；路径点开目录会展开左栏并停在那一层。
+5. **浏览**：`doc:index`、preload、`Api`、`fileBrowser.ts`、`recentFiles.ts`、`RailBrowser`、`QuickOpen`、`railOpen` 进 store、`openProjectPath` 的目录分支。验收：`fileBrowser` / `recentFiles` 测试；手工：当前项目的行打开弹出层、其他项目行只展开/收起、进两级目录再返回、搜索过滤、最近列表；⌘P 在项目对话里有结果、在没有项目的对话里不响应、项目文件夹移走后一句 `项目文件夹不在了`；路径点开目录会展开左栏并停在那一层。
 6. **树连线**：`threadOutline` 的 `last` / `guides`、`ThreadTree` 的标记与 CSS。验收：`session` 测试的两条新断言；手工：深三层、多兄弟、孤儿线程，两个主题各看一眼；当前线程仍高亮。
 7. **旧会话与收尾**：`openSession` 顺手开文件、`persist` 去 `force`、`Notebook` 去 `pinSession`、`projects.ts` 清理、删掉不再用的 CSS 与测试；`docs/vision.md` 的布局一节、`docs/architecture.md` 的「正文与锚点」、`docs/plan/stage-2-files.md` 顶部标注由本文取代（lead 写）。验收：全套测试；手工：打开一场旧的文件会话，文件自动打开、旧旁问的段落有浅底、点一条能在右栏接着问。
 

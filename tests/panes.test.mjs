@@ -47,6 +47,10 @@ test('右栏通过 rightPane 决定显示哪一层', async () => {
   assert.doesNotMatch(margin, /DocAsideList|asidesOpen/, '右栏还留着过渡的旁问列表')
   // The focused aside names the file it was cut from, above its quote.
   assert.match(margin, /branch-doc/, '旁问头部没有文件行')
+  // The file line opens only the conversation's own project; an anchor from
+  // another project stays text.
+  assert.match(margin, /sessionProjectId/, '旁问文件行没有按当前项目判断')
+  assert.match(margin, /anchor\.doc\.projectId === projectId/, '旁问文件行没有比较项目')
 })
 
 // The file's header is the only way back to the conversation in a narrow
@@ -104,17 +108,72 @@ test('代码行号在 [data-src] 之外', async () => {
   assert.doesNotMatch(source, /doc-ln"[^>]*data-src/, '行号自己带了 data-src')
 })
 
-// 5: browsing moved from the project page into the rail's popover; the row is
-// a plain conversation row again, and the project's name opens its files.
-test('左栏的项目名打开文件弹出层，会话行不再带 file 图标', async () => {
+// 5: a project's files belong to its conversations. Only the current project's
+// name opens the rail's browser; every other name is the group's disclosure,
+// like the chevron, and its folder glyph is only a mark. A plain conversation
+// browses none.
+test('左栏只有当前对话所属项目的名字打开文件弹出层', async () => {
   const rail = await read('Rail.tsx')
   assert.doesNotMatch(
     rail,
     /session\.doc\s*&&\s*<Icon name="file"/,
     'Rail 还在给带 doc 的会话行加 file 图标'
   )
-  assert.match(rail, /openBrowser\(project\.id\)/, '项目名没有打开文件弹出层')
+  assert.match(rail, /sessionProjectId/, 'Rail 没有取当前对话的项目')
+  assert.match(rail, /currentProject === project\.id/, 'Rail 没有按当前项目区分项目行')
+  assert.match(rail, /openBrowser\(project\.id\)/, '当前项目没有打开文件弹出层')
+  assert.match(
+    rail,
+    /currentProject === project\.id \?[\s\S]{0,200}onClick=\{\(\) => activateProject\(project\)\}/,
+    '当前项目名没有打开文件的处理'
+  )
+  assert.match(
+    rail,
+    /currentProject === project\.id \?[\s\S]{0,260}title=\{project\.root\}/,
+    '当前项目没有根路径 tooltip'
+  )
+  assert.match(
+    rail,
+    /currentProject === project\.id \?[\s\S]{0,360}data-browser-anchor=\{project\.id\}/,
+    '当前项目没有弹出层锚点'
+  )
+  assert.match(
+    rail,
+    /<span className="rail-project-glyph" aria-hidden="true">/,
+    '其他项目没有把文件夹图标做成普通字形'
+  )
+  assert.match(
+    rail,
+    /rail-project-toggle[\s\S]{0,160}toggleProject\(project\)/,
+    '其他项目名没有只展开/收起'
+  )
+  assert.equal((rail.match(/title=\{project\.root\}/g) || []).length, 1, '根路径 tooltip 不止当前项目一处')
+  assert.equal(
+    (rail.match(/data-browser-anchor=\{project\.id\}/g) || []).length,
+    1,
+    '弹出层锚点不止当前项目一处'
+  )
   assert.doesNotMatch(rail, /onClick=\{\(\) => openProject\(/, '项目名还在打开项目页')
+})
+
+test('打开文件、路径和弹出层的 store 动作按当前项目静默守卫', async () => {
+  const file = await read('store/file.ts')
+  assert.match(
+    file,
+    /canOpenProjectFile\(get\(\)\.session, doc\.projectId\)/,
+    'openFile 没有项目守卫'
+  )
+  assert.match(
+    file,
+    /canOpenProjectFile\(get\(\)\.session, projectId\)/,
+    'openProjectPath 没有项目守卫'
+  )
+  const browse = await read('store/browse.ts')
+  assert.match(
+    browse,
+    /canOpenProjectFile\(get\(\)\.session, projectId\)/,
+    'openBrowser 没有项目守卫'
+  )
 })
 
 test('App 渲染 RailBrowser 与 QuickOpen，左栏开关来自 store', async () => {

@@ -1,4 +1,4 @@
-import { docKey, docLabel, normalizeDocPath } from '../../../shared/docRef'
+import { canOpenProjectFile, docKey, docLabel, normalizeDocPath } from '../../../shared/docRef'
 import { describeError } from '../../../shared/errors'
 import type { DocFile, DocProbe, DocRef } from '../../../shared/types'
 import { planExcerpt } from '../documentContext'
@@ -87,6 +87,10 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
 
   return {
     async openFile(doc, file) {
+      // A project's files belong to its conversations. Every door — the rail,
+      // ⌘P, a path, an old aside — ends here, so a mismatch is refused once,
+      // quietly: the reader did not ask for an error and there is nothing to do.
+      if (doc.kind === 'file' && !canOpenProjectFile(get().session, doc.projectId)) return
       // The path is spelling as the reader wrote it; the key folds it, but the
       // stored ref should read the same way everywhere.
       const target: DocRef =
@@ -131,6 +135,9 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
     },
 
     async openProjectPath(projectId, path) {
+      // Do not probe or read another project's path. The final openFile() /
+      // openBrowser() guard covers a session switched while this awaited.
+      if (!canOpenProjectFile(get().session, projectId)) return
       const relative = normalizeDocPath(path)
       let probes: DocProbe[] = []
       try {

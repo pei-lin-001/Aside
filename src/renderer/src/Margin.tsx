@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/shallow'
-import { docKey, docLabel, normalizeDocPath } from '../../shared/docRef'
+import { docKey, docLabel, normalizeDocPath, sessionProjectId } from '../../shared/docRef'
 import type { MessageNode, Thread } from '../../shared/types'
 import { resolveAnchor } from './anchor'
 import { Conversation } from './Conversation'
@@ -53,6 +53,7 @@ export function Margin() {
   const view = useChat((s) => s.view)
   const convoOpen = useChat((s) => s.convoOpen)
   const mainThreadId = useChat((s) => s.session?.mainThreadId)
+  const projectId = useChat((s) => (s.session ? sessionProjectId(s.session) : undefined))
   const focusId = useChat((s) => s.focusThreadId)
   const known = useChat((s) => Boolean(s.focusThreadId && s.session?.threads[s.focusThreadId]))
   const focus = useChat((s) => s.focus)
@@ -174,7 +175,11 @@ export function Margin() {
         }))
       : [{ id: pane.threadId, label: '主对话', current: true }]
 
-  const docTarget = anchor && anchor.doc.kind === 'file' ? anchor.doc : null
+  // A project's file can be opened only from a conversation in that project.
+  // An old or hand-edited aside whose anchor is elsewhere still says where it
+  // came from, but the line is text, not a door.
+  const docTarget =
+    anchor && anchor.doc.kind === 'file' && anchor.doc.projectId === projectId ? anchor.doc : null
   const docPath = anchor
     ? anchor.doc.kind === 'file'
       ? normalizeDocPath(anchor.doc.path)

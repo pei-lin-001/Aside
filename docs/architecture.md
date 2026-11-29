@@ -45,7 +45,7 @@ src/renderer/src/  React 界面
   Markdown.tsx  流式 Markdown、公式、代码高亮、图示接入
   DocMarkdown.tsx  文件的 Markdown：回答的插件链 + 位置映射与标记
   SourceCode.tsx  整文件代码：逐行位置、行号、横向滚动
-  RailBrowser.tsx  左栏项目名的文件弹出层
+  RailBrowser.tsx  左栏当前项目名的文件弹出层
   QuickOpen.tsx  ⌘P 快速打开
   session.ts    纯函数：会话树、上下文继承、裁剪、token 估算、分支树
   anchor.ts     选区的 locator 与按当前文本回找
@@ -168,11 +168,11 @@ export type DocRef =
   | { kind: 'draft'; draftId: string }
 ```
 
-`src/shared/docRef.ts` 是两边共用的一小套规则：`normalizeDocRef()` 校验从磁盘读回来的值，坏值丢弃；`normalizeDocPath()` 只折路径写法（`//`、开头的 `./`、结尾的 `/`），不折大小写、不做 Unicode 归一化；`docKey()` 给出一个文件的键（`file:<projectId>:<path>`）；`docLabel()` 取名字；`sessionProjectId()` 给出会话的工具根（旧文档会话看 `doc.projectId`，普通对话看 `session.projectId`）。修订删掉了「一份正文一场会话」的两个查询（`docSessionMeta()` / `recentDocs()`）：文件不再有会话，最近打开过的文件是界面状态（`recentFiles.ts`，`localStorage` 的 `study:recent-files`），不进会话文件。`SessionMeta.doc` 只为旧会话保留，索引仍然只读它。
+`src/shared/docRef.ts` 是两边共用的一小套规则：`normalizeDocRef()` 校验从磁盘读回来的值，坏值丢弃；`normalizeDocPath()` 只折路径写法（`//`、开头的 `./`、结尾的 `/`），不折大小写、不做 Unicode 归一化；`docKey()` 给出一个文件的键（`file:<projectId>:<path>`）；`docLabel()` 取名字；`sessionProjectId()` 给出会话的工具根（旧文档会话看 `doc.projectId`，普通对话看 `session.projectId`）；`canOpenProjectFile()` 回答当前对话能不能开某个项目的文件——普通对话没有项目，A 项目的对话不能开 P 项目的文件，旧文档会话按 `doc.projectId` 算。修订删掉了「一份正文一场会话」的两个查询（`docSessionMeta()` / `recentDocs()`）：文件不再有会话，最近打开过的文件是界面状态（`recentFiles.ts`，`localStorage` 的 `study:recent-files`），不进会话文件。`SessionMeta.doc` 只为旧会话保留，索引仍然只读它。
 
 ### 打开与关闭
 
-`view` 是 store 的一份状态，`{ kind: 'conversation' } | { kind: 'file', doc: DocRef }`，不落盘。`openFile()` 规范化路径、压快照（`openDoc`：loading / ready / missing / error，加上文本、编码、hash、字节数和是否截断）、`view: file`，并按窗口宽度设 `convoOpen`（≥ 1040 为开）；`closeFile()` 只把中栏交回对话。一次只开一份：同一份文件再点一次直接返回，快照、滚动位置和选区都还在；换一份先清快照再读，旧文件的位置留在 `scrollMemory`（键是 `docKey`）。
+`view` 是 store 的一份状态，`{ kind: 'conversation' } | { kind: 'file', doc: DocRef }`，不落盘。`openFile()` / `openProjectPath()` / `openBrowser()` 都先过 `canOpenProjectFile(session, projectId)`：只有当前对话所属项目（旧文档会话看 `session.doc`）的文件和目录能打开，不匹配时静默返回，不弹提示。`openFile()` 规范化路径、压快照（`openDoc`：loading / ready / missing / error，加上文本、编码、hash、字节数和是否截断）、`view: file`，并按窗口宽度设 `convoOpen`（≥ 1040 为开）；`closeFile()` 只把中栏交回对话。一次只开一份：同一份文件再点一次直接返回，快照、滚动位置和选区都还在；换一份先清快照再读，旧文件的位置留在 `scrollMemory`（键是 `docKey`）。
 
 打开文件不动 `session`、不动 `stream`、不动 `focusThreadId`：右栏正在看的线程还在，流回来的回答继续写进同一个会话。关掉文件回到对话，右栏按 `rightPane()` 的规则（有焦点就是那条旁问，否则收起）。`✕` 和 `Esc` 都关文件，但 Esc 要先没有被别的东西认领：设置面板、确认框、⌘P、弹出层、分支树、笔记卡和正在输入的 `input` / `textarea` 都排在它前面。
 
@@ -256,9 +256,9 @@ export interface DocumentExcerpt {
 
 ### 浏览：左栏弹出层与 ⌘P
 
-左栏的项目名打开一份弹出层（`RailBrowser`，`createPortal` 到 `document.body`）：项目名、搜索框、`最近`（最多 6 条）和目录内容；目录在前、文件在后，`localeCompare` 排序；搜索只过滤当前目录（递归是 ⌘P 的事），没有搜索词时 `Backspace` 返回上一层。`doc:list` 一次 300 项，超出写 `300 / 1234`；项目文件夹不在了写一句错误。`fileBrowser.ts` 是纯规则（`filterEntries()` / `joinPath()` / `parentOf()` / `crumbsOf()` / `rankFiles()`）。
+左栏只有当前对话所属项目的名字打开一份弹出层（`RailBrowser`，`createPortal` 到 `document.body`）；其他项目的名字只展开/收起，文件夹图标只是字形，和 chevron 一样，没有浏览器 tooltip 和弹出层锚点；普通对话没有一行能打开。弹出层里有项目名、搜索框、`最近`（最多 6 条）和目录内容；目录在前、文件在后，`localeCompare` 排序；搜索只过滤当前目录（递归是 ⌘P 的事），没有搜索词时 `Backspace` 返回上一层。`doc:list` 一次 300 项，超出写 `300 / 1234`；项目文件夹不在了写一句错误。`fileBrowser.ts` 是纯规则（`filterEntries()` / `joinPath()` / `parentOf()` / `crumbsOf()` / `rankFiles()`）。
 
-⌘P（`QuickOpen`）只在当前会话有项目时响应：打开即 `doc:index`（复用 `walkFiles()`，忽略规则和 `find` 一字不差，上限 4000），同时读最近文件；空搜索词先列最近 8 条，有词用 `rankFiles()` 排序；↑↓ 移动、Enter 打开、Esc 关闭。两个入口都走 `openProjectPath()`：`doc:probe` 说目录就开弹出层，说文件就先读再 `openFile()`，`missing` 报 `文件不在了`。
+⌘P（`QuickOpen`）只在当前会话有项目时响应，而且项目就是 `sessionProjectId(session)`：打开即 `doc:index`（复用 `walkFiles()`，忽略规则和 `find` 一字不差，上限 4000），同时读最近文件；空搜索词先列最近 8 条，有词用 `rankFiles()` 排序；↑↓ 移动、Enter 打开、Esc 关闭。两个入口都走 `openProjectPath()`：`doc:probe` 说目录就开弹出层，说文件就先读再 `openFile()`，`missing` 报 `文件不在了`。
 
 ### 旧文档会话
 

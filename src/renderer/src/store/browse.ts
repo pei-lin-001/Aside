@@ -1,4 +1,8 @@
-import { normalizeDocPath, sessionProjectId } from '../../../shared/docRef'
+import {
+  canOpenProjectFile,
+  normalizeDocPath,
+  sessionProjectId
+} from '../../../shared/docRef'
 import type { BrowseSlice, SliceCreator } from './types'
 
 /** Today's rail key, now written from the store so a path click can unfold it. */
@@ -23,6 +27,9 @@ export function initialRailOpen(): boolean {
  */
 export const browseSlice: SliceCreator<BrowseSlice> = (set, get) => ({
   openBrowser(projectId, path = '') {
+    // The rail only offers the current conversation's project; this guard also
+    // covers a path click and a session switched while a popover was open.
+    if (!canOpenProjectFile(get().session, projectId)) return
     const target = normalizeDocPath(path)
     // The popover hangs beside the rail, so the rail has to be there.
     set({ browser: { projectId, path: target }, railOpen: true, quickOpen: false })

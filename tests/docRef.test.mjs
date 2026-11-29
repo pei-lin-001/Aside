@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  canOpenProjectFile,
   docKey,
   docLabel,
   normalizeDocPath,
@@ -104,6 +105,24 @@ test('sessionProjectId：文件正文给项目，其余看会话自己的 projec
   // Hand-edited files: a field that is not a non-empty string is no field.
   assert.equal(sessionProjectId({ projectId: 42 }), undefined)
   assert.equal(sessionProjectId({ projectId: 'p1', doc: file('a.md', '') }), 'p1')
+})
+
+test('canOpenProjectFile：只允许当前对话所属项目打开它的文件', () => {
+  // Same project: the one allowed case.
+  assert.equal(canOpenProjectFile({ projectId: 'p1' }, 'p1'), true)
+  // A conversation in another project cannot open it.
+  assert.equal(canOpenProjectFile({ projectId: 'p1' }, 'p2'), false)
+  // A plain conversation has no project to open.
+  assert.equal(canOpenProjectFile({}, 'p1'), false)
+  assert.equal(canOpenProjectFile(null, 'p1'), false)
+  assert.equal(canOpenProjectFile(undefined, 'p1'), false)
+  assert.equal(canOpenProjectFile({ projectId: 'p1' }, ''), false)
+  // An old file session's project comes from session.doc.
+  assert.equal(canOpenProjectFile({ doc: file('a.md', 'p2') }, 'p2'), true)
+  assert.equal(canOpenProjectFile({ doc: file('a.md', 'p2') }, 'p1'), false)
+  // The doc wins when both are set, as it does for the tool root.
+  assert.equal(canOpenProjectFile({ projectId: 'p1', doc: file('a.md', 'p2') }, 'p1'), false)
+  assert.equal(canOpenProjectFile({ projectId: 'p1', doc: file('a.md', 'p2') }, 'p2'), true)
 })
 
 test('normalizeDocPath 与 docKey 用同一套折法，不改大小写与 Unicode', () => {
