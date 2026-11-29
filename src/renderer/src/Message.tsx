@@ -8,6 +8,7 @@ import { ErrorNote } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
 import { estimateMessageHeight } from './contentVisibility'
 import { LiveMarkdown, MarkdownView } from './Markdown'
+import { QuoteCard } from './QuoteCard'
 import {
   elapsedSeconds,
   liveSteps,
@@ -570,49 +571,18 @@ const SentQuotes = memo(function SentQuotes({
   return (
     <div className="msg-quotes">
       {quotes.map((quote, index) => {
-        const path = quotePath(quote.doc)
-        const place = quotePlace(quote.locator)
         const openable =
           quote.doc.kind === 'file' && canOpenProjectFile(session, quote.doc.projectId)
-        const body = (
-          <>
-            <div className="quote-head">
-              <span className="quote-path" title={path}>
-                {path}
-              </span>
-              {place && <span className="quote-place">{place}</span>}
-            </div>
-            <div className="quote-body">
-              <MarkdownView content={quote.text} scope={`${nodeId}-q${index}`} />
-            </div>
-          </>
-        )
-        if (!openable) {
-          return (
-            <div className="msg-quote" key={index}>
-              {body}
-            </div>
-          )
-        }
         return (
-          <div
-            className="msg-quote is-open"
+          <QuoteCard
             key={index}
-            role="button"
-            tabIndex={0}
-            onClick={(event) => {
-              // A link or a code block's copy button keeps its own action.
-              if ((event.target as Element).closest('a, button')) return
-              jumpToDoc(quote.doc, quote.locator)
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' && event.key !== ' ') return
-              event.preventDefault()
-              jumpToDoc(quote.doc, quote.locator)
-            }}
-          >
-            {body}
-          </div>
+            text={quote.text}
+            path={quotePath(quote.doc)}
+            place={quotePlace(quote.locator)}
+            scope={`${nodeId}-q${index}`}
+            voice="message"
+            onJump={openable ? () => jumpToDoc(quote.doc, quote.locator) : undefined}
+          />
         )
       })}
     </div>

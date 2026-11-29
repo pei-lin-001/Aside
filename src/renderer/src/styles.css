@@ -41,6 +41,9 @@
   --accent-ink: #16493c;
   --accent-wash: #d7ddd4;
   --code-wash: color-mix(in srgb, var(--accent) 9%, transparent);
+  /* The brief wash on a passage a quote just jumped to: a light tint of the
+     accent, never the vermilion, which belongs to asides alone. */
+  --jump-wash: color-mix(in srgb, var(--accent) 16%, transparent);
 
   /* Vermilion is a mark, not a scheme: it appears only where the reader forks
      from a passage (docs/design.md §三). --aside-ink carries it as text (5.6:1
@@ -214,6 +217,8 @@
   --accent-ink: #9ccbb8;
   --accent-wash: #25332d;
   --code-wash: color-mix(in srgb, var(--accent) 11%, transparent);
+  /* The same green tint, lifted enough to read on the dark paper. */
+  --jump-wash: color-mix(in srgb, var(--accent) 26%, transparent);
 
   /* Vermilion keeps its meaning and its exclusive usage list (design.md §三). */
   --aside: #e8714f;
@@ -1336,9 +1341,9 @@
   overflow: hidden;
 }
 
-/* A quote inside a message or the composer: the file's own words on a quiet
-   tint, cut to three lines, with the path and the place above as data. The
-   tint rather than a frame keeps it part of the paper; nothing explains it. */
+/* A quote inside a message or the composer: one row of path, place and a plain
+   summary, or the passage itself when opened. The tint rather than a frame keeps
+   it part of the paper; the expansion is the card's own, not the thread's. */
 .quote-tray {
   display: flex;
   flex-direction: column;
@@ -1359,6 +1364,7 @@
   min-width: 0;
   border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
+  cursor: pointer;
   transition: background var(--fast) var(--ease);
 }
 
@@ -1371,15 +1377,13 @@
   border-radius: var(--r-md);
 }
 
-.msg-quote.is-open {
-  cursor: pointer;
-}
-
-.msg-quote.is-open:hover {
+.quote-chip:hover,
+.msg-quote:hover {
   background: color-mix(in srgb, var(--ink) 8%, transparent);
 }
 
-.msg-quote.is-open:focus-visible {
+.quote-chip:focus-visible,
+.msg-quote:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
@@ -1389,11 +1393,20 @@
   align-items: baseline;
   gap: 8px;
   min-width: 0;
-  margin-bottom: 2px;
+  margin-bottom: 0;
   font-family: var(--mono);
   font-size: var(--fs-2xs);
   line-height: 1.6;
   color: var(--ink-3);
+}
+
+.quote-chip .quote-head {
+  /* The absolute remove button sits over this row; keep the summary clear. */
+  padding-right: 18px;
+}
+
+.is-open .quote-head {
+  margin-bottom: 4px;
 }
 
 .quote-path {
@@ -1401,6 +1414,8 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  flex: 0 1 auto;
+  max-width: 46%;
 }
 
 .quote-place {
@@ -1408,13 +1423,65 @@
   font-variant-numeric: tabular-nums;
 }
 
-.quote-body {
-  /* Rendered markdown is block children, so the three lines are a height. */
-  max-height: calc(1.62em * 3);
+/* The path is the jump target, so it alone answers hover like a link. The rest
+   of the header opens and closes the card. */
+.quote-jump {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  max-width: 60%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quote-jump .quote-path {
+  max-width: none;
+}
+
+.quote-jump:hover .quote-path {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.quote-jump:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+}
+
+.quote-summary {
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--read);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.quote-body {
   font-family: var(--read);
   font-size: var(--fs-sm);
   color: var(--ink-2);
+}
+
+.quote-body.is-expanded {
+  /* The passage scrolls inside the card, so opening a long quote does not
+     stretch the message or the composer past the window. */
+  max-height: 40vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
 }
 
 .quote-body .prose {
@@ -2307,7 +2374,38 @@ button.branch-doc:hover {
   }
 }
 
-/* --- composer ------------------------------------------------------------- */
+/* A passage a quote just jumped to, for about two seconds. The highlight API
+   paints the range without adding nodes; the overlay carries the fade and
+   stands in where the API is unavailable. */
+::highlight(jump-wash) {
+  background-color: var(--jump-wash);
+  color: inherit;
+}
+
+.jump-wash-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.8s linear;
+}
+
+.jump-wash-layer.is-fading {
+  opacity: 0;
+}
+
+.jump-wash-rect {
+  position: absolute;
+  border-radius: 2px;
+  background: var(--jump-wash);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jump-wash-layer {
+    transition: none;
+  }
+}
 
 .composer {
   flex: 0 0 auto;
@@ -6466,6 +6564,9 @@ button.crumb:hover {
 .file-scroll {
   padding-top: 24px;
   padding-bottom: var(--note-dock-clear);
+  /* The jump wash is absolutely positioned against the scrolled content, so it
+     moves with the passage instead of staying under the reader's pointer. */
+  position: relative;
 }
 
 /* A page-sized error is one sentence in danger ink; the sentence is the whole
@@ -6532,6 +6633,38 @@ button.crumb:hover {
    scroll arithmetic and the slots share this one number. */
 .pdf-page + .pdf-page {
   margin-top: var(--pdf-gap, 24px);
+}
+
+/* The jump wash on a PDF page: an overlay, because the page is a canvas. It
+   fades from the same token and timing as the text highlight. */
+.pdf-jump-wash {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.8s linear;
+}
+
+.pdf-jump-wash.is-fading {
+  opacity: 0;
+}
+
+.pdf-jump-wash.is-page {
+  background: var(--jump-wash);
+  border-radius: inherit;
+}
+
+.pdf-jump-wash span {
+  position: absolute;
+  border-radius: 2px;
+  background: var(--jump-wash);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-jump-wash {
+    transition: none;
+  }
 }
 
 /* pdf.js writes into the canvas' pixels. Its CSS box fills the slot in both

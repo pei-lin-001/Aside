@@ -9,8 +9,9 @@ import { boundaryOf, sourceElements, spansFromDom } from './docSelection'
 import { docMarkers, mergeRanges, resolveSelection, type DocMark } from './docSource'
 import { Icon } from './icons/Icon'
 import { ImageView, type ImageSize } from './ImageView'
+import { clearJumpWash, flashSourceJump } from './jumpWash'
 import { codeLang, markdownFile } from './projectFiles'
-import { PdfView, type PdfPageState } from './PdfView'
+import { PdfView, type PdfJumpTarget, type PdfPageState } from './PdfView'
 import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
 import { watchSelection, type PickedPassage } from './selection'
 import { codeFence, selectionMarkdown } from './selectionMarkdown'
@@ -37,22 +38,6 @@ function fileName(doc: DocRef): string {
   if (doc.kind !== 'file') return docLabel(doc)
   const path = normalizeDocPath(doc.path)
   return path.slice(path.lastIndexOf('/') + 1)
-}
-
-/** The innermost rendered span whose file range covers `offset`, if any. */
-function elementAtOffset(root: ParentNode, offset: number): HTMLElement | undefined {
-  let best: HTMLElement | undefined
-  let width = Number.POSITIVE_INFINITY
-  for (const element of root.querySelectorAll<HTMLElement>('[data-src]')) {
-    const [start, end] = (element.dataset.src ?? '').split(':').map(Number)
-    if (!Number.isFinite(start) || !Number.isFinite(end)) continue
-    if (offset < start || offset >= end) continue
-    if (end - start < width) {
-      best = element
-      width = end - start
-    }
-  }
-  return best
 }
 
 /** The folder the file sits in; at the project root, the project's name. */
@@ -116,6 +101,9 @@ export function FileView({
   const zoomControl = useRef<ZoomControl | null>(null)
   // A page number being typed over the counter; null when the counter is text.
   const [pageJump, setPageJump] = useState<string | null>(null)
+  // A jump waiting for the PDF view to resolve it once the page boxes exist.
+  const [pdfJump, setPdfJump] = useState<PdfJumpTarget | null>(null)
+  const jumpToken = useRef(0)
   // Which file a remembered place was restored for: a re-read changes the
   // snapshot but not the reader's place, so it must not restore again.
   const restored = useRef<string | null>(null)
@@ -144,7 +132,12 @@ export function FileView({
     setImageSize(null)
     setZoom(null)
     setPageJump(null)
+    setPdfJump(null)
   }, [key])
+
+  // A highlight belongs to the file that was jumped into; leaving it must not
+  // leave a layer behind on the next page.
+  useEffect(() => () => clearJumpWash(), [key])
 
   // The file can change under the reader. The main process watches its folder,
   // and the window regaining focus is the fallback for a watcher that went
@@ -247,11 +240,11 @@ export function FileView({
       // The file may have changed since the quote was taken; the anchor is
       // searched again rather than trusted to its old offsets.
       const found = text ? resolveAnchor(locator, { text: text.text, hash: text.hash }) : undefined
+      if (!found?.range) return
+      const range = found.range
       // The next frame, not this one: the view has just been handed the file.
       requestAnimationFrame(() => {
-        elementAtOffset(scroller, found?.range?.start ?? locator.start)?.scrollIntoView({
-          block: 'center'
-        })
+        flashSourceJump(scroller, range.start, range.end, scroller)
       })
       return
     }
@@ -260,11 +253,11 @@ export function FileView({
       // page count it reports before a page number means anything.
       if (!pdfPage) return
       clearDocJump(docJump)
-      requestAnimationFrame(() => zoomControl.current?.jump?.(locator.page))
+      setPdfJump({ locator, token: ++jumpToken.current })
       return
     }
     clearDocJump(docJump)
-  }, [docJump, key, file, scroller, pdfPage?.pages, clearDocJump])
+  }, [docJump, key, file, scroller, pdfPage?.pages, clearDocJump, text])
 
   // Read the selection while the DOM range is still the reader's: a chip click
   // comes later, and by then only its clone would be left.
@@ -546,6 +539,8 @@ export function FileView({
               scroller={scroller}
               memoryKey={key}
               control={zoomControl}
+              jumpTarget={pdfJump}
+              onJumped={() => setPdfJump(null)}
               onPage={setPdfPage}
               onZoom={setZoom}
             />

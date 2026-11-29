@@ -8,8 +8,10 @@ import {
   type CSSProperties,
   type RefObject
 } from 'react'
-import type { DocBinaryFile } from '../../shared/types'
+import type { DocBinaryFile, DocLocator } from '../../shared/types'
 import { openPdf, pdfPaper, type OpenPdf, type PdfPage, type PdfRenderTask } from './pdf'
+import { pdfJumpRects, type PdfMatrix, type PdfRect, type PdfTextBox } from './pdfHighlight'
+import { jumpTiming } from './jumpWash'
 import {
   pageAtScroll,
   pageBoxes,
@@ -72,6 +74,23 @@ export interface PdfPageState {
   pages: number
 }
 
+/** A quote's destination, handed over once the page boxes exist. */
+export interface PdfJumpTarget {
+  locator: Extract<DocLocator, { kind: 'pdfText' | 'pdfRegion' }>
+  /** Makes a second click on the same passage a new jump, not a no-op. */
+  token: number
+}
+
+/** The transient wash painted over one page slot. */
+interface PdfWash {
+  token: number
+  page: number
+  rects: PdfRect[]
+  /** No text or region to draw: the page itself is the mark. */
+  pageOnly: boolean
+  fading: boolean
+}
+
 /** The document point under the reader's eye, and the page it belongs to. */
 interface PendingZoom {
   /** The reader's eye, from the scroller's client top-left. */
@@ -101,6 +120,8 @@ export function PdfView({
   scroller,
   memoryKey,
   control,
+  jumpTarget,
+  onJumped,
   onPage,
   onZoom
 }: {
@@ -111,6 +132,10 @@ export function PdfView({
   memoryKey: string
   /** The head's zoom control; the view owns the anchors and the scroll. */
   control: RefObject<ZoomControl | null>
+  /** A quote just jumped to this passage; null when there is nothing pending. */
+  jumpTarget: PdfJumpTarget | null
+  /** The jump has been painted; the view no longer has to keep the target. */
+  onJumped?: () => void
   onPage: (state: PdfPageState | null) => void
   onZoom: (zoom: number) => void
 }) {
@@ -131,6 +156,10 @@ export function PdfView({
   // centred on this and pinned to its left, never to the pane's client width.
   const [contentWidth, setContentWidth] = useState(0)
   const [zoom, setZoomState] = useState(() => recallZoom(memoryKey))
+  // The last quote jump painted on the page, and the token already handled so a
+  // re-layout does not replay an old jump.
+  const [wash, setWash] = useState<PdfWash | null>(null)
+  const handledJump = useRef(0)
   // The paper is one token with one value in both themes, so it is read once.
   const paper = useMemo(() => pdfPaper(), [])
 
@@ -440,6 +469,114 @@ export function PdfView({
     }
   }, [control, step, fit, jump])
 
+  // A quote's click lands here once the page boxes exist. A region carries its
+  // rectangle; a text anchor is measured from the page's own text items. Either
+  // way the passage goes to the middle of the pane, and the page is washed
+  // when there is no rectangle to paint.
+  useEffect(() => {
+    if (!jumpTarget || handledJump.current === jumpTarget.token) return
+    if (!pdf || !laidOut || !boxes.length || !(pageWidth > 0)) return
+    const page = jumpTarget.locator.page
+    if (!Number.isInteger(page) || page < 1 || page > boxes.length) return
+    handledJump.current = jumpTarget.token
+    const token = jumpTarget.token
+    let alive = true
+
+    const show = (rects: PdfRect[] | undefined) => {
+      if (!alive) return
+      const width = pageWidthRef.current
+      const box = boxesRef.current[page - 1]
+      if (!(width > 0) || !box) return
+      const painted = rects?.length
+        ? rects
+        : [{ left: 0, top: 0, width, height: box.height }]
+      setWash({ token, page, rects: painted, pageOnly: !rects?.length, fading: false })
+      const view = scroller
+      const element = stack.current
+      if (!view || !element) return
+      const top = Math.min(...painted.map((rect) => rect.top))
+      const bottom = Math.max(...painted.map((rect) => rect.top + rect.height))
+      const offset =
+        element.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop
+      view.scrollTop = Math.max(0, offset + box.top + (top + bottom) / 2 - view.clientHeight / 2)
+      onJumped?.()
+    }
+
+    if (jumpTarget.locator.kind === 'pdfRegion') {
+      show(
+        pdfJumpRects({
+          locator: jumpTarget.locator,
+          pageCount: boxes.length,
+          width: pageWidthRef.current,
+          height: boxesRef.current[page - 1]?.height ?? 0
+        })
+      )
+      return () => {
+        alive = false
+      }
+    }
+
+    // Put the page under the reader while the text is extracted, then centre
+    // the passage itself once its boxes are known.
+    jump(page)
+    void (async () => {
+      try {
+        const proxy = await pdf.document.getPage(page)
+        const content = await proxy.getTextContent()
+        if (!alive) return
+        const base = proxy.getViewport({ scale: 1 })
+        const width = pageWidthRef.current
+        const box = boxesRef.current[page - 1]
+        if (!(width > 0) || !box || !(base.width > 0)) return
+        const viewport = proxy.getViewport({ scale: width / base.width })
+        show(
+          pdfJumpRects({
+            locator: jumpTarget.locator,
+            pageCount: boxes.length,
+            width,
+            height: box.height,
+            items: content.items as PdfTextBox[],
+            viewport: viewport.transform as unknown as PdfMatrix
+          })
+        )
+      } catch {
+        // A page that cannot be read still gets the page wash.
+        if (alive) show(undefined)
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [jumpTarget, pdf, laidOut, boxes, pageWidth, scroller, jump])
+
+  // The wash is full for `hold`, fades for `fade`, then leaves. Reduced motion
+  // skips the fade and removes it at the same two seconds.
+  useEffect(() => {
+    if (!wash) return
+    const timing = jumpTiming(
+      typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+    const timers: number[] = []
+    if (timing.fade > 0) {
+      timers.push(
+        window.setTimeout(() => {
+          setWash((current) =>
+            current?.token === wash.token ? { ...current, fading: true } : current
+          )
+        }, timing.hold)
+      )
+    }
+    timers.push(
+      window.setTimeout(() => {
+        setWash((current) => (current?.token === wash.token ? null : current))
+      }, timing.total)
+    )
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer)
+    }
+  }, [wash?.token])
+
   useEffect(() => {
     onZoom(zoom)
   }, [zoom, onZoom])
@@ -609,6 +746,28 @@ export function PdfView({
                     paper={paper}
                     onRatio={noteRatio}
                   />
+                )}
+                {wash?.page === page && (
+                  <div
+                    key={wash.token}
+                    className={`pdf-jump-wash${wash.pageOnly ? ' is-page' : ''}${
+                      wash.fading ? ' is-fading' : ''
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {!wash.pageOnly &&
+                      wash.rects.map((rect, index) => (
+                        <span
+                          key={index}
+                          style={{
+                            left: `${rect.left}px`,
+                            top: `${rect.top}px`,
+                            width: `${rect.width}px`,
+                            height: `${rect.height}px`
+                          }}
+                        />
+                      ))}
+                  </div>
                 )}
               </div>
             )

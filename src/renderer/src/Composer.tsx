@@ -33,7 +33,7 @@ import {
   writeDraft
 } from './composerDraft'
 import { Icon } from './icons/Icon'
-import { MarkdownView } from './Markdown'
+import { QuoteCard } from './QuoteCard'
 import { Select } from './Select'
 import { StatsLine } from './StatsLine'
 import { ThinkSelect } from './ThinkSelect'
@@ -277,32 +277,17 @@ export function Composer({
       >
         {quotes.length > 0 && (
           <div className="quote-tray">
-            {quotes.map((quote) => {
-              const path = quotePath(quote.doc)
-              const place = quotePlace(quote.locator)
-              return (
-                <div className="quote-chip" key={quote.id}>
-                  <div className="quote-head">
-                    <span className="quote-path" title={path}>
-                      {path}
-                    </span>
-                    {place && <span className="quote-place">{place}</span>}
-                    <button
-                      type="button"
-                      className="quote-remove"
-                      onClick={() => removeQuote(composerKey, quote.id)}
-                      aria-label="去掉引用"
-                      data-name="去掉引用"
-                    >
-                      <Icon name="close" size="sm" />
-                    </button>
-                  </div>
-                  <div className="quote-body">
-                    <MarkdownView content={quote.text} scope={`${composerKey}-${quote.id}`} />
-                  </div>
-                </div>
-              )
-            })}
+            {quotes.map((quote) => (
+              <QuoteCard
+                key={quote.id}
+                text={quote.text}
+                path={quotePath(quote.doc)}
+                place={quotePlace(quote.locator)}
+                scope={`${composerKey}-${quote.id}`}
+                voice="composer"
+                onRemove={() => removeQuote(composerKey, quote.id)}
+              />
+            ))}
           </div>
         )}
         {attachments.length > 0 && (
