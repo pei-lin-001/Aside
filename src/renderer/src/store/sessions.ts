@@ -1,3 +1,4 @@
+import { sessionProjectId } from '../../../shared/docRef'
 import type { DocRef } from '../../../shared/types'
 import * as tree from '../session'
 import { openFirst } from './boot'
@@ -71,18 +72,16 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     // Same rule as openSession: never leave a stream pointing into another session.
     if (get().stream) get().stop()
     const session = tree.createSession(projectId)
+    // The file belongs to the project, not to the conversation that was open:
+    // `syncProjectFile` keeps it here, restores it in another project and
+    // closes it for a plain conversation.
     set({
       session,
       focusThreadId: null,
       settingsOpen: false,
-      view: { kind: 'conversation' },
-      // A new conversation is a new destination, not somewhere the reader
-      // arrived from: whatever file was open is left behind, and so is any
-      // picker that was only there to choose one.
-      openDoc: null,
-      browser: null,
       quickOpen: false
     })
+    void get().syncProjectFile(projectId)
     if (!(await persist(session, true))) return
     try {
       set({ sessions: await window.api.listSessions() })
@@ -112,11 +111,11 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       set({
         session,
         focusThreadId: null,
-        view: { kind: 'conversation' },
-        openDoc: null,
-        browser: null,
         quickOpen: false
       })
+      // The middle column follows the project, not the conversation: a switch
+      // inside it keeps the file, leaving it closes or restores one.
+      void get().syncProjectFile(sessionProjectId(session))
       get().updateSettings({ activeSessionId: id })
       if (session.doc?.kind === 'file') void reopenDocument(get, session.id, session.doc)
       return true

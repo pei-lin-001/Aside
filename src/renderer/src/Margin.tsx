@@ -60,6 +60,13 @@ export function Margin() {
   const setConvoOpen = useChat((s) => s.setConvoOpen)
   const openFile = useChat((s) => s.openFile)
   const openDoc = useChat((s) => s.openDoc)
+  const newSession = useChat((s) => s.newSession)
+
+  // A project's file stays while a new conversation starts in that project;
+  // the button belongs to the file, so a conversation without one keeps the
+  // rail's own new-conversation action instead of a second one here.
+  const projectFileOpen =
+    view.kind === 'file' && view.doc.kind === 'file' && view.doc.projectId === projectId
 
   // A focus that outlives its thread is no focus: the column falls back to the
   // layer this view asks for instead of showing a thread that is not there.
@@ -277,6 +284,17 @@ export function Margin() {
               <Icon name="branch-tree" size="sm" />
               <span className="tree-count">{branches}</span>
             </button>
+            {projectFileOpen && (
+              <button
+                type="button"
+                className="margin-new"
+                onClick={() => void newSession(projectId)}
+                aria-label="在这个项目里新开对话"
+                data-name="新对话"
+              >
+                <Icon name="plus" size="sm" />
+              </button>
+            )}
             <button
               type="button"
               className="close"

@@ -1,5 +1,6 @@
 import { sessionProjectId } from '../../../shared/docRef'
 import type { Project } from '../../../shared/types'
+import { forgetLastFile } from '../projectFile'
 import { openFirst } from './boot'
 import { reportError } from './notice'
 import type { ProjectsSlice, SliceCreator } from './types'
@@ -41,6 +42,8 @@ export const projectsSlice: SliceCreator<ProjectsSlice> = (set, get) => ({
     // The project and its conversations go together; the folder on disk stays.
     try {
       await window.api.removeProject(id)
+      // A project that no longer exists has no file to return to.
+      forgetLastFile(localStorage, id)
       const [projects, sessions] = await Promise.all([
         window.api.listProjects(),
         window.api.listSessions()

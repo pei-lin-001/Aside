@@ -2977,6 +2977,24 @@ button.crumb:hover {
   color: var(--ink);
 }
 
+.margin-new {
+  flex: 0 0 var(--ctl-sm);
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.margin-new:hover {
+  background: var(--fill-hover);
+  color: var(--accent);
+}
+.margin-new:active {
+  background: var(--fill-active);
+}
+
 .margin-scroll {
   flex: 1;
   min-height: 0;

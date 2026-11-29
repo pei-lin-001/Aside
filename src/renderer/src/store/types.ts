@@ -126,6 +126,12 @@ interface Store {
   openFile(doc: DocRef, file?: DocFile): Promise<void>
   /** Puts the conversation back in the middle column; the file's place is kept. */
   closeFile(): void
+  /**
+   * Applies the file rule after a conversation switch: keep the open file in
+   * the same project, close it when leaving, restore the project's last file
+   * when arriving. The session is already the destination when this runs.
+   */
+  syncProjectFile(projectId?: string): Promise<void>
   /** Probes a path, then opens it as a file (after reading it) or as a folder. */
   openProjectPath(projectId: string, path: string): Promise<void>
   /** Reads the open file if the snapshot is not already for it. */
@@ -203,6 +209,7 @@ export type FileSlice = Pick<
   Store,
   | 'openFile'
   | 'closeFile'
+  | 'syncProjectFile'
   | 'openProjectPath'
   | 'ensureDoc'
   | 'reloadDoc'

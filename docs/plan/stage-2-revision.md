@@ -71,8 +71,8 @@
 - **不动右栏的焦点。** 读者正看着第 3 条旁问，从它的回答里点开一个文件：右栏仍是第 3 条，中栏换成那份文件。焦点只由读者自己的动作（面包屑、树、标记、`旁问`）改变。
 - **关闭文件**：中栏回到这场对话。右栏按今天的规则——有焦点就是那条旁问，没有焦点就收起（`rightPane()` 返回 `null`）。因此「关掉文件」不会关掉读者正在读的旁问。
 - **Esc 和 ✕ 都关文件。** Esc 只在没有别的东西认领时生效：设置面板、确认框、⌘P、弹出层、`⑂` 树、笔记卡、正在输入文字的输入框（`textarea` / `input`）都不算。实现沿用 `Notebook.tsx` 的写法：一个 window `keydown`，先看 `event.defaultPrevented` 和 `useChat.getState()` 里的几个开关。
-- **换会话关文件**：`openSession()` / `newSession()` 置 `view: {kind:'conversation'}`、`openDoc: null`、`browser: null`、`quickOpen: false`。今天的 `openDoc` 清理逻辑直接搬过来，`viewStack` 的清理删掉。
-- **移除项目**：如果开着的文件属于被移除的项目，关掉文件；弹出层 / ⌘P 也关掉。会话的处置沿用今天（`sessionProjectId()` 命中的会话被删，然后 `openFirst()` / `newSession()`）。
+- **打开的文件属于项目：同项目内切换或新建对话不关闭文件；离开项目时关闭，回到项目时恢复。** 具体地，`openSession()` / `newSession()` 不再置空 `view` / `openDoc`，只换 `session` 和 `focusThreadId`；文件、滚动位置（`scrollMemory` 按 `docKey`）和缩放都留在原处。离开项目（换到另一个项目或没有项目的对话）时关闭文件；回到项目时按 `localStorage` 记住的该项目最后一份文件恢复，读到才显示，文件或项目没了就静默留在对话。左栏的项目 `+` 因此也保留文件。
+- **移除项目**：如果开着的文件属于被移除的项目，关掉文件；弹出层 / ⌘P 也关掉，这个项目记住的最后文件一并忘掉。会话的处置沿用今天（`sessionProjectId()` 命中的会话被删，然后 `openFirst()` / `newSession()`）。
 - **没有项目的对话**：⌘P 不响应；回答里的路径不可点（`ProjectPaths` 为 null，和今天一样）；左栏没有任何一行能开弹出层。项目名只在当前对话属于那个项目时才是文件入口，其余只展开/收起（2.4）。
 
 ### 2.2 右栏：对话与旁问的层叠
@@ -101,6 +101,7 @@ export function rightPane(input: {
 - **会话还没有消息时**，这一层就是一条空线程加输入框：没有占位标题、没有示例问题（设计原则 4），中栏照旧是文件。
 - **右栏的对话不是「第二种正文」。** 它是同一场对话的另一个位置，`Thread` 的滚动记忆键仍是 `sessionId:threadId`：文件开着时主对话记下的位置，关掉文件回到中栏时会接着用。宽度变了换行也变，位置可能差几行（`restoreTop()` 会钳到范围内），可以接受。
 - **旁问头部的文件行。** 焦点线程的锚点是 `{kind:'doc'}` 时，`branch-quote` 上面多一行：`src/main/turn.ts · L42–45`（路径 `--mono --fs-2xs --ink-3`，行号是数据；锚点 `lost` 时这一行末尾写 `原文已改动`）。这一行是按钮：点它把那份文件打开在中栏（读者在左栏某条旧旁问里，想看看原文）。整篇锚点没有行号，只写路径。
+- **文件开着时右栏头部有一个 `+`。** 它在当前项目里新开一场对话（`newSession(sessionProjectId(session))`），文件留在中栏；图标、`aria-label` 与左栏项目行的 `+` 相同。没有文件时右栏头部没有这个按钮，新对话仍走左栏头部的那一个。
 - **新旁问挂在右栏此刻看着的那条线程下。** 显示主对话就挂在主对话下，显示某条旁问就挂在那条旁问下；`after` 取那条线程在创建那一刻的最后一条消息（父线程还没有消息就是 `null`）。右栏收起、屏幕上没有线程时回到主对话。理由：读者正读着一条旁问，从它的回答或它引的原文里再划一段来问，新的问题是那一条的延续，不该被拎回顶层；`after` 仍把上下文截在创建那一刻，所以这条延续看得到父线程当时的历史，看不到之后主对话又说了什么。面包屑因此可能读成 `主对话 › 旁问 › 旁问`，`⑂` 树里它也在父旁问那一层的下面。
 - **焦点不改变中栏。** 在 `⑂` 树里跳到一条文件旁问，中栏仍是当前文件（或对话）。要看那份文件，点头部文件行。
 
@@ -190,7 +191,7 @@ src/main
 - 搜索：**只过滤当前目录**（大小写不敏感的包含匹配，纯函数 `filterEntries()`）。递归搜索是 ⌘P 的事，这里再做一份会变成两个差不多的功能。
 - 上限：`doc:list` 一次 300 行，超出写 `300 / 1234`（数据）；隐藏项与符号链接不列（和 `listProjectDir()` 一致）。
 - 空目录：只有搜索框和返回行（原则 4）。项目文件夹不在：一行 `项目文件夹不在了`（危险色）。文件不在了：不另写，点开时那句错误照旧由 `openProjectPath()` 给。
-- 关闭：点外面、Esc、选了一个文件、换会话、移除项目、收起左栏。点目录是往里走，不关。
+- 关闭：点外面、Esc、选了一个文件、离开项目（换到另一个项目或没有项目的对话）、移除项目、收起左栏。同项目内换会话不关。点目录是往里走，不关。
 
 **⌘P 快速打开** `QuickOpen`（居中，`top: 12vh`、`max-width: 560px`、`--paper-raise`、`--shadow-sheet`、`--r-lg`，背后 `--scrim`）：
 
@@ -472,7 +473,8 @@ interface Store {
 | 动作 | 做什么 |
 |---|---|
 | `openFile(doc, file?)` | 先 `canOpenProjectFile(get().session, doc.projectId)`（仅 `kind: 'file'`）；不匹配静默返回。同一份文件已经开着就直接返回；否则规范化路径 → 压快照（loading 或给定的 file）→ `view: {kind:'file', doc}`、`convoOpen = window.innerWidth >= 1040`、`browser: null`、`quickOpen: false`；**不动** `session`、`focusThreadId`、`stream`；`readFile()` 读到新内容时 `rememberFile()`；没给 `file` 就 `ensureDoc()` |
-| `closeFile()` | `view: {kind:'conversation'}`、`openDoc: null`；`focusThreadId` 保留 |
+| `closeFile()` | `view: {kind:'conversation'}`、`openDoc: null`；`focusThreadId` 保留。这是读者明确关掉文件，同时忘掉这个项目记住的最后文件 |
+| `syncProjectFile(projectId)` | 换会话后按 `fileAfterSwitch()` 决定中栏：同项目 → 保持；离开项目 → 关闭；进入项目 → 恢复该项目记住的最后文件（`study:last-files`，读不到就静默关闭）；`browser` 同一项目保留，否则关闭 |
 | `ensureDoc(doc)` / `reloadDoc()` | 沿用今天的 `readFile()`（`reading` 去重、`readSeq` 代次、`missing` / `error` 判定） |
 | `forkDoc(doc, locator, quote)` | 见 5.3；放在 `threads.ts` 和 `fork()` 一起 |
 | `openProjectPath(projectId, path)` | 先 `canOpenProjectFile(get().session, projectId)`；不匹配静默返回。probe：`dir` → `openBrowser()`；`file` → 读 → `openFile()`；`missing` → `文件不在了`；错误照旧 `notifyError` |
@@ -481,7 +483,7 @@ interface Store {
 | `openQuickOpen()` / `closeQuickOpen()` / `setConvoOpen(open)` / `setRailOpen(open)` | 开关；`setRailOpen()` 同时写 `localStorage`（今天的 `study-rail` 键搬进 store） |
 | `setView` | 删（没有第二种 view 要单独设） |
 
-`openSession()` / `newSession()`：`view: {kind:'conversation'}`、`openDoc: null`、`browser: null`、`quickOpen: false`（不再碰 `viewStack` / `asidesOpen`）；`openSession()` 末尾 `if (session.doc) void get().openFile(session.doc)`（3.3）。旧文件会话的项目来自 `session.doc`，所以这条 `openFile()` 仍通过守卫。`removeProject()`：删掉 `pageGone` 分支，加「开着的文件/弹出层属于这个项目就关掉」。
+`openSession()` / `newSession()`：先设 `session`、`focusThreadId: null`、`quickOpen: false`，再调 `syncProjectFile(sessionProjectId(session) ?? projectId)`；`view` / `openDoc` / `browser` 由它按项目决定，不再无条件清空（不再碰 `viewStack` / `asidesOpen`）。`openSession()` 末尾 `if (session.doc) void get().openFile(session.doc)`（3.3）。旧文件会话的项目来自 `session.doc`，所以这条 `openFile()` 仍通过守卫。`removeProject()`：删掉 `pageGone` 分支，加「开着的文件/弹出层属于这个项目就关掉」，并 `forgetLastFile()`。
 
 ### 5.3 开一条文件旁问
 
@@ -563,13 +565,14 @@ forkDoc(doc, locator, quote) {
 | `src/renderer/src/documentContext.ts`（重写） | `planExcerpt()`、`requestPlan()`（只剩固定成本与旁注）、`WINDOW_LINES` / `WINDOW_TOKENS` / `EXCERPT_TOKENS` |
 | `src/renderer/src/FileView.tsx` | 页眉、纸面、`SourceCode` / `DocMarkdown`、标记点击、选区 `旁问`、watch / reload / 滚动记忆、Esc 关文件 |
 | `src/renderer/src/rightPane.ts` | `rightPane()`（纯函数） |
+| `src/renderer/src/projectFile.ts` | `fileAfterSwitch()`（纯函数）与每个项目最后打开的文件（`study:last-files`，注入存储，纯）：同项目保留、离开关闭、回来恢复 |
 | `src/renderer/src/fileBrowser.ts` | `filterEntries()`、`joinPath()`、`parentOf()`、`crumbsOf()`、`rankFiles()`（纯函数） |
 | `src/renderer/src/recentFiles.ts` | 最近打开的文件（注入存储，纯） |
 | `src/renderer/src/RailBrowser.tsx` | 弹出层（portal + fixed） |
 | `src/renderer/src/QuickOpen.tsx` | ⌘P 面板 + 全局快捷键 |
-| `src/renderer/src/store/file.ts` | `openFile` / `closeFile` / `ensureDoc` / `reloadDoc`（从今天的 `store/doc.ts` 移出 `openDocument` 之后的读文件部分） |
+| `src/renderer/src/store/file.ts` | `openFile` / `closeFile` / `syncProjectFile` / `ensureDoc` / `reloadDoc`（从今天的 `store/doc.ts` 移出 `openDocument` 之后的读文件部分） |
 | `src/renderer/src/store/browse.ts` | `openProjectPath` / `openBrowser` / `closeBrowser` / `enterBrowserDir` / `ensureDir` / `openQuickOpen` / `closeQuickOpen` |
-| `tests/docExcerpt.test.mjs`、`tests/fileBrowser.test.mjs`、`tests/recentFiles.test.mjs`、`tests/rightPane.test.mjs` | 见第八节 |
+| `tests/docExcerpt.test.mjs`、`tests/fileBrowser.test.mjs`、`tests/recentFiles.test.mjs`、`tests/rightPane.test.mjs`、`tests/projectFile.test.mjs` | 见第八节 |
 
 ### 修改
 
@@ -587,7 +590,7 @@ forkDoc(doc, locator, quote) {
 | `src/preload/index.ts` | `indexDocFiles` |
 | `src/renderer/src/session.ts` | `forkDocThread` / `addFork` / `walk` / `inheritedIds()` / `withQuote` / `entryCost` / `docAnchorOf` / `asidesForDoc` / `threadLabel` / `threadOutline`；删 `createDocumentSession`、`blankDocumentSession`、`wholeAside`、`docComposerThreadId`、`docAsideRows` |
 | `src/renderer/src/docSource.ts` | `docMarkers(session, doc, text)`：按 `docKey` 过滤；缓存多一层 `docKey` |
-| `src/renderer/src/Margin.tsx` | `rightPane()` 决定内容；主对话层；删 `DocAsideList`（不再订阅 `openDoc` / `docMarkers`）；`✕` 分层语义；`branch-quote` 上方的文件行；树的连线标记 |
+| `src/renderer/src/Margin.tsx` | `rightPane()` 决定内容；主对话层；文件开着时头部的项目 `+`；删 `DocAsideList`（不再订阅 `openDoc` / `docMarkers`）；`✕` 分层语义；`branch-quote` 上方的文件行；树的连线标记 |
 | `src/renderer/src/SourceCode.tsx` | `.doc-line-row` + `.doc-ln` 结构（行号在 `[data-src]` 外）；去掉 `code` 外框与 `code-bar`；横向滚动容器 |
 | `src/renderer/src/DocMarkdown.tsx` | 外层类名 `prose file-sheet`（其余不动） |
 | `src/renderer/src/Conversation.tsx` | 删 `body` / `onSend` / `onFocus`（文件视图不再借这个壳） |
@@ -598,12 +601,12 @@ forkDoc(doc, locator, quote) {
 | `src/renderer/src/store/types.ts` | `View` 两种；store 字段与动作（5.2） |
 | `src/renderer/src/store/index.ts` | 新 slice、初始状态 |
 | `src/renderer/src/store/stream.ts` | 删 `documentSource()` / `documentBlocker()` / `askAside()` / 快照参数；`admit` / `writeTurn` / `send` / `retry` 瘦身 |
-| `src/renderer/src/store/sessions.ts` | 关文件、`view: conversation`、旧文档会话顺手开文件 |
+| `src/renderer/src/store/sessions.ts` | 换会话后 `syncProjectFile()`（同项目保留、离开关闭、回来恢复）、旧文档会话顺手开文件 |
 | `src/renderer/src/store/persist.ts` | 删 `blankDocumentSession()` 跳过与 `force` |
-| `src/renderer/src/store/projects.ts` | 删 `viewFor` / `pageGone`；关掉被移除项目的文件与弹出层 |
+| `src/renderer/src/store/projects.ts` | 删 `viewFor` / `pageGone`；关掉被移除项目的文件与弹出层，并 `forgetLastFile()` |
 | `src/renderer/src/StatsLine.tsx` | `requestPlan` 不再带快照，不再订阅 `openDoc` |
 | `src/renderer/src/Notebook.tsx` | 删 `pinSession()` 调用 |
-| `src/renderer/src/styles.css` | 新增 `.file-head` / `.file-sheet` / `.doc-line-row` / `.doc-ln` / `.doc-scroll` / `.tree-*` / `.browser-*` / `.quick-*` / `--rail-w`；保留并复用 `.doc-row*` / `.doc-list` / `.doc-label` / `.doc-missing`（原项目页那几个）；删 `.doc-page` / `.doc-recent` / `.doc-crumbs` / `.doc-count` / `.aside-list*` / `.doc-head-path` / `.doc-meta` / `.doc-back` / `.doc-asides` / `.rail-file` |
+| `src/renderer/src/styles.css` | 新增 `.file-head` / `.file-sheet` / `.doc-line-row` / `.doc-ln` / `.doc-scroll` / `.tree-*` / `.margin-new` / `.browser-*` / `.quick-*` / `--rail-w`；保留并复用 `.doc-row*` / `.doc-list` / `.doc-label` / `.doc-missing`（原项目页那几个）；删 `.doc-page` / `.doc-recent` / `.doc-crumbs` / `.doc-count` / `.aside-list*` / `.doc-head-path` / `.doc-meta` / `.doc-back` / `.doc-asides` / `.rail-file` |
 
 ### 删除
 
@@ -643,6 +646,7 @@ forkDoc(doc, locator, quote) {
 | `tests/docSource.test.mjs`（改） | `docMarkers(session, doc, text)`：只解那份文件的旁问；旁问里的分支共用同一条位置；缓存按 `(threads, docKey, hash)`，换文件重新算 |
 | `tests/fileBrowser.test.mjs`（新） | `filterEntries`：大小写不敏感、目录前文件后保持、空词全给；`parentOf` / `joinPath` / `crumbsOf`（根、深层）；`rankFiles`：子序列匹配、连续与路径分隔的加分、大小写、排序稳定、上限、无匹配返回 `[]` |
 | `tests/recentFiles.test.mjs`（新） | 最近：新的在前、去重、上限 8、按项目分开、没记录给 `[]` |
+| `tests/projectFile.test.mjs`（新） | `fileAfterSwitch()`：同项目保留；离开关闭；回到项目恢复；换项目恢复该项目的文件；项目或文件没了不恢复；弹出层同项目保留、否则关闭。`lastFileOf()` / `rememberLastFile()` / `forgetLastFile()` 的存取与坏数据 |
 | `tests/rightPane.test.mjs`（新） | 四种组合（焦点 / 文件 + `convoOpen` / 文件 + 关 / 对话 + 无焦点）与 `layer` |
 | `tests/presets.test.mjs`（改） | `usesMainPreset(threadId, mainThreadId)` 两种；`resolvePreset` 不再看 `session.doc` |
 | `tests/panes.test.mjs`（改） | `App` 对 `file` 渲染 `FileView`；`FileView` **不** import `Conversation` / `Composer` / `Thread`（反向钉子：中栏只有文件）；`Margin` 通过 `rightPane()` 决定内容；`Rail.tsx` 不再有 `session.doc && <Icon name="file"`；文件视图的滚动容器仍是 `pane-scroll` + `page-scroll`；`SourceCode.tsx` 里 `data-src` 不在行号所在的那层（`.doc-ln` 在 `.doc-line` 外） |

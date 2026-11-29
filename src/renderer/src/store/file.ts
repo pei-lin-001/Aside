@@ -2,18 +2,21 @@ import { canOpenProjectFile, docKey, docLabel, normalizeDocPath } from '../../..
 import { describeError } from '../../../shared/errors'
 import type { DocFile, DocProbe, DocRef } from '../../../shared/types'
 import { planExcerpt } from '../documentContext'
+import { fileAfterSwitch, forgetLastFile, lastFileOf, rememberLastFile } from '../projectFile'
 import { rememberFile } from '../recentFiles'
 import { rightPane } from '../rightPane'
 import * as tree from '../session'
 import { persist } from './persist'
-import type { FileSlice, SliceCreator } from './types'
+import type { FileSlice, SliceCreator, Store } from './types'
 
 /** A document made of one file of a project; the only kind that can be read. */
 type FileRef = Extract<DocRef, { kind: 'file' }>
 
 /** Opening a file is where the reader's project history learns about it. */
 function remember(target: DocRef): void {
-  if (target.kind === 'file') rememberFile(localStorage, target.projectId, target.path)
+  if (target.kind !== 'file') return
+  rememberFile(localStorage, target.projectId, target.path)
+  rememberLastFile(localStorage, target.projectId, target.path)
 }
 
 /** A window this wide can hold the rail, a file and the conversation beside it. */
@@ -42,9 +45,9 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
    * that started while the first one was still in flight is not overwritten by
    * the older answer.
    */
-  async function readFile(target: FileRef, mode: 'initial' | 'reload'): Promise<void> {
+  async function readFile(target: FileRef, mode: 'initial' | 'reload' | 'restore'): Promise<void> {
     const key = docKey(target)
-    if (mode === 'initial') {
+    if (mode !== 'reload') {
       if (reading === key) return
       reading = key
       set({ openDoc: { doc: target, key, status: 'loading' } })
@@ -61,6 +64,13 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       set({ openDoc: { doc: target, key, status: 'ready', file } })
     } catch (error) {
       if (!live()) return
+      // Restoring a project's remembered file is not a request the reader made:
+      // a missing or unreadable one simply leaves the conversation in place.
+      if (mode === 'restore') {
+        forgetLastFile(localStorage, target.projectId)
+        set({ view: { kind: 'conversation' }, openDoc: null })
+        return
+      }
       // Only a path the main process says is gone is `missing`; a binary or an
       // unreadable file keeps the message that says what to do about it.
       const probes = await window.api
@@ -81,7 +91,7 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       })
     } finally {
       // A newer read may have taken the slot; only the first read owns it.
-      if (mode === 'initial' && reading === key) reading = null
+      if (mode !== 'reload' && reading === key) reading = null
     }
   }
 
@@ -128,10 +138,52 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
     },
 
     closeFile() {
+      const { openDoc, view } = get()
+      const doc = openDoc?.doc ?? (view.kind === 'file' ? view.doc : undefined)
+      // An explicit close is the reader saying this project has no open file;
+      // switching away and back must not bring it back.
+      if (doc?.kind === 'file') forgetLastFile(localStorage, doc.projectId)
       // The margin keeps its focus: closing the file the reader was looking at
       // must not close the aside they were reading beside it.
-      release(get().openDoc?.doc)
+      release(doc)
       set({ view: { kind: 'conversation' }, openDoc: null })
+    },
+
+    async syncProjectFile(projectId) {
+      const state = get()
+      const path = projectId ? lastFileOf(localStorage, projectId) : undefined
+      const lastFile =
+        projectId && path ? { kind: 'file' as const, projectId, path } : undefined
+      const decision = fileAfterSwitch({
+        view: state.view,
+        projectId,
+        lastFile,
+        browser: state.browser
+      })
+      const patch: Partial<Store> = {}
+      // The popover lists one project's files, so another project's session
+      // cannot leave it open.
+      if (decision.browser === 'close' && state.browser) patch.browser = null
+      if (decision.file === 'keep') {
+        if (Object.keys(patch).length > 0) set(patch)
+        return
+      }
+      if (state.view.kind === 'file') release(state.openDoc?.doc ?? state.view.doc)
+      if (decision.file === 'close') {
+        set({ ...patch, view: { kind: 'conversation' }, openDoc: null })
+        return
+      }
+      const doc = decision.file.restore
+      // Show the remembered file before reading it: the session already belongs
+      // to its project, so the old project's file must not linger beside it.
+      // The read below is silent; a file that is gone just leaves the column.
+      set({
+        ...patch,
+        view: { kind: 'file', doc },
+        openDoc: { doc, key: docKey(doc), status: 'loading' },
+        convoOpen: window.innerWidth >= CONVO_MIN_WIDTH
+      })
+      void readFile(doc, 'restore')
     },
 
     async openProjectPath(projectId, path) {
