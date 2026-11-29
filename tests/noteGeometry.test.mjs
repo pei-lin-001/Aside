@@ -2,17 +2,24 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  clampLauncher,
   clampPanel,
   defaultPanel,
   FLOAT_INSET,
+  launcherDragged,
+  launcherSpot,
+  LAUNCHER_MARGIN,
   movePanel,
   PANEL_HEIGHT,
   PANEL_MARGIN,
   PANEL_MIN_HEIGHT,
   PANEL_MIN_WIDTH,
   PANEL_WIDTH,
+  parseLauncherSpot,
+  placeLauncher,
   resizePanel,
   sameRect,
+  sanitizeLauncherSpot,
   sanitizePanelRect
 } from '../src/renderer/src/noteGeometry.ts'
 
@@ -186,4 +193,108 @@ test('笔记面板：记住的尺寸只认四个有限的数', () => {
     sanitizePanelRect({ x: 1, y: 2, width: 3, height: Number.POSITIVE_INFINITY }),
     null
   )
+})
+
+const pen = { width: 32, height: 32 }
+
+test('笔记笔：拖到四边都留在窗内', () => {
+  const small = clampLauncher({ x: -200, y: -200 }, pen, viewport)
+  assert.deepEqual(small, { x: LAUNCHER_MARGIN, y: LAUNCHER_MARGIN })
+
+  const big = clampLauncher({ x: 5000, y: 5000 }, pen, viewport)
+  assert.deepEqual(big, {
+    x: viewport.width - LAUNCHER_MARGIN - pen.width,
+    y: viewport.height - LAUNCHER_MARGIN - pen.height
+  })
+
+  // A window smaller than the pen cannot hold both margins; the top-left one wins.
+  assert.deepEqual(clampLauncher({ x: 500, y: 500 }, pen, { width: 20, height: 20 }), {
+    x: LAUNCHER_MARGIN,
+    y: LAUNCHER_MARGIN
+  })
+
+  // Rounded: a dragged pen never lands on a half pixel.
+  assert.deepEqual(clampLauncher({ x: 10.6, y: 20.4 }, pen, viewport), { x: 11, y: 20 })
+})
+
+test('笔记笔：四像素以内是点击，超过才是拖动', () => {
+  assert.equal(launcherDragged(0, 0), false)
+  assert.equal(launcherDragged(4, 0), false)
+  assert.equal(launcherDragged(-4, 0), false)
+  assert.equal(launcherDragged(0, 4.1), true)
+  // Diagonal travel counts by distance, not by the larger axis.
+  assert.equal(launcherDragged(3, 3), true)
+  assert.equal(launcherDragged(2.8, 2.8), false)
+})
+
+test('笔记笔：停在右下角，窗口变大仍是右下角', () => {
+  const spot = launcherSpot(
+    { x: viewport.width - pen.width - 42, y: viewport.height - pen.height - 18 },
+    pen,
+    viewport
+  )
+  assert.deepEqual(spot, { h: 'right', v: 'bottom', dx: 42, dy: 18 })
+
+  const grown = { width: 1800, height: 1100 }
+  assert.deepEqual(placeLauncher(spot, pen, grown), {
+    x: grown.width - pen.width - 42,
+    y: grown.height - pen.height - 18
+  })
+
+  // A window too small to keep the distance clamps the pen, but the remembered
+  // spot is untouched: growing back puts it at the same edge distance.
+  const tiny = { width: 60, height: 60 }
+  assert.deepEqual(placeLauncher(spot, pen, tiny), { x: LAUNCHER_MARGIN, y: 10 })
+  assert.deepEqual(placeLauncher(spot, pen, viewport), {
+    x: viewport.width - pen.width - 42,
+    y: viewport.height - pen.height - 18
+  })
+})
+
+test('笔记笔：拖到左上角，远离窗口按钮', () => {
+  const controls = { x: 0, y: 0, width: 80, height: 40 }
+  // Room to the right of the controls: the pen steps over them.
+  assert.deepEqual(clampLauncher({ x: 4, y: 4 }, pen, viewport, controls), {
+    x: 88,
+    y: LAUNCHER_MARGIN
+  })
+  // Too narrow to pass: it goes below instead.
+  assert.deepEqual(clampLauncher({ x: 4, y: 4 }, pen, { width: 100, height: 300 }, controls), {
+    x: LAUNCHER_MARGIN,
+    y: 48
+  })
+  // Anywhere clear of the controls is left alone.
+  assert.deepEqual(clampLauncher({ x: 120, y: 4 }, pen, viewport, controls), {
+    x: 120,
+    y: LAUNCHER_MARGIN
+  })
+})
+
+test('笔记笔：坏掉的或缺失的位置回到默认处', () => {
+  assert.deepEqual(sanitizeLauncherSpot({ h: 'left', v: 'top', dx: 8, dy: 9 }), {
+    h: 'left',
+    v: 'top',
+    dx: 8,
+    dy: 9
+  })
+  assert.equal(sanitizeLauncherSpot(null), null)
+  assert.equal(sanitizeLauncherSpot('x'), null)
+  assert.equal(sanitizeLauncherSpot({ h: 'middle', v: 'top', dx: 1, dy: 2 }), null)
+  assert.equal(sanitizeLauncherSpot({ h: 'left', v: 'up', dx: 1, dy: 2 }), null)
+  assert.equal(sanitizeLauncherSpot({ h: 'left', v: 'top', dx: -1, dy: 2 }), null)
+  assert.equal(
+    sanitizeLauncherSpot({ h: 'left', v: 'top', dx: Number.POSITIVE_INFINITY, dy: 2 }),
+    null
+  )
+
+  assert.equal(parseLauncherSpot(null), null)
+  assert.equal(parseLauncherSpot(''), null)
+  assert.equal(parseLauncherSpot('{'), null)
+  assert.equal(parseLauncherSpot('{}'), null)
+  assert.deepEqual(parseLauncherSpot('{"h":"right","v":"bottom","dx":42,"dy":18}'), {
+    h: 'right',
+    v: 'bottom',
+    dx: 42,
+    dy: 18
+  })
 })

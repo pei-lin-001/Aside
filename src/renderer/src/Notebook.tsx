@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import type { Note, NoteSummary } from '../../shared/types'
 import {
   insertQuote,
@@ -18,12 +18,20 @@ import { Icon } from './icons/Icon'
 import { MarkdownView } from './Markdown'
 import { forgetLegacyDraft, readLegacyDrafts } from './legacyDrafts'
 import {
+  clampLauncher,
   clampPanel,
   defaultPanel,
+  launcherDragged,
+  launcherSpot,
   movePanel,
+  parseLauncherSpot,
+  placeLauncher,
   resizePanel,
   sameRect,
   sanitizePanelRect,
+  type LauncherPoint,
+  type LauncherSize,
+  type LauncherSpot,
   type PanelEdge,
   type PanelMetrics,
   type PanelRect
@@ -36,6 +44,7 @@ import { useChat } from './store'
 const SAVE_DELAY = 400
 const GEOMETRY_KEY = 'study-note-panel'
 const VIEW_KEY = 'study-note-view'
+const LAUNCHER_KEY = 'study-note-launcher'
 const EDGES: PanelEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight })
@@ -62,6 +71,20 @@ function storedRect(): PanelRect | null {
     return null
   }
 }
+
+function storedLauncher(): LauncherSpot | null {
+  try {
+    return parseLauncherSpot(localStorage.getItem(LAUNCHER_KEY))
+  } catch {
+    return null
+  }
+}
+
+/** The macOS window controls: a free pen must never sit on top of them. */
+const launcherGuard = () =>
+  document.documentElement.dataset.platform === 'darwin'
+    ? { x: 0, y: 0, width: 80, height: 40 }
+    : null
 
 interface StoredView {
   scope: NoteScope
@@ -130,7 +153,11 @@ export function Notebook() {
   const [saved, setSaved] = useState<{ id: string; ok: boolean } | null>(null)
   const [focusAt, setFocusAt] = useState<number | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [launchDragging, setLaunchDragging] = useState(false)
   const [composerHeight, setComposerHeight] = useState(0)
+  // Read once: a remembered pen is free of the composer from the first frame.
+  const [savedSpot] = useState(storedLauncher)
+  const [free, setFree] = useState<LauncherPoint | null>(null)
   const [rect, setRect] = useState<PanelRect | null>(() => {
     const stored = storedRect()
     return stored ? clampPanel(stored, viewport()) : null
@@ -147,6 +174,18 @@ export function Notebook() {
   const panelRef = useRef<HTMLElement>(null)
   const dockRef = useRef<HTMLDivElement>(null)
   const launchRef = useRef<HTMLButtonElement>(null)
+  const freeRef = useRef<LauncherPoint | null>(null)
+  const spotRef = useRef<LauncherSpot | null>(savedSpot)
+  const launchSize = useRef<LauncherSize | null>(null)
+  const launchDrag = useRef<{
+    pointerId: number
+    x: number
+    y: number
+    point: LauncherPoint
+    size: LauncherSize
+    moved: boolean
+  } | null>(null)
+  const draggedClick = useRef(false)
   const areaRef = useRef<HTMLTextAreaElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   /** The list's place, kept while a note is open over it. */
@@ -372,6 +411,41 @@ export function Notebook() {
     // `saved` is in the list so a note whose autosave lands after the reader
     // came back finds its way into the results.
   }, [query, openId, summaries, saved])
+
+  // A remembered pen is placed against the window once its real size is
+  // known; its edge distance came from the last drop, not from the composer.
+  useLayoutEffect(() => {
+    const node = launchRef.current
+    if (!node) return
+    const box = node.getBoundingClientRect()
+    const size = { width: box.width, height: box.height }
+    launchSize.current = size
+    const spot = spotRef.current
+    if (!spot) return
+    const point = placeLauncher(spot, size, viewport(), launcherGuard())
+    freeRef.current = point
+    setFree(point)
+  }, [])
+
+  // A free pen follows its window edge; a window that shrank clamps it. The
+  // stored distance is kept, so growing the window back returns it home.
+  useEffect(() => {
+    const onResize = () => {
+      const spot = spotRef.current
+      const node = launchRef.current
+      if (!spot || !node) return
+      const box = node.getBoundingClientRect()
+      const size = { width: box.width, height: box.height }
+      launchSize.current = size
+      const point = placeLauncher(spot, size, viewport(), launcherGuard())
+      const current = freeRef.current
+      if (current && current.x === point.x && current.y === point.y) return
+      freeRef.current = point
+      setFree(point)
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   // The launcher rides above the composer, which grows with the draft. The
   // middle column is a file sometimes and has no composer then: the pen comes
@@ -710,6 +784,73 @@ export function Notebook() {
     onLostPointerCapture: endDrag
   }
 
+  // --- moving the pen ------------------------------------------------------
+
+  const beginLaunch = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0 || !event.isPrimary) return
+    const box = event.currentTarget.getBoundingClientRect()
+    const size = { width: box.width, height: box.height }
+    launchSize.current = size
+    draggedClick.current = false
+    launchDrag.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      point: freeRef.current ?? { x: box.left, y: box.top },
+      size,
+      moved: false
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  const moveLaunch = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const start = launchDrag.current
+    if (!start || start.pointerId !== event.pointerId) return
+    const dx = event.clientX - start.x
+    const dy = event.clientY - start.y
+    if (!start.moved) {
+      if (!launcherDragged(dx, dy)) return
+      start.moved = true
+      setLaunchDragging(true)
+    }
+    const point = clampLauncher(
+      { x: start.point.x + dx, y: start.point.y + dy },
+      start.size,
+      viewport(),
+      launcherGuard()
+    )
+    freeRef.current = point
+    setFree(point)
+  }
+
+  const endLaunch = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const start = launchDrag.current
+    if (!start || start.pointerId !== event.pointerId) return
+    launchDrag.current = null
+    setLaunchDragging(false)
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    if (!start.moved) return
+    const point = freeRef.current
+    if (!point) return
+    const spot = launcherSpot(point, start.size, viewport())
+    spotRef.current = spot
+    // A drag is not a click: the release must not fold the sheet.
+    draggedClick.current = true
+    remember(LAUNCHER_KEY, spot)
+  }
+
+  const launchClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    // Keyboard activation has detail 0 and must always toggle, even right
+    // after a drag that produced no pointer click.
+    if (event.detail > 0 && draggedClick.current) {
+      draggedClick.current = false
+      return
+    }
+    draggedClick.current = false
+    toggle()
+  }
+
   const note = draft && draft.id === openId ? draft : null
   const sources = new Map(sessions.map((meta) => [meta.id, meta.title || '未命名的钻研']))
   // With a query, the rows come from main's full-text search over the bodies;
@@ -942,17 +1083,26 @@ export function Notebook() {
   return (
     <>
       <div
-        className="note-dock"
+        className={`note-dock${free ? ' is-free' : ''}`}
         ref={dockRef}
-        style={{ bottom: `calc(${composerHeight}px + var(--note-dock-gap))` }}
+        style={
+          free
+            ? { left: free.x, top: free.y }
+            : { bottom: `calc(${composerHeight}px + var(--note-dock-gap))` }
+        }
       >
         <button
           type="button"
           ref={launchRef}
-          className={`note-launch${open ? ' is-open' : ''}`}
+          className={`note-launch${open ? ' is-open' : ''}${launchDragging ? ' is-dragging' : ''}`}
           // A click would collapse the selection before it could be carried in.
           onMouseDown={(event) => event.preventDefault()}
-          onClick={toggle}
+          onPointerDown={beginLaunch}
+          onPointerMove={moveLaunch}
+          onPointerUp={endLaunch}
+          onPointerCancel={endLaunch}
+          onLostPointerCapture={endLaunch}
+          onClick={launchClick}
           aria-label="笔记"
           data-name="笔记"
           aria-keyshortcuts="Meta+J Control+J"

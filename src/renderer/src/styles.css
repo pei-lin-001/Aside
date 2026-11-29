@@ -5168,6 +5168,12 @@ button.crumb:hover {
   pointer-events: none;
 }
 
+/* Once the pen has a place of its own it belongs to the window, not the pane. */
+.note-dock.is-free {
+  position: fixed;
+  right: auto;
+}
+
 .note-launch {
   position: relative;
   width: var(--note-dock-size);
@@ -5178,6 +5184,10 @@ button.crumb:hover {
   background: var(--paper-raise);
   color: var(--ink-3);
   pointer-events: auto;
+  /* A pen parked in the title strip must still take the pointer. */
+  -webkit-app-region: no-drag;
+  /* A pen is dragged, not scrolled: without this a touch drag pans the pane. */
+  touch-action: none;
   box-shadow: var(--shadow-1), 0 10px 24px -14px color-mix(in srgb, var(--shade) 24%, transparent);
   transition: color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
@@ -5185,6 +5195,11 @@ button.crumb:hover {
 .note-launch.is-open {
   color: var(--ink);
   box-shadow: var(--shadow-1), 0 14px 30px -14px color-mix(in srgb, var(--shade) 32%, transparent);
+}
+.note-launch.is-dragging {
+  cursor: grabbing;
+  box-shadow: var(--shadow-1), var(--shadow-pop);
+  transition: none;
 }
 
 /* The sheet unfolds from the pen's corner and folds back into it. It stays

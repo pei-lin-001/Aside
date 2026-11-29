@@ -152,6 +152,129 @@ export function defaultPanel(metrics: PanelMetrics): PanelRect {
   )
 }
 
+export interface LauncherPoint {
+  x: number
+  y: number
+}
+
+export interface LauncherSize {
+  width: number
+  height: number
+}
+
+/** The quiet space the free launcher keeps from every window edge. */
+export const LAUNCHER_MARGIN = 8
+/** How far a press may travel before it counts as a drag, not a click. */
+export const LAUNCHER_DRAG_THRESHOLD = 4
+
+/** A viewport box the launcher must not cover, such as the window controls. */
+export interface LauncherGuard {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Distance, not axis travel: a slow diagonal is still a drag. */
+export const launcherDragged = (dx: number, dy: number): boolean =>
+  Math.hypot(dx, dy) > LAUNCHER_DRAG_THRESHOLD
+
+const overlaps = (a: LauncherGuard, b: LauncherGuard): boolean =>
+  a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+
+/**
+ * A free launcher inside the window. When it would land on the window
+ * controls it steps to their right, or below them when the window is too
+ * narrow; a window smaller than the guard cannot satisfy both, so the margin
+ * wins there.
+ */
+export function clampLauncher(
+  point: LauncherPoint,
+  size: LauncherSize,
+  viewport: PanelViewport,
+  guard?: LauncherGuard | null
+): LauncherPoint {
+  const margin = LAUNCHER_MARGIN
+  const maxX = Math.max(margin, viewport.width - margin - size.width)
+  const maxY = Math.max(margin, viewport.height - margin - size.height)
+  let x = Math.round(clamp(point.x, margin, maxX))
+  let y = Math.round(clamp(point.y, margin, maxY))
+
+  const box = { x, y, width: size.width, height: size.height }
+  if (guard && overlaps(box, guard)) {
+    const right = Math.round(guard.x + guard.width + margin)
+    const below = Math.round(guard.y + guard.height + margin)
+    if (right <= maxX) x = right
+    else if (below <= maxY) y = below
+  }
+  return { x, y }
+}
+
+/**
+ * How a free launcher remembers its place: the distance to the nearest window
+ * edge on each axis. A pen parked at the bottom right stays there when the
+ * window grows, and a window that shrinks only moves it as far as it must.
+ */
+export interface LauncherSpot {
+  h: 'left' | 'right'
+  v: 'top' | 'bottom'
+  dx: number
+  dy: number
+}
+
+export function launcherSpot(
+  point: LauncherPoint,
+  size: LauncherSize,
+  viewport: PanelViewport
+): LauncherSpot {
+  const right = viewport.width - (point.x + size.width)
+  const bottom = viewport.height - (point.y + size.height)
+  return {
+    h: point.x <= right ? 'left' : 'right',
+    v: point.y <= bottom ? 'top' : 'bottom',
+    dx: Math.round(point.x <= right ? point.x : right),
+    dy: Math.round(point.y <= bottom ? point.y : bottom)
+  }
+}
+
+/** A remembered place read against today's window, kept on screen. */
+export function placeLauncher(
+  spot: LauncherSpot,
+  size: LauncherSize,
+  viewport: PanelViewport,
+  guard?: LauncherGuard | null
+): LauncherPoint {
+  return clampLauncher(
+    {
+      x: spot.h === 'left' ? spot.dx : viewport.width - size.width - spot.dx,
+      y: spot.v === 'top' ? spot.dy : viewport.height - size.height - spot.dy
+    },
+    size,
+    viewport,
+    guard
+  )
+}
+
+/** Geometry read back from localStorage: junk falls back to the default place. */
+export function sanitizeLauncherSpot(raw: unknown): LauncherSpot | null {
+  if (!raw || typeof raw !== 'object') return null
+  const { h, v, dx, dy } = raw as Record<string, unknown>
+  if (h !== 'left' && h !== 'right') return null
+  if (v !== 'top' && v !== 'bottom') return null
+  if (typeof dx !== 'number' || typeof dy !== 'number') return null
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || dx < 0 || dy < 0) return null
+  return { h, v, dx, dy }
+}
+
+export function parseLauncherSpot(raw: string | null): LauncherSpot | null {
+  if (!raw) return null
+  try {
+    return sanitizeLauncherSpot(JSON.parse(raw))
+  } catch {
+    return null
+  }
+}
+
 /** Geometry read back from localStorage: junk falls back to the default place. */
 export function sanitizePanelRect(raw: unknown): PanelRect | null {
   if (!raw || typeof raw !== 'object') return null
