@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
 import { MarkdownView } from './Markdown'
 import { quoteSummary } from './quoteSummary'
@@ -33,6 +34,21 @@ export function QuoteCard({
   onRemove?: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const card = useRef<HTMLDivElement>(null)
+  // An expanded passage closes like every other transient surface: a press
+  // elsewhere, Escape (the keyboard stays on the card) and losing the window.
+  // It is not a popover though — it is the whole card, standing in the message
+  // around it, not a menu hanging off a control — so it claims nothing: closing
+  // the composer's model menu because a quote unfolded would be the reader's
+  // model choice thrown away by an unrelated click.
+  useDismiss({
+    open,
+    setOpen: (next) => {
+      if (!next) setOpen(false)
+    },
+    panel: card,
+    registry: false
+  })
   const summary = useMemo(() => quoteSummary(text), [text])
   const base = voice === 'composer' ? 'quote-chip' : 'msg-quote'
   const jump = onJump ? (
@@ -58,6 +74,7 @@ export function QuoteCard({
   )
   return (
     <div
+      ref={card}
       className={`${base}${open ? ' is-open' : ''}`}
       role="button"
       tabIndex={0}

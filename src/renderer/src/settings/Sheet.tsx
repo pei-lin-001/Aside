@@ -1,4 +1,6 @@
-import { useEffect, type ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
+import { useDismiss } from '../dismiss'
+import { pressIsBackdrop } from '../transient'
 import { Icon } from '../icons/Icon'
 import type { IconName } from '../icons/icons'
 import { useChat } from '../store'
@@ -42,25 +44,36 @@ export function SettingsSheet({ page, onPage }: Props) {
   const setOpen = useChat((s) => s.setSettingsOpen)
   const settings = useChat((s) => s.settings)
   const current = PAGES.find((item) => item.id === page) ?? PAGES[0]
+  const sheet = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [setOpen])
+  // The sheet is a modal, not a popover: a press on the paper behind it closes
+  // it, and so does Escape — unless a picker inside it is open, because that
+  // picker is then the innermost surface and owns the key. The registry knows
+  // which, so the sheet never has to guess.
+  useDismiss({
+    open: Boolean(settings),
+    setOpen: (next) => setOpen(next),
+    panel: sheet,
+    kind: 'modal',
+    closeOffscreen: false
+  })
 
   if (!settings) return null
 
   return (
-    <div className="scrim" onClick={() => setOpen(false)}>
+    <div
+      className="scrim"
+      onPointerDown={(event) => {
+        // A press on the paper itself, not on the sheet.
+        if (pressIsBackdrop(event.target, event.currentTarget)) setOpen(false)
+      }}
+    >
       <div
         className="sheet"
+        ref={sheet}
         role="dialog"
         aria-modal="true"
         aria-label="设置"
-        onClick={(event) => event.stopPropagation()}
       >
         <header className="sheet-head">
           <h2>设置</h2>

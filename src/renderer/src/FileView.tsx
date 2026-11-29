@@ -13,11 +13,19 @@ import { clearJumpWash, flashSourceJump } from './jumpWash'
 import { codeLang, markdownFile } from './projectFiles'
 import { PdfView, type PdfJumpTarget, type PdfPageState } from './PdfView'
 import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
-import { watchSelection, type PickedPassage } from './selection'
+import { releasePick, watchSelection, type PickedPassage } from './selection'
 import { codeFence, selectionMarkdown } from './selectionMarkdown'
 import { SourceCode } from './SourceCode'
 import { useChat } from './store'
+import { escapeTaken } from './transient'
 import { zoomPercent, type ZoomControl } from './zoom'
+
+/** A field the reader is typing into: Escape there belongs to the field. */
+function isTypingThere(active: HTMLElement): boolean {
+  if (active.isContentEditable) return true
+  const tag = active.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+}
 
 /** No snapshot to resolve against: every aside reads as moved away from its text. */
 const NO_TEXT = { text: '', hash: '' }
@@ -286,27 +294,18 @@ export function FileView({
     })
   }, [scroller])
 
-  // Escape closes the file, but only when nothing else has claimed it: the
-  // settings sheet, a confirmation, the branch tree, the note card and a text
-  // field all come first, or a reader typing would lose their place.
+  // Escape closes the file, but only when nothing else has claimed it. A
+  // transient surface that owns Escape stops the event before it reaches here,
+  // so this reads the same flags its own hook does: the settings sheet, a
+  // question, a text field the reader is typing in.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
       const state = useChat.getState()
-      if (
-        state.settingsOpen ||
-        document.querySelector('.scrim-confirm, .thread-tree, .note-panel.is-open, [aria-modal="true"]')
-      )
-        return
+      // A sheet or a question is above the page and has already taken the key.
+      if (state.settingsOpen || escapeTaken()) return
       const active = document.activeElement
-      if (
-        active instanceof HTMLElement &&
-        (active.isContentEditable ||
-          active.tagName === 'INPUT' ||
-          active.tagName === 'TEXTAREA' ||
-          active.tagName === 'SELECT')
-      )
-        return
+      if (active instanceof HTMLElement && isTypingThere(active)) return
       state.closeFile()
     }
     window.addEventListener('keydown', onKey)
@@ -351,6 +350,9 @@ export function FileView({
       : source
         ? codeFence(source, lang === 'text' ? '' : lang)
         : ''
+    // The reader acted on the selection: the chip and its claim on that
+    // passage go, so a later press cannot show a chip for text already taken.
+    releasePick()
     setPick(null)
     window.getSelection()?.removeAllRanges()
     if (!passage.trim()) return

@@ -132,6 +132,10 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
    * name opens the file browser. Every other name — and the folder glyph in
    * it — is the group's disclosure, exactly like the chevron, not a browser
    * door. A plain conversation therefore browses none of them.
+   *
+   * The row is the popover's trigger, so it toggles: pressing it while its
+   * popover is open closes it. The store opens on every call, so the toggle is
+   * decided here, from the state the row is rendered with.
    */
   const activateProject = (project: Project) => {
     if (browserProject === project.id) closeBrowser()

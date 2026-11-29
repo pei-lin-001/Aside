@@ -14,6 +14,7 @@ import {
 } from '../../shared/notes'
 import { describeError } from '../../shared/errors'
 import { askConfirm } from './Confirm'
+import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
 import { NoteEditor, type NoteEditorHandle } from './NoteEditor'
 import { forgetLegacyDraft, readLegacyDrafts } from './legacyDrafts'
@@ -602,22 +603,23 @@ export function Notebook() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Escape folds the sheet only while the keyboard is inside it. A
-  // confirmation owns Escape with its own capture-phase handler.
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
-      if (useChat.getState().settingsOpen) return
-      const panel = panelRef.current
-      const active = document.activeElement
-      if (!panel || !active || !panel.contains(active)) return
-      event.preventDefault()
-      foldRef.current()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  // The sheet is pinned: an outside press never folds it, so its launcher and
+  // Escape are its only two ways away. Escape works only while the keyboard is
+  // inside it — a stray key in the page must not fold a note the reader left
+  // open — and a question, which is its own surface, answers the key itself.
+  useDismiss({
+    open,
+    setOpen: (next) => {
+      if (!next) foldRef.current()
+    },
+    trigger: launchRef,
+    panel: panelRef,
+    outside: false,
+    registry: false,
+    escape: 'inside',
+    // The pen moves the sheet around the window; that is not it being dismissed.
+    closeOnBlur: false
+  })
 
   // A reload mid-sentence still leaves the words on disk.
   useEffect(() => () => void flush(), [flush])

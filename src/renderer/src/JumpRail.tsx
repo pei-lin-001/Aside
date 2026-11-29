@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDismiss } from './dismiss'
 import { activeRound, landingTop, threadRounds } from './jumpRounds'
 import { useChat } from './store'
 
@@ -113,6 +114,26 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
     }
   }, [visible, threadId])
 
+  // The tick whose card is up. The card belongs to the tick, so the tick is both
+  // the trigger and the box the hook watches: it closes once the tick leaves
+  // the window, and Escape puts the keyboard back on it.
+  const tick = useRef<HTMLButtonElement | null>(null)
+  const focusTick = useRef<HTMLButtonElement | null>(null)
+  useDismiss({
+    open: open !== null,
+    setOpen: (next) => {
+      if (!next) setOpen(null)
+    },
+    trigger: tick,
+    refocus: focusTick,
+    // A card kept up by the pointer is not a menu: a press elsewhere must not
+    // close it (the press is how the reader reaches it), and it claims nothing.
+    outside: false,
+    registry: false,
+    closeOnBlur: true,
+    closeOffscreen: true
+  })
+
   if (!visible) return null
 
   const scrollerOf = () =>
@@ -194,6 +215,14 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
           return (
             <button
               key={round.id}
+              ref={(element) => {
+                // The card's own tick is the box the hook watches, and the tick
+                // that took the keyboard is where Escape goes back to.
+                if (shown) {
+                  tick.current = element
+                  focusTick.current = element
+                }
+              }}
               type="button"
               className={`jump-tick ${index === active ? 'is-active' : ''}`}
               aria-label={round.title || '这一轮'}
@@ -206,16 +235,16 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
                 // stays, or the next jump would need a trip through the tab order.
                 if (event.detail > 0) event.currentTarget.blur()
               }}
-              // The pointer and the keyboard both open the card, but only a
-              // blur closes it for the keyboard; the pointer gets its own exit
-              // below, where focus is allowed to keep it up.
+              // The pointer and the keyboard both open the card. It closes on
+              // the pointer leaving, on the tick losing focus, when the tick
+              // scrolls out of the window and on Escape — all through the shared
+              // hook, which also keeps a card from floating over the next one.
               onMouseEnter={() => setOpen(round.id)}
               onMouseLeave={(event) => {
                 if (document.activeElement !== event.currentTarget)
                   setOpen((current) => (current === round.id ? null : current))
               }}
               onFocus={() => setOpen(round.id)}
-              onBlur={() => setOpen((current) => (current === round.id ? null : current))}
               onKeyDown={(event) => {
                 if (event.key !== 'Escape' || !shown) return
                 event.stopPropagation()

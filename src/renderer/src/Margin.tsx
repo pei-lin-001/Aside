@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useShallow } from 'zustand/shallow'
 import { docKey, docLabel, normalizeDocPath, sessionProjectId } from '../../shared/docRef'
 import type { MessageNode, Thread } from '../../shared/types'
 import { resolveAnchor } from './anchor'
 import { Conversation } from './Conversation'
+import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
 import { MarkdownView } from './Markdown'
 import { rightPane } from './rightPane'
@@ -124,7 +125,22 @@ export function Margin() {
   const [openInherited, setOpenInherited] = useState(false)
   const [treeOpen, setTreeOpen] = useState(false)
   const dragging = useRef(false)
+  const clickable = useRef<HTMLButtonElement | null>(null)
+  const treeNode = useRef<HTMLDivElement | null>(null)
   const closeTree = useCallback(() => setTreeOpen(false), [])
+
+  // The branch tree is the same contract as every other popover: its own button
+  // toggles it, a press elsewhere closes it, Escape closes it and goes back to
+  // the button, and only one transient surface is open at a time. The press on
+  // the button is inside, so the button's click is the single toggle — the
+  // reason a second click used to leave the list up was a pointerdown handler
+  // closing it first and the click reopening it.
+  useDismiss({
+    open: treeOpen,
+    setOpen: closeTree,
+    trigger: clickable,
+    panel: treeNode
+  })
 
   // The window and the view can take room away after the width was chosen; the
   // column shrinks with them, up to the window's own limit, never below MIN.
@@ -236,7 +252,9 @@ export function Margin() {
     <aside className="margin" style={{ width }}>
       {grip}
 
-      {treeOpen && <ThreadTree focusId={asideId} onFocus={focus} onClose={closeTree} />}
+      {treeOpen && (
+        <ThreadTree panelRef={treeNode} focusId={asideId} onFocus={focus} onClose={closeTree} />
+      )}
 
       <Conversation
         threadId={pane.threadId}
@@ -273,13 +291,14 @@ export function Margin() {
               )}
             </nav>
             <button
+              ref={clickable}
               type="button"
               className={`tree-btn ${treeOpen ? 'is-open' : ''}`}
               aria-expanded={treeOpen}
               aria-haspopup="menu"
               aria-label="全部分支"
               data-name="分支"
-              onClick={() => setTreeOpen((open) => !open)}
+              onClick={() => setTreeOpen(!treeOpen)}
             >
               <Icon name="branch-tree" size="sm" />
               <span className="tree-count">{branches}</span>
@@ -362,49 +381,35 @@ const MAX_TREE_LEVELS = 8
  * the outline is rebuilt on `threads`, not on every delta.
  */
 function ThreadTree({
+  panelRef,
   focusId,
   onFocus,
   onClose
 }: {
+  /** The panel's own box, which the shared dismiss hook reads. */
+  panelRef: RefObject<HTMLDivElement | null>
   /** Null on the conversation layer: the root row is where the reader is. */
   focusId: string | null
   onFocus: (threadId: string | null) => void
   onClose: () => void
 }) {
   const session = useChat((s) => s.session)
-  const ref = useRef<HTMLDivElement>(null)
   const outline = useMemo(() => (session ? threadOutline(session) : []), [session?.threads])
 
   // Opening the list should put the keyboard where the reader already is.
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>('.is-current')?.focus()
-  }, [])
-
-  // Click away or Escape closes the jump list, like any other popover here.
-  useEffect(() => {
-    const onDown = (event: PointerEvent) => {
-      if (!ref.current?.contains(event.target as Node)) onClose()
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('pointerdown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [onClose])
+    panelRef.current?.querySelector<HTMLElement>('.is-current')?.focus()
+  }, [panelRef])
 
   return (
     <div
       className="thread-tree"
       role="menu"
       aria-label="全部分支"
-      ref={ref}
+      ref={panelRef}
       onKeyDown={(event) => {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-        const rows = [...(ref.current?.querySelectorAll('.thread-tree-row') ?? [])]
+        const rows = [...(panelRef.current?.querySelectorAll('.thread-tree-row') ?? [])]
         const at = rows.indexOf(document.activeElement as Element)
         const next = rows[at + (event.key === 'ArrowDown' ? 1 : -1)]
         if (next) {

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
 
 export interface SelectOption {
@@ -27,6 +28,10 @@ interface Props {
  * on a row shares one baseline. The popup is drawn ourselves too — the native
  * one cannot match the page. Focus moves to the listbox while it is open, so
  * arrow keys, Home/End, Enter and Escape all work from the keyboard.
+ *
+ * Opening is not a one-way door: the button toggles its popup (the shared
+ * dismiss hook treats the button as inside, so its own click is what closes it),
+ * and the popup takes part in the one-popover-at-a-time registry.
  */
 export function Select({
   value,
@@ -44,8 +49,6 @@ export function Select({
   const [flip, setFlip] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const pop = useRef<HTMLDivElement>(null)
-  const list = useRef<HTMLDivElement>(null)
-  const search = useRef<HTMLInputElement>(null)
 
   // The popup only ever shows what the filter allows; a commit takes the row
   // the reader sees, not its index in the full list.
@@ -89,40 +92,36 @@ export function Select({
     close(true)
   }
 
+  // A popup over a scrolled page no longer points at its button, and a pointer
+  // press elsewhere belongs to whatever it landed on.
+  useDismiss({
+    open,
+    // The hook closes by setting the state; it gives the button the keyboard back.
+    setOpen: () => close(false),
+    trigger: button,
+    panel: pop,
+    closeOnScrollOutside: true
+  })
+
+  // The popup's own list is focused, not the page: the keyboard belongs to the
+  // menu as soon as it opens.
   useEffect(() => {
     if (!open) return
-    ;(searchable ? search.current : list.current)?.focus()
-    const dismiss = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (pop.current?.contains(target) || button.current?.contains(target)) return
-      close(false)
-    }
-    // The popup scrolls its own list to keep the active row visible; ignore that.
-    const onScroll = (event: Event) => {
-      if (pop.current?.contains(event.target as Node)) return
-      close(false)
-    }
-    window.addEventListener('pointerdown', dismiss)
-    window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', onScroll)
-    return () => {
-      window.removeEventListener('pointerdown', dismiss)
-      window.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', onScroll)
-    }
+    const target = searchable ? pop.current?.querySelector<HTMLInputElement>('input') : null
+    ;(target ?? pop.current?.querySelector<HTMLElement>('.select-list'))?.focus()
   }, [open, searchable])
 
   useEffect(() => {
     if (!open) return
-    const row = list.current?.querySelector<HTMLElement>('[data-active="true"]')
+    const row = pop.current?.querySelector<HTMLElement>('[data-active="true"]')
     row?.scrollIntoView({ block: 'nearest' })
   }, [open, active])
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      close(true)
-    } else if (event.key === 'ArrowDown') {
+    // Escape is the shared hook's: it closes the popup once and returns the
+    // keyboard to the button, which this handler deliberately does not repeat.
+    if (event.key === 'Escape') return
+    if (event.key === 'ArrowDown') {
       event.preventDefault()
       setActive((index) => Math.min(index + 1, visible.length - 1))
     } else if (event.key === 'ArrowUp') {
@@ -151,6 +150,9 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}
+        // One click, both halves: an open popup closes, a closed one opens. The
+        // press that preceded it was inside the trigger, so nothing closed it
+        // first and this click is the only thing that changes the state.
         onClick={() => (open ? close(false) : openMenu())}
         onKeyDown={(event) => {
           if (open || event.key !== 'ArrowDown') return
@@ -178,7 +180,6 @@ export function Select({
           {searchable && (
             <div className="select-search">
               <input
-                ref={search}
                 className="in select-search-in"
                 value={query}
                 placeholder="搜索"
@@ -193,7 +194,6 @@ export function Select({
             </div>
           )}
           <div
-            ref={list}
             className="select-list"
             role="listbox"
             tabIndex={-1}

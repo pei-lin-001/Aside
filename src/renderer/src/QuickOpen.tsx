@@ -8,6 +8,7 @@ import {
 import { createPortal } from 'react-dom'
 import { sessionProjectId } from '../../shared/docRef'
 import type { DocIndex } from '../../shared/types'
+import { useDismiss } from './dismiss'
 import { nameOf, parentOf, rankFiles } from './fileBrowser'
 import { Icon } from './icons/Icon'
 import { openProjectFile } from './openFile'
@@ -36,6 +37,19 @@ export function QuickOpen() {
   const [recents, setRecents] = useState<string[]>([])
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  // The dialog is its own scrim; there is no trigger button, so Escape and a
+  // press on the backdrop close it and the field takes the keyboard back after.
+  const dialog = useRef<HTMLDivElement>(null)
+
+  useDismiss({
+    open: open && Boolean(projectId),
+    setOpen: (next) => {
+      if (!next) closeQuickOpen()
+    },
+    trigger: input,
+    panel: dialog,
+    kind: 'modal'
+  })
 
   // The shortcut is app-wide; the panel is only one of its two ends.
   useEffect(() => {
@@ -137,20 +151,22 @@ export function QuickOpen() {
       return
     }
     if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      closeQuickOpen()
+      // The shared dismiss hook owns Escape for this dialog; it closes once and
+      // hands the keyboard back. Nothing to do here but let the key through.
+      return
     }
   }
 
   return createPortal(
-    <div
-      className="scrim quick-scrim"
-      onPointerDown={(event) => {
-        if (event.target === event.currentTarget) closeQuickOpen()
-      }}
-    >
-      <div className="quick" role="dialog" aria-modal="true" aria-label="搜索文件" onKeyDown={onKeyDown}>
+    <div className="scrim quick-scrim">
+      <div
+        ref={dialog}
+        className="quick"
+        role="dialog"
+        aria-modal="true"
+        aria-label="搜索文件"
+        onKeyDown={onKeyDown}
+      >
         <label className="search-field quick-search">
           <Icon name="search" size="sm" />
           <input

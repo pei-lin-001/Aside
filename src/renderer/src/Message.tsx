@@ -22,7 +22,7 @@ import {
 } from './answerParts'
 import { toolPaths, type ToolTarget } from './projectFiles'
 import { useProjectPaths } from './projectPaths'
-import { watchSelection, type PickedPassage } from './selection'
+import { releasePick, watchSelection, type PickedPassage } from './selection'
 import { selectionMarkdown } from './selectionMarkdown'
 import { threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
@@ -783,9 +783,13 @@ export const Message = memo(function Message({
             type="button"
             className="fork-pick"
             style={{ left: picked.x, top: picked.y }}
+            // The press must not touch the selection the chip is about to read.
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
               const quote = selectionMarkdown(picked.range)
+              // The reader acted on the selection, so the chip and the claim on
+              // it go together: no press after this may bring it back.
+              releasePick()
               setPicked(null)
               if (!quote) return
               fork(threadId, node.id, quote)

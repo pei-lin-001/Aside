@@ -1,4 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useDismiss } from './dismiss'
+import { pressIsBackdrop } from './transient'
 
 /**
  * The app's own "are you sure", instead of the OS dialog.
@@ -59,28 +61,34 @@ export function ConfirmHost() {
   const dialog = useRef<HTMLDivElement>(null)
   const request = pending?.request
 
+  // Escape answers no, and only this question hears it: it is the innermost
+  // surface, so the settings sheet underneath keeps its own Escape for later.
+  useDismiss({
+    open: Boolean(request),
+    setOpen: (next) => {
+      if (!next) settle(false)
+    },
+    panel: dialog,
+    kind: 'alert'
+  })
+
   useEffect(() => {
     if (!request) return
-    // Escape answers no. Capture phase, so the sheet's own Escape handler does
-    // not also fire and close the window underneath the question.
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      settle(false)
-    }
-    window.addEventListener('keydown', onKey, true)
     // Focus the dialog itself, not a button: Enter then does nothing, which is
     // the right default for a destructive question, and no button wears a ring.
     dialog.current?.focus()
-    return () => window.removeEventListener('keydown', onKey, true)
   }, [request])
 
   if (!request) return null
   const { title, detail, confirmLabel = '删除', danger = true } = request
 
   return (
-    <div className="scrim scrim-confirm" onClick={() => settle(false)}>
+    <div
+      className="scrim scrim-confirm"
+      onPointerDown={(event) => {
+        if (pressIsBackdrop(event.target, event.currentTarget)) settle(false)
+      }}
+    >
       <div
         className="confirm"
         ref={dialog}
@@ -89,7 +97,6 @@ export function ConfirmHost() {
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby={detail ? 'confirm-detail' : undefined}
-        onClick={(event) => event.stopPropagation()}
       >
         <p className="confirm-title" id="confirm-title">
           {title}

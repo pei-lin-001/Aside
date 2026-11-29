@@ -47,10 +47,15 @@ export function NoticeBar() {
     return () => window.clearTimeout(timer)
   }, [clock, dismiss])
 
+  // The line sits on top of everything but is not a surface the reader opened:
+  // it closes on Escape only when no dialog or popover owns the key, so a
+  // question's "no" is not also a notice dismissal. The shared surfaces stop
+  // the event when they take it.
   useEffect(() => {
     if (!notice) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') dismiss()
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      dismiss()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

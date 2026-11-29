@@ -1,3 +1,13 @@
+import {
+  newPickGate,
+  pickCollapsed,
+  pickHidden,
+  pickPressed,
+  pickSchedule,
+  pickShows,
+  selectionUsable,
+  type PickGate
+} from './pickGate'
 import { selectionMarkdown } from './selectionMarkdown'
 
 /**
@@ -43,16 +53,44 @@ interface Watcher {
  * — because the thread writes `scrollTop` on each streamed frame — on every
  * frame too. Here the selection is resolved once to the pane it sits in, and
  * only that pane is told.
+ *
+ * The chip itself is a small state machine (`pickGate`) whose rules are tested:
+ * a press retires any scheduled show, a press outside dismisses the selection it
+ * happened on, and a scheduled show re-reads the live selection when it fires.
+ * That is what makes the chip's life independent of whether a second press
+ * happened to collapse the selection before its `mouseup` arrived.
  */
 const watchers = new Map<Element, Watcher>()
 /** The pane currently showing a chip; a scroll or an empty selection clears it. */
 let showing: Watcher | null = null
+let gate: PickGate = newPickGate()
+/** A show waiting for the next frame; a press before it fires retires it. */
+let pending: number | null = null
+/** A drag is still in progress: the chip waits for the release. */
+let pressed = false
 let listening = false
 
-function clearPicked() {
-  if (!showing) return
-  showing.show(null)
-  showing = null
+/** The chip's own press must not dismiss the selection it is about to act on. */
+const PRESS_ON_CHIP = '.fork-pick'
+
+function selectedRange(): Range | null {
+  const selection = window.getSelection()
+  if (!selection || selection.rangeCount === 0) return null
+  if (!selectionUsable({ isCollapsed: selection.isCollapsed, text: selection.toString() })) {
+    return null
+  }
+  return selection.getRangeAt(0)
+}
+
+/**
+ * An identity for one selection, so the one the reader dismissed can be told
+ * apart from any other — including the same words selected at another place.
+ */
+function markOf(range: Range | null): string {
+  if (!range) return ''
+  const rect = range.getBoundingClientRect()
+  const text = range.toString()
+  return `${text.length}:${text.slice(0, 48)}@${Math.round(rect.left)},${Math.round(rect.top)}`
 }
 
 /**
@@ -67,19 +105,68 @@ function watcherAt(element: Element | null): Watcher | undefined {
   return undefined
 }
 
-function readSelection() {
-  const selection = window.getSelection()
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return clearPicked()
-  const range = selection.getRangeAt(0)
+function paneOf(range: Range): Watcher | undefined {
   const container = range.commonAncestorContainer
   const element = container instanceof Element ? container : container.parentElement
-  const watcher = watcherAt(element)
-  if (!watcher) return clearPicked()
-  // A clone and a parse are only paid when the reader acts on the selection;
-  // here only emptiness matters.
-  if (!range.toString().trim()) return clearPicked()
-  // A selection in another pane moves the chip there; the old one must go.
-  if (showing && showing !== watcher) showing.show(null)
+  return watcherAt(element)
+}
+
+function hide(how: 'dismiss' | 'quiet' = 'quiet') {
+  if (pending !== null) {
+    cancelAnimationFrame(pending)
+    pending = null
+  }
+  if (how === 'dismiss') gate = pickHidden(gate, markOf(selectedRange()))
+  if (!showing) return
+  showing.show(null)
+  showing = null
+}
+
+/**
+ * The chip is gone and the selection it stood on may not bring it back: the
+ * reader either acted on that passage or dismissed it on purpose.
+ */
+export function releasePick(): void {
+  hide('dismiss')
+}
+
+/**
+ * Reads the live selection once, deferred by a frame.
+ *
+ * The chip is shown from `selectionchange` and `pointerup`, both of which can
+ * arrive many times during one drag; a frame coalesces them, and — the point —
+ * the show re-reads the gate and the selection when it fires rather than
+ * trusting what the event that scheduled it saw.
+ */
+function read() {
+  pending = null
+  // A selection being dragged is not finished: showing a chip under the pointer
+  // mid-drag would put it in the way of the drag itself.
+  if (pressed) return
+  const range = selectedRange()
+  if (!range) {
+    hide()
+    return
+  }
+  const watcher = paneOf(range)
+  if (!watcher) {
+    // A selection in a region without a chip (the composer's draft, the rail).
+    hide()
+    return
+  }
+  const schedule = pickSchedule(gate)
+  const mark = markOf(range)
+  // Everything is read again here, at fire time: the press that dismissed the
+  // chip, a collapse after the event, a selection that moved to another pane.
+  const reading = {
+    live: selectionUsable({ isCollapsed: false, text: range.toString() }),
+    supported: Boolean(watcher)
+  }
+  if (!pickShows(gate, schedule, reading, mark)) {
+    if (showing) hide()
+    return
+  }
+  if (showing && showing !== watcher) hide()
   const rects = range.getClientRects()
   const rect = rects[rects.length - 1] ?? range.getBoundingClientRect()
   watcher.show({
@@ -90,20 +177,100 @@ function readSelection() {
   showing = watcher
 }
 
+function onPointerUp(event: PointerEvent) {
+  pressed = false
+  const target = event.target
+  // A press on the chip is its own click, never a new selection: a read here
+  // would replace the proposition the chip is about to act on.
+  if (target instanceof Element && target.closest(PRESS_ON_CHIP)) return
+  schedule()
+}
+
+/** Coalesces a burst of selection events into one read on the next frame. */
+function schedule() {
+  if (pending !== null) return
+  pending = requestAnimationFrame(read)
+}
+
+function onSelectionChange() {
+  // A collapse is a hide at once, not next frame: the chip must not survive the
+  // selection it describes. The dismissed mark goes with it, so choosing the
+  // same words again shows the chip again.
+  if (!selectedRange()) {
+    gate = pickCollapsed(gate)
+    hide()
+    return
+  }
+  schedule()
+}
+
+/**
+ * The press decides, not the release. A press outside the chip dismisses the
+ * selection it happened on and retires any show already scheduled; the release
+ * that follows cannot put the chip back, whether or not it collapsed the
+ * selection first.
+ */
+function onPointerDown(event: PointerEvent) {
+  const target = event.target
+  if (target instanceof Element && target.closest(PRESS_ON_CHIP)) return
+  pressed = true
+  const range = selectedRange()
+  if (range) gate = pickPressed(gate, { outside: true, mark: markOf(range) })
+  else gate = pickPressed(gate, { outside: true, mark: '' })
+  hide('quiet')
+}
+
+function onKeyDown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+  if (!showing) return
+  hide('dismiss')
+}
+
+/** A blurred window has no reader to act on a selection. */
+function onBlur() {
+  // A release outside the window never reached us; without this the next
+  // selection would wait for a press that already ended.
+  pressed = false
+  hide('dismiss')
+}
+
+/**
+ * A chip is a fixed box over a passage: once the passage scrolls it no longer
+ * points at anything. Hiding is the choice here, not following the anchor —
+ * following would move a fixed box on every streamed frame.
+ */
+function onScroll() {
+  hide('dismiss')
+}
+
 function listen() {
   if (listening) return
   listening = true
-  document.addEventListener('mouseup', readSelection)
-  document.addEventListener('keyup', readSelection)
-  document.addEventListener('scroll', clearPicked, true)
+  document.addEventListener('selectionchange', onSelectionChange)
+  document.addEventListener('pointerdown', onPointerDown, true)
+  // On the window, and with cancel: a drag released outside the page or cut
+  // short by the system still ends, or the chip would never be shown again.
+  window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerUp)
+  document.addEventListener('keydown', onKeyDown, true)
+  document.addEventListener('scroll', onScroll, true)
+  window.addEventListener('blur', onBlur)
 }
 
 function unlisten() {
   if (!listening) return
   listening = false
-  document.removeEventListener('mouseup', readSelection)
-  document.removeEventListener('keyup', readSelection)
-  document.removeEventListener('scroll', clearPicked, true)
+  document.removeEventListener('selectionchange', onSelectionChange)
+  document.removeEventListener('pointerdown', onPointerDown, true)
+  window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerUp)
+  document.removeEventListener('keydown', onKeyDown, true)
+  document.removeEventListener('scroll', onScroll, true)
+  window.removeEventListener('blur', onBlur)
+  if (pending !== null) {
+    cancelAnimationFrame(pending)
+    pending = null
+  }
 }
 
 /** Registers one pane (a reply or a document body); returns its unsubscribe. */
@@ -114,8 +281,12 @@ export function watchSelection(
   watchers.set(root, { root, show })
   listen()
   return () => {
+    if (watchers.get(root)?.show !== show) return
     watchers.delete(root)
-    if (showing?.root === root) showing = null
+    if (showing?.root === root) {
+      showing.show(null)
+      showing = null
+    }
     if (!watchers.size) unlisten()
   }
 }

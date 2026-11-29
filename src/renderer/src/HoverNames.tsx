@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { placeNameTip, type Anchor, type TipPlacement } from './nameTip'
+import { watchTransients } from './transient'
 
 /**
  * One delayed name for every icon-only control. A native `title` opens at the
@@ -39,14 +40,32 @@ export function HoverNames() {
       target.current = element
       timer.current = window.setTimeout(() => {
         timer.current = null
-        if (!element.isConnected || !element.dataset.name) return
+        // The tip is a deferred show, so it reads everything again at fire time:
+        // the press that dismissed it, a control that went away, a rename that
+        // changed the label, and a window that no longer has the focus. Trusting
+        // what the hover saw half a second ago is what can pop a tip onto a
+        // button the reader has already left.
+        if (!element.isConnected || !document.hasFocus()) return
+        const current = element.dataset.name?.trim()
+        if (!current || current !== text) return
         const rect = element.getBoundingClientRect()
+        // The control scrolled out from under the tip: nothing to point at.
+        if (rect.bottom <= 0 || rect.top >= window.innerHeight) return
+        if (rect.right <= 0 || rect.left >= window.innerWidth) return
         setPlaced(null)
         setTip({
           text,
           anchor: { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
         })
       }, DELAY)
+    }
+
+    // Escape is the one key that ends a tip; any other key means the reader is
+    // doing something else and the tip would be in the way.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!tipRef.current) return
+      if (event.key !== 'Escape') return
+      clear()
     }
 
     const named = (node: EventTarget | null) =>
@@ -81,22 +100,32 @@ export function HoverNames() {
       if (current) clear()
     }
 
+    // Any press ends the hover it belonged to, and so does the opening of a
+    // popover: the reader is now looking at that, not at the button's name. The
+    // window losing focus ends it too, since a tip on an unfocused window
+    // points at nothing.
+    const watching = watchTransients(clear)
     document.addEventListener('pointerover', onOver)
     document.addEventListener('pointerout', onOut)
     document.addEventListener('focusin', onFocus)
     document.addEventListener('focusout', onBlur)
-    document.addEventListener('pointerdown', clear)
+    document.addEventListener('pointerdown', clear, true)
+    document.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('scroll', clear, true)
     window.addEventListener('resize', clear)
+    window.addEventListener('blur', clear)
     return () => {
       clear()
+      watching()
       document.removeEventListener('pointerover', onOver)
       document.removeEventListener('pointerout', onOut)
       document.removeEventListener('focusin', onFocus)
       document.removeEventListener('focusout', onBlur)
-      document.removeEventListener('pointerdown', clear)
+      document.removeEventListener('pointerdown', clear, true)
+      document.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('scroll', clear, true)
       window.removeEventListener('resize', clear)
+      window.removeEventListener('blur', clear)
     }
   }, [])
 

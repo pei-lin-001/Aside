@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Provider, ProviderKind, ThinkingFormat } from '../../../shared/types'
 import { catalogEntry, catalogEntryById, catalogGroups } from '../../../shared/providerCatalog'
 import {
@@ -8,6 +8,7 @@ import {
   thinkingFormatOf
 } from '../../../shared/providerConfig'
 import { askConfirm } from '../Confirm'
+import { useDismiss } from '../dismiss'
 import { Icon } from '../icons/Icon'
 import { ProviderAccount } from '../ProviderAccount'
 import { Select } from '../Select'
@@ -51,6 +52,10 @@ export function ProvidersPage() {
   const [openId, setOpenId] = useState<string | null>(target)
   const [picking, setPicking] = useState(false)
   const [query, setQuery] = useState('')
+  // The template list is a panel, not an accordion: it replaces the add button
+  // while it is open, so a press elsewhere and Escape close it like any popover.
+  const addButton = useRef<HTMLButtonElement>(null)
+  const picker = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     void window.api.secretAvailable().then(setSecretAvailable).catch(() => setSecretAvailable(false))
@@ -166,6 +171,15 @@ export function ProvidersPage() {
   }
 
   const addCustom = () => add(providerFromTemplate(CUSTOM_PROVIDER, uid()))
+
+  useDismiss({
+    open: picking,
+    setOpen: (next) => {
+      if (!next) closePicker()
+    },
+    trigger: addButton,
+    panel: picker
+  })
 
   return (
     <>
@@ -383,7 +397,12 @@ export function ProvidersPage() {
         </div>
 
         {picking ? (
-          <div className="template-picker" role="group" aria-label="选择一个供应商">
+          <div
+            ref={picker}
+            className="template-picker"
+            role="group"
+            aria-label="选择一个供应商"
+          >
             <div className="template-head">
               <span className="search-field template-search">
                 <Icon name="search" size="sm" />
@@ -429,7 +448,13 @@ export function ProvidersPage() {
             </div>
           </div>
         ) : (
-          <button type="button" className="btn-add" onClick={() => setPicking(true)}>
+          <button
+            ref={addButton}
+            type="button"
+            className="btn-add"
+            aria-expanded={picking}
+            onClick={() => (picking ? closePicker() : setPicking(true))}
+          >
             <Icon name="plus" size="sm" />
             添加供应商
           </button>

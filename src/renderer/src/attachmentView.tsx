@@ -16,6 +16,7 @@ import {
   sentImageLayout,
   stepImage
 } from './attachmentLayout'
+import { useDismiss } from './dismiss'
 import { useChat } from './store'
 import { Icon } from './icons/Icon'
 import { Spinner } from './Spinner'
@@ -436,6 +437,7 @@ export function AttachmentViewer({
   const current = images[index]
   const url = useAttachmentImage(current ?? null)
   const close = useRef<HTMLButtonElement>(null)
+  const viewer = useRef<HTMLDivElement>(null)
   // The parent re-renders while an answer streams; the viewer should focus once,
   // not steal focus back on every token.
   const onCloseRef = useRef(onClose)
@@ -443,11 +445,8 @@ export function AttachmentViewer({
   useEffect(() => {
     close.current?.focus()
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onCloseRef.current()
-        return
-      }
+      // Escape belongs to the shared dismiss hook, which owns this dialog as
+      // the innermost surface; only stepping is this viewer's own.
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
       event.preventDefault()
       setIndex((at) => stepImage(at, event.key === 'ArrowLeft' ? -1 : 1, images.length))
@@ -455,15 +454,27 @@ export function AttachmentViewer({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [images.length])
+
+  // A viewer is a dialog over a scrim: Escape, a press on the paper and the
+  // window losing focus all close it, through the one shared hook.
+  useDismiss({
+    open: Boolean(current),
+    setOpen: (next) => {
+      if (!next) onCloseRef.current()
+    },
+    panel: viewer,
+    refocus: close,
+    kind: 'modal'
+  })
   if (!current) return null
   const many = images.length > 1
   return createPortal(
     <div
       className="attach-viewer"
+      ref={viewer}
       role="dialog"
       aria-modal="true"
       aria-label={current.name}
-      onMouseDown={onClose}
     >
       <button
         ref={close}

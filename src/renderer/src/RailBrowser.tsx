@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { DocEntry } from '../../shared/types'
+import { useDismiss } from './dismiss'
 import {
   filterEntries,
   joinPath,
@@ -53,6 +54,11 @@ export function RailBrowser() {
   const [active, setActive] = useState(0)
   const [top, setTop] = useState(64)
   const panel = useRef<HTMLDivElement>(null)
+  // The row the popover hangs from, which its trigger click owns: pressing it
+  // must not read as an outside press, or the popover would close and reopen on
+  // the same gesture. Another project's row opens that project instead, so it
+  // is the same exemption, resolved when the press arrives.
+  const anchor = useRef<HTMLElement | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const lastSession = useRef(sessionId)
@@ -122,10 +128,11 @@ export function RailBrowser() {
   useLayoutEffect(() => {
     if (!projectId) return
     const place = () => {
-      const anchor = [...document.querySelectorAll<HTMLElement>('[data-browser-anchor]')].find(
+      const row = [...document.querySelectorAll<HTMLElement>('[data-browser-anchor]')].find(
         (element) => element.dataset.browserAnchor === projectId
       )
-      const wanted = anchor ? anchor.getBoundingClientRect().top : 64
+      anchor.current = row ?? null
+      const wanted = row ? row.getBoundingClientRect().top : 64
       const bottom = Math.max(GAP, window.innerHeight - MAX_HEIGHT() - GAP)
       setTop(Math.min(Math.max(wanted, GAP), bottom))
     }
@@ -134,31 +141,24 @@ export function RailBrowser() {
     return () => window.removeEventListener('resize', place)
   }, [projectId])
 
-  // Clicking anywhere but the popover and its anchor dismisses it; the anchor
-  // is left alone so clicking another project opens that one instead of
-  // closing and reopening on the same event.
-  useEffect(() => {
-    if (!browser) return
-    const dismiss = (event: PointerEvent) => {
-      const target = event.target
-      if (!(target instanceof Node)) return
-      if (panel.current?.contains(target)) return
-      if (target instanceof Element && target.closest('[data-browser-anchor]')) return
-      closeBrowser()
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (useChat.getState().settingsOpen || document.querySelector('.scrim-confirm')) return
-      event.preventDefault()
-      closeBrowser()
-    }
-    window.addEventListener('pointerdown', dismiss)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('pointerdown', dismiss)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [browser, closeBrowser])
+  // The shared contract, with this popover's one deliberate exemption already
+  // inside it: a press on a project's row is a press on its trigger — either
+  // this project's, which toggles, or another's, which opens that one instead of
+  // closing and reopening. Escape goes back to the row and folds the rail's
+  // keyboard position with it.
+  useDismiss({
+    open: Boolean(browser),
+    setOpen: (open) => {
+      if (!open) closeBrowser()
+    },
+    trigger: anchor,
+    panel,
+    // Another project's row is that project's trigger, not a stray press: it
+    // opens its own popover in place of this one instead of closing this one
+    // and reopening on the same gesture.
+    exemptPress: (target) =>
+      target instanceof Element && Boolean(target.closest('[data-browser-anchor]'))
+  })
 
   // A conversation change is a new place; the popover belongs to the old one.
   useEffect(() => {
@@ -202,12 +202,6 @@ export function RailBrowser() {
       if (!row) return
       event.preventDefault()
       go(row)
-      return
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      closeBrowser()
       return
     }
     // Backspace in an empty search is the one-key way up a folder.
