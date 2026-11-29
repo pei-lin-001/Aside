@@ -1,4 +1,4 @@
-import { sessionProjectId } from '../../../shared/docRef'
+import { docKey, sessionProjectId } from '../../../shared/docRef'
 import type { DocRef } from '../../../shared/types'
 import * as tree from '../session'
 import { openFirst } from './boot'
@@ -26,6 +26,20 @@ async function reopenDocument(
   } catch {
     // The conversation is the session; there is nothing to report.
   }
+}
+
+/**
+ * Drops a quote's jump once the session switch has settled the middle column.
+ * A jump is a place in the file that was on screen when a quote was clicked;
+ * the file it names is gone from the view, so the jump must not wait for a
+ * later reopen of that file and scroll somewhere the reader did not ask for.
+ * A file `syncProjectFile` kept is still the one the jump means, so it stays.
+ */
+function dropStaleJump(get: StoreGet): void {
+  const { docJump, view } = get()
+  if (!docJump) return
+  if (view.kind === 'file' && docKey(view.doc) === docJump.key) return
+  get().clearDocJump(docJump)
 }
 
 export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
@@ -82,6 +96,9 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       quickOpen: false
     })
     void get().syncProjectFile(projectId)
+    // A quote's jump is a place in the file that was on screen; a switch to
+    // another session must not carry it over (see `dropStaleJump`).
+    dropStaleJump(get)
     if (!(await persist(session, true))) return
     try {
       set({ sessions: await window.api.listSessions() })
@@ -114,8 +131,10 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
         quickOpen: false
       })
       // The middle column follows the project, not the conversation: a switch
-      // inside it keeps the file, leaving it closes or restores one.
+      // inside it keeps the file, leaving it closes or restores one. Only then
+      // is a quote's jump measured against what is actually on screen.
       void get().syncProjectFile(sessionProjectId(session))
+      dropStaleJump(get)
       get().updateSettings({ activeSessionId: id })
       if (session.doc?.kind === 'file') void reopenDocument(get, session.id, session.doc)
       return true

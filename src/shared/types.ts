@@ -141,6 +141,12 @@ export interface MessageNode {
   role: 'user' | 'assistant'
   content: string
   /**
+   * Passages of files the reader quoted into this question, in the order they
+   * were attached. The passage travels with the request; the locator is what
+   * lets a click find it in the file again.
+   */
+  quotes?: MessageQuote[]
+  /**
    * Images, text files and PDFs the reader attached to this question. The bytes
    * live in `userData/attachments`; a session file only ever holds the refs.
    */
@@ -230,6 +236,18 @@ export type Anchor =
        */
       after?: string | null
     }
+
+/**
+ * One passage of a file the reader quoted into a question. The locator is the
+ * same one a file aside stores, so resolving the passage later needs no second
+ * format, and `text` is the passage as markdown: it is displayed again in the
+ * sent message and travels to the model with the question.
+ */
+export interface MessageQuote {
+  doc: DocRef
+  locator: DocLocator
+  text: string
+}
 
 /**
  * A rectangle on a displayed page or image, normalised to 0–1 with the origin

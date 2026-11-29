@@ -21,6 +21,7 @@ const initialState = {
   focusThreadId: null,
   view: { kind: 'conversation' } as const,
   openDoc: null,
+  docJump: null,
   openDir: null,
   browser: null,
   quickOpen: false,

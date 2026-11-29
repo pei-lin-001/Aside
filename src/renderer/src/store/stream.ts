@@ -3,6 +3,7 @@ import { sessionProjectId } from '../../../shared/docRef'
 import type { Notice } from '../../../shared/notice'
 import type {
   AttachmentRef,
+  MessageQuote,
   ModelMeta,
   Part,
   Preset,
@@ -183,11 +184,12 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
   async function admit(
     threadId: string,
     text: string,
-    attachments: AttachmentRef[] | undefined
+    attachments: AttachmentRef[] | undefined,
+    quotes: MessageQuote[] | undefined
   ): Promise<{ ok: true } | { ok: false; notice?: Notice }> {
     const { session, settings, stream } = get()
     if (!session || !settings || stream) return { ok: false }
-    if (!text.trim() && !attachments?.length) return { ok: false }
+    if (!text.trim() && !attachments?.length && !quotes?.length) return { ok: false }
 
     const blocked = sendBlocker(session, settings, threadId)
     if (blocked) return { ok: false, notice: blocked }
@@ -238,7 +240,8 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
   async function writeTurn(
     threadId: string,
     text: string,
-    attachments: AttachmentRef[] | undefined
+    attachments: AttachmentRef[] | undefined,
+    quotes: MessageQuote[] | undefined
   ): Promise<boolean> {
     // The capability probe can take seconds; a preset picked meanwhile belongs
     // to the question that is about to be written, not to the one the gate
@@ -255,6 +258,7 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       id: userId,
       role: 'user',
       content: text.trim(),
+      ...(quotes?.length ? { quotes } : {}),
       ...(attachments?.length ? { attachments } : {}),
       createdAt: Date.now()
     })
@@ -290,13 +294,13 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
   }
 
   return {
-    async send(threadId, text, attachments) {
-      const gate = await admit(threadId, text, attachments)
+    async send(threadId, text, attachments, quotes) {
+      const gate = await admit(threadId, text, attachments, quotes)
       if (!gate.ok) {
         if (gate.notice) set({ notice: gate.notice })
         return false
       }
-      return writeTurn(threadId, text, attachments)
+      return writeTurn(threadId, text, attachments, quotes)
     },
 
     async retry(threadId) {

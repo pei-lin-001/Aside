@@ -9,6 +9,7 @@ import {
   requestKind
 } from '../../shared/providerConfig.ts'
 import { excerptText, type DocumentExcerpt } from '../../shared/docExcerpt.ts'
+import { withQuotes } from '../../shared/messageQuotes.ts'
 import { docKey } from '../../shared/docRef.ts'
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
 import { attachmentsTokens } from '../../shared/attachments.ts'
@@ -182,8 +183,12 @@ function walk(
     for (const id of ids) {
       const node = session.nodes[id]
       // An interrupted or failed answer is not worth replaying to the model, but
-      // one that ran tools before failing still has results worth keeping.
-      if (node && (node.content.trim() || node.wire?.length || node.attachments?.length))
+      // one that ran tools before failing still has results worth keeping. A
+      // question that is nothing but a file passage still carries the passage.
+      if (
+        node &&
+        (node.content.trim() || node.wire?.length || node.attachments?.length || node.quotes?.length)
+      )
         out.push(
           id === firstUser
             ? {
@@ -292,7 +297,9 @@ function nodeMessages(entry: Entry): ChatMessage[] {
     return [
       {
         role: 'user',
-        content: withQuote(node.content, entry.quote, entry.note, entry.file),
+        // The reader's words, with the file passages they quoted above them;
+        // a branch's own note, excerpt and passage still open the question.
+        content: withQuote(withQuotes(node.content, node.quotes), entry.quote, entry.note, entry.file),
         // Refs only: the main process reads the bytes and the protocol expands
         // them. A text file's blocks are added there in a fixed order.
         ...(node.attachments?.length ? { attachments: node.attachments } : {})
@@ -353,7 +360,7 @@ export function nodeCost(node: MessageNode): number {
     }
     if (node.wire[node.wire.length - 1].role === 'tool')
       cost += estimateTokens(INTERRUPTED_NOTE) + 4
-  } else cost = estimateTokens(node.content) + 4
+  } else cost = estimateTokens(withQuotes(node.content, node.quotes)) + 4
   cost += attachmentsTokens(node.attachments)
   nodeCosts.set(node, cost)
   return cost

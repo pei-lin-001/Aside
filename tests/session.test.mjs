@@ -32,6 +32,7 @@ import {
 } from '../src/renderer/src/session.ts'
 import { referencedAttachmentIds } from '../src/shared/attachments.ts'
 import { excerptText } from '../src/shared/docExcerpt.ts'
+import { withQuotes } from '../src/shared/messageQuotes.ts'
 import {
   branchNote,
   captureNote,
@@ -770,6 +771,42 @@ test('附件随用户消息进入上下文，图片成本按面积计入裁剪�
     role: 'user',
     content: '',
     attachments: [ref]
+  })
+})
+
+test('引用随用户提问进入上下文，成本按同一段文字计入', () => {
+  let session = createSession()
+  const main = session.mainThreadId
+  const locator = {
+    kind: 'text',
+    start: 0,
+    end: 2,
+    lineStart: 1,
+    lineEnd: 1,
+    text: '原文',
+    before: '',
+    after: '',
+    docHash: 'h'
+  }
+  const quote = {
+    doc: { kind: 'file', projectId: 'p1', path: 'notes/a.md' },
+    locator,
+    text: '$x^2$ 的导数'
+  }
+  session = append(session, main, message('u1', 'user', '这里怎么推的？', { quotes: [quote] }))
+
+  const question = withQuotes('这里怎么推的？', [quote])
+  assert.deepEqual(contextMessages(session, main), [{ role: 'user', content: question }])
+  // The stored message stays the reader's own words; the file reference is
+  // added on the way out, exactly where it is priced.
+  assert.equal(session.nodes.u1.content, '这里怎么推的？')
+  assert.equal(contextSize(session, main), estimateTokens(question) + 4)
+
+  // A question that is only a passage still travels; the model has to see it.
+  session = append(session, main, message('u2', 'user', '', { quotes: [quote] }))
+  assert.deepEqual(contextMessages(session, main).at(-1), {
+    role: 'user',
+    content: withQuotes('', [quote])
   })
 })
 

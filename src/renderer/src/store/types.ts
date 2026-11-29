@@ -10,6 +10,7 @@ import type {
   DocLocator,
   DocRef,
   KeyStatus,
+  MessageQuote,
   ModelInfo,
   ModelMeta,
   Project,
@@ -55,6 +56,13 @@ interface Browser {
   path: string
 }
 
+/** Where a click on a message's quote should take the file view. */
+export interface DocJump {
+  /** docKey(doc): the view only answers a jump meant for the file it shows. */
+  key: string
+  locator: DocLocator
+}
+
 interface ChatStream {
   requestId: string
   nodeId: string
@@ -74,6 +82,8 @@ interface Store {
   view: View
   /** The open file's snapshot; null outside the file view. */
   openDoc: OpenDoc | null
+  /** A quote's click waiting for the file view to take the reader there. */
+  docJump: DocJump | null
   /** The project directory a browse step listed. */
   openDir: OpenDir | null
   /** The rail's file popover; null is closed. */
@@ -113,7 +123,12 @@ interface Store {
   openSession(id: string, options?: { quiet?: boolean }): Promise<boolean>
   removeSession(id: string): Promise<void>
   /** Resolves false when nothing was sent, so the composer keeps the draft. */
-  send(threadId: string, text: string, attachments?: AttachmentRef[]): Promise<boolean>
+  send(
+    threadId: string,
+    text: string,
+    attachments?: AttachmentRef[],
+    quotes?: MessageQuote[]
+  ): Promise<boolean>
   nameSession(id: string): Promise<void>
   retry(threadId: string): Promise<void>
   stop(): void
@@ -153,6 +168,15 @@ interface Store {
   setRailOpen(open: boolean): void
   /** Opens an aside on a passage of `doc` under the thread the right column shows. */
   forkDoc(doc: DocRef, locator: DocLocator, quote?: string, extras?: ForkExtras): void
+  /**
+   * Attaches a file passage to the main conversation's composer and shows it:
+   * a selection in a file is a question for the conversation, not an aside.
+   */
+  quoteDoc(doc: DocRef, locator: DocLocator, text: string): void
+  /** Opens `doc` (if needed) and asks its view to scroll to the locator. */
+  jumpToDoc(doc: DocRef, locator: DocLocator): void
+  /** Takes a jump once the view has used it; a newer jump is left alone. */
+  clearDocJump(jump?: DocJump | null): void
   /** Shows or hides the conversation layer beside an open file. */
   setConvoOpen(open: boolean): void
   setPreset(threadId: string, presetId: string): void
@@ -216,6 +240,9 @@ export type FileSlice = Pick<
   | 'ensureDir'
   | 'forkDoc'
   | 'setConvoOpen'
+  | 'quoteDoc'
+  | 'jumpToDoc'
+  | 'clearDocJump'
 >
 
 export type BrowseSlice = Pick<

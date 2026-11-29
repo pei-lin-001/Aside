@@ -3,10 +3,12 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type DragEvent,
   type SetStateAction
 } from 'react'
+import { quotePath, quotePlace } from '../../shared/messageQuotes'
 import type { AttachmentRef, Provider } from '../../shared/types'
 import { attachmentBlocked, attachmentGate, attachmentRefusal } from '../../shared/attachments'
 import {
@@ -17,8 +19,21 @@ import {
   type PendingAttachment,
   openAttachment
 } from './attachmentView'
-import { clearDraft, draftKey, readDraft, writeDraft } from './composerDraft'
+import {
+  clearDraft,
+  clearQuotes,
+  draftKey,
+  messageQuotes,
+  readDraft,
+  readQuotes,
+  removeQuote,
+  restoreQuotes,
+  subscribeQuotes,
+  takeQuoteFocus,
+  writeDraft
+} from './composerDraft'
 import { Icon } from './icons/Icon'
+import { MarkdownView } from './Markdown'
 import { Select } from './Select'
 import { StatsLine } from './StatsLine'
 import { ThinkSelect } from './ThinkSelect'
@@ -56,6 +71,10 @@ export function Composer({
   // unmounted, so the key is also where the words are saved and loaded.
   const composerKey = draftKey(sessionId, threadId)
   const [text, setText] = useState(() => readDraft(composerKey))
+  // The file passages attached to this draft. They live beside the words so a
+  // view switch keeps both, and they are read through a subscription because a
+  // selection in a file can add one while this composer is already mounted.
+  const quotes = useSyncExternalStore(subscribeQuotes, () => readQuotes(composerKey))
   const [dropping, setDropping] = useState(false)
   const [viewing, setViewing] = useState<{ images: AttachmentRef[]; index: number } | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -113,6 +132,13 @@ export function Composer({
   useEffect(() => {
     setText(readDraft(composerKey))
   }, [composerKey])
+
+  // A quote added from a file opens the conversation layer first; once that
+  // composer is on screen, this is the moment it takes the keyboard.
+  useEffect(() => {
+    if (!takeQuoteFocus(composerKey)) return
+    area.current?.focus()
+  }, [composerKey, quotes])
 
   // A viewer belongs to the thread that opened it.
   useEffect(() => {
@@ -191,7 +217,9 @@ export function Composer({
   }
 
   const submit = () => {
-    if (streaming || reading || (!text.trim() && !refs.length)) return
+    // Pending attachments cannot be sent yet (their bytes are not read), while
+    // a tray of quotes alone is a question the model can answer.
+    if (streaming || reading || (!text.trim() && !refs.length && !quotes.length)) return
     // The refusal is checked here, not by disabling the button: the reader
     // should be told what to change, not left with a dead disc.
     const refusal = gate ? attachmentRefusal(refs, gate) : undefined
@@ -205,20 +233,23 @@ export function Composer({
     // it, so coming back to this thread does not bring the sent question up.
     const draft = text
     const draftAttachments = attachments
+    const draftQuotes = [...quotes]
     const owner = ownerRef.current
     setText('')
     clearDraft(owner)
+    clearQuotes(owner)
     setAttachments([])
-    void send(threadId, draft, refs).then((sent) => {
-      // Refused (no preset, model without vision, deleted provider): put both
-      // the words and the files back, unless the reader has moved to another
-      // conversation or thread, or newer ones have taken their place.
+    void send(threadId, draft, refs, messageQuotes(draftQuotes)).then((sent) => {
+      // Refused (no preset, model without vision, deleted provider): put the
+      // words, the files and the passages back, unless the reader has moved to
+      // another conversation or thread, or newer ones have taken their place.
       if (sent || ownerRef.current !== owner) return
       if (!textRef.current) {
         setText(draft)
         writeDraft(owner, draft)
       }
       setAttachments((current) => (current.length ? current : draftAttachments))
+      restoreQuotes(owner, draftQuotes)
     })
   }
 
@@ -244,6 +275,36 @@ export function Composer({
           onFiles(Array.from(event.dataTransfer.files))
         }}
       >
+        {quotes.length > 0 && (
+          <div className="quote-tray">
+            {quotes.map((quote) => {
+              const path = quotePath(quote.doc)
+              const place = quotePlace(quote.locator)
+              return (
+                <div className="quote-chip" key={quote.id}>
+                  <div className="quote-head">
+                    <span className="quote-path" title={path}>
+                      {path}
+                    </span>
+                    {place && <span className="quote-place">{place}</span>}
+                    <button
+                      type="button"
+                      className="quote-remove"
+                      onClick={() => removeQuote(composerKey, quote.id)}
+                      aria-label="去掉引用"
+                      data-name="去掉引用"
+                    >
+                      <Icon name="close" size="sm" />
+                    </button>
+                  </div>
+                  <div className="quote-body">
+                    <MarkdownView content={quote.text} scope={`${composerKey}-${quote.id}`} />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
         {attachments.length > 0 && (
           <div className="attach-tray">
             {attachments.map((item) => {
@@ -358,7 +419,7 @@ export function Composer({
               type="button"
               className="send"
               onClick={submit}
-              disabled={(!text.trim() && !refs.length) || reading}
+              disabled={reading || (!text.trim() && !refs.length && !quotes.length)}
               aria-label="发送"
               data-name="发送"
             >

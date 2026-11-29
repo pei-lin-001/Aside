@@ -1,4 +1,14 @@
-import { createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  isValidElement,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent
+} from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import katex from 'katex'
 import { codeToHtml } from 'shiki'
@@ -8,6 +18,18 @@ import { advanceSplit, emptySplit, hasDefinitions, type SplitState } from './mar
 import { REMARK_PLUGINS, rehypePlugins } from './markdownPlugins'
 import { katexTrust, mathSource, normalizeMath, renderMath } from './mathRender'
 import { useProjectPaths } from './projectPaths'
+import { copySelection } from './selectionMarkdown'
+
+/**
+ * Copying rendered prose: the selection is written back as markdown, so a
+ * formula, a fence or a table arrives readable instead of as the DOM's own
+ * duplication. A nested prose (a message's process fold) lets its own handler
+ * do the work; the outer one then sees the event already handled.
+ */
+function onCopy(event: ClipboardEvent<HTMLDivElement>) {
+  if (event.defaultPrevented) return
+  copySelection(event, event.currentTarget)
+}
 
 const LANGS: Record<string, string> = { tsx: 'tsx', jsx: 'jsx', sh: 'bash', zsh: 'bash', py: 'python' }
 
@@ -228,6 +250,11 @@ const MathNode = memo(
       <span
         data-src={src}
         data-aside={aside}
+        // The source of the formula, before KaTeX turned it into markup: a
+        // clipboard copy or a quote can keep the whole formula even when the
+        // selection only covered part of it.
+        data-tex={tex}
+        data-display={display === 'true' ? 'true' : undefined}
         dangerouslySetInnerHTML={{
           __html: renderMath(tex ?? '', display === 'true')
         }}
@@ -336,7 +363,7 @@ export const MarkdownView = memo(function MarkdownView({
   scope?: string
 }) {
   return (
-    <div className="prose">
+    <div className="prose" onCopy={onCopy}>
       <LiveContext.Provider value={live === true}>
         <MarkdownBody content={content} scope={scope} figures={live !== true} />
       </LiveContext.Provider>
@@ -391,7 +418,7 @@ export function LiveMarkdown({
   const complete = split.blocks.length
   const pieces = [...split.blocks, split.tail]
   return (
-    <div className="prose">
+    <div className="prose" onCopy={onCopy}>
       <LiveContext.Provider value={!settled}>
         {pieces.map((piece, index) => (
           <MarkdownBody

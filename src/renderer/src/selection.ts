@@ -1,16 +1,4 @@
-/**
- * KaTeX puts every formula in the DOM twice (MathML for readers, HTML for the
- * eye), so a raw selection reads "e iπ+1=0e iπ+1=0". Swap each rendered formula
- * for its TeX source before reading, which the quote can typeset again.
- */
-export function selectionText(range: Range): string {
-  const frag = range.cloneContents()
-  for (const node of frag.querySelectorAll('.katex')) {
-    const tex = node.querySelector('annotation')?.textContent?.trim()
-    node.replaceWith(tex ? `$${tex}$` : '')
-  }
-  return frag.textContent?.trim() ?? ''
-}
+import { selectionMarkdown } from './selectionMarkdown'
 
 /**
  * The reader's selection when it sits inside a message. Read on open: a click
@@ -24,18 +12,17 @@ export function selectedPassage(): string {
   const container = range.commonAncestorContainer
   const element = container instanceof Element ? container : container.parentElement
   if (!element?.closest('.msg')) return ''
-  return selectionText(range)
+  return selectionMarkdown(range)
 }
 
-/** Where the 旁问 chip sits, and the passage it would fork. */
+/** Where the 旁问/引用 chip sits, and the passage it would take. */
 export interface PickedPassage {
-  text: string
   x: number
   y: number
   /**
    * The selection as it was at mouseup, cloned. A document turns its two ends
-   * into file offsets right away; the live DOM selection is gone by the time a
-   * click on the chip arrives.
+   * into file offsets right away and a message serialises it into markdown on
+   * the click; the live DOM selection is gone by then.
    */
   range: Range
 }
@@ -47,8 +34,9 @@ interface Watcher {
 }
 
 /**
- * One document listener set for every pane that can fork: settled replies and
- * document bodies.
+ * One document listener set for every pane that can take a selection: settled
+ * replies (whose chip opens an aside) and document bodies (whose chip quotes
+ * the passage into the conversation's composer).
  *
  * Each reply used to add its own three (mouseup, keyup and a capture-phase
  * scroll): 900 handlers at 300 messages, all of them running on every click and
@@ -87,14 +75,14 @@ function readSelection() {
   const element = container instanceof Element ? container : container.parentElement
   const watcher = watcherAt(element)
   if (!watcher) return clearPicked()
-  const text = selectionText(range)
-  if (!text) return clearPicked()
+  // A clone and a parse are only paid when the reader acts on the selection;
+  // here only emptiness matters.
+  if (!range.toString().trim()) return clearPicked()
   // A selection in another pane moves the chip there; the old one must go.
   if (showing && showing !== watcher) showing.show(null)
   const rects = range.getClientRects()
   const rect = rects[rects.length - 1] ?? range.getBoundingClientRect()
   watcher.show({
-    text,
     x: Math.max(16, Math.min(rect.right, window.innerWidth - 92)),
     y: Math.min(rect.bottom + 6, window.innerHeight - 44),
     range: range.cloneRange()

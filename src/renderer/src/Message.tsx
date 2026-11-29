@@ -1,6 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { MessageNode, Part, ToolCall, Thread } from '../../shared/types'
+import { canOpenProjectFile } from '../../shared/docRef'
+import { quotePath, quotePlace, quotesOf } from '../../shared/messageQuotes'
+import type { MessageNode, MessageQuote, Part, ToolCall, Thread } from '../../shared/types'
 import { Icon } from './icons/Icon'
 import { ErrorNote } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
@@ -20,6 +22,7 @@ import {
 import { toolPaths, type ToolTarget } from './projectFiles'
 import { useProjectPaths } from './projectPaths'
 import { watchSelection, type PickedPassage } from './selection'
+import { selectionMarkdown } from './selectionMarkdown'
 import { threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
 
@@ -549,6 +552,74 @@ const ForkChips = memo(function ForkChips({
 })
 
 /**
+ * The file passages the reader quoted into this question, above their words.
+ * Each one is a door back to the file — but only when this conversation may
+ * open that project's files; otherwise it is a quote and nothing more.
+ */
+const SentQuotes = memo(function SentQuotes({
+  quotes,
+  nodeId
+}: {
+  quotes: MessageQuote[]
+  nodeId: string
+}) {
+  const projectId = useChat((s) => s.session?.projectId)
+  const sessionDoc = useChat((s) => s.session?.doc)
+  const jumpToDoc = useChat((s) => s.jumpToDoc)
+  const session = { projectId, ...(sessionDoc ? { doc: sessionDoc } : {}) }
+  return (
+    <div className="msg-quotes">
+      {quotes.map((quote, index) => {
+        const path = quotePath(quote.doc)
+        const place = quotePlace(quote.locator)
+        const openable =
+          quote.doc.kind === 'file' && canOpenProjectFile(session, quote.doc.projectId)
+        const body = (
+          <>
+            <div className="quote-head">
+              <span className="quote-path" title={path}>
+                {path}
+              </span>
+              {place && <span className="quote-place">{place}</span>}
+            </div>
+            <div className="quote-body">
+              <MarkdownView content={quote.text} scope={`${nodeId}-q${index}`} />
+            </div>
+          </>
+        )
+        if (!openable) {
+          return (
+            <div className="msg-quote" key={index}>
+              {body}
+            </div>
+          )
+        }
+        return (
+          <div
+            className="msg-quote is-open"
+            key={index}
+            role="button"
+            tabIndex={0}
+            onClick={(event) => {
+              // A link or a code block's copy button keeps its own action.
+              if ((event.target as Element).closest('a, button')) return
+              jumpToDoc(quote.doc, quote.locator)
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              event.preventDefault()
+              jumpToDoc(quote.doc, quote.locator)
+            }}
+          >
+            {body}
+          </div>
+        )
+      })}
+    </div>
+  )
+})
+
+/**
  * Memoised on props: a settled reply's node, thread, voice and flags only change
  * when that reply does, so a delta in another node (or the session object being
  * replaced every frame) no longer re-runs its partition and subtree.
@@ -588,6 +659,7 @@ export const Message = memo(function Message({
     streaming && !partition.liveStatus && !partition.answer.length && folded.length === 0
   const foldLive = partition.liveStatus ?? (waiting ? { label: '思考中' } : null)
   const isUser = node.role === 'user'
+  const quotes = isUser ? quotesOf(node) : []
   const canCopy = !streaming && Boolean(partition.answerText.trim())
   const canRetry = !streaming && !isUser && Boolean(tail) && !forked
   const canFork = !isUser && !forked
@@ -631,6 +703,7 @@ export const Message = memo(function Message({
       <div className="msg-body">
         {isUser ? (
           <>
+            {quotes.length > 0 && <SentQuotes quotes={quotes} nodeId={node.id} />}
             {node.attachments?.length ? <SentAttachments refs={node.attachments} /> : null}
             {node.content.trim() ? <p className="ask-text">{node.content}</p> : null}
           </>
@@ -742,8 +815,10 @@ export const Message = memo(function Message({
             style={{ left: picked.x, top: picked.y }}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
-              fork(threadId, node.id, picked.text)
+              const quote = selectionMarkdown(picked.range)
               setPicked(null)
+              if (!quote) return
+              fork(threadId, node.id, quote)
               window.getSelection()?.removeAllRanges()
             }}
           >

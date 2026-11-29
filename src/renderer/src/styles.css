@@ -1295,6 +1295,15 @@
   opacity: 0.9;
 }
 
+/* A file selection is quoted into the conversation, not forked: the chip takes
+   the action green, never the vermilion that means 旁问. */
+.fork-pick.quote-pick {
+  background: var(--accent-ink);
+}
+.fork-pick.quote-pick:hover {
+  background: color-mix(in srgb, var(--accent-ink) 86%, var(--ink));
+}
+
 .branch-quote {
   margin: 8px 16px 14px;
   padding-left: 10px;
@@ -1323,7 +1332,136 @@
 
 .branch-quote .table-wrap,
 .branch-quote .katex-display {
-  display: none;
+  margin: 4px 0;
+  overflow: hidden;
+}
+
+/* A quote inside a message or the composer: the file's own words on a quiet
+   tint, cut to three lines, with the path and the place above as data. The
+   tint rather than a frame keeps it part of the paper; nothing explains it. */
+.quote-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.msg-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.quote-chip,
+.msg-quote {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  transition: background var(--fast) var(--ease);
+}
+
+.quote-chip {
+  padding: 5px 26px 6px 10px;
+}
+
+.msg-quote {
+  padding: 7px 12px 8px;
+  border-radius: var(--r-md);
+}
+
+.msg-quote.is-open {
+  cursor: pointer;
+}
+
+.msg-quote.is-open:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.msg-quote.is-open:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.quote-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 2px;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+
+.quote-path {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.quote-place {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote-body {
+  /* Rendered markdown is block children, so the three lines are a height. */
+  max-height: calc(1.62em * 3);
+  overflow: hidden;
+  font-family: var(--read);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.quote-body .prose {
+  font-size: var(--fs-sm);
+  line-height: 1.62;
+  color: inherit;
+}
+
+.quote-body .prose > :first-child {
+  margin-top: 0;
+}
+
+.quote-body .prose > :last-child {
+  margin-bottom: 0;
+}
+
+.quote-body .prose .katex-display {
+  margin: 2px 0;
+}
+
+.quote-body .prose .table-wrap {
+  overflow: hidden;
+}
+
+.quote-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: var(--ctl-xs);
+  height: var(--ctl-xs);
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  opacity: 0.55;
+  transition: opacity var(--fast) var(--ease), background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+
+.quote-chip:hover .quote-remove,
+.quote-remove:focus-visible {
+  opacity: 1;
+}
+
+.quote-remove:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
 }
 
 /* The row above a file aside's quote: the file and the lines the passage was cut

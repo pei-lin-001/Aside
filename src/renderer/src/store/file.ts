@@ -1,6 +1,7 @@
 import { canOpenProjectFile, docKey, docLabel, normalizeDocPath } from '../../../shared/docRef'
 import { describeError } from '../../../shared/errors'
 import type { DocFile, DocProbe, DocRef } from '../../../shared/types'
+import { addQuote, draftKey, requestQuoteFocus } from '../composerDraft'
 import { planExcerpt } from '../documentContext'
 import { fileAfterSwitch, forgetLastFile, lastFileOf, rememberLastFile } from '../projectFile'
 import { rememberFile } from '../recentFiles'
@@ -106,7 +107,7 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       const target: DocRef =
         doc.kind === 'file' ? { ...doc, path: normalizeDocPath(doc.path) } : doc
       const key = docKey(target)
-      const { view, browser, quickOpen } = get()
+      const { view, browser, quickOpen, docJump } = get()
       // Choosing a file ends browsing: both overlays exist to pick one.
       if (browser || quickOpen) set({ browser: null, quickOpen: false })
       // Already reading it: keep the snapshot, the scroll position, the
@@ -129,6 +130,9 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       set({
         view: { kind: 'file', doc: target },
         convoOpen: window.innerWidth >= CONVO_MIN_WIDTH,
+        // A jump meant for another file must not fire when that one is reopened
+        // later; a jump to this one is kept for the view to take.
+        ...(docJump && docJump.key !== key ? { docJump: null } : {}),
         openDoc: file
           ? { doc: target, key, status: 'ready', file }
           : { doc: target, key, status: 'loading' }
@@ -146,7 +150,7 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // The margin keeps its focus: closing the file the reader was looking at
       // must not close the aside they were reading beside it.
       release(doc)
-      set({ view: { kind: 'conversation' }, openDoc: null })
+      set({ view: { kind: 'conversation' }, openDoc: null, docJump: null })
     },
 
     async syncProjectFile(projectId) {
@@ -340,6 +344,37 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
 
     setConvoOpen(open) {
       set({ convoOpen: open })
+    },
+
+    quoteDoc(doc, locator, text) {
+      const { session, view, focusThreadId } = get()
+      if (!session || !text.trim()) return
+      // The main conversation, not whatever aside happens to be focused: a
+      // passage of a file is a question to the conversation reading beside it.
+      const key = draftKey(session.id, session.mainThreadId)
+      addQuote(key, { doc, locator, text })
+      // The composer has to be on screen to take the keyboard. While a file is
+      // open the main conversation is the right column's conversation layer, so
+      // show that layer; a focused aside stays in the tree, only the view moves.
+      if (view.kind === 'file' && (!get().convoOpen || focusThreadId))
+        set({ convoOpen: true, focusThreadId: null })
+      requestQuoteFocus(key)
+    },
+
+    jumpToDoc(doc, locator) {
+      const key = docKey(doc)
+      const { view } = get()
+      set({ docJump: { key, locator } })
+      // Already on the file (or opening it again is a no-op): the view reads
+      // the jump itself. Otherwise the file is read before the jump can land.
+      if (view.kind !== 'file' || docKey(view.doc) !== key) void get().openFile(doc)
+    },
+
+    clearDocJump(jump) {
+      // A second click can set a newer jump before the view's effect for the
+      // older one runs; identity keeps the newer target alive.
+      if (jump && get().docJump !== jump) return
+      set({ docJump: null })
     }
   }
 }

@@ -3,16 +3,17 @@ import { createPortal } from 'react-dom'
 import { docKey, docLabel, normalizeDocPath } from '../../shared/docRef'
 import { ENCODING_LABEL } from '../../shared/textEncoding'
 import type { DocLocator, DocRef } from '../../shared/types'
-import { buildTextLocator } from './anchor'
+import { buildTextLocator, resolveAnchor } from './anchor'
 import { DocMarkdown } from './DocMarkdown'
 import { boundaryOf, sourceElements, spansFromDom } from './docSelection'
 import { docMarkers, mergeRanges, resolveSelection, type DocMark } from './docSource'
 import { Icon } from './icons/Icon'
 import { ImageView, type ImageSize } from './ImageView'
-import { markdownFile } from './projectFiles'
+import { codeLang, markdownFile } from './projectFiles'
 import { PdfView, type PdfPageState } from './PdfView'
 import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
 import { watchSelection, type PickedPassage } from './selection'
+import { codeFence, selectionMarkdown } from './selectionMarkdown'
 import { SourceCode } from './SourceCode'
 import { useChat } from './store'
 import { zoomPercent, type ZoomControl } from './zoom'
@@ -27,6 +28,8 @@ interface DocPick {
   end: number
   x: number
   y: number
+  /** The selection itself, cloned: the quote is its markdown, not its raw text. */
+  range: Range
 }
 
 /** The file's own name, extension included: a document writes `turn.ts`. */
@@ -34,6 +37,22 @@ function fileName(doc: DocRef): string {
   if (doc.kind !== 'file') return docLabel(doc)
   const path = normalizeDocPath(doc.path)
   return path.slice(path.lastIndexOf('/') + 1)
+}
+
+/** The innermost rendered span whose file range covers `offset`, if any. */
+function elementAtOffset(root: ParentNode, offset: number): HTMLElement | undefined {
+  let best: HTMLElement | undefined
+  let width = Number.POSITIVE_INFINITY
+  for (const element of root.querySelectorAll<HTMLElement>('[data-src]')) {
+    const [start, end] = (element.dataset.src ?? '').split(':').map(Number)
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue
+    if (offset < start || offset >= end) continue
+    if (end - start < width) {
+      best = element
+      width = end - start
+    }
+  }
+  return best
 }
 
 /** The folder the file sits in; at the project root, the project's name. */
@@ -51,9 +70,9 @@ function folderName(doc: DocRef, project: string | undefined): string {
  * sheet that holds nothing but the file's text. Markdown goes through the same
  * pipeline as an answer, so a fence, a table or a formula reads the way it does
  * beside it; everything else is shown line by line with the line's offsets in
- * the file, so a selection resolves to an exact passage. There is no composer:
- * the question a passage raises belongs to the margin (step 4), and this view
- * only opens one.
+ * the file, so a selection resolves to an exact passage. The column has no
+ * composer of its own: a selected passage is quoted into the conversation in
+ * the right column, and this view only hands it over.
  *
  * The head sits outside the scroller, so the text fades under it rather than
  * scrolling beneath a sticky bar. States (`GB18030`, `已截断`) are data, not
@@ -81,7 +100,9 @@ export function FileView({
   const convoOpen = useChat((s) => s.convoOpen)
   const focusThreadId = useChat((s) => s.focusThreadId)
   const setConvoOpen = useChat((s) => s.setConvoOpen)
-  const forkDoc = useChat((s) => s.forkDoc)
+  const quoteDoc = useChat((s) => s.quoteDoc)
+  const docJump = useChat((s) => s.docJump)
+  const clearDocJump = useChat((s) => s.clearDocJump)
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   const [pick, setPick] = useState<DocPick | null>(null)
   const [copied, setCopied] = useState(false)
@@ -214,6 +235,37 @@ export function FileView({
   )
   const ranges = useMemo(() => mergeRanges(marks), [marks])
 
+  // A quoted passage's click opens the file here and says where to land. The
+  // view is the one that knows its DOM (or its pages), so the store only hands
+  // the jump over and this takes it once the file it names is on screen.
+  useEffect(() => {
+    if (!docJump || docJump.key !== key || !file) return
+    const { locator } = docJump
+    if (locator.kind === 'text') {
+      if (!scroller) return
+      clearDocJump(docJump)
+      // The file may have changed since the quote was taken; the anchor is
+      // searched again rather than trusted to its old offsets.
+      const found = text ? resolveAnchor(locator, { text: text.text, hash: text.hash }) : undefined
+      // The next frame, not this one: the view has just been handed the file.
+      requestAnimationFrame(() => {
+        elementAtOffset(scroller, found?.range?.start ?? locator.start)?.scrollIntoView({
+          block: 'center'
+        })
+      })
+      return
+    }
+    if (locator.kind === 'pdfText' || locator.kind === 'pdfRegion') {
+      // The page boxes are laid out by the PDF view's own effects; wait for the
+      // page count it reports before a page number means anything.
+      if (!pdfPage) return
+      clearDocJump(docJump)
+      requestAnimationFrame(() => zoomControl.current?.jump?.(locator.page))
+      return
+    }
+    clearDocJump(docJump)
+  }, [docJump, key, file, scroller, pdfPage?.pages, clearDocJump])
+
   // Read the selection while the DOM range is still the reader's: a chip click
   // comes later, and by then only its clone would be left.
   useEffect(() => {
@@ -231,7 +283,13 @@ export function FileView({
         setPick(null)
         return
       }
-      setPick({ start: resolved.start, end: resolved.end, x: picked.x, y: picked.y })
+      setPick({
+        start: resolved.start,
+        end: resolved.end,
+        x: picked.x,
+        y: picked.y,
+        range: picked.range
+      })
     })
   }, [scroller])
 
@@ -281,7 +339,7 @@ export function FileView({
     setConvoOpen(true)
   }
 
-  const fork = (at: DocPick) => {
+  const takeQuote = (at: DocPick) => {
     if (!text) return
     const locator: DocLocator = buildTextLocator({
       text: text.text,
@@ -289,12 +347,21 @@ export function FileView({
       end: at.end,
       docHash: text.hash
     })
-    // The quote is the file's own text for that span, not the rendered text: a
-    // passage over a formula, inline code or a fence keeps the markers, so the
-    // margin typesets the same thing the reader selected.
-    forkDoc(doc, locator, locator.kind === 'text' ? locator.text : undefined)
+    // A markdown document is quoted as the markdown its selection shows: a
+    // formula, a fence or a table keeps its shape. A figure has no such text
+    // (its SVG labels are not the passage), so the file's own source is what
+    // stands in. A plain source file is its own text, fenced as code.
+    const source = locator.kind === 'text' ? locator.text : ''
+    const lang = asMarkdown ? '' : codeLang(path)
+    const passage = asMarkdown
+      ? selectionMarkdown(at.range) || source
+      : source
+        ? codeFence(source, lang === 'text' ? '' : lang)
+        : ''
     setPick(null)
     window.getSelection()?.removeAllRanges()
+    if (!passage.trim()) return
+    quoteDoc(doc, locator, passage)
   }
 
   const copy = () => {
@@ -502,12 +569,12 @@ export function FileView({
         createPortal(
           <button
             type="button"
-            className="fork-pick"
+            className="fork-pick quote-pick"
             style={{ left: pick.x, top: pick.y }}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => fork(pick)}
+            onClick={() => takeQuote(pick)}
           >
-            <Icon name="fork" size="sm" /> 旁问
+            <Icon name="quote" size="sm" /> 引用
           </button>,
           document.body
         )}

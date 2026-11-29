@@ -1,9 +1,11 @@
-import { memo, useMemo } from 'react'
+import { memo, useMemo, type ClipboardEvent } from 'react'
 import Markdown from 'react-markdown'
+import { exactSourceSlice } from './docSelection'
 import type { AsideRange } from './docSource'
 import { COMPONENTS } from './Markdown'
 import { REMARK_PLUGINS, documentRehypePlugins } from './markdownPlugins'
 import { normalizeMathMapped } from './mathRender'
+import { copySelection, selectionIn } from './selectionMarkdown'
 
 /**
  * A markdown document from the reader's project.
@@ -33,8 +35,17 @@ export const DocMarkdown = memo(function DocMarkdown({
     () => documentRehypePlugins({ figures: true, scope, source: text, edits, ranges }),
     [text, edits, ranges, scope]
   )
+  // A document's selection usually maps straight back to its own text, which
+  // keeps the author's markup; a selection cut through a table or a fence has
+  // no clean slice and is serialised from the rendered DOM instead.
+  const onCopy = (event: ClipboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return
+    const root = event.currentTarget
+    const range = selectionIn(root)
+    copySelection(event, root, range ? exactSourceSlice(range, root, source) : undefined)
+  }
   return (
-    <div className="prose file-sheet">
+    <div className="prose file-sheet" onCopy={onCopy}>
       <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={plugins} components={COMPONENTS}>
         {text}
       </Markdown>

@@ -13,7 +13,7 @@
  * which is the passage it points at.
  */
 
-import type { Boundary, SourceSpan } from './docSource.ts'
+import { resolveSelection, type Boundary, type SourceSpan } from './docSource.ts'
 
 /** The `[data-src]` elements of one document, in reading order. */
 export function sourceElements(root: ParentNode): Element[] {
@@ -77,4 +77,32 @@ export function boundaryOf(
   while (element && !index.has(element)) element = element.parentElement
   if (!element) return null
   return { index: index.get(element)!, offset: lengthBefore(element, node, offset) }
+}
+
+/**
+ * The file's own markdown for a selection, when both ends land on a position in
+ * it. A selection cut through a table or a fence would carry only part of its
+ * syntax, so those are left to the DOM serialiser, which writes the construct
+ * whole; prose, headings, lists and formulas are exact slices of the file.
+ *
+ * Returns undefined when there is no mapping, and the caller falls back to the
+ * rendered DOM.
+ */
+export function exactSourceSlice(range: Range, root: ParentNode, source: string): string | undefined {
+  for (const end of [range.startContainer, range.endContainer]) {
+    const element = end.nodeType === 1 ? (end as Element) : end.parentElement
+    // A selection cut through a fence or a table would carry only part of its
+    // syntax; one that starts inside a link, an emphasis or a similar inline
+    // mark would leave the mark's own delimiters behind. The DOM serialiser
+    // writes those whole.
+    if (element?.closest('table, pre, figure.code')) return undefined
+    if (element?.closest('a, strong, em, b, i, del, s, strike, sup, sub')) return undefined
+  }
+  const elements = sourceElements(root)
+  const from = boundaryOf(elements, range.startContainer, range.startOffset)
+  const to = boundaryOf(elements, range.endContainer, range.endOffset)
+  const resolved = from && to ? resolveSelection(spansFromDom(root, elements), from, to) : null
+  if (!resolved) return undefined
+  const slice = source.slice(resolved.start, resolved.end)
+  return slice.trim() ? slice : undefined
 }
