@@ -191,7 +191,7 @@ pnpm dist
 
 ## 开发
 
-开发、构建、测试和数据位置见 [`docs/development.md`](docs/development.md)；结构、上下文、供应商、图示和已知取舍的索引在 [`docs/README.md`](docs/README.md)。改界面之前先读 [`docs/design.md`](docs/design.md)。
+开发、构建、测试和数据位置见 [`docs/development.md`](docs/development.md)；结构、上下文、供应商、图示和已知取舍的索引在 [`docs/README.md`](docs/README.md)。改界面之前先读 [`docs/design.md`](docs/design.md) 和 [`docs/interaction.md`](docs/interaction.md)。
 
 提交前跑：
 
