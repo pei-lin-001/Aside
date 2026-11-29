@@ -1,10 +1,25 @@
 import { docKey, sessionProjectId } from '../../../shared/docRef'
 import type { DocRef } from '../../../shared/types'
 import * as tree from '../session'
+import { forgetSession, parkSession, runsOfSession, writeRunSession } from '../streamRuns'
 import { openFirst } from './boot'
 import { reportError, textNotice } from './notice'
-import { cancelSessionSave, persist } from './persist'
-import type { SessionsSlice, SliceCreator, StoreGet } from './types'
+import { cancelSessionSave, persist, savesSettled } from './persist'
+import type { SessionsSlice, SliceCreator, Store, StoreGet, StoreSet } from './types'
+
+/**
+ * Every switch takes a number; a session file that finishes loading after a
+ * newer switch has begun must not put itself on screen.
+ */
+let switchSeq = 0
+
+/** Conversations deleted while their file was being read; the read must not land. */
+const cancelledLoads = new Set<string>()
+
+/** A delete won the race against an in-flight open of the same conversation. */
+export function cancelPendingOpen(id: string): void {
+  cancelledLoads.add(id)
+}
 
 /**
  * The file a legacy document session was opened on, read back before it is
@@ -42,11 +57,31 @@ function dropStaleJump(get: StoreGet): void {
   get().clearDocJump(docJump)
 }
 
+/**
+ * Before another conversation takes the screen, keep a copy the open one's
+ * runs can write to. The switch itself never stops those runs.
+ */
+function parkOpenSession(get: StoreGet): Partial<Store> {
+  return parkSession(get())
+}
+
+/** A conversation's runs die with it; nothing else is touched. */
+function abortSessionRuns(set: StoreSet, get: StoreGet, sessionId: string): void {
+  const state = get()
+  if (!runsOfSession(state.runs, sessionId).length && !state.liveSessions[sessionId]) return
+  for (const run of runsOfSession(state.runs, sessionId)) window.api.abort(run.requestId)
+  set(forgetSession(state, sessionId))
+}
+
 export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
   /** One shot per session: name it with the fast preset, then leave it alone. */
   async nameSession(id) {
-    const { session, settings } = get()
-    if (!session || session.id !== id || session.named) return
+    const state = get()
+    // The answer may have finished while the reader was in another
+    // conversation; its live copy is the one that gets the title.
+    const session = state.session?.id === id ? state.session : state.liveSessions[id]
+    if (!session || session.named) return
+    const { settings } = state
     const preset =
       settings?.presets.find((item) => item.id === settings.branchPresetId) ?? settings?.presets[0]
     const provider = settings?.providers.find((item) => item.id === preset?.providerId)
@@ -61,19 +96,23 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       .join('\n\n')
     if (!text) return
     // Mark before the request: a slow or failing namer must not re-run every turn.
+    // Saved at once so a background release cannot drop the copy before this
+    // record is in the queue.
     const marked = { ...session, named: true }
-    set({ session: marked })
-    void persist(marked)
+    set(writeRunSession(get(), marked))
+    void persist(marked, true)
     let title = ''
     try {
       title = await window.api.suggestTitle({ provider, model: preset.model, text })
     } catch {
       // The question's first line already stands in as the title.
     }
-    const current = get().session
-    if (!title || !current || current.id !== id) return
+    if (!title) return
+    const live = get()
+    const current = live.session?.id === id ? live.session : live.liveSessions[id]
+    if (!current || current.id !== id) return
     const next = { ...current, title }
-    set({ session: next })
+    set(writeRunSession(live, next))
     if (!(await persist(next, true))) return
     try {
       set({ sessions: await window.api.listSessions() })
@@ -83,13 +122,13 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
   },
 
   async newSession(projectId) {
-    // Same rule as openSession: never leave a stream pointing into another session.
-    if (get().stream) get().stop()
+    // A running conversation is parked, never stopped: it keeps streaming in
+    // the background and the reader can come back to it.
+    switchSeq += 1
+    const parked = parkOpenSession(get)
     const session = tree.createSession(projectId)
-    // The file belongs to the project, not to the conversation that was open:
-    // `syncProjectFile` keeps it here, restores it in another project and
-    // closes it for a plain conversation.
     set({
+      ...parked,
       session,
       focusThreadId: null,
       settingsOpen: false,
@@ -109,9 +148,45 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
   },
 
   async openSession(id, options) {
-    if (get().stream) get().stop()
+    const before = get()
+    // Already there: reloading the file would drop the frames still in memory.
+    if (before.session?.id === id) {
+      get().updateSettings({ activeSessionId: id })
+      return true
+    }
+    const seq = ++switchSeq
+    // The conversation left behind keeps its run and, if it has one, its copy.
+    const parked = parkOpenSession(get)
+    const liveSessions = { ...(parked.liveSessions ?? get().liveSessions) }
+    const adopted = liveSessions[id]
+    if (adopted) {
+      // Switching back to a conversation that is still running shows its live
+      // state: the memory copy is fresher than the file on disk.
+      delete liveSessions[id]
+      set({
+        ...parked,
+        session: adopted,
+        liveSessions,
+        focusThreadId: null,
+        quickOpen: false
+      })
+      void get().syncProjectFile(sessionProjectId(adopted))
+      dropStaleJump(get)
+      get().updateSettings({ activeSessionId: id })
+      if (adopted.doc?.kind === 'file') void reopenDocument(get, adopted.id, adopted.doc)
+      return true
+    }
+
     try {
+      // A save still in flight (the last frame of a finished turn, a title) has
+      // to land first: loading the file before it would show an answer that is
+      // about to be on disk as if it were lost.
+      await savesSettled()
+      if (seq !== switchSeq) return false
       const stored = await window.api.loadSession(id)
+      // A newer switch has already begun, or this conversation was deleted
+      // while its file was being read; this older read must not land.
+      if (seq !== switchSeq || cancelledLoads.has(id)) return false
       if (!stored) {
         if (!options?.quiet) set({ notice: textNotice('这个对话文件不存在') })
         return false
@@ -119,34 +194,44 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       // A quit while waiting for approval leaves a row whose buttons can only
       // reach a request that no longer exists; settle it on the way in.
       const session = tree.settleStoppedTools(stored)
-      // A legacy document session opens as a conversation, with the file it was
-      // opened on read back into the middle column: the asides the reader took
-      // in it still point into that text, and the wash in it is how they find
-      // them again (3.3). The read comes first, so a file that is gone or is not
-      // text leaves the conversation in the middle column instead of flashing
-      // an error page.
+      // A run may have started for this conversation while the file was read.
+      const now = get()
+      const currentParked = parkOpenSession(get)
+      const live = { ...(currentParked.liveSessions ?? now.liveSessions) }
+      const nowAdopted = live[id]
+      if (nowAdopted) delete live[id]
       set({
-        session,
+        ...currentParked,
+        session: nowAdopted ?? session,
+        liveSessions: live,
         focusThreadId: null,
         quickOpen: false
       })
+      const shown = nowAdopted ?? session
       // The middle column follows the project, not the conversation: a switch
       // inside it keeps the file, leaving it closes or restores one. Only then
       // is a quote's jump measured against what is actually on screen.
-      void get().syncProjectFile(sessionProjectId(session))
+      void get().syncProjectFile(sessionProjectId(shown))
       dropStaleJump(get)
       get().updateSettings({ activeSessionId: id })
-      if (session.doc?.kind === 'file') void reopenDocument(get, session.id, session.doc)
+      if (shown.doc?.kind === 'file') void reopenDocument(get, shown.id, shown.doc)
       return true
     } catch (error) {
-      if (!options?.quiet) reportError(error, { what: '打开对话' })
+      if (seq === switchSeq && !options?.quiet) reportError(error, { what: '打开对话' })
       return false
     }
   },
 
   async removeSession(id) {
     try {
+      // Deleting a conversation is an explicit stop — for that conversation
+      // only. Another one that is streaming keeps its run.
+      cancelPendingOpen(id)
+      abortSessionRuns(set, get, id)
       cancelSessionSave(id)
+      // A save already in flight must land before the delete, or it would write
+      // the conversation back to disk after the file was removed.
+      await savesSettled()
       await window.api.deleteSession(id)
       const sessions = await window.api.listSessions()
       set({ sessions })

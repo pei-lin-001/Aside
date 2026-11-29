@@ -23,6 +23,7 @@ import {
 } from './session'
 import { fmtPct, fmtTokens } from './settings/charts/scale'
 import { resolvePreset } from './presets'
+import { activeRunForThread, liveNodeForSession } from './streamRuns'
 import { useChat } from './store'
 
 /** How often the live estimate is re-rendered while output arrives. */
@@ -62,7 +63,12 @@ export function StatsLine({ threadId }: { threadId: string }) {
   const session = useChat((s) => s.session)
   const settings = useChat((s) => s.settings)
   const projects = useChat((s) => s.projects)
-  const stream = useChat((s) => s.stream)
+  // This thread's run, not a global flag: another conversation may be the one
+  // generating while this line sits under a settled thread.
+  const run = useChat((s) => activeRunForThread(s.runs, s.session?.id, threadId))
+  // The node another column of this conversation is streaming: left out of the
+  // settled walk even though this line is not the one ticking.
+  const liveNodeId = useChat((s) => liveNodeForSession(s.runs, s.session?.id))
   const modelMeta = useChat((s) => s.modelMeta)
   const cacheVersion = useChat((s) => s.cacheVersion)
   const ensureModelMeta = useChat((s) => s.ensureModelMeta)
@@ -80,8 +86,8 @@ export function StatsLine({ threadId }: { threadId: string }) {
 
   const thread = session?.threads[threadId]
   const streamNode =
-    session && stream && thread?.nodeIds.includes(stream.nodeId)
-      ? session.nodes[stream.nodeId]
+    session && run && thread?.nodeIds.includes(run.nodeId)
+      ? session.nodes[run.nodeId]
       : undefined
   const streamingHere = streamNode !== undefined
 
@@ -90,7 +96,7 @@ export function StatsLine({ threadId }: { threadId: string }) {
     setNow(Date.now())
     const timer = window.setInterval(() => setNow(Date.now()), LIVE_TICK_MS)
     return () => window.clearInterval(timer)
-  }, [streamingHere, stream?.requestId])
+  }, [streamingHere, run?.requestId])
 
   // Records move only when a provider reports usage or another session opens.
   const usage = useMemo(
@@ -152,9 +158,9 @@ export function StatsLine({ threadId }: { threadId: string }) {
       // again against it.
       cached.plan === plan &&
       cached.limit === limit &&
-      onlyLiveChanged(cached.session, session, stream?.nodeId)
+      onlyLiveChanged(cached.session, session, liveNodeId)
         ? cached.used
-        : contextSize(session, threadId, limit, stream?.nodeId, plan.reserve, plan.options)
+        : contextSize(session, threadId, limit, liveNodeId, plan.reserve, plan.options)
     usedRef.current = { session, threadId, plan, limit, used }
   }
   // What the live node itself would add, priced the same way the walk prices it
@@ -164,8 +170,8 @@ export function StatsLine({ threadId }: { threadId: string }) {
   const rounds = session && thread ? answeredRounds(thread.nodeIds, session.nodes) : 0
   const last = session && thread ? lastAnswer(thread.nodeIds, session.nodes) : undefined
   const tps =
-    streamingHere && streamNode && stream
-      ? liveTokensPerSecond(streamedTokens(streamNode), stream.firstTokenAt, now)
+    streamingHere && streamNode && run
+      ? liveTokensPerSecond(streamedTokens(streamNode), run.firstTokenAt, now)
       : answerSpeed(last?.usage?.output, last?.timing)
   // Nothing beyond the system prompt has been sent: a ring would measure the
   // prompt itself and read as usage the reader has not made.

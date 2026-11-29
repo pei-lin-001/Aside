@@ -125,6 +125,8 @@
   --icon-gap: 6px;
   /* attachment thumbnail: a file the reader can see before sending */
   --thumb: 56px;
+  /* the busy ring in the rail and on a file still being read */
+  --spin: 12px;
   /* The note launcher sits above the composer; the thread's last row keeps
      clear of it by the same size and gap, plus one 4px step of air. */
   --note-dock-gap: 10px;
@@ -771,6 +773,16 @@
 .rail-date {
   font-size: var(--fs-2xs);
   color: var(--ink-3);
+}
+
+.rail-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rail-project-row > .spinner {
+  margin-right: 4px;
 }
 
 .rail-del {
@@ -2598,25 +2610,49 @@ button.branch-doc:hover {
   place-items: center;
 }
 
-.attach-spin {
+/* The busy mark: a quiet track, one accent quarter, turning on its own centre. */
+.spinner {
   display: block;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
-  border-top-color: var(--ink-2);
-  animation: attach-spin 0.9s linear infinite;
+  flex: 0 0 auto;
+  width: var(--spin);
+  height: var(--spin);
 }
 
-@keyframes attach-spin {
+.spinner-md {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.spinner-track,
+.spinner-arc {
+  fill: none;
+  stroke-width: 1.6;
+  /* The pen is 1.6px at the size it is drawn, not scaled by the 12-box. */
+  vector-effect: non-scaling-stroke;
+}
+
+.spinner-track {
+  stroke: var(--rule);
+}
+
+.spinner-arc {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transform-box: view-box;
+  transform-origin: 6px 6px;
+  animation: spinner-turn 0.8s linear infinite;
+}
+
+@keyframes spinner-turn {
   to {
     transform: rotate(1turn);
   }
 }
 
+/* Stillness is the reduced-motion form: the arc alone says work is happening. */
 @media (prefers-reduced-motion: reduce) {
-  .attach-spin {
-    animation-duration: 2.4s;
+  .spinner-arc {
+    animation: none;
   }
 }
 

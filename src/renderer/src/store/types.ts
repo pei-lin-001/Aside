@@ -2,6 +2,7 @@ import type { StateCreator, StoreApi } from 'zustand'
 import type { ErrorAction, ErrorContext } from '../../../shared/errors'
 import type { Notice, NoticeKind } from '../../../shared/notice'
 import type { ForkExtras } from '../session'
+import type { StreamRun } from '../streamRuns'
 import type {
   AttachmentRef,
   CloudAccount,
@@ -63,13 +64,6 @@ export interface DocJump {
   locator: DocLocator
 }
 
-interface ChatStream {
-  requestId: string
-  nodeId: string
-  /** When the first token arrived; the live tok/s clock starts here. */
-  firstTokenAt?: number
-}
-
 interface Store {
   ready: boolean
   settings: Settings | null
@@ -94,7 +88,17 @@ interface Store {
   railOpen: boolean
   /** With a file open and nothing focused: the right column shows the conversation. */
   convoOpen: boolean
-  stream: ChatStream | null
+  /**
+   * Every request in flight, by requestId. A run belongs to its own
+   * conversation and aside, whether or not that conversation is on screen.
+   */
+  runs: Record<string, StreamRun>
+  /**
+   * Conversations with a run that the reader has switched away from. Their
+   * events keep writing here instead of into the open slot; opening one adopts
+   * this copy, which is fresher than the file on disk.
+   */
+  liveSessions: Record<string, Session>
   settingsOpen: boolean
   /** Provider the settings sheet was asked to open, from the composer's 设置档位. */
   settingsTarget: string | null
@@ -131,7 +135,10 @@ interface Store {
   ): Promise<boolean>
   nameSession(id: string): Promise<void>
   retry(threadId: string): Promise<void>
-  stop(): void
+  /** Stops one thread's run (or every run of the open conversation). */
+  stop(threadId?: string): void
+  /** Aborts every run; deleting all conversations is the only caller. */
+  abortAll(): void
   fork(parentThreadId: string, nodeId: string, quote?: string): void
   focus(threadId: string | null): void
   /**
@@ -204,7 +211,7 @@ interface Store {
   dismissNotice(): void
 }
 
-export type { Browser, ChatStream, OpenDir, OpenDoc, Store, View }
+export type { Browser, OpenDir, OpenDoc, Store, View }
 
 /** The store's setter and getter, for helpers that cannot import `useChat`. */
 export type StoreSet = StoreApi<Store>['setState']
@@ -225,7 +232,7 @@ export type SessionsSlice = Pick<
   'newSession' | 'openSession' | 'removeSession' | 'nameSession' | 'focus'
 >
 
-export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool'>
+export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool' | 'abortAll'>
 
 export type ThreadsSlice = Pick<Store, 'fork' | 'setPreset' | 'setThinking'>
 

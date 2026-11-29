@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { relativeStamp } from '../../shared/notes'
 import { sessionProjectId } from '../../shared/docRef'
 import type { Project, Session, SessionMeta } from '../../shared/types'
@@ -7,6 +7,8 @@ import { askConfirm } from './Confirm'
 import { hasDraftForSession } from './composerDraft'
 import { useNow } from './relativeClock'
 import { isEmptyConversation } from './session'
+import { Spinner } from './Spinner'
+import { generatingSessionIds } from './streamRuns'
 import { useChat } from './store'
 
 /** Whether the loose conversations are folded; a reader choice, so it survives restarts. */
@@ -49,6 +51,10 @@ async function conversationEmpty(id: string): Promise<boolean> {
 export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }) {
   const sessions = useChat((s) => s.sessions)
   const projects = useChat((s) => s.projects)
+  // Only the ids matter to this list, and the run map changes when one starts
+  // or ends (and once when the first token arrives), never per delta.
+  const runs = useChat((s) => s.runs)
+  const generating = useMemo(() => generatingSessionIds(runs), [runs])
   // Only the id matters here: subscribing to the whole session would re-render
   // this list on every streamed frame.
   const currentId = useChat((s) => s.session?.id)
@@ -97,7 +103,10 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       >
         <button className="rail-open" onClick={() => void openSession(session.id)} title={title}>
           <span className="rail-title">{title}</span>
-          <RailDate at={session.updatedAt} />
+          <span className="rail-meta">
+            <RailDate at={session.updatedAt} />
+            {generating.has(session.id) && <Spinner label="正在生成" />}
+          </span>
         </button>
         <button
           className="rail-del"
@@ -233,6 +242,9 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         </div>
         {projectsOpen && projects.map((project) => {
           const open = !foldedProjects.includes(project.id)
+          // A folded group still reports work: its conversations are out of
+          // sight, so the row itself carries the mark.
+          const working = !open && chatsIn(project).some((meta) => generating.has(meta.id))
           return (
             <div className="rail-project" key={project.id}>
               <div className="rail-project-row">
@@ -264,6 +276,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                     </button>
                   </>
                 )}
+                {working && <Spinner label="正在生成" />}
                 <button
                   className="rail-del rail-project-new"
                   aria-label="在这个项目里新开对话"

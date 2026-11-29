@@ -3,6 +3,7 @@ import type { AppInfo } from '../../../shared/types'
 import { formatFileSize } from '../../../shared/attachments'
 import { askConfirm } from '../Confirm'
 import { Icon } from '../icons/Icon'
+import { savesSettled } from '../store/persist'
 import { useChat } from '../store'
 
 /**
@@ -12,6 +13,7 @@ import { useChat } from '../store'
 export function DataPage() {
   const sessions = useChat((s) => s.sessions)
   const newSession = useChat((s) => s.newSession)
+  const abortAll = useChat((s) => s.abortAll)
   const [info, setInfo] = useState<AppInfo | null>(null)
   const notify = useChat((s) => s.notify)
   const notifyError = useChat((s) => s.notifyError)
@@ -38,6 +40,12 @@ export function DataPage() {
     })
     if (!yes) return
     try {
+      // Clearing every conversation is an explicit stop for every run; a
+      // stream left alive would write its conversation back to disk.
+      abortAll()
+      // A save already in flight must land before the delete, or it would write
+      // a conversation back to disk after the files were removed.
+      await savesSettled()
       await window.api.clearSessions()
       // newSession also re-reads the list, which now holds only this new one.
       await newSession()

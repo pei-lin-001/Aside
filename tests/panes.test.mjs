@@ -197,7 +197,7 @@ test('滚动容器只有一个类名，不在各面板里重复列出', async ()
 
 test('空对话保持空的，两个面板都不摆示例问题', async () => {
   const thread = await read('Thread.tsx')
-  assert.match(thread, /thread\.nodeIds\.length === 0 && !stream/, '空对话没有单独的分支')
+  assert.match(thread, /thread\.nodeIds\.length === 0 && !run/, '空对话没有单独的分支')
   assert.doesNotMatch(
     thread,
     /EXAMPLES|empty-ask|thread-empty/,
@@ -222,7 +222,11 @@ test('工具根从 sessionProjectId 取，统计行与请求共用 requestPlan',
   // to capture, thread from the gate to the request, or refresh when it moves.
   const stream = await read('store/stream.ts')
   assert.doesNotMatch(stream, /documentSource|documentBlocker|OpenDocument/, 'stream.ts 还在传正文快照')
-  assert.match(stream, /streamInto\(threadId, nodeId\)/, 'streamInto 的签名没有瘦身')
+  assert.match(
+    stream,
+    /streamInto\(sessionId[^)]*threadId[^)]*nodeId[^)]*\)/,
+    'streamInto 的签名没有带上它所属的会话'
+  )
 })
 
 // 2.1 (step 7): the project the text's paths point into comes from

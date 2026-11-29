@@ -636,8 +636,11 @@ export function inheritedNodes(session: Session, threadId: string): MessageNode[
  * row would sit pending forever; the click that never happened is a refusal.
  * A row that was already running has no result coming either, so it is closed
  * as an error rather than left at 执行中.
+ *
+ * With `onlyNodeId`, just that answer is settled: another thread's run in the
+ * same conversation is still live and its rows must not be closed under it.
  */
-export function settleStoppedTools(session: Session): Session {
+export function settleStoppedTools(session: Session, onlyNodeId?: string): Session {
   // A pending row never ran: the click that would allow it can no longer come.
   // A running row did start; without its result the honest state is an error,
   // not 执行中 forever after a reload.
@@ -652,6 +655,10 @@ export function settleStoppedTools(session: Session): Session {
   let changed = false
   const nodes: Record<string, MessageNode> = {}
   for (const [id, node] of Object.entries(session.nodes)) {
+    if (onlyNodeId && id !== onlyNodeId) {
+      nodes[id] = node
+      continue
+    }
     const waiting =
       node.parts?.some((part) => part.kind === 'tool' && open(part.call)) ||
       node.tools?.some(open)

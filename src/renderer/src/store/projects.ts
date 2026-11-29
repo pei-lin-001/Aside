@@ -1,8 +1,11 @@
 import { sessionProjectId } from '../../../shared/docRef'
 import type { Project } from '../../../shared/types'
+import { forgetSession } from '../streamRuns'
 import { forgetLastFile } from '../projectFile'
 import { openFirst } from './boot'
 import { reportError } from './notice'
+import { cancelSessionSave, savesSettled } from './persist'
+import { cancelPendingOpen } from './sessions'
 import type { ProjectsSlice, SliceCreator } from './types'
 
 export const projectsSlice: SliceCreator<ProjectsSlice> = (set, get) => ({
@@ -39,9 +42,32 @@ export const projectsSlice: SliceCreator<ProjectsSlice> = (set, get) => ({
     // The rail's popover lists one project's files; removing that project
     // closes it.
     const browsing = state.browser?.projectId === id
+    // Removing a project deletes its conversations, so their runs are an
+    // explicit stop. A conversation in another project keeps streaming.
+    const doomed = new Set(
+      state.sessions.filter((meta) => meta.projectId === id).map((meta) => meta.id)
+    )
+    if (open && sessionProjectId(open) === id) doomed.add(open.id)
+    for (const run of Object.values(state.runs)) {
+      const live =
+        state.session?.id === run.sessionId ? state.session : state.liveSessions[run.sessionId]
+      if (!doomed.has(run.sessionId) && !(live && sessionProjectId(live) === id)) continue
+      doomed.add(run.sessionId)
+      window.api.abort(run.requestId)
+    }
     // The project and its conversations go together; the folder on disk stays.
     try {
+      // A conversation whose file is still being read must not land after its
+      // delete, and a title request still in flight must not write it back.
+      for (const sessionId of doomed) {
+        cancelPendingOpen(sessionId)
+        cancelSessionSave(sessionId)
+      }
+      // A save already in flight must land before the delete, or it would write
+      // a conversation back to disk after the file was removed.
+      await savesSettled()
       await window.api.removeProject(id)
+      for (const sessionId of doomed) set(forgetSession(get(), sessionId))
       // A project that no longer exists has no file to return to.
       forgetLastFile(localStorage, id)
       const [projects, sessions] = await Promise.all([

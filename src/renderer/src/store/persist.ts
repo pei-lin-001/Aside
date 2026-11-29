@@ -45,3 +45,8 @@ export function cancelSessionSave(id: string): void {
   sessionSaveTimers.delete(id)
   deletedSessions.add(id)
 }
+
+/** Resolves once every save already asked for has settled. */
+export function savesSettled(): Promise<void> {
+  return sessionSaveQueue.catch(() => undefined)
+}

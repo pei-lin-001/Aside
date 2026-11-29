@@ -38,6 +38,7 @@ import { Select } from './Select'
 import { StatsLine } from './StatsLine'
 import { ThinkSelect } from './ThinkSelect'
 import { presetFor, usesMainPreset } from './presets'
+import { activeRunForThread } from './streamRuns'
 import { useChat } from './store'
 
 interface Props {
@@ -85,7 +86,11 @@ export function Composer({
   textRef.current = text
   const send = useChat((s) => s.send)
   const stop = useChat((s) => s.stop)
-  const streaming = useChat((s) => s.stream !== null)
+  // This composer's own run: another conversation, or another column of this
+  // one, may be generating without this box turning into a stop button.
+  const streaming = useChat(
+    (s) => activeRunForThread(s.runs, s.session?.id, threadId) !== undefined
+  )
   const mainThreadId = useChat((s) => s.session?.mainThreadId)
   const thread = useChat((s) => s.session?.threads[threadId])
   ownerRef.current = composerKey
@@ -393,7 +398,7 @@ export function Composer({
             <button
               type="button"
               className="send send-stop"
-              onClick={stop}
+              onClick={() => stop(threadId)}
               aria-label="停止生成"
               data-name="停止生成"
             >

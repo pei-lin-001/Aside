@@ -3,6 +3,7 @@ import { SKIP_MIN_NODES } from './contentVisibility'
 import { Message } from './Message'
 import { followAfterScroll, type Follow } from './scrollFollow'
 import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
+import { activeRunForThread } from './streamRuns'
 import { useChat } from './store'
 
 /**
@@ -17,7 +18,9 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   // the key the scroll position is kept under.
   const sessionId = useChat((s) => s.session?.id)
   const memoryKey = `${sessionId ?? ''}:${threadId}`
-  const stream = useChat((s) => s.stream)
+  // This thread's own run. Another conversation, or another column of this
+  // one, may be generating without anything here changing.
+  const run = useChat((s) => activeRunForThread(s.runs, s.session?.id, threadId))
   // A callback ref in state, not a plain ref: the first render of an empty
   // thread returns a different element, so an effect keyed on `threadId` would
   // run once against `null` and never attach the follow.
@@ -85,11 +88,11 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   // A new answer always lands in view, even when the reader was up in the
   // history: sending is an act, not a stray scroll.
   useEffect(() => {
-    if (!stream) return
+    if (!run) return
     const scroller = content?.closest<HTMLElement>(SCROLLER)
     follow.current = { stick: true, top: scroller?.scrollTop ?? 0 }
     if (scroller) scroller.scrollTop = scroller.scrollHeight
-  }, [stream?.requestId, content])
+  }, [run?.requestId, content])
 
   // Nodes that have a fork under them: one set for the pane instead of a store
   // subscription in every message.
@@ -105,7 +108,7 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
 
   // Both panes start empty and stay silent: on a new conversation the composer
   // is the only thing there is to read or do.
-  if (thread.nodeIds.length === 0 && !stream)
+  if (thread.nodeIds.length === 0 && !run)
     return <div className={`thread thread-${voice}`} />
 
   // Only a thread long enough to have messages out of view is worth skipping:
@@ -122,9 +125,9 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
             key={id}
             node={node}
             threadId={threadId}
-            streaming={stream?.nodeId === id}
+            streaming={run?.nodeId === id}
             voice={voice}
-            tail={index === thread.nodeIds.length - 1 && !stream}
+            tail={index === thread.nodeIds.length - 1 && !run}
             forked={forkedAt.has(id)}
           />
         )

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { AppInfo, UsageRecord } from '../../../shared/types'
 import { collectUsageRecords } from '../../../shared/usageRecords'
+import { anyRunning } from '../streamRuns'
 import { useChat } from '../store'
 import { Icon } from '../icons/Icon'
 import {
@@ -77,8 +78,8 @@ export function UsagePage() {
   const sessionUsage = useChat((s) => s.session?.usage)
   const session = useChat.getState().session
   const sessions = useChat((s) => s.sessions)
-  // A boolean, not the stream object, so a delta does not re-render this page.
-  const idle = useChat((s) => s.stream === null)
+  // A boolean, not the run map, so a delta does not re-render this page.
+  const idle = useChat((s) => !anyRunning(s.runs))
   const presets = useChat((s) => s.settings?.presets ?? [])
   const providers = useChat((s) => s.settings?.providers ?? [])
   const invalidateProvider = useChat((s) => s.invalidateProvider)

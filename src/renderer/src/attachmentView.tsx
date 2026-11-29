@@ -18,6 +18,7 @@ import {
 } from './attachmentLayout'
 import { useChat } from './store'
 import { Icon } from './icons/Icon'
+import { Spinner } from './Spinner'
 
 /**
  * A file waiting in the composer. It is drawn from the first frame, before its
@@ -292,12 +293,12 @@ export function AttachmentReading({
     >
       {item.image ? (
         <span className="attach-thumb-open">
-          <span className="attach-spin" aria-hidden="true" />
+          <Spinner size="md" />
         </span>
       ) : (
         <span className="attach-chip-open">
           <span className="attach-chip-glyph" aria-hidden="true">
-            <span className="attach-spin" />
+            <Spinner size="md" />
           </span>
           <span className="attach-chip-text">
             <span className="attach-chip-name">
@@ -495,7 +496,7 @@ export function AttachmentViewer({
         />
       ) : (
         <span className="attach-viewer-empty">
-          <span className="attach-spin" aria-hidden="true" />
+          <Spinner size="md" />
         </span>
       )}
       {many && (
