@@ -5516,26 +5516,6 @@ button.crumb:hover {
   padding: 0 12px 4px 10px;
 }
 
-.note-tabs {
-  display: flex;
-  gap: 2px;
-}
-.note-tab {
-  height: var(--ctl-sm);
-  padding: 0 8px;
-  border-radius: var(--r-xs);
-  font-size: var(--fs-2xs);
-  color: var(--ink-3);
-  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
-}
-.note-tab:hover {
-  color: var(--ink-2);
-}
-.note-tab.is-on {
-  background: var(--fill-active);
-  color: var(--ink);
-}
-
 .note-saved {
   margin-left: auto;
   font-size: var(--fs-2xs);
@@ -5547,38 +5527,170 @@ button.crumb:hover {
 }
 
 /* The body is the sheet: the reading face, the reader's leading, and all the
-   room the panel has. It scrolls inside itself; the page behind never moves. */
-.note-body {
+   room the panel has. The CodeMirror view is the only body now; its source is
+   always the note, while the marks away from the caret take the page's type. */
+.note-editor {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 2px 14px 18px;
+  display: flex;
   margin: 0 6px 6px 0;
-  border: none;
-  background: none;
-  resize: none;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  padding: 2px 14px 18px;
   font-family: var(--read);
   font-size: var(--fs-read);
   line-height: var(--reader-leading);
   color: var(--ink);
 }
-.note-body:focus {
-  outline: none;
-}
-
-.note-preview {
+.note-editor .cm-editor {
   flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: none;
+}
+.note-editor .cm-scroller {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px 14px 18px;
-  margin: 0 6px 6px 0;
 }
-.note-preview .prose {
-  font-family: var(--read);
-  font-size: var(--fs-read);
-  line-height: var(--reader-leading);
+.note-editor .cm-content {
+  min-height: 100%;
+  padding: 0 0 16px;
+}
+.note-editor .cm-line {
+  padding: 0;
+}
+.note-editor .cm-focused {
+  outline: none;
+}
+
+/* Marks on the line being edited: still there, just quieter than the words. */
+.note-editor .cm-note-mark {
+  color: var(--ink-3);
+}
+
+.note-editor .cm-note-strong {
+  font-weight: 600;
+}
+.note-editor .cm-note-em {
+  font-style: italic;
+}
+.note-editor .cm-note-strike {
+  color: var(--ink-2);
+  text-decoration: line-through;
+}
+.note-editor .cm-note-inline-code {
+  padding: 0.08em 0.3em;
+  border-radius: var(--r-xs);
+  background: var(--code-wash);
+  color: var(--accent-ink);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+.note-editor .cm-note-link {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--rule-2);
+  text-underline-offset: 2px;
+}
+.note-editor .cm-note-link:hover {
+  text-decoration-color: var(--accent);
+}
+
+.note-editor .cm-note-h1 {
+  padding-top: 0.7em;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.note-editor .cm-note-h2 {
+  padding-top: 0.65em;
+  font-size: var(--fs-title-sm);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.note-editor .cm-note-h3 {
+  padding-top: 0.6em;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.note-editor .cm-note-quote {
+  padding-left: 14px;
+  border-left: 2px solid var(--rule-2);
+  color: var(--ink-2);
+}
+
+.note-editor .cm-note-list {
+  text-indent: -1.4em;
+}
+.note-editor .cm-note-list-d1 {
+  padding-left: 1.4em;
+}
+.note-editor .cm-note-list-d2 {
+  padding-left: 2.8em;
+}
+.note-editor .cm-note-list-d3 {
+  padding-left: 4.2em;
+}
+.note-editor .cm-note-list-d4 {
+  padding-left: 5.6em;
+}
+.note-editor .cm-note-marker {
+  /* `text-indent` is inherited: without this the glyph itself moves out of its
+     own inline-block box by the line's hanging indent. */
+  text-indent: 0;
+  display: inline-block;
+  min-width: 1.4em;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.note-editor .cm-note-check {
+  display: inline-flex;
+  align-items: center;
+  width: 1.4em;
+  text-indent: 0;
+  vertical-align: -0.12em;
+}
+.note-editor .cm-note-checkbox {
+  width: var(--fs-2xs);
+  height: var(--fs-2xs);
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.note-editor .cm-note-code {
+  padding: 0 12px;
+  background: var(--code-wash);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+.note-editor .cm-note-code-start {
+  padding-top: 6px;
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
+}
+.note-editor .cm-note-code-end {
+  padding-bottom: 6px;
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+}
+.note-editor .cm-note-fence-hidden {
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+  font-size: 0;
+  line-height: 0;
+}
+.note-editor .cm-note-rule {
+  padding: 12px 0;
+  font-size: 0;
+  line-height: 0;
+}
+.note-editor .cm-note-rule::after {
+  content: '';
+  display: block;
+  height: 1px;
+  background: var(--rule);
 }
 
 /* ---------------------------------------------------------------------------

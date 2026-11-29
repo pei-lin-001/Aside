@@ -42,6 +42,8 @@ src/renderer/src/  React 界面
   rightPane.ts  右栏显示哪一层（纯函数）
   JumpRail.tsx  右侧跳转栏
   Notebook.tsx  笔记面板
+  NoteEditor.tsx  笔记的 CodeMirror 正文（实时 Markdown）
+  noteLivePreview.ts  实时预览的纯规则（隐藏哪些记号、复选框、列表记号）
   Markdown.tsx  流式 Markdown、公式、代码高亮、图示接入
   DocMarkdown.tsx  文件的 Markdown：回答的插件链 + 位置映射与标记
   SourceCode.tsx  整文件代码：逐行位置、行号、横向滚动

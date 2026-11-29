@@ -15,7 +15,7 @@ import {
 import { describeError } from '../../shared/errors'
 import { askConfirm } from './Confirm'
 import { Icon } from './icons/Icon'
-import { MarkdownView } from './Markdown'
+import { NoteEditor, type NoteEditorHandle } from './NoteEditor'
 import { forgetLegacyDraft, readLegacyDrafts } from './legacyDrafts'
 import {
   clampLauncher,
@@ -148,7 +148,6 @@ export function Notebook() {
   const [restored] = useState(storedView)
   const [scope, setScope] = useState<NoteScope>(restored.scope)
   const [openId, setOpenId] = useState<string | null>(restored.id)
-  const [preview, setPreview] = useState(false)
   const [query, setQuery] = useState('')
   const [saved, setSaved] = useState<{ id: string; ok: boolean } | null>(null)
   const [focusAt, setFocusAt] = useState<number | null>(null)
@@ -186,7 +185,9 @@ export function Notebook() {
     moved: boolean
   } | null>(null)
   const draggedClick = useRef(false)
-  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const editorRef = useRef<NoteEditorHandle | null>(null)
+  /** Every note's last caret, so returning from the list lands where it left. */
+  const carets = useRef(new Map<string, number>())
   const listRef = useRef<HTMLDivElement>(null)
   /** The list's place, kept while a note is open over it. */
   const listScroll = useRef(0)
@@ -315,7 +316,6 @@ export function Notebook() {
       setDraft(note)
       setOpenId(note.id)
       caretRef.current = null
-      setPreview(false)
       setSaved(null)
       // An empty note is not worth a file until it has a word: one left open
       // when the app quits would come back as an 未命名 row for nothing.
@@ -489,19 +489,6 @@ export function Notebook() {
     remember(VIEW_KEY, { scope, id: openId })
   }, [scope, openId])
 
-  // A carriage return into a new note wants the caret in the body, not the
-  // title. The textarea may still be mounting (preview → edit), so this runs
-  // after the render that gives it a home.
-  useEffect(() => {
-    if (!open || focusAt === null) return
-    const area = areaRef.current
-    if (!area) return
-    area.focus()
-    const at = Math.min(Math.max(focusAt, 0), area.value.length)
-    area.setSelectionRange(at, at)
-    setFocusAt(null)
-  }, [focusAt, open, openId, preview])
-
   const fold = () => {
     const note = draftRef.current?.id === openId ? draftRef.current : null
     void flush()
@@ -511,6 +498,7 @@ export function Notebook() {
     launchRef.current?.focus()
     setOpen(false)
     setQuery('')
+    setFocusAt(null)
   }
 
   const unfold = () => {
@@ -541,15 +529,22 @@ export function Notebook() {
     if (passage) {
       const note = draftRef.current?.id === openId ? draftRef.current : null
       if (note) {
-        const caret = caretRef.current ?? note.text.length
-        const inserted = insertQuote(note.text, passage, caret)
-        setPreview(false)
-        const next = apply(note.id, { text: inserted.text })
-        if (next) {
-          pendingId.current = next.id
+        if (editorRef.current) {
+          const inserted = editorRef.current.insertQuote(passage)
+          if (!inserted) return
+          pendingId.current = note.id
           void flush()
+          setFocusAt(inserted.caret)
+        } else {
+          const caret = caretRef.current ?? note.text.length
+          const inserted = insertQuote(note.text, passage, caret)
+          const next = apply(note.id, { text: inserted.text })
+          if (next) {
+            pendingId.current = next.id
+            void flush()
+          }
+          setFocusAt(inserted.caret)
         }
-        setFocusAt(inserted.caret)
       } else {
         // The list is showing: the quote starts a new note in this conversation.
         const inserted = insertQuote('', passage, 0)
@@ -589,7 +584,7 @@ export function Notebook() {
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
       if (useChat.getState().settingsOpen) return
       const panel = panelRef.current
       const active = document.activeElement
@@ -612,8 +607,8 @@ export function Notebook() {
       discardIfEmpty(current)
     }
     setOpenId(row.id)
-    caretRef.current = null
-    setPreview(false)
+    caretRef.current = carets.current.get(row.id) ?? null
+    setFocusAt(null)
     setSaved((state) => (state?.id === row.id ? state : null))
     setError(null)
     // A slow read for a row the reader has already left must not open it.
@@ -644,8 +639,8 @@ export function Notebook() {
     void flush()
     discardIfEmpty(note)
     setOpenId(null)
-    setPreview(false)
     setError(null)
+    setFocusAt(null)
     requestAnimationFrame(() => panelRef.current?.focus())
   }
 
@@ -1006,7 +1001,7 @@ export function Notebook() {
             if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
             event.preventDefault()
             // The title is a line, not a field: Enter goes on into the note.
-            areaRef.current?.focus()
+            editorRef.current?.focus()
           }}
         />
         <button
@@ -1030,53 +1025,26 @@ export function Notebook() {
       </header>
       {error && <p className="note-error">{error}</p>}
       <div className="note-tools">
-        <div className="note-tabs" role="group" aria-label="笔记视图">
-          <button
-            type="button"
-            className={`note-tab${preview ? '' : ' is-on'}`}
-            aria-pressed={!preview}
-            onClick={() => setPreview(false)}
-          >
-            编辑
-          </button>
-          <button
-            type="button"
-            className={`note-tab${preview ? ' is-on' : ''}`}
-            aria-pressed={preview}
-            onClick={() => {
-              void flush()
-              setPreview(true)
-            }}
-          >
-            预览
-          </button>
-        </div>
         {saved?.id === note.id && (
           <span className={`note-saved${saved.ok ? '' : ' is-bad'}`} aria-live="polite">
             {saved.ok ? '已保存' : '保存失败'}
           </span>
         )}
       </div>
-      {preview ? (
-        <div className="note-preview">
-          <MarkdownView content={note.text} scope={`note-${note.id}`} />
-        </div>
-      ) : (
-        <textarea
-          ref={areaRef}
-          className="note-body"
-          value={note.text}
-          aria-label="笔记正文"
-          onChange={(event) => {
-            caretRef.current = event.currentTarget.selectionStart
-            apply(note.id, { text: event.target.value })
-          }}
-          onSelect={(event) => {
-            caretRef.current = event.currentTarget.selectionStart
-          }}
-          onBlur={() => void flush()}
-        />
-      )}
+      <NoteEditor
+        noteId={note.id}
+        text={note.text}
+        initialCaret={caretRef.current}
+        focusAt={focusAt}
+        onText={(value) => apply(note.id, { text: value })}
+        onCaret={(offset) => {
+          caretRef.current = offset
+          carets.current.set(note.id, offset)
+        }}
+        onBlur={() => void flush()}
+        onFocused={() => setFocusAt(null)}
+        editorRef={editorRef}
+      />
     </>
   )
 
