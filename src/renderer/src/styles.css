@@ -73,6 +73,23 @@
   --tone-5: #7d4a78; /* plum */
   --tone-5-wash: #e5dcdb;
 
+  /* The note's highlighter and text inks: the reader's own marks, kept apart
+     from the tones because a tone means "this is the same thing as in the
+     figure". The highlighter is a real felt-tip wash — the text stays --ink on
+     it, so every preset keeps body contrast; the ink is a text colour and
+     clears 4.5:1 on --paper and --paper-raise. */
+  --mark-yellow: #f3e08c;
+  --mark-green: #bee2a8;
+  --mark-blue: #b9d8f2;
+  --mark-pink: #f5c3cf;
+  --mark-purple: #dccbec;
+  --fg-red: #a8332b;
+  --fg-orange: #96581a;
+  --fg-green: #35682c;
+  --fg-blue: #2d5b93;
+  --fg-purple: #6f3f85;
+  --fg-gray: #646a64;
+
   /* Chart series, kept apart from --tone-*: the tones are tuned as text inks for
      figures, and the slate one is too gray to tell a stacked segment by. These
      three are their own validated set (chroma, CVD, normal vision) and, like
@@ -243,6 +260,21 @@
   --tone-4-wash: color-mix(in srgb, var(--tone-4) 14%, var(--paper));
   --tone-5: #cb9cc6; /* plum */
   --tone-5-wash: color-mix(in srgb, var(--tone-5) 14%, var(--paper));
+
+  /* A felt-tip on dark paper: the wash drops to a mark that the cream ink still
+     reads over, and the inks lift to the same AA contrast they have in the
+     light theme. Nothing here paints over the reader's text colour. */
+  --mark-yellow: color-mix(in srgb, #e8c65a 40%, var(--paper));
+  --mark-green: color-mix(in srgb, #7fb95e 38%, var(--paper));
+  --mark-blue: color-mix(in srgb, #5f9fd8 40%, var(--paper));
+  --mark-pink: color-mix(in srgb, #d97a95 38%, var(--paper));
+  --mark-purple: color-mix(in srgb, #a77bc9 40%, var(--paper));
+  --fg-red: #f09387;
+  --fg-orange: #e5ab62;
+  --fg-green: #9ecb7e;
+  --fg-blue: #93bde8;
+  --fg-purple: #c9a6dd;
+  --fg-gray: #a9aea7;
 
   /* The same three chart hues lifted out of the dark ground; validated on this
      surface for lightness band, chroma, CVD separation and 3:1 contrast. */
@@ -906,6 +938,61 @@
   padding-bottom: var(--note-dock-clear);
 }
 
+/* One line of model-written text (a title, a branch label, a quote summary).
+   A formula in it is drawn inline, on the line's own baseline: the KaTeX box is
+   the line's font size and its line box is the line's, so the formula sits on
+   the baseline the text before and after it use, is never taller than a capital
+   and never grows the line — the ellipsis stays on the same baseline too.
+   `overflow` stays visible: an inline-block with a clipped box aligns its bottom
+   margin edge to the baseline instead of its contents, which is what floated the
+   formula half a line above the text. */
+.inline-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.inline-text .inline-math {
+  display: inline-block;
+  max-width: 100%;
+  overflow: visible;
+  vertical-align: baseline;
+}
+.inline-text .inline-math .katex {
+  font-size: 1em;
+  line-height: 1;
+}
+/* KaTeX's strut is what keeps its tall constructs from clipping; it is a zero
+   width inline-block, so it does not move the formula off the baseline. */
+.inline-text .inline-math .katex .katex-strut {
+  display: inline-block;
+}
+.inline-text .inline-math .katex-display {
+  margin: 0;
+}
+
+/* The answer a note's link points at, marked for a moment the way a jump to a
+   quoted passage is marked: the reader came here from somewhere else. */
+.msg.is-jump {
+  animation: jump-mark var(--slow) var(--ease) 1;
+}
+@keyframes jump-mark {
+  from {
+    background: var(--jump-wash);
+  }
+  to {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg.is-jump {
+    animation: none;
+    background: var(--jump-wash);
+    transition: background var(--slow) var(--ease);
+  }
+}
+
 /* --- threads & messages --------------------------------------------------- */
 
 .thread-page {
@@ -976,6 +1063,35 @@
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* A formula in the reader's own words is set like the words around it: same
+   size, same baseline, so `$\nabla f$` reads as one more word in the sentence.
+   `overflow` stays visible for the same reason as `.inline-text` — a clipped
+   inline-block aligns its bottom edge, not its text, to the baseline. */
+.msg-ask .ask-math {
+  display: inline-block;
+  overflow: visible;
+  vertical-align: baseline;
+  /* The bubble keeps the reader's line breaks; the formula's own markup must
+     not inherit them. */
+  white-space: normal;
+}
+.msg-ask .ask-math .katex {
+  font-size: 1em;
+  line-height: 1;
+}
+/* A block formula takes its own line, centred, and scrolls when it is wider
+   than the bubble rather than widening it. */
+.msg-ask .ask-math-display {
+  display: block;
+  margin: 0.35em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+.msg-ask .ask-math-display .katex-display {
+  margin: 0;
 }
 
 .msg-ask .model-fallback {
@@ -1310,6 +1426,44 @@
 }
 .fork-pick svg {
   opacity: 0.9;
+}
+
+/* Two actions over one passage, side by side. The row places them; each keeps
+   its own surface, so 分支 is still the one solid vermilion mark and 存入笔记 is
+   the quiet paper chip next to it. */
+.pick-acts {
+  position: fixed;
+  z-index: 40;
+  display: inline-flex;
+  gap: 6px;
+  animation: pop-in 0.12s var(--ease);
+}
+.pick-acts .fork-pick {
+  /* The row is what is placed; a chip inside it is not fixed again. */
+  position: static;
+}
+/* The note action sits beside 分支 as a paper chip: it is not asking aside, so
+   it must not wear the vermilion that means 旁问. */
+.note-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  height: var(--ctl-sm);
+  padding: 0 10px 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--paper-raise);
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.02em;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 18%, transparent);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.note-pick:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.note-pick svg {
+  opacity: 0.85;
 }
 
 /* A file selection is quoted into the conversation, not forked: the chip takes
@@ -3199,6 +3353,7 @@ button.branch-doc:hover {
   }
 }
 
+
 .select-search {
   position: sticky;
   top: 0;
@@ -3310,19 +3465,39 @@ button.branch-doc:hover {
   }
 }
 
+/* The grip's hot zone is wide enough to catch easily, but what the reader sees
+   is only the boundary itself: a 2px line that takes the accent while hovered
+   or held. A filled 9px band read as a seam down the middle of one page, which
+   is what a resize handle must never look like. */
 .margin-grip {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -4px;
-  width: 9px;
+  left: -5px;
+  width: 11px;
   cursor: col-resize;
   z-index: 3;
   touch-action: none;
+  background: none;
 }
-.margin-grip:hover,
-.margin-grip:active {
-  background: var(--ring);
+.margin-grip::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: transparent;
+  transition: background var(--fast) var(--ease);
+}
+.margin-grip:hover::after,
+.margin-grip:active::after,
+.margin-grip:focus-visible::after {
+  background: var(--accent);
+}
+.margin-grip:focus-visible {
+  outline: none;
 }
 
 .margin-head {
@@ -4162,6 +4337,41 @@ button.crumb:hover {
   box-shadow: var(--shadow-pop);
 }
 
+/* A row and its own delete button; the row still fills the width, the button
+   hangs at its right edge and only shows while the row is wanted. */
+.thread-tree-item {
+  position: relative;
+}
+.thread-tree-item .thread-tree-row {
+  padding-right: calc(var(--ctl-sm) + 14px);
+}
+.thread-tree-del {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  translate: 0 -50%;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+.thread-tree-item:hover .thread-tree-del,
+.thread-tree-item:focus-within .thread-tree-del,
+.thread-tree-del:focus-visible {
+  opacity: 1;
+}
+.thread-tree-del:hover {
+  color: var(--danger);
+  background: var(--danger-wash);
+}
+.thread-tree-del:disabled {
+  opacity: 0.4;
+}
+
 .thread-tree-row {
   display: flex;
   align-items: center;
@@ -4234,6 +4444,12 @@ button.crumb:hover {
   height: 5px;
   border-radius: 50%;
   background: var(--accent);
+}
+
+/* The busy mark is the rail's, at the row's own size: a branch that is still
+   answering says so in the list, where the reader is looking for it. */
+.thread-tree-row .spinner {
+  flex: 0 0 auto;
 }
 
 .thread-tree-label {
@@ -5686,6 +5902,11 @@ button.crumb:hover {
 
 .note-panel.is-dragging {
   user-select: none;
+  /* Lifted while held: the shadow tightens toward the sheet, the way a page
+     picked up off a desk casts closer and darker. Motion is the shadow only,
+     so reduced-motion users see the same state, just without the transition. */
+  box-shadow: var(--shadow-sheet), 0 18px 40px -18px color-mix(in srgb, var(--shade) 46%, transparent);
+  transition: box-shadow var(--fast) var(--ease);
 }
 .note-panel.is-dragging iframe {
   pointer-events: none;
@@ -5757,14 +5978,34 @@ button.crumb:hover {
   display: flex;
   align-items: center;
   gap: 4px;
-  /* The whole bar is the handle: the 6px north grip lies over its top edge,
-     so the bar stays tall enough that the drag strip itself is over 36px. */
+  /* The whole bar is the handle, corner to corner: every pixel that is not a
+     button, the title or the scope switch starts a drag. 44px keeps the bar
+     clear of the north grip's 6px on top and above the 28px a handle needs. */
   min-height: 44px;
   padding: 8px 8px 6px 14px;
   cursor: grab;
   touch-action: none;
+  /* A lifted sheet says so while it is held: the handle takes a faint tone and
+     the shadow under the sheet deepens (see .note-panel.is-dragging). */
+  transition: background var(--fast) var(--ease);
 }
-.note-panel.is-dragging .note-head {
+/* No hover tone across the bar: the cursor is the whole signal, and a strip of
+   grey over every note would be the loudest thing on the sheet. Only the empty
+   strip between the title and the buttons answers with a tone, because with a
+   long title it is the only part that can be grabbed. */
+.note-head input,
+.note-head .note-scope,
+.note-head .note-act {
+  /* The pointer over a control is the control's, not the handle's. */
+  cursor: auto;
+}
+.note-head .note-act,
+.note-head .note-scope button {
+  cursor: pointer;
+}
+.note-panel.is-dragging .note-head,
+.note-panel.is-dragging .note-head input,
+.note-panel.is-dragging .note-act {
   cursor: grabbing;
 }
 
@@ -5798,6 +6039,31 @@ button.crumb:hover {
 
 .note-head input {
   cursor: text;
+}
+
+/* The blank strip between the title and the buttons. A title that fills the bar
+   otherwise leaves the reader nothing to grab, and the strip is the widest part
+   of the handle that is always there. It paints nothing, even on hover: a filled
+   block with no glyph in it reads as a broken button, and the grab cursor
+   already says what the strip is for. */
+.note-head-grip {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 20px;
+  height: var(--ctl-sm);
+  margin: 0 2px;
+  cursor: grab;
+}
+.note-panel.is-dragging .note-head-grip {
+  cursor: grabbing;
+}
+
+/* ⌥ over the sheet: the page itself is the handle, and says so. */
+.note-panel.is-alt {
+  cursor: grab;
+}
+.note-panel.is-alt .cm-scroller {
+  cursor: grab;
 }
 
 .note-act {
@@ -6190,6 +6456,277 @@ button.crumb:hover {
   font-size: 1.02em;
 }
 
+/* A whole block the note hands to the answer's own renderer: a fence, a table
+   or a display formula. CodeMirror measures the line boxes the block stands
+   for and this fills them, so the page keeps its scroll, its selection and its
+   caret while a figure inside the block is a live element of the note. */
+.note-editor .cm-note-block {
+  /* No padding of its own: the prose's own first/last margins are the gap, the
+     same gap an answer has, and a widget's frame is then exactly its content. */
+  font-family: var(--read);
+  font-size: var(--fs-read);
+  line-height: var(--reader-leading);
+  color: var(--ink);
+}
+.note-editor .cm-note-block > div {
+  /* The block is an island of prose: it is the same renderer, so its own first
+     and last child margins are the answer's and need no second reset. */
+  overflow-wrap: anywhere;
+}
+.note-editor .cm-note-block .code {
+  margin: 0;
+}
+.note-editor .cm-note-block .table-wrap,
+.note-editor .cm-note-block .katex-display {
+  margin: 0;
+}
+/* The block itself is the gap: the note's own lines already carry their
+   leading, and a second set of margins would double every blank line. */
+.note-editor .cm-note-block > div > :first-child {
+  margin-top: 0.5em;
+}
+.note-editor .cm-note-block > div > :last-child {
+  margin-bottom: 0.5em;
+}
+
+/* --- the reader's marks: highlighter and text ink ------------------------ */
+
+.note-editor .cm-note-hl-yellow,
+.prose .note-hl-yellow {
+  background: var(--mark-yellow);
+}
+.note-editor .cm-note-hl-green,
+.prose .note-hl-green {
+  background: var(--mark-green);
+}
+.note-editor .cm-note-hl-blue,
+.prose .note-hl-blue {
+  background: var(--mark-blue);
+}
+.note-editor .cm-note-hl-pink,
+.prose .note-hl-pink {
+  background: var(--mark-pink);
+}
+.note-editor .cm-note-hl-purple,
+.prose .note-hl-purple {
+  background: var(--mark-purple);
+}
+
+/* A highlighter does not move the words it marks: the wash pads out and pulls
+   back, and a mark split across lines clones its box on each line. */
+.note-editor [class*='cm-note-hl-'] {
+  padding: 0.08em 0;
+  border-radius: 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.note-editor .cm-note-fg-red,
+.prose .note-fg-red {
+  color: var(--fg-red);
+}
+.note-editor .cm-note-fg-orange,
+.prose .note-fg-orange {
+  color: var(--fg-orange);
+}
+.note-editor .cm-note-fg-green,
+.prose .note-fg-green {
+  color: var(--fg-green);
+}
+.note-editor .cm-note-fg-blue,
+.prose .note-fg-blue {
+  color: var(--fg-blue);
+}
+.note-editor .cm-note-fg-purple,
+.prose .note-fg-purple {
+  color: var(--fg-purple);
+}
+.note-editor .cm-note-fg-gray,
+.prose .note-fg-gray {
+  color: var(--fg-gray);
+}
+
+/* --- the format bar ------------------------------------------------------- */
+
+/* A small floating row beside the selection. Its two panels are popovers, not
+   paper surfaces: --shadow-pop and --r-lg, the depth every menu has. The
+   colours are placed against the row, so the row's box is the frame. */
+.note-format {
+  position: absolute;
+  z-index: 5;
+  display: block;
+}
+
+.note-format-row {
+  /* The colours are laid against this box, so it is the placing frame. */
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-lg);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  animation: pop-in 0.12s var(--ease);
+}
+/* The colours hang off the row as a panel of their own: it is laid out of the
+   row's box, so opening it never moves the row or the words. Its radius is the
+   row's --r-lg less the one grid step between them — --r-md, concentric. */
+.note-format-palette {
+  position: absolute;
+  left: 0;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  animation: pop-in 0.12s var(--ease);
+}
+.note-format.is-palette-above .note-format-palette {
+  bottom: calc(100% + 4px);
+}
+.note-format.is-palette-below .note-format-palette {
+  top: calc(100% + 4px);
+}
+/* The fade-in is the whole motion; with reduced motion asked for, the panel
+   simply is there. Declared here, after the panels, so it wins. */
+@media (prefers-reduced-motion: reduce) {
+  .note-format-row,
+  .note-format-palette {
+    animation: none;
+  }
+}
+
+.note-format-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--ctl-sm);
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-2xs);
+  color: var(--ink-2);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.note-format-btn:hover,
+.note-format-btn.is-on {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.note-format-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--mark-yellow);
+}
+.note-format-swatch.is-ink {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--fg-red);
+}
+.note-format-swatch[data-color='yellow'] {
+  background: var(--mark-yellow);
+}
+.note-format-swatch[data-color='green'] {
+  background: var(--mark-green);
+}
+.note-format-swatch[data-color='blue'] {
+  background: var(--mark-blue);
+}
+.note-format-swatch[data-color='pink'] {
+  background: var(--mark-pink);
+}
+.note-format-swatch[data-color='purple'] {
+  background: var(--mark-purple);
+}
+.note-format-swatch[data-color='red'] {
+  background: var(--fg-red);
+}
+.note-format-swatch[data-color='orange'] {
+  background: var(--fg-orange);
+}
+.note-format-swatch[data-color='gray'] {
+  background: var(--fg-gray);
+}
+
+.note-format-more {
+  display: grid;
+  place-items: center;
+  width: var(--ctl-xs);
+  height: var(--ctl-sm);
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.note-format-more:hover,
+.note-format-more[aria-expanded='true'] {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+/* The chevron points at the colours below it when they are open. */
+.note-format-more svg {
+  width: 12px;
+  height: 12px;
+}
+
+.note-format-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--hair);
+}
+
+.note-format-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--mark-yellow);
+  transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+.note-format-dot:hover {
+  transform: scale(1.12);
+}
+/* The colour in use keeps a quiet ring; the pressed preset gets an ink ring. */
+.note-format-dot[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--paper-raise), 0 0 0 3.5px var(--ink-2);
+}
+.note-format-dot[data-kind='highlight'][data-color='yellow'] {
+  background: var(--mark-yellow);
+}
+.note-format-dot[data-kind='highlight'][data-color='green'] {
+  background: var(--mark-green);
+}
+.note-format-dot[data-kind='highlight'][data-color='blue'] {
+  background: var(--mark-blue);
+}
+.note-format-dot[data-kind='highlight'][data-color='pink'] {
+  background: var(--mark-pink);
+}
+.note-format-dot[data-kind='highlight'][data-color='purple'] {
+  background: var(--mark-purple);
+}
+.note-format-dot[data-kind='ink'][data-color='red'] {
+  background: var(--fg-red);
+}
+.note-format-dot[data-kind='ink'][data-color='orange'] {
+  background: var(--fg-orange);
+}
+.note-format-dot[data-kind='ink'][data-color='green'] {
+  background: var(--fg-green);
+}
+.note-format-dot[data-kind='ink'][data-color='blue'] {
+  background: var(--fg-blue);
+}
+.note-format-dot[data-kind='ink'][data-color='purple'] {
+  background: var(--fg-purple);
+}
+.note-format-dot[data-kind='ink'][data-color='gray'] {
+  background: var(--fg-gray);
+}
+
 /* ---------------------------------------------------------------------------
    Browsing rows (第二阶段修订 5): a real directory entry, opened by a click.
 
@@ -6449,6 +6986,9 @@ button.crumb:hover {
      first character. */
   padding-inline: 32px;
   margin-inline: auto;
+  /* The two files steps sit at the head's left edge, where the whole window's
+     head is still a drag strip on macOS: they must take the pointer. */
+  -webkit-app-region: no-drag;
 }
 
 .file-titles {
@@ -6459,12 +6999,48 @@ button.crumb:hover {
   min-width: 0;
 }
 
-/* Where the file is, above what it is: the address is quiet data. */
+/* Where the file is, above what it is: the address is quiet data. The two
+   steps in front of it are the way back through this project's files, so they
+   sit on the address line rather than in the row of file states. */
 .file-dir-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
+  min-height: var(--ctl-xs);
+}
+
+.file-trail {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 2px;
+  margin-left: -4px;
+}
+
+/* A step is an icon-sized button that reads as quiet as the address beside it;
+   with nothing to go back to it is only dimmed, never hidden, so the pair never
+   shifts the address. */
+.file-trail-step {
+  display: grid;
+  place-items: center;
+  width: var(--ctl-xs);
+  height: var(--ctl-xs);
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.file-trail-step:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.file-trail-step:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: none;
+}
+.file-trail-step svg {
+  width: 14px;
+  height: 14px;
 }
 
 .file-dir {
@@ -6748,6 +7324,16 @@ button.crumb:hover {
 @media (prefers-reduced-motion: reduce) {
   .pdf-jump-wash {
     transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The format bar appears without a lift and its swatches do not grow. */
+  .note-format {
+    animation: none;
+  }
+  .note-format-dot:hover {
+    transform: none;
   }
 }
 

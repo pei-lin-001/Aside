@@ -3,6 +3,8 @@ import { relativeStamp } from '../../shared/notes'
 import { sessionProjectId } from '../../shared/docRef'
 import type { Project, Session, SessionMeta } from '../../shared/types'
 import { Icon } from './icons/Icon'
+import { InlineText } from './inlineRender'
+import { inlinePlain } from './inlineText'
 import { askConfirm } from './Confirm'
 import { hasDraftForSession } from './composerDraft'
 import { useNow } from './relativeClock'
@@ -102,8 +104,14 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
         data-session-id={session.id}
       >
-        <button className="rail-open" onClick={() => void openSession(session.id)} title={title}>
-          <span className="rail-title">{title}</span>
+        <button
+          className="rail-open"
+          onClick={() => void openSession(session.id)}
+          // The hover name is the title as words: no dollars, no asterisks.
+          title={inlinePlain(session.title || '未命名的钻研', 80)}
+        >
+          {/* A title is model-written: a formula in it is typeset, not printed. */}
+          <InlineText text={title} className="rail-title" max={80} />
           <span className="rail-meta">
             <RailDate at={session.updatedAt} />
             {generating.has(session.id) && <Spinner label="正在生成" />}

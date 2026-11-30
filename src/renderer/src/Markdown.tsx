@@ -18,6 +18,7 @@ import { advanceSplit, emptySplit, hasDefinitions, type SplitState } from './mar
 import { REMARK_PLUGINS, rehypePlugins } from './markdownPlugins'
 import { katexTrust, mathSource, normalizeMath, renderMath } from './mathRender'
 import { useProjectPaths } from './projectPaths'
+import { openNoteHref } from './noteLinks'
 import { copySelection } from './selectionMarkdown'
 
 /**
@@ -57,6 +58,12 @@ function MathBlock({ tex }: { tex: string }) {
   if (!html) return <CodeBlock code={tex} lang="tex" live={false} />
   return <div className="prose-math" dangerouslySetInnerHTML={{ __html: html }} />
 }
+
+/** How often a growing block may be highlighted again while it streams. */
+const LIVE_HIGHLIGHT_MS = 150
+/** Past this size a block that is still arriving waits for the end: a whole
+ *  re-highlight every 150 ms would cost more than the colour is worth. */
+const LIVE_HIGHLIGHT_MAX = 6000
 
 function CodeBlock({
   code,
@@ -121,9 +128,58 @@ function CodeBlock({
     }
   }, [near])
 
+  // Which rendering of the block the reader sees. A block that has settled is
+  // highlighted once and kept. One that is still arriving gets highlighted too:
+  // a code block should look like a code block while the model is writing it,
+  // not switch shape at the end. Shiki costs a few milliseconds and would run on
+  // every frame, so a growing block is highlighted at most every 150 ms — the
+  // plain text is underneath in between, at the same width, so it reads as the
+  // block it will be.
+  const [liveHtml, setLiveHtml] = useState<string | null>(null)
+  const lastLive = useRef(0)
+  const liveTimer = useRef<number | null>(null)
+  // Every frame has newer text than the frame that scheduled the highlight, so
+  // the timer reads the text it is about to colour rather than closing over an
+  // old copy — and a run of frames must not keep resetting the timer, or a fast
+  // stream would never be highlighted at all.
+  const latest = useRef({ code, lang })
+  latest.current = { code, lang }
+  const liveSeq = useRef(0)
   useEffect(() => {
-    // Shiki is the pricey part; while the block is still arriving it would
-    // re-highlight on every frame, so hold the plain text until the stream ends.
+    if (!live || !near || code.length > LIVE_HIGHLIGHT_MAX) return
+    const seq = ++liveSeq.current
+    const render = () => {
+      liveTimer.current = null
+      lastLive.current = Date.now()
+      const now = latest.current
+      codeToHtml(now.code, {
+        lang: LANGS[now.lang] ?? (now.lang || 'text'),
+        themes: { light: 'github-light', dark: 'github-dark-default' },
+        defaultColor: false
+      })
+        .then((value) => seq === liveSeq.current && setLiveHtml(value))
+        .catch(() => seq === liveSeq.current && setLiveHtml(null))
+    }
+    if (liveTimer.current === null) {
+      const wait = LIVE_HIGHLIGHT_MS - (Date.now() - lastLive.current)
+      if (wait <= 0) render()
+      else liveTimer.current = window.setTimeout(render, wait)
+    }
+  }, [code, lang, live, near])
+
+  // The block went away (or settled): a highlight still scheduled is noise.
+  useEffect(
+    () => () => {
+      liveSeq.current += 1
+      if (liveTimer.current !== null) {
+        window.clearTimeout(liveTimer.current)
+        liveTimer.current = null
+      }
+    },
+    []
+  )
+
+  useEffect(() => {
     if (live || !near) return
     let alive = true
     codeToHtml(code, {
@@ -161,8 +217,8 @@ function CodeBlock({
           <Icon name={copied ? 'check' : 'copy'} size="sm" />
         </button>
       </figcaption>
-      {html ? (
-        <div className="code-body" dangerouslySetInnerHTML={{ __html: html }} />
+      {html || liveHtml ? (
+        <div className="code-body" dangerouslySetInnerHTML={{ __html: html ?? liveHtml ?? '' }} />
       ) : (
         <pre className="code-body">
           <code>{code}</code>
@@ -201,6 +257,9 @@ const Link: Components['a'] = ({ href, children, className }) => {
       onClick={(event) => {
         event.preventDefault()
         if (!href) return
+        // A note's link back to an answer is the app's own address: the window
+        // follows it, never the system browser, and never a navigation.
+        if (openNoteHref(href)) return
         if (href.startsWith('#')) {
           // In-page: an anchor inside a figure points at an element of that
           // answer. Changing `location.hash` would fight the app's own state.
@@ -298,6 +357,8 @@ export const COMPONENTS: ComponentsWithMath = {
       'data-src'?: string
       'data-aside'?: string
     }
+    // The language comes from the fence's own opening line, which the parser
+    // reads as soon as it sees it — a fence still arriving is no different.
     const lang = /language-([\w+-]+)/.exec(codeProps.className ?? '')?.[1] ?? ''
     const code = String(codeProps.children ?? '').replace(/\n$/, '')
     // A document marks the fence body on the `code` element (the range the

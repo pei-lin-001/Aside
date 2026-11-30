@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDismiss } from './dismiss'
-import { activeRound, landingTop, threadRounds } from './jumpRounds'
+import { InlineText } from './inlineRender'
+import { activeRound, landingTop, SNIPPET_CHARS, threadRounds } from './jumpRounds'
 import { useChat } from './store'
 
 /**
@@ -253,8 +254,14 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
             >
               {shown && (
                 <span className="jump-card" id={cardId(index)} role="tooltip">
-                  <span className="jump-card-title">{round.title || '这一轮'}</span>
-                  {round.snippet && <span className="jump-card-text">{round.snippet}</span>}
+                  <span className="jump-card-title">
+                    <InlineText text={round.title || '这一轮'} max={80} />
+                  </span>
+                  {round.snippet && (
+                    <span className="jump-card-text">
+                      <InlineText text={round.snippet} max={SNIPPET_CHARS} />
+                    </span>
+                  )}
                 </span>
               )}
             </button>

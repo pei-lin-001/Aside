@@ -745,6 +745,8 @@ app.whenReady().then(async () => {
         {
           ...req,
           ...(root ? { root } : {}),
+          // The app's own data folder is off-limits to writes in every mode.
+          userData: app.getPath('userData'),
           ...(Object.keys(attachmentData).length ? { attachmentData } : {})
         },
         {
@@ -752,7 +754,10 @@ app.whenReady().then(async () => {
           approve: (call: ToolCall) =>
             // A stop after this row is shown would otherwise leave it parked:
             // `chat:abort` only drains approvals that already exist.
-            approvals.wait(`${req.requestId}:${call.id}`, controller.signal)
+            approvals.wait(`${req.requestId}:${call.id}`, controller.signal),
+          // Only read when the model really asks about a branch, and only what
+          // is already on disk: a branch still streaming is read as it stands.
+          session: () => loadSession(req.sessionId ?? '')
         },
         controller.signal
       )

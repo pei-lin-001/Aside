@@ -1,5 +1,6 @@
 import type { DocumentExcerpt } from './docExcerpt'
 import type { PaperApi, PaperTranslateModel } from './paper'
+import type { PermissionMode } from './permissions'
 import type { PromptOverrides } from './prompts'
 import type { ThemePreference } from './theme'
 import type { TextEncoding } from './textEncoding'
@@ -114,6 +115,11 @@ export interface Preferences {
     /** Absent in profiles saved before the reading font existed; defaults to the system face. */
     font?: ReadingFont
   }
+  /**
+   * The mode a new conversation starts in. Absent means `workspace`: the whole
+   * point of the setting is that ordinary work no longer needs a click per write.
+   */
+  permission?: PermissionMode
 }
 
 export interface Settings {
@@ -348,6 +354,13 @@ export interface Thread {
    */
   excerpt?: DocumentExcerpt
   /**
+   * What the model may do to the disk in this thread. Absent follows the
+   * session, and an absent session field follows the reader's default, so an
+   * old file needs no migration. A branch without its own value follows the
+   * conversation it lives in — see `permissionFor`.
+   */
+  permission?: PermissionMode
+  /**
    * The screenshot a region aside was opened on. It lives in the attachment
    * store like any other image, and is read by the first question's attachment
    * and by the thumbnail at the top of the right column.
@@ -495,6 +508,11 @@ export interface Session {
   /** Set once the title model has had its one shot at naming this session. */
   named?: boolean
   /**
+   * The permission mode chosen for this conversation; absent means the reader's
+   * default (`Settings.preferences.permission`). A thread may override it.
+   */
+  permission?: PermissionMode
+  /**
    * The paper this conversation is about, when it is one of a paper's
    * conversations: project id (or none) plus this id is which conversation it
    * is. Absent in every file written before papers existed.
@@ -634,6 +652,22 @@ export interface ChatRequest {
    * value makes Ollama reload the model.
    */
   contextLimit?: number
+  /**
+   * The conversation this turn belongs to. The branch-reading tool answers from
+   * the session file; absent means that tool has nothing to read.
+   */
+  sessionId?: string
+  /**
+   * What the model may do to the disk this turn. Decided by the renderer from
+   * the thread and the settings; the main process only obeys it and never
+   * changes the tool list with it.
+   */
+  permission?: PermissionMode
+  /**
+   * Filled by the main process: its own data folder, which a write may never
+   * touch in any mode. Never sent by the renderer.
+   */
+  userData?: string
   messages: ChatMessage[]
   /**
    * Filled by the main process just before the turn runs: the bytes behind every

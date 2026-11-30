@@ -3,6 +3,15 @@ import { describeError } from '../../../shared/errors'
 import type { DocFile, DocProbe, DocRef } from '../../../shared/types'
 import { addQuote, draftKey, requestQuoteFocus } from '../composerDraft'
 import { planExcerpt } from '../documentContext'
+import {
+  entryFor,
+  stepBack,
+  stepForward,
+  trailOf,
+  trailOwner,
+  visit,
+  withTrail
+} from '../fileTrail'
 import { fileAfterSwitch, forgetLastFile, lastFileOf, rememberLastFile } from '../projectFile'
 import { rememberFile } from '../recentFiles'
 import { rightPane } from '../rightPane'
@@ -123,12 +132,20 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // `openProjectPath` already read this one, so it is not read twice — but
       // it still belongs in the project's recent list.
       if (file) remember(target)
+      // The trail is per project: changing files in one project keeps a way
+      // back, and the file being left keeps the place the view recorded.
+      const { trails, session } = get()
+      const owner = trailOwner(target, session?.id)
+      const leaving = view.kind === 'file' ? entryFor(view.doc) : null
+      const trail = visit(trailOf(trails, owner), entryFor(target), leaving)
+      const nextTrails = withTrail(trails, owner, trail)
       // Only the middle column changes. The session, its stream and the thread
       // the right column is showing are the reader's, not the file's. Narrow
       // windows start with the conversation layer shut: the file is what the
       // reader asked for, and the sheet must not be squeezed to nothing (Q6).
       set({
         view: { kind: 'file', doc: target },
+        trails: nextTrails,
         convoOpen: window.innerWidth >= CONVO_MIN_WIDTH,
         // A jump meant for another file must not fire when that one is reopened
         // later; a jump to this one is kept for the view to take.
@@ -151,6 +168,49 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // must not close the aside they were reading beside it.
       release(doc)
       set({ view: { kind: 'conversation' }, openDoc: null, docJump: null })
+    },
+
+    goBackFile() {
+      const { trails, view, session } = get()
+      if (view.kind !== 'file') return
+      const owner = trailOwner(view.doc, session?.id)
+      const step = stepBack(trailOf(trails, owner), entryFor(view.doc))
+      if (!step) return
+      set({ trails: withTrail(trails, owner, step.trail) })
+      void get().openTrailFile(step.target.doc)
+    },
+
+    goForwardFile() {
+      const { trails, view, session } = get()
+      if (view.kind !== 'file') return
+      const owner = trailOwner(view.doc, session?.id)
+      const step = stepForward(trailOf(trails, owner), entryFor(view.doc))
+      if (!step) return
+      set({ trails: withTrail(trails, owner, step.trail) })
+      void get().openTrailFile(step.target.doc)
+    },
+
+    /**
+     * A step through the trail shows one file the way the view left it. The
+     * history has already been moved, so opening it is not a visit and does not
+     * push anything; a file that has gone in the meantime reads as missing,
+     * exactly as opening it from the folder would.
+     */
+    async openTrailFile(doc: DocRef) {
+      const target: DocRef = doc.kind === 'file' ? { ...doc, path: normalizeDocPath(doc.path) } : doc
+      const key = docKey(target)
+      const { view, openDoc, docJump } = get()
+      if (view.kind === 'file' && docKey(view.doc) === key) return
+      if (openDoc?.key !== key) release(openDoc?.doc)
+      // A step is not a visit: the history already moved, so this only shows the
+      // file. Its place is the view's own record (`scrollMemory`), restored on
+      // arrival; a jump meant for another file must not fire here either.
+      set({
+        view: { kind: 'file', doc: target },
+        docJump: docJump && docJump.key !== key ? null : docJump,
+        convoOpen: window.innerWidth >= CONVO_MIN_WIDTH
+      })
+      await get().ensureDoc(target)
     },
 
     async syncProjectFile(projectId) {

@@ -8,6 +8,7 @@
  */
 
 import { markdownLanguage } from '@codemirror/lang-markdown'
+import { findMarks, markClass } from './noteMarks.ts'
 
 export interface TextRange {
   from: number
@@ -59,6 +60,18 @@ export interface PreviewCell extends TextRange {
 
 export type PreviewAlign = 'left' | 'center' | 'right'
 
+/**
+ * A block the editor hands to the answer's own renderer: a fence, a table or a
+ * display formula, whole lines, while no caret is on it. `source` is the
+ * markdown exactly as the note holds it, so the block reads in the note the
+ * way the same text reads in an answer — figures, highlighting, formulas,
+ * widgets and tables all come from that one path.
+ */
+export interface PreviewBlock extends TextRange {
+  source: string
+  kind: 'fence' | 'table' | 'display' | 'inline'
+}
+
 export interface PreviewTable extends TextRange {
   /** The whole table as written, for the widget that replaces it. */
   source: string
@@ -83,6 +96,14 @@ export interface LivePreview {
   math: PreviewMath[]
   /** GFM tables, with their cells already split. */
   tables: PreviewTable[]
+  /** Whole blocks drawn by the answer's renderer while the caret is elsewhere. */
+  blocks: PreviewBlock[]
+  /**
+   * A paragraph with hand-written inline markup (`<span class="t1">`, a chip,
+   * an inline `<svg>` icon): drawn whole by the answer's renderer, so a tone, a
+   * chip or a small drawing reads in the note as it does in a reply.
+   */
+  inline: PreviewBlock[]
 }
 
 interface MarkdownNode {
@@ -158,6 +179,26 @@ function escaped(text: string, at: number): boolean {
   let count = 0
   for (let index = at - 1; index >= 0 && text[index] === '\\'; index--) count++
   return count % 2 === 1
+}
+
+/**
+ * The reader's own marks are HTML tags too, and they are handled as text marks
+ * (`noteMarks`), not as a paragraph handed to the renderer: a highlight must
+ * not turn its whole paragraph into one widget.
+ */
+/** An opening or closing tag in a paragraph, as opposed to `a < b` prose. */
+const TAG_IN_TEXT = /<\/?[a-zA-Z][\w-]*(\s[^>]*)?\/?>/g
+
+/**
+ * A reader's mark around a whole paragraph still leaves it a paragraph: the
+ * mark is written as a text mark (`noteMarks`), not as markup for the answer
+ * renderer. Only a tag that survives the mark is a reason to draw the block.
+ */
+function outsideMarks(source: string): string {
+  // Both halves of the pair: the closing tag carries no colour to test for.
+  return source
+    .replace(/<(mark|span)\b[^>]*\bdata-c="[a-z]+"[^>]*>([\s\S]*?)<\/\1>/gi, '$2')
+    .replace(/<\/?(?:mark|span)\b[^>]*\bdata-c="[a-z]+"[^>]*>/gi, '')
 }
 
 const inside = (ranges: readonly TextRange[], at: number): boolean =>
@@ -304,22 +345,41 @@ function tableModel(node: MarkdownNode, text: string, active: boolean): PreviewT
  * spaces of an indented code block are code like any fence.
  */
 function collectBlocks(
+  text: string,
   node: MarkdownNode,
   code: TextRange[],
-  tables: MarkdownNode[]
+  tables: MarkdownNode[],
+  fences: MarkdownNode[],
+  inline: MarkdownNode[]
 ): void {
   switch (node.name) {
     case 'InlineCode':
     case 'FencedCode':
     case 'CodeBlock':
       code.push({ from: node.from, to: node.to })
+      if (node.name === 'FencedCode') fences.push(node)
       return
     case 'Table':
       tables.push(node)
       return
+    case 'Paragraph': {
+      // Hand-written markup is the one thing a markdown paragraph cannot show
+      // by its marks alone; the whole paragraph then goes to the answer's
+      // renderer, which owns the tone classes, the chips and inline drawings.
+      // The reader's own marks are stripped first: their words read as text
+      // around the mark, and only the tags outside them are markup.
+      const source = outsideMarks(text.slice(node.from, node.to))
+      if (TAG_IN_TEXT.test(source)) {
+        inline.push(node)
+        return
+      }
+      // No hand-written markup: the paragraph is text, but a code span inside
+      // it still has to reach `code`, so the walk goes on.
+      break
+    }
   }
   for (let child = node.firstChild; child; child = child.nextSibling)
-    collectBlocks(child, code, tables)
+    collectBlocks(text, child, code, tables, fences, inline)
 }
 
 /**
@@ -372,6 +432,24 @@ export function computeLivePreview(
   const tree = markdownLanguage.parser.parse(text)
   const root = tree.topNode as unknown as MarkdownNode
 
+  /**
+   * True when the caret is inside a run or right at the start of its words —
+   * the two places a reader actually is while editing one mark. A selection is
+   * a different act and never opens a label; nor does a caret merely somewhere
+   * on the same line, which would open every mark in a paragraph at once.
+   *
+   * `from` is the first character after the opening tag, `to` the start of the
+   * closing tag, so `from` is "just inside the mark" and `to` is "just past its
+   * last word" — both boundaries of the words, not of the markup.
+   */
+  const touches = (from: number, to: number): boolean =>
+    selections.some((selection) => {
+      const start = clamp(selection.from)
+      const end = clamp(selection.to)
+      if (end > start) return false
+      return start >= from && start <= to
+    })
+
   /** True when a caret or selection sits on one of these lines. */
   const linesTouched = (from: number, to: number): boolean => {
     const first = lineOf(from)
@@ -389,7 +467,9 @@ export function computeLivePreview(
 
   const code: TextRange[] = []
   const tableNodes: MarkdownNode[] = []
-  collectBlocks(root, code, tableNodes)
+  const fenceNodes: MarkdownNode[] = []
+  const inlineNodes: MarkdownNode[] = []
+  collectBlocks(text, root, code, tableNodes, fenceNodes, inlineNodes)
   const tables = tableNodes.map((node) =>
     tableModel(node, text, linesTouched(node.from, node.to))
   )
@@ -585,12 +665,64 @@ export function computeLivePreview(
     )
   const keptMath = math.filter((formula) => !swallowed(formula))
   const keptTables = tables.filter((table) => !swallowed(table))
+
+  // Whole blocks the caret is away from are given to the answer's renderer.
+  // A block must own complete lines: CodeMirror's block widgets cannot start
+  // or end mid-line, so a construct that shares a line with prose stays as
+  // markup (an inline formula is handled by a math widget instead).
+  const wholeLines = (from: number, to: number): boolean => {
+    const first = lineOf(from)
+    const last = lineOf(Math.max(from, to))
+    return starts[first] === from && lineEnd(text, starts, last) === to
+  }
+  const blocks: PreviewBlock[] = []
+  for (const node of fenceNodes) {
+    if (linesTouched(node.from, node.to)) continue
+    if (!wholeLines(node.from, node.to)) continue
+    blocks.push({ from: node.from, to: node.to, source: text.slice(node.from, node.to), kind: 'fence' })
+  }
+  for (const table of keptTables) {
+    if (table.active || !wholeLines(table.from, table.to)) continue
+    blocks.push({ from: table.from, to: table.to, source: table.source, kind: 'table' })
+  }
+  for (const formula of keptMath) {
+    if (formula.kind !== 'display' || formula.active) continue
+    if (!wholeLines(formula.from, formula.to)) continue
+    blocks.push({ from: formula.from, to: formula.to, source: formula.source, kind: 'display' })
+  }
+  const inlineBlocks: PreviewBlock[] = []
+  for (const node of inlineNodes) {
+    if (linesTouched(node.from, node.to)) continue
+    if (!wholeLines(node.from, node.to)) continue
+    inlineBlocks.push({
+      from: node.from,
+      to: node.to,
+      source: text.slice(node.from, node.to),
+      kind: 'inline'
+    })
+  }
+  blocks.sort((a, b) => a.from - b.from || a.to - b.to)
+
+  // The reader's own marks are text-level: their tags hide while the caret is
+  // elsewhere, exactly like every other markdown marker.
+  const noteMarks = findMarks(text, [...code, ...tables.map(({ from, to }) => ({ from, to }))])
+  for (const mark of noteMarks) {
+    // The words are the run: standing at their first character or just past
+    // their last one opens this mark; anywhere else, the markup stays folded.
+    const touched = touches(mark.from, mark.to)
+    hide(mark.open.from, mark.open.to, touched)
+    hide(mark.close.from, mark.close.to, touched)
+    marks.push({ from: mark.from, to: mark.to, className: markClass(mark.kind, mark.color) })
+  }
+
   // Inside a rendered widget only the widget shows, so the syntax marks and
   // small replacements inside it go: they would be invisible anyway, and a
   // replacement nested in a replacement is not worth the risk.
   const covered: TextRange[] = [
     ...keptMath,
-    ...keptTables.filter((table) => !table.active)
+    ...keptTables.filter((table) => !table.active),
+    ...blocks,
+    ...inlineBlocks
   ]
   const outside = (range: TextRange) =>
     !covered.some((block) => range.from < block.to && block.from < range.to)
@@ -604,6 +736,12 @@ export function computeLivePreview(
   links.sort((a, b) => a.from - b.from || a.to - b.to)
 
   const lines: PreviewLine[] = [...lineClasses.entries()]
+    // A line inside a block widget is not drawn at all: its own padding and
+    // background would push the widget around.
+    .filter(([line]) => {
+      const from = starts[line]
+      return ![...blocks, ...inlineBlocks].some((block) => block.from <= from && from < block.to)
+    })
     .sort(([a], [b]) => a - b)
     .map(([line, classes]) => ({
       from: starts[line],
@@ -619,7 +757,9 @@ export function computeLivePreview(
     widgets: widgetsKept,
     links,
     math: keptMath,
-    tables: keptTables
+    tables: keptTables,
+    blocks,
+    inline: inlineBlocks
   }
 }
 

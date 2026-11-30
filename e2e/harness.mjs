@@ -29,7 +29,10 @@ import { startFakeMineru } from './fakeMineru.mjs'
  */
 
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
-const OUT = join(ROOT, 'out-e2e', 'main', 'index.js')
+// Workers build side by side: ASIDE_E2E_OUT names this run's build directory
+// (e2e/builds don't share a folder or they overwrite each other). Without it
+// the standing out-e2e build is used.
+const OUT = join(ROOT, process.env.ASIDE_E2E_OUT || 'out-e2e', 'main', 'index.js')
 const SHOTS = join(E2E_DIR, 'shots')
 
 /**

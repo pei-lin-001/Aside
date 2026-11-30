@@ -311,7 +311,7 @@ export interface DocumentExcerpt {
 - 供应商记住自己来自哪一条（`Provider.catalogId`）。查表时再核对一次 `kind`：读者把协议改掉之后，目录对它不再发言，全部回落到手填字段。`catalogId` 只允许 `[a-z0-9-]`，坏值读取时丢弃而不是报错；没有这个字段的旧设置读回来也不会多出字段。
 - 模型清单和思考档位一次到位。`modelCatalog()` 直接返回目录里的模型（Ollama 自己发 `/api/tags`；Command Code 还会合并线上列表，见下）；`modelMeta()` 先查目录，命中就返回上下文窗口与档位，不发请求、不探测、不写能力缓存，也不需要 key。目录里没有的模型走「声明 → 目录里同 id 的模型（仅自定义供应商，且它的档位方言能被当前协议发出去：OpenAI 兼容、Responses、Gemini）→ 探测 → 服务端」。
 - 请求方言也按模型取（`requestThinkingFormat()`）。pi 的模型数据里，同一家供应商下的模型可以写不同字段：moonshotai 的 Kimi K2.6 发 `thinking:{type}`，Kimi K3 发 `reasoning_effort`。自定义供应商仍然只认自己声明的 `thinking.format`。模型级的协议覆盖会改变这条判断：覆盖到 Anthropic 时没有档位，覆盖到 Gemini / Ollama 时用那一种方言的默认写法，不再沿用条目的 `format`。
-- 目录记下三处会直接 400 的差异：模型拒绝 `temperature`（`noTemperature`，Claude 5.x 等）；输出上限比 `ANSWER_TOKENS` 小的模型（Anthropic 协议因此 `max_tokens = min(8192, 上限)`）；助手工具调用必须带回本轮思考的模型（`reasoningEcho`，Moonshot 的 Kimi K3 以及 Fireworks / OpenRouter 上的部分模型），这一条和 DeepSeek 方言一样走 `reasoning_content`。
+- 目录记下三处会直接 400 的差异：模型拒绝 `temperature`（`noTemperature`，Claude 5.x 等）；输出上限比 `ANSWER_TOKENS` 小的模型（Anthropic 协议因此 `max_tokens = min(8192, 上限)`）；助手工具调用必须带回本轮思考的模型（`reasoningEcho`，Moonshot 的 Kimi K3 以及 Fireworks / OpenRouter 上的部分模型），这一条和 DeepSeek 方言一样走 `reasoning_content`。回传不看历史停在哪：一轮的工具调用带过思考，之后每次重放都带着它，否则那条旧消息的字节会在下一轮里少一个字段，缓存前缀就断在它上面。
 - 认证方式默认按协议（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余 Bearer），目录可以覆盖：MiniMax 与 Vercel AI Gateway 说 Anthropic 协议，但要 Bearer；Azure 用 `api-key`。头按供应商自己的 `kind` 选，不按模型级覆盖后的协议：一把 key 只有一种送法，Command Code 的 Claude 模型虽然走 `/messages`，key 仍然是 Bearer。
 - 「自定义」是唯一的例外：手填表单和以前一样，`catalogId` 为空。
 
@@ -458,11 +458,20 @@ Ollama Cloud 就是 `kind: 'ollama'` + `baseURL: https://ollama.com` + Bearer ke
 
 Anthropic 的请求打两个断点：`system` 块（提示词和排在它前面的工具 schema，每轮相同）和消息历史的最后一个块。工具循环每轮重发整段历史，第二个断点省下的是大部分。若中转拒绝 `cache_control`，去掉断点后重试一次。
 
+**缓存的前提是「每个请求都是下一个的逐字节前缀」。** 两个曾经打破它的地方，都由 `tests/requestPrefix.test.mjs` 守着：
+
+- Anthropic 的纯文本消息一度发成裸字符串 `content: "…"`，而断点只能挂在块上，于是「最后一条消息」在被加断点的那一轮是块数组、下一轮退回字符串。中间那条消息的字节因此每轮翻转一次，命中从那句起全部作废；一条带图片的对话里，这个位置往往就在图片之前。现在所有纯文本一律是 `{ type: 'text' }` 块（`anthropicMessages`），`cacheLastBlock` 只加键、不改形状。
+- DeepSeek 方言的 `reasoning_content` 一度按「是否在最后一条 user 之后」决定回传，历史一长，旧工具轮次就悄悄丢掉这个字段，命中在那一轮断开（实测三轮对话只保住 30% 的前缀）。现在只要这一轮带着工具调用、且模型要求回传，就每次都带（`openAIMessages`），与历史停在哪里无关。
+
+图片本身没有问题：同一份字节每轮都以同样的 base64 重放（`attachmentData` 按 id 读一次，`imageDataUrl` 在同一个记录上记忆），`image_url` / `image` / `inlineData` / `input_image` / `images` 五种拼法都稳定。`scripts/cacheReport.mjs` 读真实会话文件，按「是否带附件」「主对话 / 分支」「间隔是否超过 5 分钟」「供应商」「是否本轮第一条」分组报缓存命中率，并列出输入超过 4k 而命中低于 20% 的回答；只输出 id、时间、模型和数字，不输出任何消息内容。用法：`node scripts/cacheReport.mjs`（可带一个会话目录参数）。
+
 Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，一个 20GB 的模型在对话中途重载比一直驻留贵得多。`num_ctx` 只由预设、模型和地址决定，不随消息变化，否则模型会在请求之间反复重载。
 
 ## 项目与文件工具
 
-项目根目录加入时先做 `realpath`，聊天请求还会再次确认它仍在 `projects.json` 中；模型只能看到这个根目录内的文件。现有工具是 `ls`、`read`、`grep`、`find`、`write`、`edit`，没有 `bash`。文件旁问用的是这场会话的工具（`toolSchemas()` 不再分只读版），写入仍要读者批准：旁问继承了主对话的历史，历史里可能已经有写入的审批记录，工具集必须和主对话完全一致。schema 在 `src/shared/toolSchemas.ts`：主进程据此发送，界面用同一份算出工具块占多少 token（`src/shared/tokens.ts`），不再维护手写常数。
+项目根目录加入时先做 `realpath`，聊天请求还会再次确认它仍在 `projects.json` 中；模型只能看到这个根目录内的文件。现有工具是 `ls`、`read`、`grep`、`find`、`write`、`edit`、`branches`，没有 `bash`。工具列表对所有对话、所有线程、所有权限模式完全相同（`toolSchemas()` 不接受参数）：旁问继承了主对话的历史，历史里可能已经有写入的审批记录，工具集必须和主对话一致，而且这一块就在缓存前缀里。没有项目目录的对话也收到同一套列表，文件工具执行时返回「这场对话没有项目目录」。schema 在 `src/shared/toolSchemas.ts`：主进程据此发送，界面用同一份算出工具块占多少 token（`src/shared/tokens.ts`），不再维护手写常数。
+
+`branches` 让模型自己读这场对话的分支：不带参数时列出每个分支的 id、所挂的原文片段、标题、轮数、最后更新时间；带 id 时返回那条分支的完整问答文本（按工具结果的 token 预算截断，不含继承的历史）。数据来自主进程读到的会话文件（请求里带 `sessionId`），正在生成的分支只读已落盘的部分；在分支里调用时同样能读别的分支。纯逻辑在 `main/branches.ts`，主进程只负责读文件。
 
 - `ls` 列目录；`read` 按行号和 `offset` / `limit` 读取文本；`grep` 用大小写不敏感正则搜索内容；`find` 按 glob 找文件名 / 路径。`grep` 与 `find` 共用 `fileWalk.ts`：跳过 `.git`、`node_modules` 和常见构建目录，不跟符号链接，并限制访问文件数与结果数，到上限时在结果里说明不完整。`grep` 默认不进隐藏目录，还跳过二进制和超过 1MB 的文件；`find` 默认连隐藏文件也跳过，`hidden` 打开两者。
 - `find` 的匹配无依赖（`glob.ts`）：`*` 只在同一段内，`**` 跨目录（`**/` 也可以为零层），`?` 一个字符，其余按字面量；大小写不敏感。不含 `/` 的模式匹配任意层级的文件名，含 `/` 的按项目根相对路径匹配。结果排序后以根目录相对路径返回。
@@ -471,6 +480,7 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 - `write` 可创建父目录并整文件覆盖，`edit` 只替换唯一原文；两者都需要用户批准。覆盖已有文件保留它的权限位。`edit` 按 LF 比较原文，写回时把插入行的行尾改成文件自己的行尾，未碰到的字节不变（CRLF 文件不会因为模型看不见 `\r` 而改不动）。
 - 文本编码按内容识别（`textEncoding.ts`）：UTF-8（含 BOM）、带 BOM 的 UTF-16 LE/BE，以及能按 GB18030 完整解码且不含 NUL 的 GBK/GB18030 文本；含 NUL 或解码不了的是「这不是文本文件」。`read` 在 header 标出非 UTF-8 的编码，`grep`、审批 diff 和 `edit` 都用解码后的文字。写回沿用文件原来的编码（新文件一律 UTF-8），覆盖 GBK 笔记不会悄悄变成 UTF-8。GBK 的反向表在第一次需要时按两字节区解码生成（约 10ms）；四字节 GB18030 字符能读，写回时明确报错，不猜映射。`edit` 还会做无损往返检查：同一字符有别的字节写法、或文件不是规范编码时拒绝修改，要求先转 UTF-8 或整体 `write`。
 - 写前审批行展示统一 diff 预览，并生成覆盖完整规范化路径、是否存在、编码、完整修改前内容和完整修改后内容的 SHA-256 fingerprint；批准后执行前会重新预览并比对。审批期间目标被修改、创建或删除时取消写入，要求重新读取。16k 预览截断不影响 fingerprint。
+- **权限模式**（`shared/permissions.ts`，执行判断在 `agent.ts`）：四档 `read` 只读（write/edit 一律拒绝，拒绝原因作为工具结果回给模型）、`ask` 询问（每次写入等读者点允许）、`workspace` 工作区可改（项目目录内直接执行，默认）、`full` 完全权限（项目内外都能写，`~` 和绝对路径可用）。模式不进工具 schema、不进 system prompt：两者都在缓存前缀里，按模式增删工具会让同一段历史的字节在不同模式下不同。`workspace` / `full` 直接执行的写入仍然先生成 diff 预览，行上标 `已写入`、点开能看到改了哪些行；冲突检查（fingerprint 比对）在所有档位都保留。`full` 下写入仍经过真实路径解析，并拒绝应用自己的 `userData` 和 `.ssh`、钥匙串、`.aws`、`.gnupg`、邮件 / 信息、Cookies 等一小串固定路径。档位存在 `Session.permission`（线程可以有自己的 `Thread.permission`），默认值在 `settings.preferences.permission`；没有项目目录的对话不显示选择器。
 - 停止一轮时，已经产生结果的调用连同结果留在 `wire` 里（正在跑的 `grep` 被停止时返回已找到的那部分），模型下次知道文件已经改了；没有结果的调用不写进去，免得留下没有结果的 `tool_use`。界面上仍在 `pending` / `running` 的行由 `settleStoppedTools()` 收尾成「已停止，没有执行。」/「已停止，结果没有返回。」；停止后主进程补发的最终行仍会覆盖到该节点上。已经点了批准但停止先到的写不会执行，停止后才到的审批行也不会留下两个按不动的按钮。
 - 参数按 schema 校验：`read.path`、`grep.pattern`、`find.pattern`，以及 `write` 的 `path/content`、`edit` 的 `path/old/new` 都必须是字符串。缺失的 `content` / `new` 会报参数错误，不会被当成空串或字符串 `"undefined"` 写入。
 - 文件路径统一相对项目根目录解析，绝对路径、`..` 越界和 Windows 盘符绝对路径都会被拒绝；指向项目外的符号链接也会被拒绝。本机没有 shell 注入面。

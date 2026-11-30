@@ -30,7 +30,15 @@ async function expectMissing(path) {
 }
 
 test('工具清单与写操作标记一致', () => {
-  assert.deepEqual(TOOL_SPECS.map((spec) => spec.name), ['ls', 'read', 'grep', 'find', 'write', 'edit'])
+  assert.deepEqual(TOOL_SPECS.map((spec) => spec.name), [
+    'ls',
+    'read',
+    'grep',
+    'find',
+    'write',
+    'edit',
+    'branches'
+  ])
   assert.equal(mutates('write'), true)
   assert.equal(mutates('edit'), true)
   assert.equal(mutates('read'), false)
@@ -40,12 +48,11 @@ test('工具清单与写操作标记一致', () => {
 
 test('toolSchemas 无参：每个线程都拿同一套工具', async () => {
   const { toolSchemas } = await import('../src/shared/toolSchemas.ts')
-  // A file aside is a branch of this conversation, so it uses this
-  // conversation's tools — the inherited history may already hold an approved
-  // write, and a narrower set would make the same history mean two things.
+  // Every thread and every permission mode gets this same list: it sits in the
+  // cached prefix, and a shorter one would make the same history two things.
   assert.deepEqual(
     toolSchemas().map((tool) => tool.name),
-    ['ls', 'read', 'grep', 'find', 'write', 'edit']
+    ['ls', 'read', 'grep', 'find', 'write', 'edit', 'branches']
   )
   assert.equal(toolSchemas().length, TOOL_SPECS.length)
 })

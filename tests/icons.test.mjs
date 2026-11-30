@@ -40,6 +40,8 @@ const UNIVERSAL = [
   'external',
   'export',
   'arrow-left',
+  'arrow-right',
+  'marker',
   'chat',
   'server',
   'book',

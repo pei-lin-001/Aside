@@ -1,4 +1,5 @@
 import type { MessageNode, Session } from '../../shared/types'
+import { stripInlineMarkdown } from './inlineText.ts'
 
 /** One tick of the rail: a question, the first line of it, the start of its answer. */
 export interface Round {
@@ -37,11 +38,12 @@ export function plainText(markdown: string, maxChars: number): string {
     .replace(/^[ \t]*(?:`{3,}|~{3,})[^\n]*\n[\s\S]*/m, ' ')
     // A figure carries its own markup, ids and styles; none of it is a word.
     .replace(/<(figure|style|script|svg|iframe|object|table)\b[\s\S]*?<\/\1>/gi, ' ')
-    // Math delimiters come off, the expression stays: `E=mc^2` reads, `$$` does not.
-    .replace(/\$\$([\s\S]*?)\$\$/g, '$1')
-    .replace(/\\\[([\s\S]*?)\\\]/g, '$1')
-    .replace(/\\\(([\s\S]*?)\\\)/g, '$1')
-    .replace(/\$([^$\n]+)\$/g, '$1')
+    // A formula keeps its delimiters in one form only: the card typesets `$…$`
+    // again, and a backslash pair would be read as punctuation by the escape
+    // step below.
+    .replace(/\$\$([\s\S]*?)\$\$/g, (_, body: string) => ` $${body.trim()}$ `)
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_, body: string) => ` $${body.trim()}$ `)
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_, body: string) => ` $${body.trim()}$ `)
     // A bare URL in angle brackets would otherwise be taken for an html tag.
     .replace(/<((?:https?|mailto):[^>\s]+)>/g, '$1')
     .replace(/<[^>\n]+>/g, ' ')
@@ -88,7 +90,8 @@ function roundOf(question: MessageNode, answer: MessageNode | undefined): Round 
   if (hit && hit.answerId === answer?.id && hit.answerText === answer?.content) return hit.round
   const round: Round = {
     id: question.id,
-    title: firstLine(question.content) || (question.attachments?.length ? '附件' : ''),
+    // One line, marks off and a formula still in its dollars: the card sets it.
+    title: stripInlineMarkdown(firstLine(question.content), 80) || (question.attachments?.length ? '附件' : ''),
     // A failed or still-streaming answer has nothing to summarise yet.
     snippet: answer ? plainText(answer.content, SNIPPET_CHARS) : ''
   }

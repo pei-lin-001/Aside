@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
+import { InlineText } from './inlineRender'
 import { MarkdownView } from './Markdown'
 import { quoteSummary } from './quoteSummary'
 
@@ -49,6 +50,8 @@ export function QuoteCard({
     panel: card,
     registry: false
   })
+  // One line of the passage; a formula in it is drawn, not printed. The full
+  // passage keeps its own markdown when the card is open.
   const summary = useMemo(() => quoteSummary(text), [text])
   const base = voice === 'composer' ? 'quote-chip' : 'msg-quote'
   const jump = onJump ? (
@@ -101,7 +104,11 @@ export function QuoteCard({
     >
       <div className="quote-head">
         {jump}
-        {!open && <span className="quote-summary">{summary}</span>}
+        {!open && (
+          <span className="quote-summary">
+            <InlineText text={summary} max={220} />
+          </span>
+        )}
         {onRemove && (
           <button
             type="button"

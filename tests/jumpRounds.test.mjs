@@ -90,9 +90,11 @@ test('摘要剥离 markdown：标题、强调、链接、代码、公式、列�
     '收尾'
   ].join('\n')
 
+  // A formula keeps its dollars so the card can typeset it again (`InlineText`);
+  // everything else is the passage's words.
   assert.equal(
-    plainText(source, 200),
-    '标题 这是重点，还有 code 与 链接文字。 引用一句 第一项 第二步 公式 E=mc^2 与 a^2+b^2=c^2。 收尾'
+    plainText(source, 200).replace(/\s+([。，])/g, '$1'),
+    '标题 这是重点，还有 code 与 链接文字。 引用一句 第一项 第二步 公式 $E=mc^2$ 与 $a^2+b^2=c^2$。 收尾'
   )
 })
 

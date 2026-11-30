@@ -1,9 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useShallow } from 'zustand/shallow'
 import { canOpenProjectFile } from '../../shared/docRef'
 import { quotePath, quotePlace, quotesOf } from '../../shared/messageQuotes'
 import type { MessageNode, MessageQuote, Part, ToolCall, Thread } from '../../shared/types'
 import { Icon } from './icons/Icon'
+import { InlineText } from './inlineRender'
+import { messagePieces } from './inlineText'
+import { renderMath } from './mathRender'
 import { ErrorNote } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
 import { estimateMessageHeight } from './contentVisibility'
@@ -24,8 +28,11 @@ import { toolPaths, type ToolTarget } from './projectFiles'
 import { useProjectPaths } from './projectPaths'
 import { releasePick, watchSelection, type PickedPassage } from './selection'
 import { selectionMarkdown } from './selectionMarkdown'
-import { threadLabel, threadsForkedAt } from './session'
+import { questionBefore, threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
+
+/** Stable empty list: a question's row is not given a new array every frame. */
+const NO_FORKS: Thread[] = []
 
 interface Props {
   node: MessageNode
@@ -89,6 +96,16 @@ const TOOL_STATE: Record<string, string> = {
   ok: '完成',
   error: '失败',
   denied: '已拒绝'
+}
+
+/**
+ * A write that ran without asking says so: 已写入, not 完成. The two different
+ * situations (the reader clicked 允许, or the permission mode ran it) must not
+ * look the same in the transcript.
+ */
+function toolState(call: ToolCall): string {
+  if (call.status === 'ok' && call.preview) return '已写入'
+  return TOOL_STATE[call.status] ?? call.status
 }
 
 /** One tool call, as one row in the fold. */
@@ -156,11 +173,19 @@ function ToolRow({
             </button>
           </span>
         ) : (
-          <span className="tool-state">{TOOL_STATE[call.status] ?? call.status}</span>
+          <span className="tool-state">{toolState(call)}</span>
         )}
       </div>
       {call.status === 'pending' && call.preview && (
         <pre className="tool-out" aria-label="待审批的文件改动">
+          {call.preview}
+        </pre>
+      )}
+      {/* A write the mode ran still shows what it changed: the row is folded
+          like any other, and opening it shows the same diff the reader would
+          have approved. */}
+      {call.status !== 'pending' && call.status !== 'error' && call.preview && open && (
+        <pre className="tool-out" aria-label="文件改动">
           {call.preview}
         </pre>
       )}
@@ -420,6 +445,42 @@ function StepRow({ step, leaving = false }: { step: LiveStep; leaving?: boolean 
   )
 }
 
+/**
+ * What the reader typed, with its formulas typeset.
+ *
+ * A question is not markdown: `*`, `_`, `#` and single newlines are the
+ * reader's own characters, and rendering the paragraph as markdown would eat
+ * them. Only formulas come out of the text — `$…$` in a sentence, `$$…$$` or
+ * `\[…\]` on lines of their own — and every other character is drawn exactly
+ * as it was typed, in the same `pre-wrap` paragraph.
+ */
+const UserText = memo(function UserText({ content }: { content: string }) {
+  const pieces = useMemo(() => messagePieces(content), [content])
+  // One kind of child throughout: a piece is either text or a formula box, and
+  // a block formula takes a line of its own.
+  return (
+    <p className="ask-text">
+      {pieces.map((piece, index) =>
+        piece.kind === 'text' ? (
+          <span key={index}>{piece.text}</span>
+        ) : piece.display ? (
+          <span
+            key={index}
+            className="ask-math ask-math-display"
+            dangerouslySetInnerHTML={{ __html: renderMath(piece.tex, true) }}
+          />
+        ) : (
+          <span
+            key={index}
+            className="ask-math"
+            dangerouslySetInnerHTML={{ __html: renderMath(piece.tex, false) }}
+          />
+        )
+      )}
+    </p>
+  )
+})
+
 /** Everything that led to the answer, folded into one quiet row. */
 function ProcessFold({
   parts,
@@ -544,7 +605,9 @@ const ForkChips = memo(function ForkChips({
           onClick={() => focus(thread.id)}
         >
           <Icon name="fork" size="sm" />
-          <span className="fork-chip-label">{threadLabel(session, thread)}</span>
+          <span className="fork-chip-label">
+            <InlineText text={threadLabel(session, thread)} max={28} />
+          </span>
           {thread.nodeIds.length === 0 && <span className="fork-chip-dot" />}
         </button>
       ))}
@@ -632,7 +695,19 @@ export const Message = memo(function Message({
   const quotes = isUser ? quotesOf(node) : []
   const canCopy = !streaming && Boolean(partition.answerText.trim())
   const canRetry = !streaming && !isUser && Boolean(tail) && !forked
-  const canFork = !isUser && !forked
+  const canFork = !isUser && !streaming
+  // A whole answer is worth keeping the moment it has words; a selection of it
+  // has its own chip, on the passage itself.
+  const canKeep = !isUser && !streaming && Boolean(partition.answerText.trim())
+  // This answer's branches, oldest first: what the fork action goes back to.
+  const forks = useChat(
+    useShallow((s) => (s.session && !isUser ? threadsForkedAt(s.session, node.id) : NO_FORKS))
+  )
+  const focus = useChat((s) => s.focus)
+  const recentFork = useChat((s) => s.recentFork)
+  const keepInNote = useChat((s) => s.keepInNote)
+  // The question this answer answered: the label a note keeps for the link.
+  const question = useChat((s) => (s.session ? questionBefore(s.session, node.id) : ''))
   const article = useRef<HTMLElement>(null)
   const [picked, setPicked] = useState<PickedPassage | null>(null)
   const [copied, setCopied] = useState(false)
@@ -675,7 +750,7 @@ export const Message = memo(function Message({
           <>
             {quotes.length > 0 && <SentQuotes quotes={quotes} nodeId={node.id} />}
             {node.attachments?.length ? <SentAttachments refs={node.attachments} /> : null}
-            {node.content.trim() ? <p className="ask-text">{node.content}</p> : null}
+            {node.content.trim() ? <UserText content={node.content} /> : null}
           </>
         ) : (
           <>
@@ -738,7 +813,7 @@ export const Message = memo(function Message({
         {/* One row for every action on an answer; the fork is an action like
             copy and retry, so it shares their box and still appears when an
             empty answer leaves nothing to copy. */}
-        {(canCopy || canRetry || canFork) && (
+        {(canCopy || canRetry || canFork || canKeep) && (
           <div className="msg-acts">
             {canCopy && (
               <button
@@ -749,6 +824,17 @@ export const Message = memo(function Message({
                 data-name={copied ? '已复制' : '复制'}
               >
                 <Icon name={copied ? 'check' : 'copy'} />
+              </button>
+            )}
+            {canKeep && (
+              <button
+                type="button"
+                className="msg-act"
+                onClick={() => void keepInNote({ nodeId: node.id, question })}
+                aria-label="存入笔记"
+                data-name="存入笔记"
+              >
+                <Icon name="note" />
               </button>
             )}
             {canRetry && (
@@ -766,9 +852,17 @@ export const Message = memo(function Message({
               <button
                 type="button"
                 className="msg-act fork-glyph"
-                onClick={() => fork(threadId, node.id)}
-                aria-label="从这条回答开一条分支"
-                data-name="开分支"
+                onClick={() => {
+                  // A branch under this answer is a door back to it, not a
+                  // reason to open a second, empty one. With several, the one
+                  // the reader was in last is the one they meant; the chips
+                  // below list the others.
+                  const back = recentFork(threadId, node.id) ?? forks[0]?.id
+                  if (back) focus(back)
+                  else fork(threadId, node.id)
+                }}
+                aria-label={forks.length ? '回到这条回答的分支' : '从这条回答开一条分支'}
+                data-name={forks.length ? '回到分支' : '开分支'}
               >
                 <Icon name="fork" />
               </button>
@@ -779,25 +873,44 @@ export const Message = memo(function Message({
       </div>
       {picked &&
         createPortal(
-          <button
-            type="button"
-            className="fork-pick"
-            style={{ left: picked.x, top: picked.y }}
-            // The press must not touch the selection the chip is about to read.
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              const quote = selectionMarkdown(picked.range)
-              // The reader acted on the selection, so the chip and the claim on
-              // it go together: no press after this may bring it back.
-              releasePick()
-              setPicked(null)
-              if (!quote) return
-              fork(threadId, node.id, quote)
-              window.getSelection()?.removeAllRanges()
-            }}
-          >
-            <Icon name="fork" size="sm" /> 分支
-          </button>,
+          // Two actions on one passage, side by side: ask beside it, or keep it.
+          // 分支 stays the one solid vermilion mark; 存入笔记 is a paper chip, so
+          // the two never read as one button.
+          <div className="pick-acts" style={{ left: picked.x, top: picked.y }}>
+            <button
+              type="button"
+              className="fork-pick"
+              // The press must not touch the selection the chip is about to read.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const quote = selectionMarkdown(picked.range)
+                // The reader acted on the selection, so the chip and the claim on
+                // it go together: no press after this may bring it back.
+                releasePick()
+                setPicked(null)
+                if (!quote) return
+                fork(threadId, node.id, quote)
+                window.getSelection()?.removeAllRanges()
+              }}
+            >
+              <Icon name="fork" size="sm" /> 分支
+            </button>
+            <button
+              type="button"
+              className="note-pick"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const markdown = selectionMarkdown(picked.range)
+                releasePick()
+                setPicked(null)
+                if (!markdown) return
+                void keepInNote({ nodeId: node.id, question, markdown })
+                window.getSelection()?.removeAllRanges()
+              }}
+            >
+              <Icon name="note" size="sm" /> 存入笔记
+            </button>
+          </div>,
           document.body
         )}
     </article>

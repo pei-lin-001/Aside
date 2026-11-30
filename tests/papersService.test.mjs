@@ -140,12 +140,15 @@ async function workspace(t) {
   return root
 }
 
-function serviceFor({ root, mineru, translator, key = 'mineru-test-key' }) {
+function serviceFor({ root, mineru, translator, key = 'mineru-test-key', onEvent }) {
   const events = []
   const service = new PaperService({
     userData: root,
     settings: async () => settings,
-    emit: (event) => events.push(event),
+    emit: (event) => {
+      events.push(event)
+      onEvent?.(event)
+    },
     mineruKey: async () => key,
     resolveModel: async () => ({
       provider: settings.providers[0],
@@ -268,6 +271,71 @@ test('服务：重启时只继续解析中/翻译中的论文，失败的要等�
   assert.equal(mineru.state.uploads, 1)
 })
 
+test('服务：关掉的实例不再写 meta，重启的那一份说得算', async (t) => {
+  // Meta writes for one paper run in a queue, one after another. A quit lands in
+  // the middle of that queue, and the writes behind the in-flight one used to run
+  // anyway: the old launch finished its step over the library (解析中 → 翻译中 →
+  // 就绪) while the next launch was reading it, and set the paper back to
+  // `translating` under it.
+  const root = await workspace(t)
+  const mineru = await startMineru()
+  t.after(() => mineru.close())
+  const pdf = join(root, 'p.pdf')
+  const { writeFile } = await import('node:fs/promises')
+  await writeFile(pdf, tinyPdf())
+  const { service } = serviceFor({ root, mineru, translator: fakeTranslator() })
+  t.after(() => service.dispose())
+
+  // A real paper first, so both writes below find a meta to change.
+  const [imported] = await service.import([pdf])
+  const id = imported.paperId
+  const before = await service.get(id)
+
+  // The gate is a plain promise, not a delay: the first write parks in it, the
+  // second is queued behind it, and the test decides the moment both exist.
+  const store = service.store
+  const realWriteMeta = store.writeMeta.bind(store)
+  const wroteAfterStop = []
+  let openGate = null
+  const held = new Promise((resolve) => {
+    openGate = resolve
+  })
+  let parked = null
+  const inWrite = new Promise((resolve) => {
+    parked = resolve
+  })
+  let first = true
+  store.writeMeta = async (meta) => {
+    if (first) {
+      first = false
+      parked()
+      await held
+    } else if (service.stopped) {
+      wroteAfterStop.push(meta.status)
+    }
+    return realWriteMeta(meta)
+  }
+
+  // Two changes to the same paper, the way a step produces them: the first is
+  // inside its write, the second is waiting for its turn.
+  const change = (status) => ({ ...before.meta, status })
+  const firstWrite = service.mutate(id, () => change('parsing'))
+  await inWrite
+  const queuedWrite = service.mutate(id, () => change('translating'))
+  // At this instant the paper has a write in flight and one queued: the state a
+  // quit finds. Nothing here depends on timing.
+  await new Promise((resolve) => setImmediate(resolve))
+
+  service.dispose()
+  openGate()
+  await Promise.allSettled([firstWrite, queuedWrite])
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.deepEqual(wroteAfterStop, [], '关掉的实例不能再落下排队的写入')
+  const record = await service.get(id)
+  assert.notEqual(record.meta.status, 'translating')
+})
+
 test('服务：单段失败只标那段，retryBlock 只翻那一段', async (t) => {
   const root = await workspace(t)
   const mineru = await startMineru()
@@ -304,6 +372,67 @@ test('服务：单段失败只标那段，retryBlock 只翻那一段', async (t)
   // The retry touched one block: the rest keep the text and the stamp they had.
   assert.equal(after.translation.blocks[untouched[0]].text, untouched[1].text)
   assert.equal(after.translation.blocks[untouched[0]].at, untouched[1].at)
+  assert.equal(after.meta.status, 'ready')
+})
+
+test('服务：重译在段落刚跑完、收尾还没结束时发来，也要排上而不是丢掉', async (t) => {
+  // The row turns `ready` on the meta event, which `mutate` emits right after
+  // writing it — a line before the translate step leaves the running map in its
+  // `finally`. A reader clicking 重译 inside that window is a real request, and
+  // it used to be dropped: the block never turned green and nothing said why.
+  //
+  // The window is held open deterministically: the last write of the pass (the
+  // one that makes the row `ready`) waits until the test has issued the retry,
+  // which is the same instant the real code has already emitted the event.
+  const root = await workspace(t)
+  const mineru = await startMineru()
+  t.after(() => mineru.close())
+  const pdf = join(root, 'p.pdf')
+  await (await import('node:fs/promises')).writeFile(pdf, tinyPdf())
+  let broken = true
+  const translator = fakeTranslator({
+    fail: (source) => broken && source.includes('second paragraph')
+  })
+  const { service } = serviceFor({ root, mineru, translator })
+  t.after(() => service.dispose())
+
+  const store = service.store
+  const realWriteMeta = store.writeMeta.bind(store)
+  let open = false
+  let release = null
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  let reached = null
+  const arrived = new Promise((resolve) => {
+    reached = resolve
+  })
+  store.writeMeta = async (meta) => {
+    if (open && meta.status === 'ready') {
+      open = false
+      reached()
+      await gate
+    }
+    return realWriteMeta(meta)
+  }
+  open = true
+
+  const [result] = await service.import([pdf])
+  // The pass is now parked on its final write: still inside the step.
+  await arrived
+  const before = await service.store.readTranslation(result.paperId)
+  const blockId = Object.entries(before.blocks).find(([, entry]) => entry.status === 'failed')?.[0]
+  assert.ok(blockId, '第一遍翻译要留下一个失败的段落')
+  broken = false
+  await service.retryBlock(result.paperId, blockId)
+  release()
+  const after = await waitFor(
+    service,
+    result.paperId,
+    (fresh) => fresh.translation.blocks[blockId]?.status === 'done',
+    '这一段重新译好',
+    5000
+  )
   assert.equal(after.meta.status, 'ready')
 })
 

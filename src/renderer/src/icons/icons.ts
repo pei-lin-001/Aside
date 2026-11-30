@@ -60,6 +60,8 @@ export const ICONS = {
   'export':
     '<path d="M12 4.5v11M7.5 11 12 15.5l4.5-4.5"/><path d="M4.5 19.5h15"/>',
   'arrow-left': '<path d="M19 12H5M10.5 5.5 4 12l6.5 6.5"/>',
+  'arrow-right': '<path d="M5 12h14M13.5 5.5 20 12l-6.5 6.5"/>',
+  marker: '<path d="M5 19.5h5l9.5-9.5a2.4 2.4 0 0 0-3.4-3.4L6.6 16.1z"/><path d="M13.2 7.5l3.4 3.4"/>',
 
   /* --- places and things -------------------------------------------------- */
   chat:

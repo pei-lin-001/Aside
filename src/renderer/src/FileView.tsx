@@ -17,6 +17,7 @@ import { releasePick, watchSelection, type PickedPassage } from './selection'
 import { codeFence, selectionMarkdown } from './selectionMarkdown'
 import { SourceCode } from './SourceCode'
 import { useChat } from './store'
+import { canGoBack, canGoForward, trailOf, trailOwner } from './fileTrail'
 import { escapeTaken } from './transient'
 import { zoomPercent, type ZoomControl } from './zoom'
 
@@ -96,6 +97,9 @@ export function FileView({
   const quoteDoc = useChat((s) => s.quoteDoc)
   const docJump = useChat((s) => s.docJump)
   const clearDocJump = useChat((s) => s.clearDocJump)
+  const trails = useChat((s) => s.trails)
+  const goBackFile = useChat((s) => s.goBackFile)
+  const goForwardFile = useChat((s) => s.goForwardFile)
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   const [pick, setPick] = useState<DocPick | null>(null)
   const [copied, setCopied] = useState(false)
@@ -298,6 +302,40 @@ export function FileView({
   // transient surface that owns Escape stops the event before it reaches here,
   // so this reads the same flags its own hook does: the settings sheet, a
   // question, a text field the reader is typing in.
+  // ⌘[ and ⌘] step through this project's files, the way every browser and
+  // editor goes back and forward. They are read here rather than on the store
+  // so a text field the reader is typing in keeps its own brackets.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      if (event.key !== '[' && event.key !== ']') return
+      if (event.defaultPrevented || event.isComposing || event.repeat) return
+      const active = document.activeElement
+      if (active instanceof HTMLElement && isTypingThere(active)) return
+      event.preventDefault()
+      if (event.key === '[') goBackFile()
+      else goForwardFile()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [goBackFile, goForwardFile])
+
+  // A trackpad's two-finger horizontal swipe arrives from the window as a
+  // `swipe` event in Electron; a browser never sees it, so the listener is
+  // attached to the page's own window and removed with the view.
+  useEffect(() => {
+    const host = window as unknown as {
+      addEventListener?: (type: string, listener: (event: Event & { direction?: string }) => void) => void
+      removeEventListener?: (type: string, listener: (event: Event & { direction?: string }) => void) => void
+    }
+    const onSwipe = (event: Event & { direction?: string }) => {
+      if (event.direction === 'left') goBackFile()
+      else if (event.direction === 'right') goForwardFile()
+    }
+    host.addEventListener?.('swipe', onSwipe)
+    return () => host.removeEventListener?.('swipe', onSwipe)
+  }, [goBackFile, goForwardFile])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
@@ -379,6 +417,12 @@ export function FileView({
 
   const name = fileName(doc)
   const folder = folderName(doc, projectName)
+  // The trail belongs to this file's project, so the arrows answer for the
+  // place the reader is in rather than for the whole window.
+  const owner = trailOwner(doc, session?.id)
+  const trail = trailOf(trails, owner)
+  const back = canGoBack(trail)
+  const ahead = canGoForward(trail)
   const encoding = text && text.encoding !== 'utf-8' ? ENCODING_LABEL[text.encoding] : undefined
 
   return (
@@ -399,6 +443,30 @@ export function FileView({
         <div className="file-head-row">
           <div className="file-titles">
             <div className="file-dir-row">
+              <span className="file-trail" role="group" aria-label="文件历史">
+                <button
+                  type="button"
+                  className="file-trail-step"
+                  onClick={goBackFile}
+                  disabled={!back}
+                  aria-label="上一个文件"
+                  data-name="上一个文件"
+                  aria-keyshortcuts="Meta+[ Control+["
+                >
+                  <Icon name="arrow-left" size="sm" />
+                </button>
+                <button
+                  type="button"
+                  className="file-trail-step"
+                  onClick={goForwardFile}
+                  disabled={!ahead}
+                  aria-label="下一个文件"
+                  data-name="下一个文件"
+                  aria-keyshortcuts="Meta+] Control+]"
+                >
+                  <Icon name="arrow-right" size="sm" />
+                </button>
+              </span>
               <span className="file-dir" title={path || name}>
                 {folder}
               </span>

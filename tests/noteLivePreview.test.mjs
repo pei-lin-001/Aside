@@ -129,28 +129,32 @@ test('实时预览：引用、代码围栏、分隔线和标题各有自己的�
   const away = computeLivePreview(sample, [{ from: sample.length, to: sample.length }])
   const hidden = hiddenSource(sample, away)
   assert.ok(hidden.includes('> '))
-  assert.ok(hidden.includes('```'))
-  assert.ok(hidden.includes('js'))
   assert.ok(hidden.includes('---'))
   assert.ok(away.lines.some((line) => line.className === 'cm-note-h1'))
   assert.ok(away.lines.some((line) => line.className.includes('cm-note-quote')))
-  assert.ok(away.lines.some((line) => line.className.includes('cm-note-code')))
   assert.ok(away.lines.some((line) => line.className === 'cm-note-rule'))
-  assert.ok(away.lines.filter((line) => line.className === 'cm-note-fence-hidden').length === 2)
 
-  const onFence = computeLivePreview(sample, [
-    cursorAt(sample, '```js', 1)
-  ])
+  // A fence owns whole lines and no caret is on it: it becomes one block, drawn
+  // by the answer's own renderer rather than line by line here.
+  const fence = away.blocks.find((block) => block.kind === 'fence')
+  assert.ok(fence)
+  assert.equal(sample.slice(fence.from, fence.to).startsWith('```js'), true)
+  assert.ok(!away.lines.some((line) => line.className.includes('cm-note-code')))
+
+  const onFence = computeLivePreview(sample, [cursorAt(sample, '```js', 1)])
+  assert.equal(onFence.blocks.some((block) => block.kind === 'fence'), false)
   assert.ok(hiddenSource(sample, onFence).includes('```js') === false)
-  assert.equal(
-    onFence.lines.some((line) => line.from === sample.indexOf('```js') && line.className === 'cm-note-fence-hidden'),
-    false
-  )
+  assert.ok(onFence.lines.some((line) => line.className.includes('cm-note-code')))
+
+  // A fence that shares a line with the prose around it stays markup: a block
+  // widget cannot start or end in the middle of a line.
+  const inline = '前文 ```js x = 1 ``` 后文\n'
+  assert.equal(computeLivePreview(inline, [{ from: 0, to: 0 }]).blocks.length, 0)
 })
 
 test('实时预览：所有替换区间互不重叠', () => {
   const preview = computeLivePreview(sample, [{ from: 0, to: 0 }])
-  const ranges = [...preview.hidden, ...preview.widgets].sort(
+  const ranges = [...preview.hidden, ...preview.widgets, ...preview.blocks].sort(
     (a, b) => a.from - b.from || a.to - b.to
   )
   for (let index = 1; index < ranges.length; index++) {
@@ -169,7 +173,7 @@ test('实时预览：光标落在任何一行，替换区间都不重叠', () =>
   for (let at = 0; at < sample.length; at++) if (sample[at] === '\n') starts.push(at + 1)
   for (const at of [...starts, sample.length]) {
     const preview = computeLivePreview(sample, [{ from: at, to: at }])
-    const ranges = [...preview.hidden, ...preview.widgets].sort(
+    const ranges = [...preview.hidden, ...preview.widgets, ...preview.blocks].sort(
       (a, b) => a.from - b.from || a.to - b.to
     )
     for (let index = 1; index < ranges.length; index++) {
@@ -365,4 +369,105 @@ test('实时预览：公式和表格的替换区间与其他替换不重叠', ()
       )
     }
   }
+})
+
+test('实时预览：手写的内联标记整段交给对话的渲染器，读者的标记不当成它', () => {
+  const text = [
+    '步长 <span class="t1" data-link="lr">η</span> 决定走多远，<span class="chip">标签</span> 也是标记。',
+    '',
+    '用 <mark data-c="yellow">马克笔</mark> 标出来的句子还是正文。',
+    '',
+    '`a < b` 是代码，不是标签。',
+    ''
+  ].join('\n')
+  const preview = computeLivePreview(text, [{ from: text.length, to: text.length }])
+
+  // The tone and the chip are the answer renderer's: one block for the line.
+  assert.deepEqual(
+    preview.inline.map((block) => text.slice(block.from, block.to).startsWith('步长 <span')),
+    [true]
+  )
+  // The mark does not turn its paragraph into a block of its own.
+  // The reader's own mark is a text mark, not a block.
+  assert.equal(
+    preview.inline.some((block) => text.slice(block.from, block.to).includes('data-c=')),
+    false
+  )
+  const mark = preview.marks.find((entry) => entry.className === 'cm-note-hl-yellow')
+  assert.ok(mark)
+  assert.equal(text.slice(mark.from, mark.to), '马克笔')
+  // A comparison inside code is not a tag: the tone paragraph is the only
+  // inline block, and the marked one stayed a paragraph.
+  assert.equal(preview.inline.length, 1)
+
+  // A caret in the paragraph shows its source again, like every other block.
+  const onLine = computeLivePreview(text, [{ from: 4, to: 4 }])
+  assert.equal(onLine.inline.length, 0)
+})
+
+test('实时预览：只有光标所在的那一个标记露出标签，选中文字时一律不露', () => {
+  const text = [
+    '前 <mark data-c="yellow">黄</mark> 中 <span data-c="red">红</span> 后',
+    '',
+    '第二段 <mark data-c="blue">蓝</mark> 也藏起来。',
+    ''
+  ].join('\n')
+  const near = (needle, offset = 0) => {
+    const at = text.indexOf(needle) + offset
+    return { from: at, to: at }
+  }
+  // The last line's end, after every mark in the paragraph.
+  const atEnd = () => ({ from: text.indexOf('\n') - 1, to: text.indexOf('\n') - 1 })
+  // A revealed tag is drawn in the quiet ink (dimmed); a hidden one is gone.
+  // A closing tag carries no `data-c` of its own, so the test counts tags.
+  const revealed = (preview) =>
+    markedSource(text, preview).filter(
+      (run) => run === '</mark>' || run === '</span>' || run.includes('data-c')
+    )
+
+  // Away from every mark: no labels anywhere.
+  assert.deepEqual(revealed(computeLivePreview(text, [near('前')])), [])
+
+  // Inside the yellow mark: both of its tags come back, and the red mark on
+  // the same line stays sealed.
+  const inYellow = computeLivePreview(text, [near('黄')])
+  assert.deepEqual(revealed(inYellow), ['<mark data-c="yellow">', '</mark>'])
+  assert.ok(hiddenSource(text, inYellow).includes('<span data-c="red">'))
+  assert.equal(hiddenSource(text, inYellow).some((run) => run.includes('yellow')), false)
+
+  // One word, so its only character is both edges: the caret just after it is
+  // already the closing tag, which opens the mark too (asserted below).
+  const afterYellow = { from: text.indexOf('黄') + 1, to: text.indexOf('黄') + 1 }
+  assert.deepEqual(revealed(computeLivePreview(text, [afterYellow])), [
+    '<mark data-c="yellow">',
+    '</mark>'
+  ])
+  // One further still: the words are behind the reader.
+  assert.deepEqual(revealed(computeLivePreview(text, [near(' 中')])), [])
+  assert.notEqual(text.indexOf(' 中'), -1)
+  // A caret after the line's last mark: everything is closed again.
+  assert.deepEqual(revealed(computeLivePreview(text, [atEnd()])), [])
+  // The closing tag itself is the mark's other boundary.
+  const onClose = computeLivePreview(text, [near('</mark>')])
+  assert.deepEqual(revealed(onClose), ['<mark data-c="yellow">', '</mark>'])
+  // One character past it, the paragraph is plain again.
+  assert.deepEqual(revealed(computeLivePreview(text, [near('</mark>', 7)])), [])
+  // Every label folded away again: three opening tags and their three closings.
+  assert.equal(
+    hiddenSource(text, computeLivePreview(text, [atEnd()])).filter(
+      (run) => run === '</mark>' || run === '</span>' || run.includes('data-c')
+    ).length,
+    6
+  )
+
+  // A selection is the reader marking words, not editing source: every label
+  // stays hidden, and the colours under the selection stay.
+  const selected = computeLivePreview(text, [
+    { from: text.indexOf('前'), to: text.indexOf('后') + 1 }
+  ])
+  assert.deepEqual(revealed(selected), [])
+  assert.deepEqual(
+    selected.marks.map((mark) => mark.className),
+    ['cm-note-hl-yellow', 'cm-note-fg-red', 'cm-note-hl-blue']
+  )
 })

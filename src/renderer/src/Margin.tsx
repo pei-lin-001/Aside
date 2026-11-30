@@ -6,9 +6,21 @@ import { resolveAnchor } from './anchor'
 import { Conversation } from './Conversation'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
+import { InlineText } from './inlineRender'
+import { inlinePlain } from './inlineText'
 import { MarkdownView } from './Markdown'
 import { rightPane } from './rightPane'
-import { inheritedNodes, threadChain, threadLabel, threadOutline } from './session'
+import { askConfirm } from './Confirm'
+import { Spinner } from './Spinner'
+import { activeRunForThread } from './streamRuns'
+import {
+  inheritedNodes,
+  isBlankBranch,
+  threadChain,
+  threadLabel,
+  threadOutline,
+  threadSubtree
+} from './session'
 import { useChat } from './store'
 
 const MIN = 330
@@ -91,7 +103,13 @@ export function Margin() {
     )
   )
   const quote = useChat((s) => (asideId ? s.session?.threads[asideId]?.quote : undefined))
-  const branches = useChat((s) => (s.session ? Object.keys(s.session.threads).length - 1 : 0))
+  // Only branches that are part of the conversation are counted: a branch whose
+  // input box was opened and never used exists for that box alone.
+  const branches = useChat((s) => {
+    const session = s.session
+    if (!session) return 0
+    return Object.values(session.threads).filter((thread) => !isBlankBranch(session, thread)).length - 1
+  })
   // The file an aside was opened on, for the row above its quote and the mark
   // that says the passage moved. Only the aside's own anchor counts: a branch
   // inside it points into an answer, not into the file.
@@ -269,9 +287,9 @@ export function Margin() {
                     key={crumb.id}
                     className="crumb crumb-here"
                     aria-current="true"
-                    title={crumb.label}
+                    title={inlinePlain(crumb.label, 28)}
                   >
-                    {crumb.label}
+                    <InlineText text={crumb.label} max={28} />
                   </span>
                 ) : (
                   <span key={crumb.id} className="crumb-wrap">
@@ -279,9 +297,9 @@ export function Margin() {
                       type="button"
                       className="crumb"
                       onClick={() => focus(index === 0 ? null : crumb.id)}
-                      title={crumb.label}
+                      title={inlinePlain(crumb.label, 28)}
                     >
-                      {crumb.label}
+                      <InlineText text={crumb.label} max={28} />
                     </button>
                     <span className="crumb-sep" aria-hidden="true">
                       ›
@@ -394,12 +412,47 @@ function ThreadTree({
   onClose: () => void
 }) {
   const session = useChat((s) => s.session)
-  const outline = useMemo(() => (session ? threadOutline(session) : []), [session?.threads])
+  const runs = useChat((s) => s.runs)
+  const removeBranch = useChat((s) => s.removeBranch)
+  const notify = useChat((s) => s.notify)
+  const [asking, setAsking] = useState<string | null>(null)
+  // The list is the conversation's branches: an input box nobody typed in is
+  // not one, and the rows keep their tree order without it.
+  const outline = useMemo(() => {
+    if (!session) return []
+    return threadOutline(session).filter((row) => {
+      const thread = session.threads[row.id]
+      return Boolean(thread) && !isBlankBranch(session, thread)
+    })
+  }, [session?.threads])
 
   // Opening the list should put the keyboard where the reader already is.
   useEffect(() => {
     panelRef.current?.querySelector<HTMLElement>('.is-current')?.focus()
   }, [panelRef])
+
+  /**
+   * Deleting a branch is a row action like deleting a conversation, so it asks
+   * the same question — and says how many branches go with it, because a parent
+   * takes its children: they were asked inside it.
+   */
+  const remove = async (threadId: string, label: string) => {
+    if (!session) return
+    const ids = threadSubtree(session, threadId)
+    const below = ids.length - 1
+    setAsking(threadId)
+    const yes = await askConfirm({
+      title: `删除分支「${inlinePlain(label, 28)}」？`,
+      detail: below > 0 ? `它的 ${below} 个子分支会一起删除。` : '这条分支的对话会从磁盘上删除。'
+    })
+    setAsking(null)
+    if (!yes) {
+      requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>('.is-current')?.focus())
+      return
+    }
+    removeBranch(threadId)
+    notify('已删除')
+  }
 
   return (
     <div
@@ -422,32 +475,61 @@ function ThreadTree({
         // With nothing focused the column shows the conversation, which is the
         // tree's root row.
         const current = focusId ? row.id === focusId : row.depth === 0
+        const root = row.depth === 0
+        // The same mark the rail puts on a working conversation, on the branch
+        // it belongs to: a run is its session and its thread, never the column.
+        const live = Boolean(session && activeRunForThread(runs, session.id, row.id))
         return (
-          <button
-            key={row.id}
-            type="button"
-            role="menuitem"
-            className={`thread-tree-row ${current ? 'is-current' : ''}${
-              row.depth === 0 ? ' is-root' : ''
-            }`}
-            aria-current={current ? 'true' : undefined}
-            onClick={() => {
-              onFocus(row.depth === 0 ? null : row.id)
-              onClose()
-            }}
-          >
-            {row.depth > 0 && (
-              <span className="tree-guides" aria-hidden="true">
-                {row.guides.slice(0, MAX_TREE_LEVELS - 1).map((line, index) => (
-                  <span key={index} className={`tree-cell ${line ? 'is-line' : 'is-blank'}`} />
-                ))}
-                <span className={`tree-cell ${row.last ? 'is-end' : 'is-branch'}`} />
+          <div key={row.id} className="thread-tree-item">
+            <button
+              type="button"
+              role="menuitem"
+              className={`thread-tree-row ${current ? 'is-current' : ''}${root ? ' is-root' : ''}`}
+              aria-current={current ? 'true' : undefined}
+              onClick={() => {
+                onFocus(root ? null : row.id)
+                onClose()
+              }}
+            >
+              {row.depth > 0 && (
+                <span className="tree-guides" aria-hidden="true">
+                  {row.guides.slice(0, MAX_TREE_LEVELS - 1).map((line, index) => (
+                    <span key={index} className={`tree-cell ${line ? 'is-line' : 'is-blank'}`} />
+                  ))}
+                  <span className={`tree-cell ${row.last ? 'is-end' : 'is-branch'}`} />
+                </span>
+              )}
+              {row.empty && <span className="thread-tree-dot" aria-hidden="true" />}
+              <span className="thread-tree-label">
+                <InlineText text={row.label} max={28} />
               </span>
+              {live && <Spinner label="正在生成" />}
+              <span className="thread-tree-count">{row.nodeCount}</span>
+            </button>
+            {/* The conversation itself is not a branch; every row under it is,
+                and each one can go, as a conversation row can. */}
+            {!root && (
+              <button
+                type="button"
+                className="thread-tree-del"
+                aria-label={`删除分支「${inlinePlain(row.label, 28)}」`}
+                data-name="删除分支"
+                disabled={asking === row.id}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void remove(row.id, row.label)
+                }}
+                // The confirm question takes the keyboard; the row gets it back
+                // so the list can still be walked with ↑↓ afterwards.
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.stopPropagation()
+                }}
+              >
+                <Icon name="trash" size="sm" />
+              </button>
             )}
-            {row.empty && <span className="thread-tree-dot" aria-hidden="true" />}
-            <span className="thread-tree-label">{row.label}</span>
-            <span className="thread-tree-count">{row.nodeCount}</span>
-          </button>
+          </div>
         )
       })}
     </div>

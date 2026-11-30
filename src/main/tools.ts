@@ -11,7 +11,11 @@ import {
   stat,
   writeFile
 } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
+import type { Session } from '../shared/types.ts'
+import { refusalFor } from '../shared/permissions.ts'
+import { describeBranch, describeBranches } from './branches.ts'
 import { TOOL_SPECS, mutates } from '../shared/toolSchemas.ts'
 import { showPath, walkFiles } from './fileWalk.ts'
 import { compileGlob } from './glob.ts'
@@ -30,11 +34,24 @@ export { TOOL_SPECS, mutates }
 export type { ToolSpec } from '../shared/toolSchemas.ts'
 
 /**
- * The file tools the model may call inside a project. Everything is resolved
- * against one root and refused when it escapes — no `..`, no absolute paths,
- * no symlink that points elsewhere. The schemas live in shared/toolSchemas.ts
- * because the renderer needs them to price the request.
+ * The file tools the model may call. Inside a project everything is resolved
+ * against its root and refused when it escapes — no `..`, no absolute paths, no
+ * symlink that points elsewhere. The one exception is `full` permission, which
+ * reaches the rest of the disk but still resolves every existing path through
+ * its symlinks and still honours the protected-path list in
+ * `shared/permissions.ts`. The schemas live in shared/toolSchemas.ts because the
+ * renderer needs them to price the request.
  */
+
+/** The disk a call may touch: a project root, or the whole file system. */
+export interface ToolScope {
+  /** The project root; absent outside a project, and in `full` on request. */
+  root?: string
+  /** `full` may name absolute paths and `~`. */
+  anywhere?: boolean
+  /** The app's own data folder, refused for writes in every mode. */
+  userData?: string
+}
 
 const MAX_ENTRIES = 300
 /** Also the ⌘P index's cap: one walk bound for the tools and the browser. */
@@ -49,10 +66,22 @@ const MAX_GREP_FILE_BYTES = 1_000_000
 
 export class ToolError extends Error {}
 
+/** A bare root is the project scope every caller before `full` permission used. */
+const asScope = (scope: ToolScope | string): ToolScope =>
+  typeof scope === 'string' ? { root: scope } : scope
+
 const show = showPath
 function containsPath(root: string, full: string): boolean {
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`
   return full === root || full.startsWith(prefix)
+}
+
+/** `~` and `~/x`, as a typed path. Only `full` may use them. */
+function expandHome(target: string): string {
+  const cleaned = (target ?? '').trim()
+  if (cleaned === '~') return homedir()
+  if (cleaned.startsWith('~/')) return join(homedir(), cleaned.slice(2))
+  return cleaned
 }
 
 function requiredString(args: Record<string, unknown>, key: string): string {
@@ -87,6 +116,21 @@ export function resolveInside(root: string, target: string): string {
   return full
 }
 
+/** The path a call names, in the scope it is given. */
+function lexicalOf(scope: ToolScope, target: string): string {
+  if (scope.anywhere) {
+    const cleaned = expandHome(target) || '.'
+    // A relative path under `full` still means "here", i.e. the project root
+    // when the conversation has one and the home folder when it does not: the
+    // model was never told about a working directory other than the project.
+    return isAbsolute(cleaned) || /^[a-zA-Z]:[\\/]/.test(cleaned)
+      ? resolve(cleaned)
+      : resolve(scope.root ?? homedir(), cleaned)
+  }
+  if (!scope.root) throw new ToolError('这场对话没有项目目录：文件工具不可用。')
+  return resolveInside(scope.root, target)
+}
+
 async function projectRoot(root: string): Promise<string> {
   try {
     const canonical = await realpath(root)
@@ -103,28 +147,60 @@ function assertInside(canonicalRoot: string, full: string, target: string): void
     throw new ToolError(`路径链接到了项目外面：${target}`)
 }
 
-/** Resolves existing targets through every symlink before checking containment. */
-export async function existingInside(root: string, target: string): Promise<{ root: string; full: string }> {
-  const canonicalRoot = await projectRoot(root)
-  const lexical = resolveInside(canonicalRoot, target)
+/** The canonical root a call is resolved against — absent under `full`. */
+async function scopeRoot(scope: ToolScope): Promise<string | undefined> {
+  if (!scope.root) return undefined
+  return projectRoot(scope.root)
+}
+
+/** Throws when a resolved path is in the protected list; the one place that decides. */
+function assertWritable(full: string, scope: ToolScope): void {
+  const refusal = refusalFor({
+    mode: 'full',
+    mutates: true,
+    ...(scope.root ? { root: scope.root } : {}),
+    target: full,
+    options: {
+      ...(scope.userData ? { userData: scope.userData } : {}),
+      home: homedir()
+    }
+  })
+  // `full` is the widest mode; a refusal here is the protected list alone.
+  if (refusal) throw new ToolError(refusal)
+}
+
+/**
+ * Resolves existing targets through every symlink before checking containment.
+ * Outside a project no containment is possible, so the real path is the answer.
+ */
+export async function existingAt(scope: ToolScope, target: string): Promise<{ root?: string; full: string }> {
+  const canonicalRoot = await scopeRoot(scope)
+  const lexical = lexicalOf(scope, target)
   let canonical: string
   try {
     canonical = await realpath(lexical)
   } catch {
     throw new ToolError(`没有这个路径或链接已失效：${target}`)
   }
-  assertInside(canonicalRoot, canonical, target)
-  return { root: canonicalRoot, full: canonical }
+  if (canonicalRoot) assertInside(canonicalRoot, canonical, target)
+  return { ...(canonicalRoot ? { root: canonicalRoot } : {}), full: canonical }
+}
+
+/** The project-only form, for the document channels and their own containment. */
+export async function existingInside(root: string, target: string): Promise<{ root: string; full: string }> {
+  const resolved = await existingAt({ root }, target)
+  return { root: resolved.root as string, full: resolved.full }
 }
 
 /**
  * For a not-yet-created file, resolve the nearest existing parent. This catches
  * a symlinked parent before `mkdir` or `writeFile` can follow it outside.
  */
-async function writableInside(root: string, target: string): Promise<{ root: string; full: string }> {
-  const canonicalRoot = await projectRoot(root)
-  const lexical = resolveInside(canonicalRoot, target)
-  if (lexical === canonicalRoot) throw new ToolError('不能用文件工具覆盖项目根目录')
+async function writableAt(scope: ToolScope, target: string): Promise<{ root?: string; full: string }> {
+  const canonicalRoot = await scopeRoot(scope)
+  const lexical = lexicalOf(scope, target)
+  if (canonicalRoot && lexical === canonicalRoot) throw new ToolError('不能用文件工具覆盖项目根目录')
+  if (!canonicalRoot && (lexical === '/' || lexical === homedir())) throw new ToolError('不能用文件工具覆盖根目录')
 
   let candidate = lexical
   for (;;) {
@@ -138,15 +214,15 @@ async function writableInside(root: string, target: string): Promise<{ root: str
         }
       }
       const canonicalParent = await realpath(candidate)
-      assertInside(canonicalRoot, canonicalParent, target)
+      if (canonicalRoot) assertInside(canonicalRoot, canonicalParent, target)
       // Only the target itself may be a file; a path that goes *through* one
       // could never be written, and Node's own ENOTDIR names a temp path.
       if (candidate !== lexical && !(await stat(canonicalParent)).isDirectory())
         throw new ToolError(`路径里有一段不是文件夹：${target}`)
       const suffix = relative(candidate, lexical)
       const full = suffix ? resolve(canonicalParent, suffix) : canonicalParent
-      assertInside(canonicalRoot, full, target)
-      return { root: canonicalRoot, full }
+      if (canonicalRoot) assertInside(canonicalRoot, full, target)
+      return { ...(canonicalRoot ? { root: canonicalRoot } : {}), full }
     } catch (error) {
       if (error instanceof ToolError) throw error
       const code = (error as NodeJS.ErrnoException).code
@@ -162,9 +238,18 @@ async function writableInside(root: string, target: string): Promise<{ root: str
 const clip = (text: string) =>
   text.length > MAX_BYTES ? `${text.slice(0, MAX_BYTES)}\n…（已截断）` : text
 
-async function ls(root: string, args: { path?: string }) {
+/**
+ * How a path is shown to the model: project-relative inside a project, and the
+ * absolute path under `full`. The canonical root is what `relative()` has to be
+ * measured against, not the typed one: on macOS `/tmp` is a symlink into
+ * `/private`, and a relative path from the typed root would climb back out.
+ */
+const labelOf = (scope: ToolScope, canonicalRoot: string | undefined, full: string) =>
+  canonicalRoot && !scope.anywhere ? show(canonicalRoot, full) : full
+
+async function ls(scope: ToolScope, args: { path?: string }) {
   const target = optionalString(args as Record<string, unknown>, 'path')
-  const resolved = await existingInside(root, target ?? '.')
+  const resolved = await existingAt(scope, target ?? '.')
   const dir = resolved.full
   if (!(await stat(dir)).isDirectory()) throw new ToolError(`这不是文件夹：${target ?? '.'}`)
   const entries = await readdir(dir, { withFileTypes: true })
@@ -173,14 +258,14 @@ async function ls(root: string, args: { path?: string }) {
     if (entry.isDirectory()) return `${entry.name}/`
     return entry.name
   })
-  const head = `$ ls ${show(resolved.root, dir)}`
+  const head = `$ ls ${labelOf(scope, resolved.root, dir)}`
   const tail = entries.length > shown.length ? `\n…还有 ${entries.length - shown.length} 项` : ''
   return shown.length ? `${head}\n${shown.join('\n')}${tail}` : `${head}\n（空目录）`
 }
 
-async function read(root: string, args: { path: string; offset?: number; limit?: number }) {
+async function read(scope: ToolScope, args: { path: string; offset?: number; limit?: number }) {
   const target = requiredString(args as Record<string, unknown>, 'path')
-  const resolved = await existingInside(root, target)
+  const resolved = await existingAt(scope, target)
   const file = resolved.full
   const info = await stat(file)
   if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
@@ -203,13 +288,13 @@ async function read(root: string, args: { path: string; offset?: number; limit?:
   const more = start - 1 + slice.length < lines.length
   const encoding = decoded.encoding === 'utf-8' ? '' : ` · ${ENCODING_LABEL[decoded.encoding]}`
   return clip(
-    `$ read ${show(resolved.root, file)}${encoding}\n${body}${more ? '\n…（还有更多行）' : ''}`
+    `$ read ${labelOf(scope, resolved.root, file)}${encoding}\n${body}${more ? '\n…（还有更多行）' : ''}`
   )
 }
 
 /** A grep result, as the model sees it. The walk itself runs in a worker. */
 async function grep(
-  root: string,
+  scope: ToolScope,
   args: { pattern: string; path?: string; glob?: string },
   signal?: AbortSignal
 ) {
@@ -219,13 +304,13 @@ async function grep(
   // Fail before a worker is started: an invalid regex is an argument error, not
   // a search that mysteriously finds nothing.
   compileGrep(pattern)
-  const resolved = await existingInside(root, target ?? '.')
+  const resolved = await existingAt(scope, target ?? '.')
   const from = resolved.full
   if (!(await stat(from)).isDirectory()) throw new ToolError(`这不是文件夹：${target ?? '.'}`)
 
   const outcome = await runGrep(
     {
-      root: resolved.root,
+      root: resolved.root ?? from,
       from,
       pattern,
       ...(glob ? { glob } : {}),
@@ -237,7 +322,7 @@ async function grep(
   )
   if (outcome.error) throw new ToolError(`搜索失败：${outcome.error}`)
 
-  const head = `$ grep ${pattern} ${show(resolved.root, from)}${glob ? ` --${glob}` : ''}`
+  const head = `$ grep ${pattern} ${labelOf(scope, resolved.root, from)}${glob ? ` --${glob}` : ''}`
   if (!outcome.hits.length && !outcome.aborted && !outcome.timedOut) return `${head}\n（没有命中）`
   // A silent stop at a cap reads as "the folder has nothing else"; say what
   // happened and what the model can do about it.
@@ -256,7 +341,7 @@ async function grep(
 
 /** Files matching a glob, sorted, relative to the root. */
 async function find(
-  root: string,
+  scope: ToolScope,
   args: { pattern: string; path?: string; hidden?: boolean },
   signal?: AbortSignal
 ) {
@@ -265,15 +350,15 @@ async function find(
   const target = optionalString(args as Record<string, unknown>, 'path')
   const hidden = optionalBoolean(args as Record<string, unknown>, 'hidden') ?? false
   const test = compileGlob(pattern)
-  const resolved = await existingInside(root, target ?? '.')
+  const resolved = await existingAt(scope, target ?? '.')
   if (!(await stat(resolved.full)).isDirectory()) throw new ToolError(`这不是文件夹：${target ?? '.'}`)
 
   const matches: string[] = []
   // An explicit path inside a hidden folder is the reader asking for it; the
   // hidden rule applies to what the walk reaches from there, not to the start.
-  const base = show(resolved.root, resolved.full)
+  const base = labelOf(scope, resolved.root, resolved.full)
   const summary = await walkFiles({
-    root: resolved.root,
+    root: resolved.root ?? resolved.full,
     from: resolved.full,
     hidden,
     maxFiles: MAX_FILES,
@@ -292,7 +377,7 @@ async function find(
   })
   matches.sort((a, b) => a.localeCompare(b))
 
-  const head = `$ find ${pattern} ${show(resolved.root, resolved.full)}${hidden ? ' --hidden' : ''}`
+  const head = `$ find ${pattern} ${labelOf(scope, resolved.root, resolved.full)}${hidden ? ' --hidden' : ''}`
   if (!matches.length) return `${head}\n（没有命中）`
   const tail =
     matches.length >= MAX_FIND
@@ -404,10 +489,11 @@ function applyEdit(before: string, old: string, replacement: string): string {
   throw new ToolError('文件里找不到这段原文，先 read 一下确认')
 }
 
-async function write(root: string, args: { path: string; content: string }) {
+async function write(scope: ToolScope, args: { path: string; content: string }) {
   const target = requiredString(args as Record<string, unknown>, 'path')
   const content = requiredString(args as Record<string, unknown>, 'content')
-  const resolved = await writableInside(root, target)
+  const resolved = await writableAt(scope, target)
+  assertWritable(resolved.full, scope)
   const file = resolved.full
   // A full overwrite keeps the file's encoding: converting a GBK note to UTF-8
   // behind the reader's back would change every Chinese byte in it. New files
@@ -421,14 +507,15 @@ async function write(root: string, args: { path: string; content: string }) {
   await writeAtomic(file, bytes)
   const lines = content.split('\n').length
   const label = encoding === 'utf-8' ? '' : `，${ENCODING_LABEL[encoding]}`
-  return `写入 ${show(resolved.root, file)}（${lines} 行${label}）`
+  return `写入 ${labelOf(scope, resolved.root, file)}（${lines} 行${label}）`
 }
 
-async function edit(root: string, args: { path: string; old: string; new: string }) {
+async function edit(scope: ToolScope, args: { path: string; old: string; new: string }) {
   const target = requiredString(args as Record<string, unknown>, 'path')
   const old = requiredString(args as Record<string, unknown>, 'old')
   const replacement = requiredString(args as Record<string, unknown>, 'new')
-  const resolved = await existingInside(root, target)
+  const resolved = await existingAt(scope, target)
+  assertWritable(resolved.full, scope)
   const file = resolved.full
   const info = await stat(file)
   if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
@@ -437,7 +524,7 @@ async function edit(root: string, args: { path: string; old: string; new: string
   const after = applyEdit(decoded.text, old, replacement)
   await writeAtomic(file, encodeFor(after, decoded.encoding, target))
   const label = decoded.encoding === 'utf-8' ? '' : `（${ENCODING_LABEL[decoded.encoding]}）`
-  return `改好 ${show(resolved.root, file)}${label}`
+  return `改好 ${labelOf(scope, resolved.root, file)}${label}`
 }
 
 const MAX_PREVIEW = 16_000
@@ -526,7 +613,7 @@ interface MutationState {
 
 /** The one place that validates a write/edit and produces its before/after. */
 async function mutationState(
-  root: string,
+  scope: ToolScope,
   name: string,
   args: Record<string, unknown>
 ): Promise<MutationState> {
@@ -535,7 +622,8 @@ async function mutationState(
     const content = requiredString(args, 'content')
     if (Buffer.byteLength(content, 'utf8') > MAX_MUTATION_BYTES)
       throw new ToolError('新内容太大，无法安全生成修改预览')
-    const resolved = await writableInside(root, target)
+    const resolved = await writableAt(scope, target)
+    assertWritable(resolved.full, scope)
     const info = await lstat(resolved.full).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return null
       throw error
@@ -549,7 +637,7 @@ async function mutationState(
     // file's own encoding; a GBK note cannot hold an emoji.
     encodeFor(content, encoding, target)
     return {
-      shown: show(resolved.root, resolved.full),
+      shown: labelOf(scope, resolved.root, resolved.full),
       canonical: resolved.full,
       exists: !!info,
       encoding,
@@ -562,7 +650,8 @@ async function mutationState(
     const target = requiredString(args, 'path')
     const old = requiredString(args, 'old')
     const replacement = requiredString(args, 'new')
-    const resolved = await existingInside(root, target)
+    const resolved = await existingAt(scope, target)
+    assertWritable(resolved.full, scope)
     const info = await stat(resolved.full)
     if (!info.isFile()) throw new ToolError(`这不是文件：${target}`)
     if (info.size > MAX_MUTATION_BYTES)
@@ -573,7 +662,7 @@ async function mutationState(
     const after = applyEdit(decoded.text, old, replacement)
     encodeFor(after, decoded.encoding, target)
     return {
-      shown: show(resolved.root, resolved.full),
+      shown: labelOf(scope, resolved.root, resolved.full),
       canonical: resolved.full,
       exists: true,
       encoding: decoded.encoding,
@@ -586,11 +675,11 @@ async function mutationState(
 }
 
 export async function previewMutation(
-  root: string,
+  scope: ToolScope | string,
   name: string,
   args: Record<string, unknown>
 ): Promise<MutationPreview> {
-  const state = await mutationState(root, name, args)
+  const state = await mutationState(asScope(scope), name, args)
   return {
     text: buildDiffPreview(state.shown, state.before, state.after, state.exists),
     fingerprint: mutationFingerprint(state)
@@ -602,11 +691,11 @@ export async function previewMutation(
  * again would re-split and hash megabytes for text that is thrown away.
  */
 async function currentFingerprint(
-  root: string,
+  scope: ToolScope,
   name: string,
   args: Record<string, unknown>
 ): Promise<string> {
-  const state = await mutationState(root, name, args)
+  const state = await mutationState(scope, name, args)
   return mutationFingerprint(state)
 }
 
@@ -620,21 +709,29 @@ export interface ToolRunOptions {
   signal?: AbortSignal
   /** The state the reader approved; a write must still match it. */
   fingerprint?: string
+  /** What the branch tool reads; a conversation without one has no branches. */
+  session?: Session | null
+  /** The character bound a branch's text is built up to before the token clip. */
+  branchChars?: number
 }
 
 export async function runTool(
-  root: string,
+  input: ToolScope | string,
   name: string,
   args: Record<string, unknown>,
   options: ToolRunOptions = {}
 ): Promise<ToolResult> {
+  const scope = asScope(input)
   const { signal, fingerprint } = options
   try {
     if (signal?.aborted) return { ok: false, text: '已停止，没有执行' }
+    if (name === 'branches')
+      return branches(scope, args, options)
+    if (!scope.root && !scope.anywhere) return { ok: false, text: NO_PROJECT }
     if (fingerprint && mutates(name)) {
       let current: string
       try {
-        current = await currentFingerprint(root, name, args)
+        current = await currentFingerprint(scope, name, args)
       } catch {
         throw new ToolError('文件在审批后发生变化，已取消写入；重新读取后再改')
       }
@@ -643,17 +740,17 @@ export async function runTool(
     }
     switch (name) {
       case 'ls':
-        return { ok: true, text: await ls(root, args as { path?: string }) }
+        return { ok: true, text: await ls(scope, args as { path?: string }) }
       case 'read':
-        return { ok: true, text: await read(root, args as { path: string }) }
+        return { ok: true, text: await read(scope, args as { path: string }) }
       case 'grep':
-        return { ok: true, text: await grep(root, args as { pattern: string }, signal) }
+        return { ok: true, text: await grep(scope, args as { pattern: string }, signal) }
       case 'find':
-        return { ok: true, text: await find(root, args as { pattern: string }, signal) }
+        return { ok: true, text: await find(scope, args as { pattern: string }, signal) }
       case 'write':
-        return { ok: true, text: await write(root, args as { path: string; content: string }) }
+        return { ok: true, text: await write(scope, args as { path: string; content: string }) }
       case 'edit':
-        return { ok: true, text: await edit(root, args as { path: string; old: string; new: string }) }
+        return { ok: true, text: await edit(scope, args as { path: string; old: string; new: string }) }
       default:
         throw new ToolError(`没有这个工具：${name}`)
     }
@@ -661,4 +758,22 @@ export async function runTool(
     const text = error instanceof Error ? error.message : String(error)
     return { ok: false, text }
   }
+}
+
+/** Said by every file tool in a conversation that has no project folder. */
+export const NO_PROJECT = '这场对话没有项目目录：文件工具不可用。先加入一个项目，或直接问我。'
+
+/** The branch tools read the conversation's own session; nothing else connects them. */
+function branches(
+  _scope: ToolScope,
+  args: Record<string, unknown>,
+  options: ToolRunOptions
+): ToolResult {
+  if (!options.session) return { ok: false, text: '读不到这场对话的分支。' }
+  const id = optionalString(args, 'id')
+  if (!id) return { ok: true, text: describeBranches(options.session) }
+  // The turn's own budget clips the text by tokens afterwards, with the usual
+  // "truncated, original was N tokens" line; this only bounds how big a string
+  // is built before that.
+  return describeBranch(options.session, id, options.branchChars ?? MAX_BYTES)
 }

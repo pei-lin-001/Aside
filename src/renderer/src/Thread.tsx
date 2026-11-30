@@ -2,7 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { SKIP_MIN_NODES } from './contentVisibility'
 import { Message } from './Message'
 import { followAfterScroll, type Follow } from './scrollFollow'
-import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
+import {
+  anchorTop,
+  NEAR_TAIL,
+  recallScroll,
+  rememberScroll,
+  spotFrom,
+  type MessageTop
+} from './scrollMemory'
 import { activeRunForThread } from './streamRuns'
 import { useChat } from './store'
 
@@ -11,6 +18,29 @@ import { useChat } from './store'
  * in one place is what stops a new pane from silently losing scroll-follow.
  */
 const SCROLLER = '.pane-scroll'
+
+/**
+ * How long a restored place keeps correcting itself. A conversation settles
+ * after it is built — a formula is typeset, a figure lays out, a skipped message
+ * gets its real height — and each of those moves the message the reader was
+ * looking at. Two seconds of small corrections is the longest this is allowed
+ * to take, and any scroll of the reader's own ends it at once.
+ */
+const SETTLE_FRAMES = 120
+
+/** How far a message's top may be from where it belongs before correcting. */
+const SETTLE_SLACK = 1.5
+
+/** The measurements of the messages currently in the pane, in content offsets. */
+function messageTops(scroller: HTMLElement, content: HTMLElement): MessageTop[] {
+  const origin = scroller.getBoundingClientRect().top + scroller.clientTop
+  const out: MessageTop[] = []
+  for (const element of content.querySelectorAll<HTMLElement>('[data-node-id]')) {
+    const id = element.dataset.nodeId
+    if (id) out.push({ id, top: element.getBoundingClientRect().top - origin + scroller.scrollTop })
+  }
+  return out
+}
 
 export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 'margin' }) {
   const session = useChat((s) => s.session)
@@ -33,6 +63,8 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   // Follow the tail only from where the reader already is when output arrives.
   // `top` rides along so a layout-caused scroll cannot be mistaken for one.
   const follow = useRef<Follow>({ stick: true, top: 0 })
+  /** The correction still running after a restore; a newer effect retires it. */
+  const settling = useRef(0)
 
   // Stickiness is whatever the reader last did: opening a thread up in its
   // history leaves them there, reaching the tail resumes following.
@@ -40,6 +72,11 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   // Following is driven by observed growth, not by a scroll after each render:
   // markdown, KaTeX, highlighted code and figures all settle after React paints,
   // so a scroll issued in an effect lands short and the tail drifts away.
+  //
+  // The place is an anchor (which message crossed the top edge), not a pixel
+  // count: the pane is rebuilt at a different height every time, and a saved
+  // offset would land in the middle of another paragraph. A conversation opened
+  // for the first time starts at its newest round.
   //
   // Layout timing: a restored place is set before the first paint, so coming
   // back to a thread does not show its top for a frame and then jump.
@@ -49,19 +86,56 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
 
     const nearTail = () =>
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < NEAR_TAIL
-    // A recorded place is restored; a thread that has none opens where it
-    // opens today, and follows output only if that place is already the tail.
     const spot = recallScroll(memoryKey)
-    if (spot) {
-      const start = restoreTop(spot, scroller.scrollHeight - scroller.clientHeight)
-      scroller.scrollTop = start.top
-      follow.current = { stick: start.stick, top: start.top }
+    const max = scroller.scrollHeight - scroller.clientHeight
+    if (!spot) {
+      // First visit: the latest round is what the reader came for.
+      scroller.scrollTop = scroller.scrollHeight
+      follow.current = { stick: true, top: scroller.scrollTop }
+    } else if (spot.atBottom) {
+      scroller.scrollTop = scroller.scrollHeight
+      follow.current = { stick: true, top: scroller.scrollTop }
     } else {
-      follow.current = { stick: nearTail(), top: scroller.scrollTop }
+      const anchored = anchorTop(spot, messageTops(scroller, content), max)
+      scroller.scrollTop = anchored ?? Math.min(Math.max(0, spot.top), Math.max(0, max))
+      follow.current = { stick: false, top: scroller.scrollTop }
     }
+
     const pin = () => {
       if (follow.current.stick) scroller.scrollTop = scroller.scrollHeight
     }
+
+    // A restored place is followed while the pane settles. The correction is
+    // cancelled by anything the reader does, so it can never pull a read away
+    // from where they have scrolled to.
+    //
+    // Every correction is worked out from the anchor message's own position:
+    // the reader left with that message's top `offset` above the pane's edge,
+    // and the scroll position that does that again is `top - offset`. A message
+    // that disappears (a retry replaces it) ends the correction; the pixel
+    // fallback already placed the pane.
+    const token = ++settling.current
+    const anchorId = spot?.anchor?.nodeId
+    const anchorOffset = spot?.anchor?.offset ?? 0
+    let frames = 0
+    const settle = () => {
+      if (token !== settling.current || follow.current.stick) return
+      if (frames >= SETTLE_FRAMES || !content.isConnected) return
+      frames += 1
+      if (anchorId !== undefined) {
+        const now = messageTops(scroller, content).find((message) => message.id === anchorId)
+        if (now) {
+          const edge = Math.max(0, now.top - anchorOffset)
+          if (Math.abs(edge - scroller.scrollTop) > SETTLE_SLACK) {
+            scroller.scrollTop = edge
+            follow.current = { stick: false, top: scroller.scrollTop }
+          }
+        }
+      }
+      requestAnimationFrame(settle)
+    }
+    if (spot && !spot.atBottom) requestAnimationFrame(settle)
+
     // Reading history is the only scroll that stops the follow. A message
     // laying out (content-visibility replaces an estimate with its real height)
     // moves the end further down without the reader touching anything, so the
@@ -71,17 +145,32 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
       follow.current = followAfterScroll(follow.current, scroller.scrollTop, nearTail())
       // Written here and nowhere else: at unmount the DOM already holds the next
       // thread's content, and its offset is not this thread's place.
-      rememberScroll(memoryKey, { top: scroller.scrollTop, atBottom: nearTail() })
+      rememberScroll(
+        memoryKey,
+        spotFrom(messageTops(scroller, content), scroller.scrollTop, nearTail())
+      )
+    }
+
+    // The reader took over: stop correcting and let their scroll stand.
+    const takeover = () => {
+      settling.current += 1
     }
 
     scroller.addEventListener('scroll', onScroll, { passive: true })
+    scroller.addEventListener('wheel', takeover, { passive: true })
+    scroller.addEventListener('pointerdown', takeover, { passive: true })
+    scroller.addEventListener('keydown', takeover)
     const observer = new ResizeObserver(pin)
     observer.observe(content)
     // The composer grows with the draft and the pane shrinks with the window.
     observer.observe(scroller)
     return () => {
       scroller.removeEventListener('scroll', onScroll)
+      scroller.removeEventListener('wheel', takeover)
+      scroller.removeEventListener('pointerdown', takeover)
+      scroller.removeEventListener('keydown', takeover)
       observer.disconnect()
+      settling.current += 1
     }
   }, [content, memoryKey])
 

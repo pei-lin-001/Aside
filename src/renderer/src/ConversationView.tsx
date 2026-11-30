@@ -1,5 +1,6 @@
 import { Conversation } from './Conversation'
 import { Icon } from './icons/Icon'
+import { InlineText } from './inlineRender'
 import { useChat } from './store'
 
 /**
@@ -47,7 +48,9 @@ export function ConversationView({
             </button>
           )}
           {!blank && (
-            <h1 className="page-title">{title || '未命名的钻研'}</h1>
+            <h1 className="page-title">
+              <InlineText text={title || '未命名的钻研'} max={160} />
+            </h1>
           )}
         </header>
       }

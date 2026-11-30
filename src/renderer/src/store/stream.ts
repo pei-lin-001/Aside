@@ -12,6 +12,7 @@ import type {
   Settings
 } from '../../../shared/types'
 import { requestPlan } from '../documentContext'
+import { permissionFor, permissionSource } from '../permission'
 import { resolvePreset, resolveThinking, sendBlocker } from '../presets'
 import * as tree from '../session'
 import { uid } from '../session'
@@ -151,6 +152,12 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       ...(prompts ? { prompts } : {}),
       ...(root ? { root } : {})
     })
+    // The mode the turn runs under. It travels with the request and never with
+    // the tool list or the prompt, so switching it cannot cost a cache hit.
+    const permission = permissionFor({
+      source: permissionSource(target, threadId),
+      settings: liveSettings
+    })
     const limit = tree.effectiveContextLimit(
       preset.contextLimit,
       meta?.contextLength,
@@ -170,9 +177,11 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       set(patchRun(before, { ...current, started: true }))
       await window.api.chat({
         requestId,
+        sessionId,
         provider,
         model: preset.model,
         temperature: preset.temperature,
+        permission,
         ...(think ? { think } : {}),
         ...(root ? { root } : {}),
         ...(contextLimit ? { contextLimit } : {}),

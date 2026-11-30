@@ -85,6 +85,8 @@ export interface PaperServiceOptions {
 export class PaperService {
   readonly store: PaperStore
   private readonly running = new Map<string, Job>()
+  /** Calls that arrived while this paper's step was still finishing. */
+  private readonly pending = new Map<string, (() => void)[]>()
   private parseLane = 0
   private translateLane = 0
   private readonly queue: Job[] = []
@@ -225,17 +227,45 @@ export class PaperService {
     this.waiter.wake()
   }
 
+  /**
+   * A paper is in the middle of its step until everything that step writes has
+   * landed — including the bookkeeping in its `finally`. A request that arrives
+   * in between (the row reads `ready` on an event, and the reader clicks 重译
+   * that block in the same moment) used to be dropped, and the click did
+   * nothing. So it waits in `after` and is queued the moment the step is done.
+   */
   private enqueue(id: string, step: Job['step'], extra: { blockIds?: string[] } = {}): void {
     if (this.stopped) return
-    if (this.running.has(id)) return
+    if (this.running.has(id)) {
+      this.after(id, () => this.enqueue(id, step, extra))
+      return
+    }
     if (this.queue.some((job) => job.id === id && job.step === step)) return
     this.queue.push({ id, step, model: '', ...extra })
     this.pump()
   }
 
+  /** Runs once the paper's current step has fully finished (or if there is none). */
+  private after(id: string, callback: () => void): void {
+    const waiting = this.pending.get(id)
+    if (waiting) waiting.push(callback)
+    else this.pending.set(id, [callback])
+  }
+
+  /** The step just ended: release the paper and let whatever waited for it run. */
+  private release(id: string): void {
+    this.running.delete(id)
+    const waiting = this.pending.get(id)
+    if (!waiting) return
+    this.pending.delete(id)
+    for (const callback of waiting) callback()
+  }
+
   private cancel(id: string): void {
     const job = this.running.get(id)
     job?.controller?.abort()
+    // A queued or waiting retry is cancelled with it, not run after the stop.
+    this.pending.delete(id)
     for (let i = this.queue.length - 1; i >= 0; i -= 1)
       if (this.queue[i].id === id) this.queue.splice(i, 1)
   }
@@ -252,7 +282,8 @@ export class PaperService {
           .then((finished) => {
             // A parse that produced a structure hands the paper to the other
             // lane; the running slot is still held here, so it is queued after.
-            if (finished) this.queue.push({ id: job.id, step: 'translate', model: '' })
+            if (finished && !this.stopped)
+              this.queue.push({ id: job.id, step: 'translate', model: '' })
           })
           .finally(() => {
             this.parseLane -= 1
@@ -313,10 +344,15 @@ export class PaperService {
           void this.progress(id, parseProgress(progress))
         }
       })
+      // A poll that answers `done` in the same tick as a quit must not carry the
+      // step on: the zip download and install write into the library the next
+      // launch is already using, and two installs of one paper collide.
+      if (controller.signal.aborted) return false
       const zip = await downloadZip(outcome.result!.full_zip_url!, {
         ...(this.options.fetchImpl ? { fetchImpl: this.options.fetchImpl } : {}),
         token
       })
+      if (controller.signal.aborted) return false
       await installMineruZip(this.store, id, zip)
       const mineru = await readMineruResult(this.store, id)
       if (!mineru) throw new Error('MinerU 结果不完整')
@@ -337,7 +373,7 @@ export class PaperService {
       await this.fail(stored, 'parse', error)
       return false
     } finally {
-      this.running.delete(id)
+      this.release(id)
     }
   }
 
@@ -366,6 +402,7 @@ export class PaperService {
       }
       const units = unitsOf(doc)
       const settings = await this.options.settings()
+      if (controller.signal.aborted) return
       const resolved = await this.options.resolveModel(settings)
       if (!resolved) throw new Error('没有可用的翻译模型')
       const translator =
@@ -417,6 +454,7 @@ export class PaperService {
         tableHeaders: { ...translation.tableHeaders, ...result.tableHeaders },
         model: `${resolved.provider.id}:${resolved.model}`
       }
+      if (controller.signal.aborted) return
       await this.store.writeTranslation(merged)
       await this.mutate(id, (current) => ({
         ...afterTranslation(current, result, units.length),
@@ -427,7 +465,7 @@ export class PaperService {
       if (controller.signal.aborted) return
       await this.fail(stored, 'translate', error)
     } finally {
-      this.running.delete(id)
+      this.release(id)
     }
   }
 
@@ -452,6 +490,9 @@ export class PaperService {
     const operation = previous
       .catch(() => undefined)
       .then(async () => {
+        // A disposed service writes nothing: a step that was still in flight
+        // when the app quit must not land on top of the next launch's state.
+        if (this.stopped) return
         const current = await this.store.readMeta(id).catch(() => null)
         if (!current) return
         const next = change(current)

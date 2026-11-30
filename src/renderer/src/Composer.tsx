@@ -37,6 +37,8 @@ import { QuoteCard } from './QuoteCard'
 import { Select } from './Select'
 import { StatsLine } from './StatsLine'
 import { ThinkSelect } from './ThinkSelect'
+import { permissionFor } from './permission'
+import { PERMISSION_LABELS, PERMISSION_MODES } from '../../shared/permissions'
 import { presetFor, usesMainPreset } from './presets'
 import { activeRunForThread } from './streamRuns'
 import { useChat } from './store'
@@ -95,6 +97,20 @@ export function Composer({
   const thread = useChat((s) => s.session?.threads[threadId])
   ownerRef.current = composerKey
   const settings = useChat((s) => s.settings)
+  // The conversation, for the one thing in this foot that belongs to it rather
+  // than to the thread: its permission mode. Subscribed narrowly, so a streamed
+  // delta does not re-render the picker.
+  // The three fields the mode is read from, subscribed one by one so a streamed
+  // delta (which replaces the session object) does not re-render this picker.
+  const sessionPermission = useChat((s) => s.session?.permission)
+  const sessionProjectId = useChat((s) => s.session?.projectId)
+  const mainThreadPermission = useChat(
+    (s) => s.session?.threads[s.session.mainThreadId]?.permission
+  )
+  const threadPermission = useChat((s) => s.session?.threads[threadId]?.permission)
+  const defaultPermission = useChat((s) => s.settings?.preferences?.permission)
+  const hasSession = useChat((s) => Boolean(s.session))
+  const setPermission = useChat((s) => s.setPermission)
   const setPreset = useChat((s) => s.setPreset)
   const setThinking = useChat((s) => s.setThinking)
   const ensureModelMeta = useChat((s) => s.ensureModelMeta)
@@ -106,6 +122,18 @@ export function Composer({
       ? presetFor(thread, usesMainPreset(threadId, mainThreadId), settings)
       : undefined
   const thinking = thread?.thinking ?? preset?.thinking ?? ''
+  // A conversation without a project has no tools, so it has no mode to pick.
+  const permission = permissionFor({
+    source: hasSession
+      ? {
+          ...(sessionPermission ? { session: sessionPermission } : {}),
+          ...(mainThreadPermission ? { main: mainThreadPermission } : {}),
+          ...(threadPermission ? { thread: threadPermission } : {})
+        }
+      : null,
+    settings: defaultPermission ? { preferences: { permission: defaultPermission } } : null
+  })
+  const showPermission = Boolean(sessionProjectId)
   const provider: Provider | undefined = settings?.providers.find(
     (item) => item.id === preset?.providerId
   )
@@ -387,6 +415,20 @@ export function Composer({
                   value={thinking}
                   onChange={(level) => setThinking(threadId, level)}
                 />
+                {showPermission && (
+                  // The same quiet chip as the model and the thinking level: a
+                  // label with the current choice, not a panel of switches.
+                  <Select
+                    variant="quiet"
+                    ariaLabel="权限模式"
+                    value={permission}
+                    options={PERMISSION_MODES.map((mode) => ({
+                      value: mode,
+                      label: PERMISSION_LABELS[mode]
+                    }))}
+                    onChange={(mode) => setPermission(mode as typeof permission)}
+                  />
+                )}
               </div>
             ) : (
               <button type="button" className="ghost" onClick={() => openSettings(true)}>

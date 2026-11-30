@@ -17,6 +17,16 @@ import { askConfirm } from './Confirm'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
 import { NoteEditor, type NoteEditorHandle } from './NoteEditor'
+import { NoteFormatBar } from './NoteFormatBar'
+import {
+  DEFAULT_HIGHLIGHT,
+  DEFAULT_INK,
+  isHighlightColor,
+  isInkColor,
+  markAt,
+  type MarkColor,
+  type MarkKind
+} from './noteMarks'
 import { forgetLegacyDraft, readLegacyDrafts } from './legacyDrafts'
 import {
   clampLauncher,
@@ -42,6 +52,7 @@ import {
 } from './noteGeometry'
 import { selectedPassage } from './selection'
 import { uid } from './session'
+import { registerNoteTarget } from './noteTarget'
 import { useChat } from './store'
 
 /** Autosave waits for a pause in typing, not for a save button. */
@@ -49,6 +60,8 @@ const SAVE_DELAY = 400
 const GEOMETRY_KEY = 'study-note-panel'
 const VIEW_KEY = 'study-note-view'
 const LAUNCHER_KEY = 'study-note-launcher'
+/** The last highlighter and ink colours; portable names, not values. */
+const MARK_KEY = 'study-note-mark'
 const EDGES: PanelEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight })
@@ -81,6 +94,24 @@ function storedLauncher(): LauncherSpot | null {
     return parseLauncherSpot(localStorage.getItem(LAUNCHER_KEY))
   } catch {
     return null
+  }
+}
+
+interface StoredMarks {
+  highlight: MarkColor
+  ink: MarkColor
+}
+
+/** The reader's last colours; a hand-edited value falls back to the default. */
+function storedMarks(): StoredMarks {
+  try {
+    const raw = JSON.parse(localStorage.getItem(MARK_KEY) ?? 'null') as Partial<StoredMarks> | null
+    return {
+      highlight: isHighlightColor(raw?.highlight) ? raw.highlight : DEFAULT_HIGHLIGHT,
+      ink: isInkColor(raw?.ink) ? raw.ink : DEFAULT_INK
+    }
+  } catch {
+    return { highlight: DEFAULT_HIGHLIGHT, ink: DEFAULT_INK }
   }
 }
 
@@ -160,6 +191,16 @@ export function Notebook() {
   const [focusAt, setFocusAt] = useState<number | null>(null)
   const [dragging, setDragging] = useState(false)
   const [launchDragging, setLaunchDragging] = useState(false)
+  // The format bar: where the selection is, and what it already carries.
+  const [marks, setMarks] = useState<StoredMarks>(storedMarks)
+  const [selectionAt, setSelectionAt] = useState<{
+    x: number
+    top: number
+    bottom: number
+    from: number
+    to: number
+  } | null>(null)
+  const [markHere, setMarkHere] = useState<{ kind: MarkKind; color: MarkColor } | null>(null)
   const [composerHeight, setComposerHeight] = useState(0)
   // Read once: a remembered pen is free of the composer from the first frame.
   const [savedSpot] = useState(storedLauncher)
@@ -624,6 +665,120 @@ export function Notebook() {
   // A reload mid-sentence still leaves the words on disk.
   useEffect(() => () => void flush(), [flush])
 
+  // --- the format bar ------------------------------------------------------
+
+  const rememberMark = useCallback((kind: MarkKind, color: MarkColor) => {
+    setMarks((current) => {
+      if ((kind === 'highlight' ? current.highlight : current.ink) === color) return current
+      const next = { ...current, [kind === 'highlight' ? 'highlight' : 'ink']: color }
+      remember(MARK_KEY, next)
+      return next
+    })
+  }, [])
+
+  /**
+   * Reads the selection out of the editor: where it ends on screen (the bar
+   * hangs off that end, like the 旁问 chip) and whether the words already carry
+   * a mark. It runs on every editor selection change, so the bar follows the
+   * reader instead of being placed once.
+   */
+  const readSelection = useCallback(() => {
+    const editor = editorRef.current
+    const range = editor?.selection()
+    if (!editor || !range || range.empty) {
+      setSelectionAt(null)
+      setMarkHere(null)
+      return
+    }
+    const text = draftRef.current?.text ?? ''
+    const hit = markAt(text, range)
+    setMarkHere(hit ? { kind: hit.kind, color: hit.color } : null)
+    // The end's line box comes from the editor itself; the bar is absolutely
+    // placed inside the sheet, so the box is read against the sheet's corner.
+    const panel = panelRef.current?.getBoundingClientRect()
+    if (!range.box || !panel) {
+      setSelectionAt(null)
+      return
+    }
+    setSelectionAt({
+      x: range.box.left - panel.left,
+      top: range.box.top - panel.top,
+      bottom: range.box.bottom - panel.top,
+      from: (range.top ?? range.box.top) - panel.top,
+      to: (range.bottom ?? range.box.bottom) - panel.top
+    })
+  }, [])
+
+  // Scrolling moves the words out from under a bar placed against them. The bar
+  // follows its selection while the reader is still in the note, and folds once
+  // the words have left the sheet — unlike a chip pinned to a bubble, this one
+  // has the selection's own line box to re-read, so it does not have to give up
+  // on the first scroll event (an edit that scrolls the caret into view is not
+  // the reader leaving).
+  useEffect(() => {
+    if (!selectionAt) return
+    const scroller = panelRef.current?.querySelector<HTMLElement>('.note-panel .cm-scroller')
+    if (!scroller) return
+    const onScroll = () => {
+      const box = editorRef.current?.selection()?.box
+      const frame = scroller.getBoundingClientRect()
+      if (!box) {
+        setSelectionAt(null)
+        return
+      }
+      if (box.bottom < frame.top || box.top > frame.bottom) {
+        setSelectionAt(null)
+        return
+      }
+      readSelection()
+    }
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => scroller.removeEventListener('scroll', onScroll)
+  }, [selectionAt, readSelection])
+
+  const markSelection = useCallback(
+    (kind: MarkKind, color: MarkColor) => {
+      editorRef.current?.mark(kind, color)
+      readSelection()
+    },
+    [readSelection]
+  )
+
+  /** ⌘⇧H: the highlighter with the last colour, even with the bar folded. */
+  const highlightSelection = useCallback(() => {
+    markSelection('highlight', marks.highlight)
+  }, [markSelection, marks.highlight])
+
+  // noteAppend：worker main — 「存入笔记」 writes from outside this sheet. It
+  // lands the reader's pending words first, then adopts the note as the disk
+  // now has it; the caret is the editor's own and does not move.
+  useEffect(() => {
+    registerNoteTarget({
+      openId: () => draftRef.current?.id ?? null,
+      settle: () => flush(),
+      refresh: (note) => {
+        bodies.current.set(note.id, note)
+        const summary = noteSummary(note)
+        // The first excerpt may be the note's own beginning: a note made from
+        // outside the sheet is not in a list read before it existed.
+        const known = summariesRef.current.some((row) => row.id === note.id)
+        const list = sortSummaries(
+          known
+            ? summariesRef.current.map((row) => (row.id === note.id ? summary : row))
+            : [summary, ...summariesRef.current]
+        )
+        summariesRef.current = list
+        setSummaries(list)
+        if (draftRef.current?.id === note.id) {
+          draftRef.current = note
+          setDraft(note)
+        }
+        setSavedVersion((version) => version + 1)
+      }
+    })
+    return () => registerNoteTarget(null)
+  }, [flush])
+
   const openEditor = async (row: NoteSummary) => {
     if (row.id === openId) return
     const current = draftRef.current
@@ -719,10 +874,24 @@ export function Notebook() {
     rect: PanelRect
   } | null>(null)
 
+  /**
+   * Where a drag may start: anywhere on the header that is not a control, and —
+   * with ⌥ held — anywhere on the sheet, the body included. The second way is
+   * for the reader whose title runs the full width of the bar and leaves no
+   * blank strip to grab.
+   */
+  const draggable = (event: ReactPointerEvent<HTMLElement>): boolean => {
+    const target = event.target as HTMLElement
+    if (target.closest('.note-edge')) return false
+    const control = target.closest('button, input, textarea, select, a, iframe, label, summary')
+    if (control) return false
+    if (event.altKey) return true
+    return Boolean(target.closest('.note-head'))
+  }
+
   const beginDrag = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return
-    const target = event.target as HTMLElement
-    if (target.closest('button, input, textarea, a')) return
+    if (!draggable(event)) return
     const current = rectRef.current
     if (!current) return
     // A header drag must not begin a text selection in the page underneath.
@@ -804,7 +973,10 @@ export function Notebook() {
     if (rectRef.current) remember(GEOMETRY_KEY, rectRef.current)
   }
 
-  const headerHandlers = {
+  // One set of handlers for the whole sheet: the header is the handle, and ⌥
+  // makes the body one too. They live on the section so a drag that starts in
+  // either place is captured and finished by the same element.
+  const panelHandlers = {
     onPointerDown: beginDrag,
     onPointerMove: dragMove,
     onPointerUp: endDrag,
@@ -812,6 +984,26 @@ export function Notebook() {
     // A capture lost to a window switch must not leave the sheet in drag mode.
     onLostPointerCapture: endDrag
   }
+
+  // While ⌥ is down the whole sheet answers to the drag cursor, so the reader
+  // can see that the page itself is the handle.
+  const [altHeld, setAltHeld] = useState(false)
+  useEffect(() => {
+    if (!open) {
+      setAltHeld(false)
+      return
+    }
+    const onKey = (event: KeyboardEvent) => setAltHeld(event.altKey)
+    const clear = () => setAltHeld(false)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('keyup', onKey)
+    window.addEventListener('blur', clear)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKey)
+      window.removeEventListener('blur', clear)
+    }
+  }, [open])
 
   // --- moving the pen ------------------------------------------------------
 
@@ -897,7 +1089,7 @@ export function Notebook() {
   }, [open, openId, summaries])
 
   const listHeader = (
-    <header className="note-head" {...headerHandlers}>
+    <header className="note-head">
       <span className="note-mark">笔记</span>
       <div className="note-scope" role="group" aria-label="笔记范围">
         <button
@@ -1014,7 +1206,7 @@ export function Notebook() {
 
   const editorView = note && (
     <>
-      <header className="note-head note-head-editor" {...headerHandlers}>
+      <header className="note-head note-head-editor">
         <button
           type="button"
           className="note-act"
@@ -1038,6 +1230,9 @@ export function Notebook() {
             editorRef.current?.focus()
           }}
         />
+        {/* The blank strip that is left of the buttons: with a title that fills
+            the bar, this is the one part of it the reader can grab. */}
+        <span className="note-head-grip" aria-hidden="true" />
         <button
           type="button"
           className="note-act note-act-danger"
@@ -1063,15 +1258,37 @@ export function Notebook() {
         text={note.text}
         initialCaret={caretRef.current}
         focusAt={focusAt}
+        highlight={marks.highlight}
         onText={(value) => apply(note.id, { text: value })}
         onCaret={(offset) => {
           caretRef.current = offset
           carets.current.set(note.id, offset)
         }}
-        onBlur={() => void flush()}
+        onBlur={() => {
+          void flush()
+          // A press elsewhere takes the selection with it; the bar goes too.
+          // Pressing the bar itself never blurs the editor: it prevents the
+          // default on pointer down, so its buttons keep the selection alive.
+          setSelectionAt(null)
+        }}
         onFocused={() => setFocusAt(null)}
+        onSelection={readSelection}
+        onHighlight={highlightSelection}
         editorRef={editorRef}
       />
+      {selectionAt && (
+        <NoteFormatBar
+          placement={selectionAt}
+          current={markHere}
+          highlight={marks.highlight}
+          ink={marks.ink}
+          onApply={markSelection}
+          onRemember={rememberMark}
+          onClose={() => setSelectionAt(null)}
+          onRefocus={() => editorRef.current?.focus()}
+          bounds={panelRef.current}
+        />
+      )}
     </>
   )
 
@@ -1111,7 +1328,8 @@ export function Notebook() {
       <section
         id="note-panel"
         ref={panelRef}
-        className={`note-panel${open ? ' is-open' : ''}${dragging ? ' is-dragging' : ''}`}
+        className={`note-panel${open ? ' is-open' : ''}${dragging ? ' is-dragging' : ''}${altHeld ? ' is-alt' : ''}`}
+        {...panelHandlers}
         style={
           rect
             ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height }

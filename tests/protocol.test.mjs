@@ -154,7 +154,7 @@ test('ollama 把 contextLimit 写进 options.num_ctx，别的协议不带', () =
   assert.equal(JSON.stringify(body('anthropic', messages, { contextLimit: 32768 })).includes('num_ctx'), false)
 })
 
-test('deepseek 的 reasoning_content 只出现在最后一条 user 之后的工具轮次', () => {
+test('deepseek 的工具轮次每次都带着自己的 reasoning_content 重放', () => {
   const messages = [
     { role: 'user', content: '第一问' },
     { role: 'assistant', content: '', toolCalls: [call('o1')], reasoning: '旧的思考' },
@@ -164,8 +164,11 @@ test('deepseek 的 reasoning_content 只出现在最后一条 user 之后的工�
     { role: 'assistant', content: '', toolCalls: [call('n1')], reasoning: '新的思考' },
     { role: 'tool', toolCallId: 'n1', name: 'read', content: 'y' }
   ]
+  // Whether a round still followed the newest question used to decide this,
+  // which changed the bytes of an old message on the next turn and ended the
+  // provider's cached prefix right there. A round's reasoning is its own.
   const sent = openAIMessages(messages, { echoReasoning: true })
-  assert.equal(sent[1].reasoning_content, undefined)
+  assert.equal(sent[1].reasoning_content, '旧的思考')
   assert.equal(sent[5].reasoning_content, '新的思考')
   assert.equal(sent[5].tool_calls[0].function.arguments, '{"path": "a"}')
 
@@ -195,7 +198,7 @@ test('DeepSeek 官方地址上默认思考格式也回传 reasoning_content', ()
   ]
   // The provider was never declared `deepseek`: the host alone forces the echo.
   const sent = body('openai', messages, { baseURL: 'https://api.deepseek.com' })
-  assert.equal(sent.messages[1].reasoning_content, undefined)
+  assert.equal(sent.messages[1].reasoning_content, '旧的思考')
   assert.equal(sent.messages[5].reasoning_content, '新的思考')
 
   for (const baseURL of [

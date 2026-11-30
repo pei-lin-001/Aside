@@ -1,4 +1,10 @@
 import { useState } from 'react'
+import {
+  DEFAULT_PERMISSION_MODE,
+  PERMISSION_LABELS,
+  PERMISSION_MODES,
+  normalizePermissionMode
+} from '../../../shared/permissions'
 import type { Preset } from '../../../shared/types'
 import { askConfirm } from '../Confirm'
 import { Icon } from '../icons/Icon'
@@ -88,6 +94,31 @@ export function PresetsPage() {
                 value={settings.branchPresetId}
                 options={presetOptions}
                 onChange={(branchPresetId) => update({ branchPresetId })}
+              />
+            </div>
+          </div>
+          <div className="set-row">
+            <div className="set-label">权限模式</div>
+            <div className="set-control">
+              {/* The starting point for a new conversation. Each conversation
+                  can switch on its own, in the composer's foot. */}
+              <Select
+                ariaLabel="新对话的权限模式"
+                value={normalizePermissionMode(
+                  settings.preferences?.permission ?? DEFAULT_PERMISSION_MODE
+                )}
+                options={PERMISSION_MODES.map((mode) => ({
+                  value: mode,
+                  label: PERMISSION_LABELS[mode]
+                }))}
+                onChange={(permission) =>
+                  update({
+                    preferences: {
+                      ...settings.preferences,
+                      permission: normalizePermissionMode(permission)
+                    }
+                  })
+                }
               />
             </div>
           </div>

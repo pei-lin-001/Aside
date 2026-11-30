@@ -32,27 +32,31 @@ export function clampTemperature(kind: ProviderKind, raw: number): number {
 }
 
 /**
- * DeepSeek's thinking mode wants the reasoning of a tool round handed back while
- * the same question is still being worked on, and ignores it (or refuses it)
- * once a newer user message has started. So only assistant messages after the
- * last user message carry it, and only when the endpoint asks for it.
+ * DeepSeek's thinking mode wants the reasoning of a tool round handed back
+ * while the same question is still being worked on; a later user message drops
+ * it.
+ *
+ * Whether a round is "still being worked on" cannot depend on where the history
+ * ends now: that moves with every turn, and with it the bytes of a message the
+ * history already held. A request whose middle differs from the previous
+ * request stops being a cache hit at that message — the whole conversation
+ * after it is billed again. So the rule is a property of the round itself: it
+ * followed a tool result, so it is part of a tool loop, and it keeps its
+ * reasoning on every replay. The closing message of a tool loop has no call of
+ * its own and carries nothing either way.
  */
 export function openAIMessages(
   messages: ChatMessage[],
   options: { echoReasoning: boolean; attachmentData?: Record<string, AttachmentData> }
 ) {
-  let lastUser = -1
-  messages.forEach((message, index) => {
-    if (message.role === 'user') lastUser = index
-  })
-  return messages.map((message, index) => {
+  return messages.map((message) => {
     if (message.role === 'tool')
       return { role: 'tool', tool_call_id: message.toolCallId, content: message.content }
     if (message.role === 'assistant' && message.toolCalls?.length)
       return {
         role: 'assistant',
         content: message.content,
-        ...(options.echoReasoning && index > lastUser && message.reasoning
+        ...(options.echoReasoning && message.reasoning
           ? { reasoning_content: message.reasoning }
           : {}),
         tool_calls: message.toolCalls.map((call) => ({
@@ -164,6 +168,13 @@ export interface AnthropicMessage {
 /**
  * Anthropic wants alternating turns: the results of parallel tool calls all sit
  * in ONE user message, and an empty text block is rejected outright.
+ *
+ * Plain text is always written as a `text` block, never as a bare string. The
+ * cache breakpoint is put on the last block of the last message, and a string
+ * cannot carry one: it would be rewritten into a block when its message happens
+ * to be last and back into a string on the next request, so the byte after that
+ * message changed on every turn and the cached prefix ended there. One shape for
+ * every message keeps a conversation's bytes growing by appending only.
  */
 export function anthropicMessages(
   messages: ChatMessage[],
@@ -221,7 +232,10 @@ export function anthropicMessages(
       continue
     }
     if (!message.content.trim()) continue
-    out.push({ role: message.role, content: message.content })
+    // A text block even when there is no breakpoint on it this round: see the
+    // note above `anthropicMessages`. `cacheLastBlock` then only ever adds a
+    // key to a block, never reshapes the message.
+    out.push({ role: message.role, content: [{ type: 'text', text: message.content }] })
   }
   return out
 }
@@ -235,8 +249,9 @@ const EPHEMERAL = { type: 'ephemeral' } as const
 function cacheLastBlock(messages: AnthropicMessage[]): AnthropicMessage[] {
   const last = messages[messages.length - 1]
   if (!last) return messages
-  const blocks: AnthropicBlock[] =
-    typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : [...last.content]
+  const blocks: AnthropicBlock[] = Array.isArray(last.content)
+    ? [...last.content]
+    : [{ type: 'text', text: last.content }]
   if (!blocks.length) return messages
   blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: EPHEMERAL }
   return [...messages.slice(0, -1), { ...last, content: blocks }]

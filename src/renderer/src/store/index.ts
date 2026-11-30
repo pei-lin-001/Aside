@@ -22,6 +22,7 @@ const initialState = {
   view: { kind: 'conversation' } as const,
   openDoc: null,
   docJump: null,
+  trails: {},
   openDir: null,
   browser: null,
   quickOpen: false,

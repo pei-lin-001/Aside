@@ -15,6 +15,11 @@ import {
   forkDocThread,
   forkThread,
   inheritedNodes,
+  isBlankBranch,
+  parentFocus,
+  questionBefore,
+  removeThreads,
+  threadSubtree,
   isEmptyConversation,
   NO_ANSWER_NOTE,
   onlyLiveChanged,
@@ -1431,4 +1436,60 @@ test('对话：没有消息、旁支、笔记、草稿和附件才算空', () =>
     }
   }
   assert.equal(isEmptyConversation(stray), false)
+})
+
+test('空分支：没提问、没引文、没材料，也不算任何分支的父级', () => {
+  let session = createSession()
+  const main = session.mainThreadId
+  session = append(session, main, message('u1', 'user', '主问题'))
+  session = append(session, main, message('a1', 'assistant', '主回答'))
+
+  const opened = forkThread(session, main, 'a1', 'quick')
+  session = opened.session
+  // A branch opened and not typed in exists only as an input box.
+  assert.equal(isBlankBranch(session, session.threads[opened.threadId]), true)
+  assert.equal(isBlankBranch(session, session.threads[main]), false)
+
+  // A quoted branch keeps its material, so it is not blank.
+  const quoted = forkThread(session, main, 'a1', 'quick', '选中的一段')
+  assert.equal(isBlankBranch(quoted.session, quoted.session.threads[quoted.threadId]), false)
+
+  // A child keeps its parent on the tree even when the parent holds nothing.
+  const child = forkThread(session, opened.threadId, 'a1', 'quick')
+  assert.equal(isBlankBranch(child.session, child.session.threads[opened.threadId]), false)
+})
+
+test('删除分支带走它的子树，不碰对话自己的消息', () => {
+  const { session, mainThreadId, firstBranchId, nestedBranchId } = buildBranchTree()
+  const ids = threadSubtree(session, firstBranchId)
+  assert.deepEqual(ids, [firstBranchId, nestedBranchId])
+  // The main thread is never part of a subtree, even when asked for.
+  assert.deepEqual(threadSubtree(session, mainThreadId), [])
+
+  const next = removeThreads(session, ids)
+  assert.equal(next.threads[firstBranchId], undefined)
+  assert.equal(next.threads[nestedBranchId], undefined)
+  assert.ok(next.threads[mainThreadId])
+  // The branches' own messages go with them; the conversation's stay.
+  assert.equal(next.nodes.b1, undefined)
+  assert.equal(next.nodes.u1?.content, '主问题')
+})
+
+test('删掉正在看的分支，右栏回到它的上一层', () => {
+  const { session, mainThreadId, firstBranchId, nestedBranchId } = buildBranchTree()
+  // A branch of the main conversation goes back to the conversation itself.
+  assert.equal(parentFocus(session, firstBranchId), null)
+  // A branch of a branch goes back to that branch.
+  assert.equal(parentFocus(session, nestedBranchId), firstBranchId)
+  assert.equal(parentFocus(session, mainThreadId), null)
+})
+
+test('questionBefore：回答在它自己的线程里的上一问', () => {
+  const { session, firstBranchId, nestedBranchId } = buildBranchTree()
+  assert.equal(questionBefore(session, 'b2'), '分支追问')
+  assert.equal(questionBefore(session, 'a2'), '后续问题')
+  // A question has no question before it in its place.
+  assert.equal(questionBefore(session, 'b1'), '')
+  assert.equal(questionBefore(session, 'missing'), '')
+  assert.ok(session.threads[nestedBranchId])
 })

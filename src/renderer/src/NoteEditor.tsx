@@ -26,6 +26,9 @@ import {
   markdownLanguage
 } from '@codemirror/lang-markdown'
 import { insertQuote as quoteAt } from '../../shared/notes'
+import { BlockWidget } from './NoteBlockWidget'
+import { applyMark, markAt, type MarkColor, type MarkKind } from './noteMarks'
+import { openNoteHref } from './noteLinks'
 import { renderMath } from './mathRender'
 import {
   computeLivePreview,
@@ -71,6 +74,34 @@ const wrap = (mark: string) => (view: EditorView): boolean => {
 
 const bold = wrap('**')
 const italic = wrap('*')
+
+/**
+ * Applies a mark to every selection range in one transaction, so one press is
+ * one undo step. The ranges are edited back to front: an earlier edit would
+ * otherwise move the offsets of the ones after it.
+ */
+function applyMarks(view: EditorView, kind: MarkKind, color: MarkColor): boolean {
+  const text = view.state.doc.toString()
+  const ranges = view.state.selection.ranges
+  const placed = new Map<number, { from: number; to: number }>()
+  let next = text
+  const order = ranges.map((_, index) => index).sort((a, b) => ranges[b].from - ranges[a].from)
+  for (const index of order) {
+    const edit = applyMark(next, ranges[index], kind, color)
+    next = edit.text
+    placed.set(index, { from: edit.from, to: edit.to })
+  }
+  if (next === text) return false
+  const main = placed.get(view.state.selection.mainIndex) ?? [...placed.values()][0]
+  const change = changeBetween(text, next)
+  view.dispatch({
+    changes: change,
+    selection: EditorSelection.single(main.from, main.to),
+    scrollIntoView: true,
+    userEvent: 'input'
+  })
+  return true
+}
 
 /** The browser defaults that would otherwise take ⌘I and Escape away from us. */
 const browserKeys = defaultKeymap.filter(
@@ -355,6 +386,11 @@ function decorationsFor(preview: LivePreview, viewport: readonly TextRange[]): D
     )
   for (const math of preview.math) {
     if (math.active || !onScreen(math, viewport)) continue
+    // A display formula that owns whole lines is drawn by the answer's
+    // renderer along with the fences and tables; only one of the two may
+    // claim it.
+    if (math.kind === 'display' && preview.blocks.some((block) => block.from === math.from))
+      continue
     ranges.push(
       math.kind === 'inline'
         ? Decoration.replace({ widget: new InlineMathWidget(math) }).range(math.from, math.to)
@@ -366,11 +402,24 @@ function decorationsFor(preview: LivePreview, viewport: readonly TextRange[]): D
   }
   for (const table of preview.tables) {
     if (table.active || !onScreen(table, viewport)) continue
+    if (preview.blocks.some((block) => block.from === table.from)) continue
     ranges.push(
       Decoration.replace({ widget: new TableWidget(table), block: true }).range(
         table.from,
         table.to
       )
+    )
+  }
+  // The blocks: one React document each, mounted over the block's lines. An
+  // inline paragraph is one too — a tone, a chip and an inline drawing are the
+  // answer renderer's, not a markdown mark.
+  for (const block of [...preview.blocks, ...preview.inline]) {
+    if (!onScreen(block, viewport)) continue
+    ranges.push(
+      Decoration.replace({
+        widget: new BlockWidget(block, `note-${block.kind}-${block.from}`),
+        block: true
+      }).range(block.from, block.to)
     )
   }
 
@@ -498,6 +547,21 @@ export interface NoteEditorHandle {
   focus(): void
   /** Inserts a carried-in quote through the view's own transaction. */
   insertQuote(passage: string): ReturnType<typeof quoteAt> | null
+  /** Applies or lifts a highlighter/ink mark on the current selection. */
+  mark(kind: MarkKind, color: MarkColor): void
+  /** The kind and colour under the caret, for the format bar's pressed states. */
+  markHere(): { kind: MarkKind; color: MarkColor } | null
+  /** Where the selection is now, in the note's source and on screen. */
+  selection(): {
+    from: number
+    to: number
+    empty: boolean
+    /** The selection's end box, in viewport coordinates. */
+    box: { left: number; top: number; bottom: number } | null
+    /** The first and last selected line box: what the format bar keeps clear of. */
+    top: number | null
+    bottom: number | null
+  } | null
 }
 
 interface NoteEditorProps {
@@ -507,10 +571,16 @@ interface NoteEditorProps {
   initialCaret: number | null
   /** Set when a new note or a carried-in quote should take the keyboard. */
   focusAt: number | null
+  /** The reader's last highlighter colour; ⌘⇧H uses it. */
+  highlight: MarkColor
   onText: (text: string) => void
   onCaret: (offset: number) => void
   onBlur: () => void
   onFocused: () => void
+  /** The selection moved or the document changed: the bar re-reads it. */
+  onSelection?: () => void
+  /** ⌘⇧H: one mark, from inside the editor's own keymap. */
+  onHighlight?: () => void
   editorRef: RefObject<NoteEditorHandle | null>
 }
 
@@ -528,6 +598,9 @@ export function NoteEditor({
   onCaret,
   onBlur,
   onFocused,
+  highlight = 'yellow',
+  onSelection,
+  onHighlight,
   editorRef
 }: NoteEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -540,6 +613,9 @@ export function NoteEditor({
   const onCaretRef = useRef(onCaret)
   const onBlurRef = useRef(onBlur)
   const onFocusedRef = useRef(onFocused)
+  const onSelectionRef = useRef(onSelection)
+  const onHighlightRef = useRef(onHighlight)
+  const highlightRef = useRef(highlight)
 
   textRef.current = text
   initialCaretRef.current = initialCaret
@@ -547,6 +623,9 @@ export function NoteEditor({
   onCaretRef.current = onCaret
   onBlurRef.current = onBlur
   onFocusedRef.current = onFocused
+  onSelectionRef.current = onSelection
+  onHighlightRef.current = onHighlight
+  highlightRef.current = highlight
 
   const stateFor = (value: string, caret: number | null): EditorState => {
     const at = Math.min(Math.max(caret ?? 0, 0), value.length)
@@ -556,7 +635,21 @@ export function NoteEditor({
       extensions: [
         markdown({ base: markdownLanguage, addKeymap: false, completeHTMLTags: false }),
         history(),
-        keymap.of(editorKeys),
+        keymap.of([
+          // ⌘⇧H 马克笔: the reader's last highlighter colour.
+          {
+            key: 'Mod-Shift-h',
+            run: (view) => {
+              const request = onHighlightRef.current
+              if (request) {
+                request()
+                return true
+              }
+              return applyMarks(view, 'highlight', highlightRef.current as MarkColor)
+            }
+          },
+          ...editorKeys
+        ]),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({
           'aria-label': '笔记正文',
@@ -578,12 +671,20 @@ export function NoteEditor({
             return false
           },
           mousedown: (event) => {
-            if (!(event.metaKey || event.ctrlKey) || event.button !== 0) return false
+            if (event.button !== 0) return false
             const target = event.target
             if (!(target instanceof HTMLElement)) return false
             const link = target.closest<HTMLElement>('[data-href]')
             const href = link?.dataset.href
             if (!href) return false
+            // noteAppend：worker main — a note's link back to an answer stays in
+            // the window, so a plain click follows it. Every other address
+            // leaves for the system browser, which a modifier asks for.
+            if (openNoteHref(href)) {
+              event.preventDefault()
+              return true
+            }
+            if (!(event.metaKey || event.ctrlKey)) return false
             event.preventDefault()
             window.api.openLink(href)
             return true
@@ -630,6 +731,8 @@ export function NoteEditor({
             caretRef.current = head
             onCaretRef.current(head)
           }
+          // The format bar follows the selection and the words under it.
+          if (update.selectionSet || update.docChanged) onSelectionRef.current?.()
         })
       ]
     })
@@ -677,6 +780,22 @@ export function NoteEditor({
     })
   }, [noteId])
 
+  // noteAppend：worker main — the body can also change from outside the view
+  // (「存入笔记」 appends to the note that is open). The change is applied as the
+  // smallest edit and the selection is mapped through it, so the caret stays on
+  // the word the reader was typing and the scroller does not jump.
+  useEffect(() => {
+    if (idRef.current !== noteId) return
+    const view = viewRef.current
+    if (!view) return
+    const current = view.state.doc.toString()
+    if (text === current) return
+    const change = changeBetween(current, text)
+    if (change.from === change.to && !change.insert) return
+    const transaction = view.state.update({ changes: change, userEvent: 'input' })
+    view.dispatch({ ...transaction, selection: view.state.selection.map(transaction.changes) })
+  }, [text, noteId])
+
   useEffect(() => {
     if (focusAt === null) return
     const view = viewRef.current
@@ -713,6 +832,34 @@ export function NoteEditor({
         caretRef.current = inserted.caret
         view.focus()
         return inserted
+      },
+      mark: (kind, color) => {
+        const view = viewRef.current
+        if (view) applyMarks(view, kind, color)
+      },
+      markHere: () => {
+        const view = viewRef.current
+        if (!view) return null
+        const hit = markAt(view.state.doc.toString(), view.state.selection.main)
+        return hit ? { kind: hit.kind, color: hit.color } : null
+      },
+      selection: () => {
+        const view = viewRef.current
+        if (!view) return null
+        const range = view.state.selection.main
+        // `coordsAtPos` knows a line even while the caret itself is not drawn:
+        // CodeMirror hides the cursor as soon as a selection exists.
+        const box = range.empty ? null : view.coordsAtPos(range.to)
+        const start = range.empty ? null : view.coordsAtPos(range.from)
+        const end = box
+        return {
+          from: range.from,
+          to: range.to,
+          empty: range.empty,
+          box: box ? { left: box.left, top: box.top, bottom: box.bottom } : null,
+          top: start && end ? Math.min(start.top, end.top) : null,
+          bottom: start && end ? Math.max(start.bottom, end.bottom) : null
+        }
       }
     }
     return () => {

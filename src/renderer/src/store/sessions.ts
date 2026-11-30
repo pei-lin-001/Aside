@@ -65,6 +65,24 @@ function parkOpenSession(get: StoreGet): Partial<Store> {
   return parkSession(get())
 }
 
+/**
+ * Before another conversation takes the screen: a branch whose input box was
+ * opened and never typed in is not part of what is left behind. It was one
+ * keystroke away from being nothing, and it costs the reader a row on the tree
+ * every time they open the conversation.
+ */
+function settleBlankBranches(set: StoreSet, get: StoreGet): Partial<Store> {
+  const state = get()
+  const session = state.session
+  if (!session) return {}
+  const blanks = tree.blankBranches(session)
+  if (!blanks.length) return {}
+  const next = tree.removeThreads(session, blanks)
+  void persist(next)
+  const focused = state.focusThreadId && blanks.includes(state.focusThreadId)
+  return { session: next, ...(focused ? { focusThreadId: null } : {}) }
+}
+
 /** A conversation's runs die with it; nothing else is touched. */
 function abortSessionRuns(set: StoreSet, get: StoreGet, sessionId: string): void {
   const state = get()
@@ -125,7 +143,7 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     // A running conversation is parked, never stopped: it keeps streaming in
     // the background and the reader can come back to it.
     switchSeq += 1
-    const parked = parkOpenSession(get)
+    const parked = { ...parkOpenSession(get), ...settleBlankBranches(set, get) }
     const session = tree.createSession(projectId)
     set({
       ...parked,
@@ -156,7 +174,7 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     }
     const seq = ++switchSeq
     // The conversation left behind keeps its run and, if it has one, its copy.
-    const parked = parkOpenSession(get)
+    const parked = { ...parkOpenSession(get), ...settleBlankBranches(set, get) }
     const liveSessions = { ...(parked.liveSessions ?? get().liveSessions) }
     const adopted = liveSessions[id]
     if (adopted) {
@@ -240,9 +258,5 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     } catch (error) {
       reportError(error, { what: '删除对话' })
     }
-  },
-
-  focus(threadId) {
-    set({ focusThreadId: threadId })
   }
 })

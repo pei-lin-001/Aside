@@ -100,7 +100,11 @@ test('项目只在给了根目录时出现', () => {
 
   const withRoot = systemPromptFor({ root: '/tmp/demo' })
   assert.match(withRoot, /\/tmp\/demo/)
-  assert.match(withRoot, /写入要用户点允许/)
+  // Writes wait, run or are refused depending on the permission mode, so the
+  // prompt must not promise one of them: the mode is decided per request and
+  // this text is in the cached prefix, where it may never change.
+  assert.match(withRoot, /写入可能被拒绝/)
+  assert.doesNotMatch(withRoot, /用户点允许/)
   // The figure contract survives the project section.
   assert.ok(withRoot.includes(FIGURE_RULES))
 })

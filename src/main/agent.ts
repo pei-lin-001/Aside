@@ -1,8 +1,18 @@
-import type { ChatEvent, ChatMessage, ChatRequest, ToolCall, ToolSchema, WireToolCall } from '../shared/types'
+import type {
+  ChatEvent,
+  ChatMessage,
+  ChatRequest,
+  Session,
+  ToolCall,
+  ToolSchema,
+  WireToolCall
+} from '../shared/types'
+import type { PermissionMode } from '../shared/permissions'
+import { allowsWrites, refusalFor, runsWithoutAsking } from '../shared/permissions'
 import { streamChat } from './providers'
 import { keyForProvider } from './store'
 import { systemPromptFor } from '../shared/prompts'
-import { mutates, previewMutation, runTool } from './tools'
+import { mutates, previewMutation, runTool, type ToolScope } from './tools'
 import { toolSchemas } from '../shared/toolSchemas'
 import { toolSchemaTokens } from '../shared/tokens'
 import { MessageTokens, ToolResultBudget, roundCalls, stoppedRound, storedWire } from './turn'
@@ -14,6 +24,8 @@ export interface AgentHooks {
   onEvent: (event: ChatEvent) => void
   /** Asked before a write; resolves false when the reader says no or aborts. */
   approve: (call: ToolCall) => Promise<boolean>
+  /** The conversation on disk, for the branch-reading tool. */
+  session?: () => Promise<Session | null>
 }
 
 /** A short, human-readable argument line for the tool row. */
@@ -24,6 +36,10 @@ function describeArgs(name: string, args: Record<string, unknown>) {
   if (name === 'find')
     return `${String(args.pattern ?? '')}${args.path ? ` · ${String(args.path)}` : ''}`
   if (name === 'write' || name === 'edit') return String(args.path ?? '').trim() || '（未给出路径）'
+  if (name === 'branches') {
+    const id = String(args.id ?? '').trim()
+    return id ? `分支 ${id}` : '列出分支'
+  }
   return JSON.stringify(args)
 }
 
@@ -39,6 +55,10 @@ function parseArgs(raw: string) {
 /**
  * Runs one answer to completion: streams it, executes whatever filesystem
  * tools the model asked for, and feeds the results back until it stops asking.
+ *
+ * The permission mode is used here and nowhere else: the tool list and the
+ * system prompt below are the same in every mode, so switching one never
+ * changes a byte of the cached prefix.
  */
 export async function runTurn(
   req: ChatRequest,
@@ -47,10 +67,18 @@ export async function runTurn(
 ): Promise<void> {
   const { requestId } = req
   const root = req.root
-  // One tool set for main and branch alike: the history a branch inherits may
-  // already contain a write the reader approved, and a narrower set would make
-  // the same history mean two different things. Writes still need approval.
-  const tools: ToolSchema[] | undefined = root ? toolSchemas() : undefined
+  const mode: PermissionMode = req.permission ?? 'workspace'
+  // `full` is the only mode that leaves the project folder; the other three
+  // resolve every path against the root, exactly as before.
+  const scope: ToolScope = {
+    ...(root ? { root } : {}),
+    ...(mode === 'full' ? { anywhere: true } : {}),
+    ...(req.userData ? { userData: req.userData } : {})
+  }
+  // One tool set for main and branch, and for every mode: the history a branch
+  // inherits may already contain a write, and a narrower list would make the
+  // same history mean two different things (and break the cached prefix).
+  const tools: ToolSchema[] = toolSchemas()
   // One system prompt for main and branch alike: a branch inherits the main
   // column's messages, and providers only cache a prefix they have seen whole.
   const system: ChatMessage = {
@@ -71,7 +99,14 @@ export async function runTurn(
   const apiKey = await keyForProvider(req.provider)
   // Only new messages are tokenised, and the schema block is measured once.
   const tokens = new MessageTokens()
-  const schemaTokens = toolSchemaTokens(tools ?? [])
+  const schemaTokens = toolSchemaTokens(tools)
+  // The conversation file is read once per turn, and only if the model asks:
+  // a turn that never calls `branches` does not pay for it.
+  let loaded: Promise<Session | null> | undefined
+  const session = async () => {
+    loaded ??= hooks.session ? hooks.session() : Promise.resolve(null)
+    return loaded
+  }
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let text = ''
@@ -105,7 +140,6 @@ export async function runTurn(
       }
       return
     }
-    if (!root) throw new Error('这个模型要调用工具，在项目对话里再问')
 
     const assistant: ChatMessage = {
       role: 'assistant',
@@ -151,11 +185,26 @@ export async function runTurn(
 
       let outcome = { ok: false, text: '' }
       if (row.status === 'pending') {
-        let previewFingerprint: string
+        // The mode decides whether this write waits for a click. `read` refuses
+        // outright; `workspace`/`full` run it. The diff is still built either
+        // way: the row shows what was written, so the reader can see the change.
+        const refusal = refusalFor({
+          mode,
+          mutates: true,
+          ...(root ? { root } : {}),
+          ...(req.userData ? { options: { userData: req.userData } } : {})
+        })
+        if (refusal) {
+          // A path refusal may still be about the target; a mode refusal is not.
+          const denied: ToolCall = { ...row, status: 'error', output: refusal }
+          hooks.onEvent({ requestId, type: 'tool', call: denied })
+          answer(call, budget.take(refusal, left))
+          completed.push(call)
+          continue
+        }
+        let preview: { text: string; fingerprint: string }
         try {
-          const preview = await previewMutation(root, call.name, args)
-          row.preview = preview.text
-          previewFingerprint = preview.fingerprint
+          preview = await previewMutation(scope, call.name, args)
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           // Previewing reads the file, so a stop can land meanwhile; a row
@@ -168,37 +217,58 @@ export async function runTurn(
           continue
         }
         if (signal.aborted) break
-        hooks.onEvent({ requestId, type: 'tool', call: row })
-        const allow = await hooks.approve(row)
-        if (!allow) {
-          // A stop is not a refusal: stop() already settled the row, and the
-          // call never ran, so it does not belong in the wire.
-          if (signal.aborted) break
-          const denied = { ...row, status: 'denied' as const, output: '已拒绝' }
-          hooks.onEvent({ requestId, type: 'tool', call: denied })
-          answer(call, budget.take('用户拒绝了这次写入，文件没有改动', left))
-          completed.push(call)
-          continue
-        }
-        row.status = 'running'
-        hooks.onEvent({ requestId, type: 'tool', call: row })
-        // The allow click and the stop button can race: an aborted turn must
-        // not write after the reader has stopped it.
-        if (signal.aborted) {
-          hooks.onEvent({
-            requestId,
-            type: 'tool',
-            call: { ...row, status: 'error', output: '已停止，没有执行' }
+        row.preview = preview.text
+        // Where the write is allowed without asking, the row goes straight to
+        // running with its diff attached; the renderer marks it 已写入 once the
+        // result lands, and the diff stays inspectable.
+        if (runsWithoutAsking(mode) && allowsWrites(mode)) {
+          row.status = 'running'
+          hooks.onEvent({ requestId, type: 'tool', call: row })
+          if (signal.aborted) {
+            hooks.onEvent({ requestId, type: 'tool', call: { ...row, status: 'error', output: '已停止，没有执行' } })
+            break
+          }
+          outcome = await runTool(scope, call.name, args, {
+            signal,
+            fingerprint: preview.fingerprint,
+            ...(call.name === 'branches' ? { session: await session() } : {})
           })
-          break
+        } else {
+          hooks.onEvent({ requestId, type: 'tool', call: row })
+          const allow = await hooks.approve(row)
+          if (!allow) {
+            // A stop is not a refusal: stop() already settled the row, and the
+            // call never ran, so it does not belong in the wire.
+            if (signal.aborted) break
+            const denied = { ...row, status: 'denied' as const, output: '已拒绝' }
+            hooks.onEvent({ requestId, type: 'tool', call: denied })
+            answer(call, budget.take('用户拒绝了这次写入，文件没有改动', left))
+            completed.push(call)
+            continue
+          }
+          row.status = 'running'
+          hooks.onEvent({ requestId, type: 'tool', call: row })
+          // The allow click and the stop button can race: an aborted turn must
+          // not write after the reader has stopped it.
+          if (signal.aborted) {
+            hooks.onEvent({
+              requestId,
+              type: 'tool',
+              call: { ...row, status: 'error', output: '已停止，没有执行' }
+            })
+            break
+          }
+          outcome = await runTool(scope, call.name, args, {
+            signal,
+            fingerprint: preview.fingerprint
+          })
         }
-        outcome = await runTool(root, call.name, args, {
-          signal,
-          fingerprint: previewFingerprint
-        })
       } else {
         hooks.onEvent({ requestId, type: 'tool', call: row })
-        outcome = await runTool(root, call.name, args, { signal })
+        outcome = await runTool(scope, call.name, args, {
+          signal,
+          ...(call.name === 'branches' ? { session: await session() } : {})
+        })
       }
 
       const done: ToolCall = {

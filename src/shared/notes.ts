@@ -131,11 +131,15 @@ export function visibleNoteRows(
 
 /**
  * The words on a note's first visible line, with the markdown marks that only
- * mean something once it is typeset removed. Fences carry no words.
+ * mean something once it is typeset removed. Fences carry no words, and so does
+ * neither form of the reader's own marks: a highlight is its words, not its
+ * tag (see `renderer/src/noteMarks.ts` for the format itself).
  */
 function plainLines(text: string): string[] {
   return text
     .replace(/\r\n?/g, '\n')
+    .replace(/<\/?(?:mark|span)\b[^>]*>/gi, '')
+    .replace(/==([^=\n]+)==/g, '$1')
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith('```') && !line.startsWith('~~~'))

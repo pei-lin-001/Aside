@@ -1,13 +1,20 @@
 import type { ToolSchema } from './types'
 
 /**
- * The file tools the model may call inside a project, and nothing else. This is
- * data, not execution: the renderer needs the schemas to price the request, and
- * the main process needs them to send and dispatch. The tools themselves live in
+ * The tools the model may call, and nothing else. This is data, not execution:
+ * the renderer needs the schemas to price the request, and the main process
+ * needs them to send and dispatch. The tools themselves live in
  * `src/main/tools.ts`.
  *
- * Everything is resolved against one root and refused when it escapes — no
- * `..`, no absolute paths, no symlink that points elsewhere.
+ * One list for every conversation, every thread and every permission mode: a
+ * provider caches by the prefix it was given, and the tool block sits in it. A
+ * list that changed with a mode or a thread would end the hit at the tools, and
+ * a branch inheriting the main column's history would no longer be a cache hit
+ * either. What differs is what happens when a call arrives — see
+ * `src/shared/permissions.ts`.
+ *
+ * File tools are resolved against the conversation's project root; a
+ * conversation without one still receives them, and they say so when called.
  */
 
 export interface ToolSpec {
@@ -110,6 +117,17 @@ export const TOOL_SPECS: ToolSpec[] = [
         new: { type: 'string', description: 'Replacement text.' }
       },
       required: ['path', 'old', 'new']
+    }
+  },
+  {
+    name: 'branches',
+    description:
+      'Read this conversation’s branches. Without arguments: every branch (id, the passage it hung off, its title, rounds, last update). With an id: that branch’s whole question-and-answer text.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Branch id, as the list prints it.' }
+      }
     }
   }
 ]

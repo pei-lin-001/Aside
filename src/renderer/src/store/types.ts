@@ -1,6 +1,8 @@
 import type { StateCreator, StoreApi } from 'zustand'
 import type { ErrorAction, ErrorContext } from '../../../shared/errors'
 import type { Notice, NoticeKind } from '../../../shared/notice'
+import type { TrailMap } from '../fileTrail'
+import type { PermissionMode } from '../../../shared/permissions'
 import type { ForkExtras } from '../session'
 import type { StreamRun } from '../streamRuns'
 import type {
@@ -78,6 +80,8 @@ interface Store {
   openDoc: OpenDoc | null
   /** A quote's click waiting for the file view to take the reader there. */
   docJump: DocJump | null
+  /** The files behind and ahead of the open one, per project / conversation. */
+  trails: TrailMap
   /** The project directory a browse step listed. */
   openDir: OpenDir | null
   /** The rail's file popover; null is closed. */
@@ -141,6 +145,27 @@ interface Store {
   abortAll(): void
   fork(parentThreadId: string, nodeId: string, quote?: string): void
   focus(threadId: string | null): void
+  /** Deletes one branch and its descendants; the column steps back a layer. */
+  removeBranch(threadId: string): void
+  /**
+   * The branch of one answer the reader was in last, or null before any of
+   * them was opened. An answer's fork action goes back there, not to a new
+   * empty branch.
+   */
+  recentFork(parentThreadId: string, nodeId: string): string | null
+  /**
+   * Appends a passage of the conversation to the note the reader has open (a
+   * new note when none is), with a link back to the answer it came from.
+   */
+  keepInNote(input: {
+    nodeId: string
+    /** The question this answer belongs to, for the link's label. */
+    question?: string
+    /** The reader's selection as markdown; absent means the whole answer. */
+    markdown?: string
+  }): Promise<void>
+  /** Opens the conversation and the answer a note's link names. */
+  openAnswer(sessionId: string, nodeId: string): Promise<void>
   /**
    * Shows one file in the middle column. The session, the stream and the
    * margin's focus stay where they are: opening a file is not a move.
@@ -148,6 +173,11 @@ interface Store {
   openFile(doc: DocRef, file?: DocFile): Promise<void>
   /** Puts the conversation back in the middle column; the file's place is kept. */
   closeFile(): void
+  /** One step back / forward through this project's files, like a browser. */
+  goBackFile(): void
+  goForwardFile(): void
+  /** Shows a file a trail step names, without visiting it again. */
+  openTrailFile(doc: DocRef): Promise<void>
   /**
    * Applies the file rule after a conversation switch: keep the open file in
    * the same project, close it when leaving, restore the project's last file
@@ -188,6 +218,8 @@ interface Store {
   setConvoOpen(open: boolean): void
   setPreset(threadId: string, presetId: string): void
   setThinking(threadId: string, thinking: string): void
+  /** The conversation's permission mode; a branch follows it. */
+  setPermission(permission: PermissionMode): void
   ensureModelMeta(
     providerId: string,
     model: string,
@@ -229,12 +261,23 @@ export type BootSlice = Pick<Store, 'boot'>
 
 export type SessionsSlice = Pick<
   Store,
-  'newSession' | 'openSession' | 'removeSession' | 'nameSession' | 'focus'
+  'newSession' | 'openSession' | 'removeSession' | 'nameSession'
 >
 
 export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool' | 'abortAll'>
 
-export type ThreadsSlice = Pick<Store, 'fork' | 'setPreset' | 'setThinking'>
+export type ThreadsSlice = Pick<
+  Store,
+  | 'fork'
+  | 'focus'
+  | 'removeBranch'
+  | 'recentFork'
+  | 'keepInNote'
+  | 'openAnswer'
+  | 'setPreset'
+  | 'setThinking'
+  | 'setPermission'
+>
 
 export type FileSlice = Pick<
   Store,
@@ -250,6 +293,9 @@ export type FileSlice = Pick<
   | 'quoteDoc'
   | 'jumpToDoc'
   | 'clearDocJump'
+  | 'goBackFile'
+  | 'goForwardFile'
+  | 'openTrailFile'
 >
 
 export type BrowseSlice = Pick<

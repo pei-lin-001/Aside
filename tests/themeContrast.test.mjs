@@ -72,6 +72,8 @@ const BODY = ['ink', 'ink-2']
 /** Secondary text, marks and category inks: AA for normal text. */
 const TEXT = ['ink-3', 'ink-think', 'accent-ink', 'aside-ink', 'danger']
 const TONES = ['tone-1', 'tone-2', 'tone-3', 'tone-4', 'tone-5']
+/** The note's text inks: the reader's own marks, two themes each. */
+const FGS = ['fg-red', 'fg-orange', 'fg-green', 'fg-blue', 'fg-purple', 'fg-gray']
 
 test('两套主题的墨色在三种底色上都达到 WCAG 对比度', () => {
   for (const [name, theme] of Object.entries(THEMES)) {
@@ -89,6 +91,19 @@ test('两套主题的墨色在三种底色上都达到 WCAG 对比度', () => {
       }
     }
     assert.deepEqual(problems, [], `${name} 主题的对比度不足`)
+  }
+})
+
+test('笔记的字色在两套主题的纸面上都达到 WCAG AA', () => {
+  for (const [name, theme] of Object.entries(THEMES)) {
+    for (const token of FGS) {
+      const ink = theme.tokens[token]
+      assert.ok(ink, `${name} 主题缺少 --${token}`)
+      for (const surface of ['paper', 'paper-raise']) {
+        const ratio = contrast(ink, theme.tokens[surface])
+        assert.ok(ratio >= 4.5, `${name} 主题 --${token} on --${surface}: ${ratio.toFixed(2)}:1`)
+      }
+    }
   }
 })
 

@@ -12,7 +12,9 @@ import { excerptText, type DocumentExcerpt } from '../../shared/docExcerpt.ts'
 import { withQuotes } from '../../shared/messageQuotes.ts'
 import { docKey } from '../../shared/docRef.ts'
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
+import { stripInlineMarkdown } from './inlineText.ts'
 import { attachmentsTokens } from '../../shared/attachments.ts'
+import type { PermissionMode } from '../../shared/permissions.ts'
 import type {
   Anchor,
   AttachmentRef,
@@ -709,11 +711,17 @@ export function threadsForkedAt(session: Session, nodeId: string): Thread[] {
   return index.get(nodeId) ?? []
 }
 
+/**
+ * A branch's label: the first thing the reader asked in it, or the passage it
+ * was opened on. It is read on one line, so the markdown a question may carry
+ * is stripped and a formula keeps its TeX — the places that set it with a
+ * formula draw it themselves (`InlineText`).
+ */
 export function threadLabel(session: Session, thread: Thread): string {
   for (const id of thread.nodeIds) {
     const node = session.nodes[id]
     if (node?.role === 'user') {
-      if (node.content.trim()) return node.content.trim().slice(0, 28)
+      if (node.content.trim()) return stripInlineMarkdown(node.content, 28)
       if (node.attachments?.length) return '附件'
     }
   }
@@ -721,13 +729,82 @@ export function threadLabel(session: Session, thread: Thread): string {
   // in the tree and the breadcrumb until one is asked. A framed region has no
   // quote, so its page (or the fact that it is a frame) does.
   const quote = thread.quote?.trim().split('\n')[0].trim()
-  if (quote) return quote.slice(0, 28)
+  if (quote) return stripInlineMarkdown(quote, 28)
   if (thread.capture) {
     const locator = thread.anchor?.kind === 'doc' ? thread.anchor.locator : undefined
     if (locator?.kind === 'pdfRegion') return `第 ${locator.page} 页`
     return '框选'
   }
   return '新分支'
+}
+
+/**
+ * Whether a branch exists only because its input box was opened: nothing was
+ * ever asked in it. Such a thread is not part of the conversation — it is not
+ * listed, not counted, and not written to disk; closing it (or moving away from
+ * it) drops it. A branch that was never typed in but carries something worth
+ * keeping is not empty: a file aside's excerpt and capture are its material.
+ */
+export function isBlankBranch(session: Session, thread: Thread): boolean {
+  if (thread.id === session.mainThreadId) return false
+  if (thread.nodeIds.length) return false
+  // A branch that nothing hangs from yet: no quote, no file excerpt, no capture
+  // and no child branch of its own. A child is what keeps a parent on the tree
+  // when it is dropped.
+  if (thread.quote?.trim()) return false
+  if (thread.excerpt || thread.capture) return false
+  return !Object.values(session.threads).some((other) => other.parentThreadId === thread.id)
+}
+
+/** Every thread that goes when `threadId` is deleted: it and its descendants. */
+export function threadSubtree(session: Session, threadId: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const walk = (id: string) => {
+    if (seen.has(id) || id === session.mainThreadId) return
+    seen.add(id)
+    out.push(id)
+    for (const thread of Object.values(session.threads))
+      if (thread.parentThreadId === id) walk(thread.id)
+  }
+  walk(threadId)
+  return out
+}
+
+/**
+ * The aside a deleted branch leaves behind: its parent layer, which is the main
+ * conversation when the branch hung off it. Null when the parent is gone too,
+ * which the caller treats as "no focus".
+ */
+export function parentFocus(session: Session, threadId: string): string | null {
+  const parent = session.threads[threadId]?.parentThreadId ?? null
+  if (!parent || parent === session.mainThreadId) return null
+  return session.threads[parent] ? parent : null
+}
+
+
+/** Every thread no branch hangs from, and nothing was asked in. */
+export function blankBranches(session: Session): string[] {
+  return Object.values(session.threads)
+    .filter((thread) => isBlankBranch(session, thread))
+    .map((thread) => thread.id)
+}
+
+/**
+ * Removes branches and their descendants from the tree. The nodes they own go
+ * with them (they are that thread's messages), everything else stays: a branch
+ * is one path through the conversation, not a copy of it.
+ */
+export function removeThreads(session: Session, ids: readonly string[]): Session {
+  if (!ids.length) return session
+  const gone = new Set(ids)
+  const threads: Session['threads'] = {}
+  for (const [id, thread] of Object.entries(session.threads)) if (!gone.has(id)) threads[id] = thread
+  const nodes: Session['nodes'] = {}
+  const kept = new Set<string>()
+  for (const thread of Object.values(threads)) for (const id of thread.nodeIds) kept.add(id)
+  for (const [id, node] of Object.entries(session.nodes)) if (kept.has(id)) nodes[id] = node
+  return touch({ ...session, threads, nodes })
 }
 
 export interface ThreadRow {
@@ -795,6 +872,22 @@ export function threadOutline(session: Session): ThreadRow[] {
   descend(session.mainThreadId, 0, [], true)
   for (const id of Object.keys(session.threads)) if (!seen.has(id)) descend(id, 0, [], true)
   return rows
+}
+
+/**
+ * The question directly before an answer in its own thread. A note's link
+ * labels itself with it, so the line reads as the question the excerpt answers
+ * rather than as the excerpt's own first words.
+ */
+export function questionBefore(session: Session, nodeId: string): string {
+  for (const thread of Object.values(session.threads)) {
+    const at = thread.nodeIds.indexOf(nodeId)
+    if (at <= 0) continue
+    const node = session.nodes[thread.nodeIds[at - 1]]
+    if (node?.role === 'user' && node.content.trim()) return node.content
+    return ''
+  }
+  return ''
 }
 
 /** The thread itself or its nearest ancestor that is anchored in the document. */
@@ -962,6 +1055,28 @@ export function setThreadPreset(session: Session, threadId: string, presetId: st
       ...session.threads,
       [threadId]: { ...thread, presetId, thinking: undefined }
     }
+  })
+}
+
+/**
+ * The conversation's permission mode: one value the main column and every
+ * branch read. A branch that set its own keeps it, so a switch made while an
+ * aside was focused does not silently change the column beside it.
+ */
+export function setSessionPermission(session: Session, permission: PermissionMode): Session {
+  return touch({ ...session, permission })
+}
+
+export function setThreadPermission(
+  session: Session,
+  threadId: string,
+  permission: PermissionMode
+): Session {
+  const thread = session.threads[threadId]
+  if (!thread) return session
+  return touch({
+    ...session,
+    threads: { ...session.threads, [threadId]: { ...thread, permission } }
   })
 }
 
