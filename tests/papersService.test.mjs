@@ -132,10 +132,29 @@ function fakeTranslator({ fail = () => false } = {}) {
   }
 }
 
+/**
+ * A temp folder for one test, removed when it ends.
+ *
+ * The removal retries and never throws. `node:test` runs `t.after` hooks in
+ * registration order and stops the whole list at the first rejection, and this
+ * hook is always registered before the service and the fake MinerU: a write
+ * still landing in the folder when the hook fires would throw `ENOTEMPTY` and
+ * leave both of them running, which is a test process that never exits. The
+ * folder is disposable, so a late removal that still cannot empty it is not the
+ * test's business.
+ */
 async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'aside-service-'))
   t.after(async () => {
-    await rm(root, { recursive: true, force: true })
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      try {
+        await rm(root, { recursive: true, force: true })
+        return
+      } catch (error) {
+        if (error?.code !== 'ENOTEMPTY') return
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    }
   })
   return root
 }

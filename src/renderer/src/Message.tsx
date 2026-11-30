@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { AnimatePresence } from 'motion/react'
 import { useShallow } from 'zustand/shallow'
 import { canOpenProjectFile } from '../../shared/docRef'
 import { quotePath, quotePlace, quotesOf } from '../../shared/messageQuotes'
@@ -9,11 +10,16 @@ import { InlineText } from './inlineRender'
 import { messagePieces } from './inlineText'
 import { renderMath } from './mathRender'
 import { MOTION, SPRING, linearEasing, prefersReducedMotion } from './motion.ts'
-import { ErrorNote } from './ErrorNote'
+import { PickChip } from './PickChip'
+import { useHeld } from './pop'
+import { ErrorBlock } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
 import { estimateMessageHeight } from './contentVisibility'
 import { LiveMarkdown, MarkdownView } from './Markdown'
 import { QuoteCard } from './QuoteCard'
+import { Row } from './Row'
+import { PresenceList } from './PresenceList'
+import { SwapIcon } from './SwapIcon'
 import {
   elapsedSeconds,
   liveSteps,
@@ -75,20 +81,23 @@ function Thoughts({ reasoning, live }: { reasoning: string; live: boolean }) {
         <span>思考</span>
         <span className="think-count">{chars > 999 ? `${(chars / 1000).toFixed(1)}k` : chars} 字</span>
       </button>
-      {open && (
-        <div
-          className="think-body"
-          ref={body}
-          onScroll={(event) => {
-            const element = event.currentTarget
-            stick.current =
-              element.scrollHeight - element.scrollTop - element.clientHeight < 24
-          }}
-        >
-          {reasoning}
+      {/* Kept mounted so the fold has a height to go back to; `visibility`
+          inside `disclose` keeps the closed body out of the keyboard's reach. */}
+      <div className={`disclose${open ? ' is-open' : ''}`}>
+        <div>
+          <div
+            className="think-body disclose-in"
+            ref={body}
+            onScroll={(event) => {
+              const element = event.currentTarget
+              stick.current =
+                element.scrollHeight - element.scrollTop - element.clientHeight < 24
+            }}
+          >
+            {reasoning}
+          </div>
         </div>
-      )}
-    </div>
+      </div>    </div>
   )
 }
 
@@ -128,10 +137,15 @@ function ToolRow({
   const place = project && target ? { path: target.path, open: project.open } : undefined
   return (
     <div
-      className={`tool is-${call.status} ${call.status === 'pending' || open ? 'is-open' : ''}`}
+      // `has-body` is what tells the chevron there is something to unfold: a row
+      // with no output is a single line and must not wear one.
+      className={`tool is-${call.status} ${call.status === 'pending' || open ? 'is-open' : ''}${
+        call.preview || call.output ? ' has-body' : ''
+      }`}
       onClick={call.status === 'pending' ? undefined : toggle}
     >
       <div className="tool-head">
+        <Icon name="chevron" size="sm" className="tool-chevron" />
         <Icon name={TOOL_ICON[call.name] ?? 'process'} size="sm" />
         <span className="tool-name">{TOOL_NAME[call.name] ?? call.name}</span>
         {place ? (
@@ -186,15 +200,19 @@ function ToolRow({
           like any other, and opening it shows the same diff the reader would
           have approved. */}
       {call.status !== 'pending' && call.status !== 'error' && call.preview && open && (
-        <pre className="tool-out" aria-label="文件改动">
-          {call.preview}
-        </pre>
-      )}
-      {call.status === 'error' && call.output && (
-        <div className="tool-out tool-error">
-          <ErrorNote raw={call.output} />
+        <div className="disclose-mount">
+          <pre className="tool-out disclose-in" aria-label="文件改动">
+            {call.preview}
+          </pre>
         </div>
       )}
+      {/* A tool's failure keeps its row; the block rises in and fades out like
+          any other error. `className` is the row's own wash, not the default. */}
+      <ErrorBlock
+        open={call.status === 'error' && Boolean(call.output)}
+        raw={call.output ?? ''}
+        className="tool-out tool-error"
+      />
       {call.status !== 'error' && call.status !== 'pending' && call.output && (
         <pre className="tool-out">{call.output}</pre>
       )}
@@ -263,10 +281,11 @@ function ToolRun({
     <div className="tool-run">
       <button
         type="button"
-        className="tool-run-head"
+        className={`tool-run-head${expanded ? ' is-open' : ''}`}
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
       >
+        <Icon name="chevron" size="sm" className="tool-run-chevron" />
         <Icon name="process" size="sm" />
         <span className="tool-run-count">
           {calls.length} 次调用{running ? ' · 执行中' : ''}
@@ -274,18 +293,22 @@ function ToolRun({
         <span className="tool-run-summary">{runSummary(calls)}</span>
         {failed > 0 && <span className="tool-run-bad">{failed} 失败</span>}
       </button>
+      {/* Mounted on demand (each row is a full ToolRow), so the fold opens by
+          keyframes: there is no element to transition from. */}
       {expanded && (
-        <div className="tool-run-list">
-          {calls.map((call) => (
-            <ToolRow
-              key={call.id}
-              call={call}
-              open={open(call.id)}
-              toggle={() => toggle(call.id)}
-              approve={approve}
-              target={targets[call.id]}
-            />
-          ))}
+        <div className="disclose-mount">
+          <div className="tool-run-list disclose-in">
+            {calls.map((call) => (
+              <ToolRow
+                key={call.id}
+                call={call}
+                open={open(call.id)}
+                toggle={() => toggle(call.id)}
+                approve={approve}
+                target={targets[call.id]}
+              />
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -550,30 +573,36 @@ function ProcessFold({
         )}
       </button>
       <LivePreview steps={steps} shown={Boolean(live) && !answering && !open} />
+      {/* The body mounts on demand: an open fold renders markdown, highlights
+          code and draws figures, which is not worth paying for a closed one.
+          `disclose-mount` opens the row by keyframes so the height still grows
+          instead of jumping. */}
       {open && (
-        <div className="process-body">
-          {chunks.map((part, index) =>
-            part.kind === 'text' ? (
-              <div className="process-text" key={index}>
-                <MarkdownView content={part.text} scope={`${nodeId}-process-${index}`} />
-              </div>
-            ) : part.kind === 'reasoning' ? (
-              <Thoughts
-                key={index}
-                reasoning={part.text}
-                live={thinkingLive && index === chunks.length - 1}
-              />
-            ) : (
-              <ToolRun
-                key={part.calls[0].id}
-                calls={part.calls}
-                open={openTools}
-                toggle={toggleTool}
-                approve={approve}
-                targets={targets}
-              />
-            )
-          )}
+        <div className="disclose-mount">
+          <div className="process-body disclose-in">
+            {chunks.map((part, index) =>
+              part.kind === 'text' ? (
+                <div className="process-text" key={index}>
+                  <MarkdownView content={part.text} scope={`${nodeId}-process-${index}`} />
+                </div>
+              ) : part.kind === 'reasoning' ? (
+                <Thoughts
+                  key={index}
+                  reasoning={part.text}
+                  live={thinkingLive && index === chunks.length - 1}
+                />
+              ) : (
+                <ToolRun
+                  key={part.calls[0].id}
+                  calls={part.calls}
+                  open={openTools}
+                  toggle={toggleTool}
+                  approve={approve}
+                  targets={targets}
+                />
+              )
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -594,26 +623,29 @@ const ForkChips = memo(function ForkChips({
 }) {
   const session = useChat((s) => s.session)
   const focus = useChat((s) => s.focus)
-  if (!session) return null
-  const forks: Thread[] = threadsForkedAt(session, nodeId)
-  if (!forks.length) return null
+  const forks: Thread[] = session ? threadsForkedAt(session, nodeId) : NO_FORKS
+  // A chip added is a chip the reader can see arrive; one removed gives its
+  // width back to the row. The list itself closes when the last one goes.
   return (
-    <div className="fork-list">
-      {forks.map((thread) => (
-        <button
-          key={thread.id}
-          type="button"
-          className="fork-chip"
-          onClick={() => focus(thread.id)}
-        >
-          <Icon name="fork" size="sm" />
-          <span className="fork-chip-label">
-            <InlineText text={threadLabel(session, thread)} max={28} />
-          </span>
-          {thread.nodeIds.length === 0 && <span className="fork-chip-dot" />}
-        </button>
-      ))}
-    </div>
+    <AnimatePresence initial={false}>
+      {forks.length > 0 && (
+        <Row key="forks" className="fork-list">
+          <PresenceList>
+            {forks.map((thread) => (
+              <Row key={thread.id} className="fork-slot" axis="x">
+                <button type="button" className="fork-chip" onClick={() => focus(thread.id)}>
+                  <Icon name="fork" size="sm" />
+                  <span className="fork-chip-label">
+                    <InlineText text={threadLabel(session!, thread)} max={28} />
+                  </span>
+                  {thread.nodeIds.length === 0 && <span className="fork-chip-dot" />}
+                </button>
+              </Row>
+            ))}
+          </PresenceList>
+        </Row>
+      )}
+    </AnimatePresence>
   )
 })
 
@@ -712,6 +744,9 @@ export const Message = memo(function Message({
   const question = useChat((s) => (s.session ? questionBefore(s.session, node.id) : ''))
   const article = useRef<HTMLElement>(null)
   const [picked, setPicked] = useState<PickedPassage | null>(null)
+  // The row leaves through its exit, so the place it was shown at is held for
+  // one departure after the selection that put it there is gone.
+  const pickedAt = useHeld(picked, MOTION.popOut * 1000)
   const [copied, setCopied] = useState(false)
   const [openTools, setOpenTools] = useState<string[]>([])
   const [processOpen, setProcessOpen] = useState(false)
@@ -801,17 +836,15 @@ export const Message = memo(function Message({
             {streaming && <span className="caret" aria-label="正在生成" />}
           </>
         )}
-        {node.error && (
-          <div className="msg-error">
-            <ErrorNote
-              raw={node.error}
-              context={{
-                ...(provider ? { provider } : {}),
-                ...(node.model ? { model: node.model } : {})
-              }}
-            />
-          </div>
-        )}
+        <ErrorBlock
+          open={Boolean(node.error)}
+          raw={node.error ?? ''}
+          className="msg-error"
+          context={{
+            ...(provider ? { provider } : {}),
+            ...(node.model ? { model: node.model } : {})
+          }}
+        />
         {/* One row for every action on an answer; the fork is an action like
             copy and retry, so it shares their box and still appears when an
             empty answer leaves nothing to copy. */}
@@ -825,7 +858,7 @@ export const Message = memo(function Message({
                 aria-label={copied ? '已复制' : '复制'}
                 data-name={copied ? '已复制' : '复制'}
               >
-                <Icon name={copied ? 'check' : 'copy'} />
+                <SwapIcon from="copy" to="check" swapped={copied} />
               </button>
             )}
             {canKeep && (
@@ -873,46 +906,49 @@ export const Message = memo(function Message({
         )}
         {forked && <ForkChips nodeId={node.id} threadId={threadId} />}
       </div>
-      {picked &&
+      {pickedAt &&
         createPortal(
           // Two actions on one passage, side by side: ask beside it, or keep it.
           // 分支 stays the one solid vermilion mark; 存入笔记 is a paper chip, so
-          // the two never read as one button.
-          <div className="pick-acts" style={{ left: picked.x, top: picked.y }}>
-            <button
-              type="button"
-              className="fork-pick"
-              // The press must not touch the selection the chip is about to read.
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                const quote = selectionMarkdown(picked.range)
-                // The reader acted on the selection, so the chip and the claim on
-                // it go together: no press after this may bring it back.
-                releasePick()
-                setPicked(null)
-                if (!quote) return
-                fork(threadId, node.id, quote)
-                window.getSelection()?.removeAllRanges()
-              }}
-            >
-              <Icon name="fork" size="sm" /> 分支
-            </button>
-            <button
-              type="button"
-              className="note-pick"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                const markdown = selectionMarkdown(picked.range)
-                releasePick()
-                setPicked(null)
-                if (!markdown) return
-                void keepInNote({ nodeId: node.id, question, markdown })
-                window.getSelection()?.removeAllRanges()
-              }}
-            >
-              <Icon name="note" size="sm" /> 存入笔记
-            </button>
-          </div>,
+          // the two never read as one button. `pickedAt` outlives `picked` by one
+          // exit, so the row leaves where the reader saw it.
+          <PickChip open={Boolean(picked)} at={pickedAt}>
+            <div className="pick-acts">
+              <button
+                type="button"
+                className="fork-pick"
+                // The press must not touch the selection the chip is about to read.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  const quote = picked && selectionMarkdown(picked.range)
+                  // The reader acted on the selection, so the chip and the claim on
+                  // it go together: no press after this may bring it back.
+                  releasePick()
+                  setPicked(null)
+                  if (!quote) return
+                  fork(threadId, node.id, quote)
+                  window.getSelection()?.removeAllRanges()
+                }}
+              >
+                <Icon name="fork" size="sm" /> 分支
+              </button>
+              <button
+                type="button"
+                className="note-pick"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  const markdown = picked && selectionMarkdown(picked.range)
+                  releasePick()
+                  setPicked(null)
+                  if (!markdown) return
+                  void keepInNote({ nodeId: node.id, question, markdown })
+                  window.getSelection()?.removeAllRanges()
+                }}
+              >
+                <Icon name="note" size="sm" /> 存入笔记
+              </button>
+            </div>
+          </PickChip>,
           document.body
         )}
     </article>

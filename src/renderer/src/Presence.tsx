@@ -1,6 +1,34 @@
-import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from 'motion/react'
-import type { ReactNode } from 'react'
-import { presenceSpec, type PresenceFrame, type PresenceKind, type Transition } from './motion.ts'
+import { AnimatePresence, motion, type HTMLMotionProps } from 'motion/react'
+import { useEffect, useState, type ReactNode, type Ref } from 'react'
+import {
+  prefersReducedMotion,
+  presenceSpec,
+  type PresenceFrame,
+  type PresenceKind,
+  type Transition
+} from './motion.ts'
+
+/**
+ * The reader's setting, live.
+ *
+ * Motion's own hook reads the media query once, at the first render of the app,
+ * and its `useState` never asks again — so a surface opened after the setting
+ * was changed mid-session would still scale and slide. This is the same query,
+ * subscribed: the media query fires on every change, and one state update is
+ * all a surface needs to be asked again.
+ */
+function useReduced(): boolean {
+  const [reduced, setReduced] = useState(prefersReducedMotion)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = () => setReduced(query.matches)
+    query.addEventListener('change', onChange)
+    onChange()
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+  return reduced
+}
 
 /**
  * The one way a surface enters and leaves.
@@ -15,6 +43,7 @@ import { presenceSpec, type PresenceFrame, type PresenceKind, type Transition } 
  */
 
 type Side = 'left' | 'right'
+type Axis = 'x' | 'y'
 
 /** A preset as Motion's transition object. */
 function transitionOf(transition: Transition) {
@@ -35,6 +64,9 @@ function styleOf(frame: PresenceFrame): Record<string, string | number> {
   if (frame.y !== undefined) style.y = frame.y
   if (frame.scale !== undefined) style.scale = frame.scale
   if (frame.height !== undefined) style.height = frame.height
+  if (frame.width !== undefined) style.width = frame.width
+  if (frame.marginRight !== undefined) style.marginRight = frame.marginRight
+  if (frame.pointerEvents !== undefined) style.pointerEvents = frame.pointerEvents
   return style
 }
 
@@ -45,8 +77,32 @@ export interface PresenceProps extends Omit<HTMLMotionProps<'div'>, 'ref'> {
   kind: PresenceKind
   /** Which edge a panel comes from. */
   side?: Side
+  /** Which dimension a `collapse` opens along. Default `y`. */
+  axis?: Axis
+  /**
+   * A panel's resting width, in px. Given, the panel keeps its own width and
+   * gives back the space it takes through a negative margin, so the column
+   * beside it narrows and widens with the panel instead of snapping at one end.
+   */
+  gutter?: number
+  /**
+   * Whether the first frame is the entrance's starting shape.
+   *
+   * False is right for a `Presence` that is always mounted and only switches
+   * `open`: the surface was already on screen, and a page that animates itself
+   * on load is noise. A caller that unmounts the whole `Presence` while closed
+   * — a portal that only exists while its state does — must pass `true`, or
+   * `AnimatePresence` treats the reopening as a first render and skips the
+   * entrance, leaving the surface with a departure and no arrival.
+   */
+  initial?: boolean
   /** The element to render. A div by default. */
   as?: 'div' | 'nav' | 'aside' | 'section' | 'li' | 'header' | 'footer'
+  /**
+   * The animated element itself, not a wrapper: a surface that asks whether a
+   * press landed inside it has to hold the node that is on screen.
+   */
+  ref?: Ref<HTMLDivElement>
   children?: ReactNode
 }
 
@@ -60,18 +116,23 @@ export function Presence({
   open,
   kind,
   side,
+  axis = 'y',
+  gutter,
+  initial = false,
   as = 'div',
+  ref,
   children,
   ...rest
 }: PresenceProps) {
-  const reduced = useReducedMotion() ?? false
-  const spec = presenceSpec(kind, { reduced, side })
+  const reduced = useReduced()
+  const spec = presenceSpec(kind, { reduced, side, axis, ...(gutter !== undefined ? { gutter } : {}) })
   const Component = motion[as] as typeof motion.div
 
   return (
-    <AnimatePresence initial={false}>
+    <AnimatePresence initial={initial}>
       {open && (
         <Component
+          ref={ref}
           initial={styleOf(spec.initial)}
           animate={styleOf(spec.animate)}
           exit={styleOf(spec.exit)}
@@ -90,14 +151,23 @@ export function Presence({
  * closes — a panel toggled by a class, a row that only changes height.
  *
  * ```tsx
- * <motion.aside {...presence('panel', open, 'right')} className="margin">…
+ * <motion.aside {...presence('panel', open, { side: 'right' })} className="margin">…
  * ```
  * Spread onto a `motion.*` element: `initial={false}` keeps the first paint
  * from animating, `data-state` lets CSS own whatever is not motion.
  */
-export function presence(kind: PresenceKind, open: boolean, side?: Side) {
-  const reduced = useReducedMotion() ?? false
-  const spec = presenceSpec(kind, { reduced, side })
+export function presence(
+  kind: PresenceKind,
+  open: boolean,
+  { side, axis = 'y', gutter }: { side?: Side; axis?: Axis; gutter?: number } = {}
+) {
+  const reduced = useReduced()
+  const spec = presenceSpec(kind, {
+    reduced,
+    side,
+    axis,
+    ...(gutter !== undefined ? { gutter } : {})
+  })
   return {
     initial: false as const,
     animate: open ? styleOf(spec.animate) : styleOf(spec.exit),

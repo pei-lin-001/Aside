@@ -32,10 +32,14 @@ import {
   takeQuoteFocus,
   writeDraft
 } from './composerDraft'
+import { AnimatePresence } from 'motion/react'
 import { Icon } from './icons/Icon'
+import { Row } from './Row'
+import { PresenceList } from './PresenceList'
 import { QuoteCard } from './QuoteCard'
 import { Select } from './Select'
 import { StatsLine } from './StatsLine'
+import { SwapIcon } from './SwapIcon'
 import { ThinkSelect } from './ThinkSelect'
 import { permissionFor } from './permission'
 import { PERMISSION_LABELS, PERMISSION_MODES } from '../../shared/permissions'
@@ -308,54 +312,64 @@ export function Composer({
           onFiles(Array.from(event.dataTransfer.files))
         }}
       >
-        {quotes.length > 0 && (
-          <div className="quote-tray">
-            {quotes.map((quote) => (
-              <QuoteCard
-                key={quote.id}
-                text={quote.text}
-                path={quotePath(quote.doc)}
-                place={quotePlace(quote.locator)}
-                scope={`${composerKey}-${quote.id}`}
-                voice="composer"
-                onRemove={() => removeQuote(composerKey, quote.id)}
-              />
-            ))}
-          </div>
-        )}
-        {attachments.length > 0 && (
-          <div className="attach-tray">
-            {attachments.map((item) => {
-              const ref = item.ref
-              if (!ref)
-                return (
-                  <AttachmentReading
-                    key={item.key}
-                    item={item}
-                    onRemove={() => remove(item.key)}
-                  />
-                )
-              return ref.kind === 'image' ? (
-                <AttachmentThumb
-                  key={item.key}
-                  image={ref}
-                  preview={item.preview}
-                  muted={blocked.has(ref.id)}
-                  onRemove={() => remove(item.key)}
-                  onOpen={() => openImage(ref)}
-                />
-              ) : (
-                <AttachmentChip
-                  key={item.key}
-                  file={ref}
-                  muted={blocked.has(ref.id)}
-                  onRemove={() => remove(item.key)}
-                  onOpen={() => openAttachment(ref)}
-                />
-              )
-            })}
-          </div>
-        )}
+        {/* A passage added is a row added: it opens its height and pushes the
+            words down; removing it gives that height back. */}
+        <AnimatePresence initial={false}>
+          {quotes.length > 0 && (
+            <Row key="quotes" className="quote-tray">
+              <PresenceList>
+                {quotes.map((quote) => (
+                  <Row key={quote.id} className="quote-slot">
+                    <QuoteCard
+                      text={quote.text}
+                      path={quotePath(quote.doc)}
+                      place={quotePlace(quote.locator)}
+                      scope={`${composerKey}-${quote.id}`}
+                      voice="composer"
+                      onRemove={() => removeQuote(composerKey, quote.id)}
+                    />
+                  </Row>
+                ))}
+              </PresenceList>
+            </Row>
+          )}
+        </AnimatePresence>
+        {/* Each item opens along its own width and closes again: the tray is a
+            row, so a chip leaving gives its space back instead of the next one
+            jumping into it. The list itself closes the same way. */}
+        <AnimatePresence initial={false}>
+          {attachments.length > 0 && (
+            <Row key="tray" className="attach-tray" axis="y">
+              <PresenceList>
+                {attachments.map((item) => {
+                  const ref = item.ref
+                  return (
+                    <Row key={item.key} className="attach-slot" axis="x">
+                      {!ref ? (
+                        <AttachmentReading item={item} onRemove={() => remove(item.key)} />
+                      ) : ref.kind === 'image' ? (
+                        <AttachmentThumb
+                          image={ref}
+                          preview={item.preview}
+                          muted={blocked.has(ref.id)}
+                          onRemove={() => remove(item.key)}
+                          onOpen={() => openImage(ref)}
+                        />
+                      ) : (
+                        <AttachmentChip
+                          file={ref}
+                          muted={blocked.has(ref.id)}
+                          onRemove={() => remove(item.key)}
+                          onOpen={() => openAttachment(ref)}
+                        />
+                      )}
+                    </Row>
+                  )
+                })}
+              </PresenceList>
+            </Row>
+          )}
+        </AnimatePresence>
         <textarea
           ref={area}
           className="composer-input"
@@ -436,28 +450,19 @@ export function Composer({
               </button>
             )}
           </div>
-          {streaming ? (
-            <button
-              type="button"
-              className="send send-stop"
-              onClick={() => stop(threadId)}
-              aria-label="停止生成"
-              data-name="停止生成"
-            >
-              <Icon name="stop" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="send"
-              onClick={submit}
-              disabled={reading || (!text.trim() && !refs.length && !quotes.length)}
-              aria-label="发送"
-              data-name="发送"
-            >
-              <Icon name="send" />
-            </button>
-          )}
+          {/* One disc, two states: the glyph crosses over and the colour
+              follows, so a run starting looks like the same button changing
+              rather than one button replacing another. */}
+          <button
+            type="button"
+            className={`send${streaming ? ' send-stop' : ''}`}
+            onClick={streaming ? () => stop(threadId) : submit}
+            disabled={!streaming && (reading || (!text.trim() && !refs.length && !quotes.length))}
+            aria-label={streaming ? '停止生成' : '发送'}
+            data-name={streaming ? '停止生成' : '发送'}
+          >
+            <SwapIcon from="send" to="stop" swapped={streaming} />
+          </button>
         </div>
       </div>
       <StatsLine threadId={threadId} />

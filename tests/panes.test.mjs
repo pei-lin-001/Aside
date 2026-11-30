@@ -33,7 +33,7 @@ test('中栏只有文件：FileView 不经过对话的壳', async () => {
   // dock keep working over a file.
   assert.match(
     source,
-    /className="pane-scroll page-scroll file-scroll"/,
+    /className="pane-scroll page-scroll file-scroll( [\w-]+)?"/,
     'FileView 的滚动容器不再是 pane-scroll + page-scroll'
   )
 })

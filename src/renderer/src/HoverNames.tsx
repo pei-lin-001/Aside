@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { placeNameTip, type Anchor, type TipPlacement } from './nameTip'
+import { exitMs, useHeld } from './pop'
 import { watchTransients } from './transient'
 
 /**
@@ -18,12 +19,60 @@ interface Tip {
   anchor: Anchor
 }
 
+/**
+ * The tip's two painted states.
+ *
+ * A name has to be in the document before it can be placed — its width decides
+ * where it goes — and `Presence` only mounts what it is given, so the entrance
+ * and the departure are a `data-phase` attribute the sheet's rule reads. The
+ * phases are: `enter` (mounted at the closed shape, transition still off, so
+ * the first paint is the frame it starts from), `open` (the transition is on),
+ * `exit` (on, back at the closed shape), `gone` (the caller unmounts it).
+ *
+ * Closing during the entrance goes straight to `exit`: the transition is
+ * already on, so the tip leaves from wherever the fade had got to.
+ */
+type Phase = 'enter' | 'open' | 'exit' | 'gone'
+
+function usePhase(live: boolean): Phase {
+  const [phase, setPhase] = useState<Phase>(live ? 'enter' : 'gone')
+
+  useEffect(() => {
+    if (live) {
+      setPhase('enter')
+      // The first frame paints the closed shape; the second switches the
+      // transition on with two values for the browser to interpolate.
+      let second = 0
+      const first = window.requestAnimationFrame(() => {
+        second = window.requestAnimationFrame(() => setPhase('open'))
+      })
+      return () => {
+        window.cancelAnimationFrame(first)
+        window.cancelAnimationFrame(second)
+      }
+    }
+    let timer = 0
+    setPhase((current) => {
+      if (current === 'gone') return current
+      timer = window.setTimeout(() => setPhase('gone'), exitMs(false))
+      return 'exit'
+    })
+    return () => window.clearTimeout(timer)
+  }, [live])
+
+  return phase
+}
+
 export function HoverNames() {
   const [tip, setTip] = useState<Tip | null>(null)
   const [placed, setPlaced] = useState<TipPlacement | null>(null)
   const tipRef = useRef<HTMLDivElement>(null)
   const timer = useRef<number | null>(null)
   const target = useRef<HTMLElement | null>(null)
+  // The departure is a fade, so the node outlives the decision to dismiss it:
+  // the words and the box are held for one exit while the phase runs out.
+  const phase = usePhase(tip !== null)
+  const shown = useHeld(tip, exitMs(false))
 
   useEffect(() => {
     const clear = () => {
@@ -132,11 +181,14 @@ export function HoverNames() {
   // The tip is laid out once out of sight, then placed with its real size: a
   // label that reads `展开对话列表` is wider than one that reads `笔记`.
   useLayoutEffect(() => {
-    if (!tip || placed || !tipRef.current) return
+    // `phase` is in the list because the node is not in the document until the
+    // entrance has started: a name that is measured on the render it arrives in
+    // would be measured before it exists.
+    if (!shown || placed || !tipRef.current) return
     const darwin = document.documentElement.dataset.platform === 'darwin'
     setPlaced(
       placeNameTip({
-        anchor: tip.anchor,
+        anchor: shown.anchor,
         tipWidth: tipRef.current.offsetWidth,
         tipHeight: tipRef.current.offsetHeight,
         viewportWidth: window.innerWidth,
@@ -145,15 +197,21 @@ export function HoverNames() {
         trafficLights: darwin ? MAC_LIGHTS : null
       })
     )
-  }, [tip, placed])
+  }, [shown, placed, phase])
 
-  if (!tip) return null
+  if (!shown || phase === 'gone') return null
   const style = placed
     ? { left: placed.x, top: placed.y }
     : { left: 0, top: 0, visibility: 'hidden' as const }
   return (
-    <div ref={tipRef} className="name-tip" style={style} role="tooltip">
-      {tip.text}
+    <div
+      ref={tipRef}
+      className="name-tip"
+      data-phase={phase}
+      style={style}
+      role="tooltip"
+    >
+      {shown.text}
     </div>
   )
 }

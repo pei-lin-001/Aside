@@ -11,7 +11,10 @@ import type { DocIndex } from '../../shared/types'
 import { useDismiss } from './dismiss'
 import { nameOf, parentOf, rankFiles } from './fileBrowser'
 import { Icon } from './icons/Icon'
+import { MOTION } from './motion'
 import { openProjectFile } from './openFile'
+import { useHeld } from './pop'
+import { Presence } from './Presence'
 import { recentOf } from './recentFiles'
 import { useChat } from './store'
 
@@ -40,6 +43,10 @@ export function QuickOpen() {
   // The dialog is its own scrim; there is no trigger button, so Escape and a
   // press on the backdrop close it and the field takes the keyboard back after.
   const dialog = useRef<HTMLDivElement>(null)
+  // Mounted for as long as either layer is on screen. The two read the same
+  // flag, so the veil and the panel always leave together; `show` keeps the
+  // project the panel was opened for, which `projectId` no longer is.
+  const show = useHeld(open ? (projectId ?? null) : null, MOTION.popOut * 1000)
 
   useDismiss({
     open: open && Boolean(projectId),
@@ -101,7 +108,8 @@ export function QuickOpen() {
   }, [open])
 
   const rows = useMemo(() => {
-    if (!open) return []
+    // Read while the panel is leaving too: the rows are what fades out.
+    if (!open && !show) return []
     if (query.trim()) {
       return docIndex ? rankFiles(docIndex.files, query, MAX_ROWS) : []
     }
@@ -109,7 +117,8 @@ export function QuickOpen() {
     // A recent file that has since been deleted is not a row that opens a file.
     const known = new Set(docIndex.files)
     return recents.filter((path) => known.has(path)).slice(0, RECENT_SHOWN)
-  }, [open, query, docIndex, recents])
+    // `show` is in the list so a closed dialog keeps its last rows.
+  }, [open, show, query, docIndex, recents])
 
   useEffect(() => {
     setActive(0)
@@ -124,11 +133,14 @@ export function QuickOpen() {
     row?.scrollIntoView({ block: 'nearest' })
   }, [active, rows.length])
 
-  if (!open || !projectId) return null
+  // A closed dialog keeps its rows for one exit's length, so the panel fades
+  // over something rather than over an empty box.
+  if (!open && !show) return null
 
   const choose = (path: string) => {
+    // The panel is leaving, so the path has to be the one it was opened for.
+    if (show) openProjectFile(show, path)
     closeQuickOpen()
-    openProjectFile(projectId, path)
   }
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -158,10 +170,21 @@ export function QuickOpen() {
   }
 
   return createPortal(
-    <div className="scrim quick-scrim">
+    // One `Presence`, not two: a panel nested inside another `Presence` is kept
+    // alive by the outer one and never runs an exit of its own, so the two
+    // layers would leave as one hard cut. The veil fades and takes the panel
+    // with it; the panel's own pop is the CSS entrance.
+    <Presence
+      open={open && Boolean(projectId)}
+      kind="fade"
+      // The whole surface is unmounted while closed, so this is a first render
+      // on every opening: without `initial` the entrance is skipped.
+      initial
+      className="scrim quick-scrim"
+    >
       <div
         ref={dialog}
-        className="quick"
+        className="quick pop-in"
         role="dialog"
         aria-modal="true"
         aria-label="搜索文件"
@@ -200,7 +223,7 @@ export function QuickOpen() {
           )}
         </div>
       </div>
-    </div>,
+    </Presence>,
     document.body
   )
 }

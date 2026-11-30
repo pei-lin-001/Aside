@@ -62,9 +62,21 @@
 | CSS 变量 | `styles.css` 的 `:root`（由 `pnpm motion:tokens` 生成） | `--motion-instant/quick/pop-in/pop-out/layout/panel-in/panel-out/content/wash-hold/wash-fade/spin/pulse/blink`，`--ease-spring-quick/pop/layout/panel`，`--ease-out/in` |
 | 关键帧 | `styles.css` | `pop`（浮层）、`panel-right`（右栏）、`rise`（新内容）、`spin`（转圈）、`jump-mark`、`blink`、`process-pulse` |
 | 退场组件 | `src/renderer/src/Presence.tsx` | 包了一层 Motion 的 AnimatePresence；变体有 pop、panel、rise、collapse、fade；开启「减少动态效果」时自动只剩 fade |
+| 常驻展开收起 | `Presence.tsx` 的 `presence(kind, open, …)` | 摊到 `motion.*` 上，供不卸载、只切换开关的面板用（右栏、左栏）；`data-state` 交给 CSS |
+| 列表行 | `src/renderer/src/Row.tsx` | 一行列表：入场是 CSS 的 `.row-in`（0fr → 1fr），退场是 Motion 的 collapse；`axis="x"` 用于横向托盘；`layout` 让相邻行用 layout 弹簧让位（左栏对话、项目组） |
+| 列表容器 | `src/renderer/src/PresenceList.tsx` | 只做两件事：`AnimatePresence initial={false}` 留住退场中的行；`useListSettled()` 告诉行「这是一次恢复还是一次到场」，启动时恢复的几十行不各演一遍入场 |
+| 非入场非退场的手感 | `src/renderer/src/pop.ts` | `useHeld`（退场期间留住已被清空的位置或文字）、`useSwap`（就地换字，新旧两词交叉淡化）、`exitMs`（退场时长，含减少动态效果时的取值） |
+| 图标互换 | `src/renderer/src/SwapIcon.tsx` | 复制→对勾、发送→停止这类原地换字形：两个图标同框，只换不透明度，按钮尺寸和热区不动 |
+| 选择后的浮层 | `src/renderer/src/PickChip.tsx` | 选区旁的「分支 / 存入笔记 / 引用」：外层定位不动，内层 `pop` 变体从选区长出、缩回选区 |
 | 动效库 | `motion` 14.14，MIT | 用于退场和布局动画 |
-| 统一性测试 | `tests/motionTokens.test.mjs`、`tests/motion.test.mjs` | 写死时长或曲线就失败；例外写在测试里，并注明原因 |
-| 截图工具 | `e2e/motionShots.mjs` | 截入场中途、终态，以及开启「减少动态效果」时的帧 |
+| 统一性测试 | `tests/motionTokens.test.mjs`、`tests/motion.test.mjs`、`tests/pop.test.mjs` | 写死时长或曲线就失败；例外写在测试里，并注明原因 |
+| 截图工具 | `e2e/motionShots.mjs`、`e2e/motionOverlayShots.mjs`、`e2e/motionAreaShots.mjs` | 分别对应基础层、浮层、左栏/笔记/设置：截入场中途、终态、退场中途，以及开启「减少动态效果」时的同一组帧 |
+| 行为测试 | `e2e/motion-thread.e2e.mjs`、`e2e/motion-overlays.e2e.mjs`、`e2e/motion-rail.e2e.mjs` | 连点五次不留残影、右栏让位后中栏确实变宽、退场中节点还在、文件还原与淡入同帧、减少动态效果下只有不透明度在变 |
+
+两条实现约束，改的时候容易踩：
+
+- **嵌套的 `Presence` 不会播内层退场。** Motion 在父节点离场时原样留住子节点，于是内层永远收不到「关闭」。外层用 `fade` 负责退场，内层改用 CSS 入场（`.pop-in`、`.panel-in`、`.rise`）——确认框、快速打开、设置面板、格式浮层都是这么做的。
+- **面板让位靠负 margin。** 右栏这类会挤压相邻栏的面板，`presence` 在入场时把宽度写成负 `margin-right` 再收到 0，相邻栏因此全程跟着走，而不是结束一瞬间跳一下。`.shell` 用 `overflow: clip` 而不是 `hidden`：`hidden` 仍是滚动容器，焦点落进浮层时会把整窗横向推开几像素。
 
 ## 六、形状、尺寸、层次
 
@@ -89,7 +101,10 @@
 | `HoverNames` | 悬停名字提示 |
 | `NoteFormatBar` | 笔记格式浮层（马克笔、字色） |
 | `InlineText`（`inlineRender.tsx`） | 标题和预览里的单行文字与公式 |
-| `Presence` | 退场和布局动画 |
+| `Presence`、`presence()` | 退场；常驻面板的展开收起 |
+| `Row`、`PresenceList` | 列表行的入场与退场；容器留住退场中的行 |
+| `SwapIcon` | 原地换图标（复制 → 对勾） |
+| `PickChip` | 选区旁的操作浮层 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |
 
 ## 八、样张与截图

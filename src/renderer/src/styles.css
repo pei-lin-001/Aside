@@ -404,7 +404,12 @@
 .shell {
   display: flex;
   height: 100%;
-  overflow: hidden;
+  /* `clip`, not `hidden`: a panel gives its space back through a negative
+     margin while it enters and leaves, which makes the shell briefly wider than
+     the window. `hidden` would still be a scroll container, so focusing a
+     popup or calling scrollIntoView could push the whole window sideways by
+     those few pixels; `clip` refuses to scroll at all. */
+  overflow: clip;
 }
 
 /* --- window dragging -------------------------------------------------------
@@ -449,6 +454,25 @@
   height: var(--icon-lg);
 }
 
+/* Two glyphs in one box, crossing over: copy → check, send → stop. The box is
+   the visible glyph's, so the control never changes size or moves its centre,
+   and the second glyph is laid over it rather than taking its own space. */
+.swap {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+.swap-glyph {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  opacity: 1;
+  transition: opacity var(--motion-content) var(--ease-out);
+}
+.swap-glyph.is-gone {
+  opacity: 0;
+}
+
 /* A delayed name for icon-only controls. Colours are ink and paper, so the
    same rule works on both themes; the pointer never lands on it. */
 .name-tip {
@@ -466,7 +490,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  animation: rise var(--motion-pop-in) var(--ease-spring-pop);
 }
 
 
@@ -637,13 +660,16 @@
   min-width: 0;
 }
 
-/* A disclosure chevron points down when closed and turns over when open. */
+/* A disclosure chevron follows macOS: it points right while the group is shut
+   and down while it is open, one quarter turn. Two rules would be two drawings;
+   this is the same glyph turned, so the shape never redraws mid-rotation. */
 .rail-chevron {
+  transform: rotate(-90deg);
   transition: transform var(--motion-quick) var(--ease-spring-quick);
 }
 [aria-expanded='true'] > .rail-chevron,
 .rail-chevron.is-open {
-  transform: rotate(180deg);
+  transform: none;
 }
 .rail-label-toggle:hover {
   background: var(--fill-hover);
@@ -665,10 +691,16 @@
   margin-bottom: 2px;
 }
 
+/* A project's conversations fold by the group's own height: the rows stay
+   mounted, so a fold is not a delete and an unfold is not a rebuild. */
+
 .rail-project-row {
   display: flex;
   align-items: center;
   border-radius: var(--r-sm);
+  /* The one hover row that had no transition; the rail has one vocabulary for
+     it now, and it matches `.rail-item` exactly (see audit §5.5). */
+  transition: background var(--motion-instant) var(--ease-out);
 }
 .rail-project-row:hover {
   background: var(--fill-hover);
@@ -995,11 +1027,25 @@
 }
 
 /* The answer a note's link points at, marked for a moment the way a jump to a
-   quoted passage is marked: the reader came here from somewhere else. */
+   quoted passage is marked: the reader came here from somewhere else. Same two
+   numbers as the text and PDF wash — `--motion-wash-hold` at full strength,
+   then `--motion-wash-fade` away — so all three read as one gesture. The class
+   stays for exactly that long (see `jumpTiming`), so nothing is marked and
+   invisible afterwards. */
 .msg.is-jump {
-  animation: jump-mark var(--motion-wash-hold) var(--ease-out) 1;
+  /* Two segments rather than one percentage: the hold and the fade are the two
+     variables themselves, so the mark cannot drift out of step with the wash in
+     a text file or a PDF. */
+  animation: jump-hold var(--motion-wash-hold) linear,
+    jump-fade var(--motion-wash-fade) var(--ease-out) var(--motion-wash-hold) forwards;
 }
-@keyframes jump-mark {
+@keyframes jump-hold {
+  from,
+  to {
+    background: var(--jump-wash);
+  }
+}
+@keyframes jump-fade {
   from {
     background: var(--jump-wash);
   }
@@ -1026,19 +1072,123 @@
   padding: 0 16px 20px;
 }
 
-.thread > .msg + .msg-reply {
+/* A switch of conversation, branch or breadcrumb: the messages fade in, the
+   scroller does not move. The place was restored in a layout effect before
+   this node first painted, so what fades in is already the right part of the
+   thread — never the top, then a jump. Only opacity: the reader is arriving at
+   a page, not watching one slide. */
+.thread-in {
+  animation: content-in var(--motion-content) var(--ease-out);
+}
+@keyframes content-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* --- folding ---------------------------------------------------------------
+   One way for a panel inside a message to open and close: the wrapper's grid
+   row goes 0fr → 1fr, so the height is the content's own and no measurement is
+   needed; the content fades in behind it. The content stays mounted, which is
+   what makes the height animatable in both directions — and is why only cheap
+   bodies use it (a tool's output, a list of inherited lines). A body that
+   costs something to render keeps mounting on demand and animates on the way
+   in only (`fold-mount`).
+
+   Closed, the body is `visibility: hidden` so nothing inside it can take the
+   keyboard; the delay is the closing transition's length, so it hides after
+   the fold has finished rather than instead of it.
+-------------------------------------------------------------------------- */
+.disclose {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--motion-layout) var(--ease-spring-layout);
+}
+.disclose.is-open {
+  grid-template-rows: 1fr;
+}
+.disclose > * {
+  min-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  transition: visibility 0s linear var(--motion-layout);
+}
+.disclose.is-open > * {
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+/* A list row arriving: its box grows from nothing and its content fades in
+   behind it, so the siblings below give way instead of jumping. The row that
+   is leaving is Motion's (see Row.tsx) — the two directions are deliberately
+   different mechanisms, because a list's arrival must not be suppressible by
+   an `initial={false}` on the list that mounted with it.
+   `--row-axis` is set by the row's own class: a chip in a horizontal tray opens
+   its width, a row in a column its height. */
+/* The arriving half of a list row. A CSS animation rather than Motion: the row
+   is new to the document, so `from` is all it needs — and unlike Motion's
+   `initial`, an animation cannot be suppressed by an `initial={false}` on the
+   list that mounted in the same frame as its first row.
+   The size goes through an inline axis of a grid track, which is exact on both
+   axes and needs no measurement: `grid-template-columns: 0fr → 1fr` for a chip
+   in a row, `grid-template-rows: 0fr → 1fr` for a row in a column. */
+.row-in {
+  display: grid;
+  animation: row-open var(--motion-layout) var(--ease-spring-layout);
+}
+.row-in > * {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+@keyframes row-open {
+  from {
+    opacity: 0;
+    grid-template-columns: 0fr;
+    grid-template-rows: 0fr;
+  }
+  to {
+    opacity: 1;
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
+  }
+}
+
+/* A short fade that trails the fold, so the words arrive into a gap that is
+   already opening rather than appearing in one frame. */
+.disclose-in {
+  animation: content-in var(--motion-content) var(--ease-out);
+}
+
+/* A body that mounts on demand: there is no element to transition from, so
+   the row opens by keyframes. */
+.disclose-mount {
+  display: grid;
+  animation: fold-open var(--motion-layout) var(--ease-spring-layout);
+}
+.disclose-mount > * {
+  min-height: 0;
+  overflow: hidden;
+}
+@keyframes fold-open {
+  from {
+    grid-template-rows: 0fr;
+  }
+}
+
+.thread-in > .msg + .msg-reply {
   margin-top: 12px;
 }
 
-.thread > .msg-reply + .msg-ask {
+.thread-in > .msg-reply + .msg-ask {
   margin-top: 32px;
 }
 
-.thread > .msg + .msg-ask {
+.thread-in > .msg + .msg-ask {
   margin-top: 20px;
 }
 
-.thread > .msg:first-child {
+.thread-in > .msg:first-child {
   margin-top: 0;
 }
 
@@ -1046,6 +1196,17 @@
   display: flex;
   /* The answer's action row sits at its end, where you stop reading. */
   align-items: flex-end;
+  /* New content arriving: a question just sent, a reply placed for the first
+     time. A message that is already on screen and growing is not arriving —
+     `data-live` marks it, so streaming never looks like an entrance. */
+  animation: rise var(--motion-pop-in) var(--ease-spring-pop);
+}
+/* A message already in place when its thread mounts (a switch of conversation,
+   a restored branch) is content fading in, not new content rising: that
+   entrance belongs to `.thread-in`, and two of them would read as a lift. */
+.thread-in > .msg,
+.msg[data-live] {
+  animation: none;
 }
 
 /* A settled message out of view is skipped by style and layout, so opening a
@@ -1054,7 +1215,7 @@
    stands in only for one the browser has never seen (Message.tsx writes a
    closer one from the text). A message still arriving is on screen and
    growing, so it is never skipped, and a short thread keeps them all. */
-.thread-long > .msg:not([data-live]) {
+.thread-long > .thread-in > .msg:not([data-live]) {
   content-visibility: auto;
   contain-intrinsic-size: auto 340px;
 }
@@ -1306,7 +1467,10 @@
   border-color: var(--danger);
 }
 
-/* Hidden until the row is clicked; errors show their reason straight away. */
+/* Whether the output is on screen is the row's state, not this rule's: an open
+   fold mounts it inside `disclose-mount`, an error arrives through `ErrorBlock`.
+   A `display: none` here would leave the fold with no height to open from and
+   turn its entrance into a jump. */
 .tool-out {
   margin: 4px 0 1px;
   font-family: var(--mono);
@@ -1315,14 +1479,8 @@
   color: var(--ink-3);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  display: none;
   max-height: 320px;
   overflow: auto;
-}
-
-.tool.is-open .tool-out,
-.tool.is-error .tool-out {
-  display: block;
 }
 
 .model-fallback {
@@ -1368,7 +1526,12 @@
   background: var(--fill-active);
 }
 
-.msg-error {
+/* An error arriving in the column it belongs to, and a tool's error keeping its
+   row: one wash for both. `ErrorBlock` adds the movement on top of this — three
+   of these blocks are called through it — but a block rendered by hand still
+   has to look like an error, so the appearance is the whole rule. */
+.msg-error,
+.error-block {
   margin: 10px 0 0;
   padding: 8px 12px;
   border-radius: var(--r-sm);
@@ -1443,7 +1606,6 @@
   font-size: var(--fs-2xs);
   letter-spacing: 0.02em;
   box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 22%, transparent);
-  animation: pop var(--motion-pop-in) var(--ease-spring-pop);
 }
 .fork-pick:hover {
   background: color-mix(in srgb, var(--aside-ink) 86%, var(--ink));
@@ -1460,7 +1622,6 @@
   z-index: 40;
   display: inline-flex;
   gap: 6px;
-  animation: pop var(--motion-pop-in) var(--ease-spring-pop);
 }
 .pick-acts .fork-pick {
   /* The row is what is placed; a chip inside it is not fixed again. */
@@ -3341,6 +3502,38 @@ button.branch-doc:hover {
   text-overflow: ellipsis;
 }
 
+/* A picker's word changing in place. Both words share one grid cell for one
+   quick beat — the old one out, the new one in — so the trigger never goes
+   empty and never resizes mid-fade: the cell is as wide as the wider of the
+   two. `swap-text-in` restarts on the new value's key, which is what lets the
+   new word fade in even though it was already on screen. */
+.swap-text {
+  display: inline-grid;
+}
+.swap-text > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.swap-text-out {
+  animation: swap-out var(--motion-quick) var(--ease-out) forwards;
+}
+.swap-text-in {
+  animation: swap-in var(--motion-quick) var(--ease-out);
+}
+@keyframes swap-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes swap-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .select-chevron {
   flex: 0 0 auto;
   color: var(--ink-3);
@@ -3363,12 +3556,12 @@ button.branch-doc:hover {
   border-radius: var(--r-md);
   background: var(--paper-raise);
   box-shadow: var(--shadow-pop);
-  animation: pop var(--motion-pop-in) var(--ease-spring-pop);
 }
 
-/* A menu, a chip row, a dialog: the overlay vocabulary, one keyframe. Written
-   with `translate`/`scale` rather than `transform`, so an element that already
-   carries its own transform (a tooltip centred with translateY(-50%)) keeps it. */
+/* A menu, a chip row, a dialog: the overlay vocabulary for anything that goes
+   through `Presence`. Written with `translate`/`scale` rather than `transform`,
+   so an element that already carries its own transform (a tooltip centred with
+   translateY(-50%)) keeps it. */
 @keyframes pop {
   from {
     opacity: 0;
@@ -3386,6 +3579,102 @@ button.branch-doc:hover {
   }
 }
 
+/* --- overlays: where a floating surface comes from -------------------------
+   A menu, a chip, a dialog: it grows out of the control that opened it and
+   shrinks back into it. A surface that can unmount on a schedule goes through
+   `Presence` and names the `pop` variant, and never reads this block. One that
+   has to be laid out before it can be placed (a hover name is measured, a
+   format bar is positioned from the selection) or is portal'd from a parent
+   whose own state decides it (a selection chip) is rendered with `data-phase`
+   instead: `enter` is the first painted frame at the closed shape, `open` is
+   the same node with the transition on, `exit` is back at the closed shape
+   while the caller keeps it alive for one exit.
+
+   `--origin-x` / `--origin-y` are set by the component from the trigger's own
+   rectangle, so the scale comes out of the button and not out of the middle of
+   the panel. No duration is written here: the spring is the sheet's.
+--------------------------------------------------------------------------- */
+.overlay,
+.chip-body {
+  transform-origin: var(--origin-x, 50%) var(--origin-y, 0);
+}
+.overlay[data-phase='enter'],
+.overlay[data-phase='exit'] {
+  opacity: 0;
+  scale: 0.96;
+}
+.overlay[data-phase='open'] {
+  opacity: 1;
+  scale: 1;
+  transition: opacity var(--motion-pop-in) var(--ease-out),
+    scale var(--motion-pop-in) var(--ease-spring-pop);
+}
+.overlay[data-phase='exit'] {
+  pointer-events: none;
+  transition: opacity var(--motion-pop-in) var(--ease-in),
+    scale var(--motion-pop-in) var(--ease-in);
+}
+
+/* A selection chip's two boxes: what is placed at the passage, and what scales
+   out of it. The anchor is fixed and never moves — a transform on it could not
+   follow its own `left`/`top` — so the surface inside it is what animates. */
+.chip-anchor {
+  position: fixed;
+  z-index: 40;
+}
+.chip-body .fork-pick,
+.chip-body .pick-acts {
+  /* The anchor is the placement now; what is inside it is not placed again. */
+  position: static;
+}
+
+/* A panel inside a layer that is already leaving: the veil fades and the card
+   inside it, or the row of a format bar, plays its own entrance and sits still
+   while both leave. A nested `Presence` is the one thing that cannot do this —
+   Motion keeps a child of a departing node alive with its parent, so the inner
+   exit never runs — hence the outer layer is `fade` and this is the inner pop,
+   once, at the entrance only. The scale origin is the trigger's own corner. */
+.pop-in {
+  transform-origin: var(--origin-x, 50%) var(--origin-y, 0);
+  animation: overlay-in var(--motion-pop-in) var(--ease-spring-pop);
+}
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+/* A panel inside a layer that is already leaving: the same rule as `.pop-in`,
+   for a surface whose entrance is the panel variant's rather than the pop's.
+   The veil fades and takes the sheet with it; the sheet slides its own 12px in
+   behind the veil, once, and does not try to own a departure it cannot have.
+   `--panel-from` is the side's own sign, so a panel that comes from the right
+   leans right while it waits. */
+.panel-in {
+  animation: panel-arrive var(--motion-panel-in) var(--ease-spring-panel);
+}
+@keyframes panel-arrive {
+  from {
+    opacity: 0;
+    translate: calc(12px * var(--panel-from, 1)) 0;
+  }
+}
+
+/* Calm: the same arrival with the scale taken out, so the card fades in over the
+   fading veil instead of growing out of it. */
+@media (prefers-reduced-motion: reduce) {
+  .pop-in {
+    animation: overlay-in-calm var(--motion-content) var(--ease-out);
+  }
+  @keyframes overlay-in-calm {
+    from {
+      opacity: 0;
+    }
+  }
+  .panel-in {
+    animation: overlay-in-calm var(--motion-content) var(--ease-out);
+  }
+}
 
 .select-search {
   position: sticky;
@@ -3480,6 +3769,12 @@ button.branch-doc:hover {
 
 /* --- margin panel --------------------------------------------------------- */
 
+/* The column beside the page. It takes its own width out of the row, so the
+   page beside it is what gives way — and `margin-right` is what it gives back
+   while the panel is away. Motion writes both ends of that margin (see
+   `presence('panel', …, { gutter })`), so the page narrows for the whole
+   entrance and widens for the whole exit instead of snapping at one end. The
+   shell clips the row, so the panel slides in from its own edge. */
 .margin {
   position: relative;
   flex: 0 0 auto;
@@ -3488,17 +3783,11 @@ button.branch-doc:hover {
   min-height: 0;
   border-left: 1px solid var(--rule-2);
   background: var(--margin);
-  animation: panel-right var(--motion-panel-in) var(--ease-spring-panel);
+  /* No keyframe here: the panel is mounted for good and only its margin and
+     opacity are animated, so an entrance that a second press interrupts
+     continues from wherever it had got to. */
 }
 
-/* A panel arriving from the edge it lives on: the branch pane from the right.
-   The left twin lives in .rail / .rail-folded, which slide their own margin. */
-@keyframes panel-right {
-  from {
-    opacity: 0;
-    translate: 12px 0;
-  }
-}
 
 /* The grip's hot zone is wide enough to catch easily, but what the reader sees
    is only the boundary itself: a 2px line that takes the accent while hovered
@@ -3723,6 +4012,13 @@ button.crumb:hover {
   background: var(--scrim);
 }
 
+/* A veil that is leaving must not catch the press meant for the page behind
+   it: the sheet is already gone from under the pointer, and the next click
+   should be the reader's, not the departing scrim's. */
+.scrim[data-state='closed'] {
+  pointer-events: none;
+}
+
 .sheet {
   display: flex;
   flex-direction: column;
@@ -3803,6 +4099,15 @@ button.crumb:hover {
   min-height: 0;
   overflow-y: auto;
   padding: 0 28px 32px;
+}
+
+/* A page swap: the new page fades in, the old one is replaced outright — the
+   frame (head, nav, scroller) is what stays, so the reader reads a change of
+   page rather than a change of window. `key={page}` in Sheet.tsx restarts the
+   animation for every page, and the scroller is new too, so it starts at the
+   top without being told. */
+.sheet-page-in {
+  animation: content-in var(--motion-content) var(--ease-out);
 }
 
 /* One column, one width: a form stretched across a wide window scatters its
@@ -4067,6 +4372,62 @@ button.crumb:hover {
 }
 .btn-add:active {
   background: var(--fill-active);
+}
+
+/* A press is answered by the control itself, not only by its fill: the box
+   gives a little under the finger and comes back. One list, every control that
+   is a button-shaped thing — the .btn family, the icon-only controls, the send
+   disc, the pickers, the chips — so a new one cannot arrive with a different
+   weight. Written as an animation rather than a transition on `:active`: the
+   control's own rules already own its `transition` shorthand for colour, and a
+   second transition here would replace them. `--motion-quick` is the press's
+   length, the same beat as the chevron and the switch. */
+.btn:active:not(:disabled),
+.btn-add:active:not(:disabled),
+.btn-quiet:active:not(:disabled),
+.ghost:active:not(:disabled),
+.close:active:not(:disabled),
+.send:active:not(:disabled),
+.attach-button:active:not(:disabled),
+.msg-act:active:not(:disabled),
+.note-act:active:not(:disabled),
+.file-act:active:not(:disabled),
+.file-zoom-step:active:not(:disabled),
+.file-trail-step:active:not(:disabled),
+.tool-btn:active:not(:disabled),
+.tree-btn:active:not(:disabled),
+.rail-fold:active:not(:disabled),
+.rail-new:active:not(:disabled),
+.rail-section-add:active:not(:disabled),
+.rail-del:active:not(:disabled),
+.quote-remove:active:not(:disabled),
+.think-refresh:active:not(:disabled),
+.think-setup:active:not(:disabled),
+.model-error:active:not(:disabled),
+.select-button:active:not(:disabled),
+.select-option:active:not(:disabled),
+.fork-pick:active:not(:disabled),
+.note-pick:active:not(:disabled),
+.note-format-btn:active:not(:disabled),
+.note-format-more:active:not(:disabled),
+.note-format-dot:active:not(:disabled),
+.notice-action:active:not(:disabled),
+.notice-more:active:not(:disabled),
+.notice-close:active:not(:disabled),
+.error-copy:active:not(:disabled),
+.error-action:active:not(:disabled),
+.error-detail-toggle:active:not(:disabled),
+.quick-row:active:not(:disabled),
+.doc-row:active:not(:disabled) {
+  /* Held for as long as the finger is down, then let go in one step: a button
+     releases faster than it presses, which is what makes it feel answered. */
+  scale: 0.97;
+  animation: press var(--motion-quick) var(--ease-spring-quick);
+}
+@keyframes press {
+  from {
+    scale: 1;
+  }
 }
 
 /* --- notice --------------------------------------------------------------- */
@@ -4369,6 +4730,8 @@ button.crumb:hover {
   border-radius: var(--r-md);
   background: var(--paper-raise);
   box-shadow: var(--shadow-pop);
+  /* It is an overlay like the model menu: it arrives and leaves with `pop`. */
+  animation: pop var(--motion-pop-in) var(--ease-spring-pop);
 }
 
 /* A row and its own delete button; the row still fills the width, the button
@@ -5062,7 +5425,6 @@ button.crumb:hover {
   border-radius: var(--r-lg);
   background: var(--paper);
   box-shadow: var(--shadow-sheet);
-  animation: pop var(--motion-pop-in) var(--ease-spring-pop);
 }
 
 .confirm-title {
@@ -5204,10 +5566,13 @@ button.crumb:hover {
   flex: 0 0 auto;
   display: grid;
   color: var(--ink-3);
+  /* macOS: shut points right, open points down. The same glyph turned, so the
+     drawing never changes shape mid-rotation. */
+  transform: rotate(-90deg);
   transition: transform var(--motion-quick) var(--ease-spring-quick);
 }
 .fold.is-open .fold-chevron {
-  transform: rotate(180deg);
+  transform: none;
 }
 
 .sum-main {
@@ -5268,8 +5633,15 @@ button.crumb:hover {
   background: var(--danger);
 }
 
+/* The body opens by its own height and fades in behind it; closing reverses.
+   It is mounted only while open, so the way in is the keyframed `disclose-mount`
+   (there is no element to transition from) and the way out is the same
+   transition played backwards, held by `Fold`'s own presence row for its
+   length. `--motion-layout` in both directions: an unfold and a fold are one
+   gesture with the rows above and below giving way. */
 .fold-body {
   padding: 6px 0 18px;
+  overflow: hidden;
 }
 
 .fold-foot {
@@ -5895,9 +6267,10 @@ button.crumb:hover {
   transition: none;
 }
 
-/* The sheet unfolds from the pen's corner and folds back into it. It stays
-   mounted while folded, so the open note survives a close; only what is seen
-   takes the pointer. */
+/* The sheet unfolds from the pen and folds back into it. It stays mounted
+   while folded, so the open note survives a close; only what is seen takes the
+   pointer. Opacity and transform are the panel variant's; `visibility` waits
+   for the fold so nothing inside is reachable after it has shrunk. */
 .note-panel {
   position: fixed;
   z-index: 20;
@@ -5909,11 +6282,14 @@ button.crumb:hover {
   border-radius: var(--r-lg);
   background: var(--paper-raise);
   box-shadow: var(--shadow-sheet);
-  transform-origin: 100% 100%;
+  /* It arrives from the pen: the component writes how far toward it the closed
+     sheet sits (the panel variant's own travel, pointed at the button), and
+     the corner it grows out of is the one nearest the pen. */
+  transform-origin: var(--note-origin, 100% 100%);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translateY(8px) scale(0.96);
+  transform: translate3d(var(--note-unfold-x, 0), var(--note-unfold-y, 8px), 0) scale(0.98);
   transition: opacity var(--motion-panel-out) var(--ease-in),
     transform var(--motion-panel-out) var(--ease-in),
     visibility 0s linear var(--motion-panel-out);
@@ -5942,6 +6318,16 @@ button.crumb:hover {
 }
 .note-panel.is-dragging iframe {
   pointer-events: none;
+}
+
+/* Under calm the sheet does not fold: the travel and the scale are dropped and
+   only the fade is left. The calm block narrows `transition-property`, but it
+   cannot rewrite the closed shape itself, so that shape is stated here once. */
+@media (prefers-reduced-motion: reduce) {
+  .note-panel,
+  .note-panel.is-open {
+    transform: none;
+  }
 }
 
 /* --- the sheet's edges: eight grips, drawn as nothing -------------------- */
@@ -6229,6 +6615,21 @@ button.crumb:hover {
 }
 .note-row-source {
   font-size: var(--fs-2xs);
+}
+
+/* The list and the note body are two pages of one sheet: switching between
+   them fades the new one in and leaves the header put. Both directions wear
+   the same class, so the change has one speed whichever way the reader goes. */
+.note-swap-in {
+  animation: content-in var(--motion-content) var(--ease-out);
+}
+/* The editor's box fills the sheet below its header, the way the list's
+   scroller does; the fade wraps it rather than the panel. */
+.note-swap-fill {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* --- editor ------------------------------------------------------------- */
@@ -6601,7 +7002,6 @@ button.crumb:hover {
   border-radius: var(--r-lg);
   background: var(--paper-raise);
   box-shadow: var(--shadow-pop);
-  animation: pop var(--motion-pop-in) var(--ease-spring-pop);
 }
 /* The colours hang off the row as a panel of their own: it is laid out of the
    row's box, so opening it never moves the row or the words. Its radius is the
@@ -6615,7 +7015,6 @@ button.crumb:hover {
   border-radius: var(--r-md);
   background: var(--paper-raise);
   box-shadow: var(--shadow-pop);
-  animation: pop var(--motion-pop-in) var(--ease-spring-pop);
 }
 .note-format.is-palette-above .note-format-palette {
   bottom: calc(100% + 4px);
@@ -6693,6 +7092,31 @@ button.crumb:hover {
   background: var(--fill-hover);
   color: var(--ink);
 }
+/* Disclosure chevrons, one rule for the message's folds: closed points right,
+   open points down, always the same quarter turn. macOS reads `›` as "there is
+   more this way" and `⌄` as "it is open now", which is why it is a rotation of
+   one glyph rather than two drawings. */
+.tool-chevron,
+.tool-run-chevron,
+.inherit-chevron {
+  flex: 0 0 auto;
+  transform: rotate(-90deg);
+  transition: transform var(--motion-quick) var(--ease-spring-quick);
+}
+.tool.is-open .tool-chevron,
+.tool-run-head.is-open .tool-run-chevron,
+.inherit.inherit-open .inherit-chevron {
+  transform: none;
+}
+/* Only a row that has something to open wears one. */
+.tool:not(.has-body) .tool-chevron {
+  display: none;
+}
+.inherit-chevron {
+  margin-left: auto;
+  color: var(--ink-3);
+}
+
 /* The chevron points at the colours below it when they are open. */
 .note-format-more svg {
   width: 12px;
@@ -6865,7 +7289,6 @@ button.crumb:hover {
   background: var(--paper-raise);
   box-shadow: var(--shadow-pop);
   -webkit-app-region: no-drag;
-  animation: pop var(--motion-pop-in) var(--ease-spring-pop);
 }
 
 .browser-head {
@@ -6945,7 +7368,6 @@ button.crumb:hover {
   border-radius: var(--r-lg);
   background: var(--paper-raise);
   box-shadow: var(--shadow-sheet);
-  animation: pop var(--motion-pop-in) var(--ease-spring-pop);
 }
 
 .quick-search {
@@ -7265,6 +7687,14 @@ button.crumb:hover {
   /* The jump wash is absolutely positioned against the scrolled content, so it
      moves with the passage instead of staying under the reader's pointer. */
   position: relative;
+}
+
+/* A file arriving: a switch, a step through the trail, the first read finishing.
+   Only opacity, and the node is keyed by the file, so the fade starts on the
+   page rather than on whatever was there before. The place was restored in a
+   layout effect before this frame, so the fade never covers a jump. */
+.file-body-in {
+  animation: content-in var(--motion-content) var(--ease-out);
 }
 
 /* A page-sized error is one sentence in danger ink; the sentence is the whole

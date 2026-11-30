@@ -167,6 +167,11 @@ export interface PresenceFrame {
   y?: number
   scale?: number
   height?: number | 'auto'
+  width?: number | 'auto'
+  /** Negative while a panel is away, 0 while it is there: what the column beside it gives way by. */
+  marginRight?: number
+  /** Not animatable: applied at once, so a leaving surface stops taking clicks. */
+  pointerEvents?: 'none' | 'auto'
 }
 
 export interface PresenceSpec {
@@ -180,12 +185,25 @@ export interface PresenceSpec {
 export interface PresenceOptions {
   /** Which edge a panel slides from. Default `right`. */
   side?: 'left' | 'right'
+  /**
+   * Which dimension a `collapse` opens along. A row in a column opens its
+   * height; a chip in a tray opens its width, so the siblings beside it give
+   * way instead of jumping.
+   */
+  axis?: 'x' | 'y'
+  /**
+   * A panel's resting width, in px. Given, the panel keeps its own width and
+   * gives back the space it takes through a negative margin, so the column
+   * beside it narrows for the whole entrance and widens for the whole exit
+   * instead of snapping at one end.
+   */
+  gutter?: number
   /** Reduced motion collapses every variant to a fade. */
   reduced?: boolean
 }
 
 /** How far a panel travels, in px. Small on purpose: the sheet is already there. */
-const PANEL_SHIFT = 12
+export const PANEL_SHIFT = 12
 /** How far new content rises, in px. */
 const RISE_SHIFT = 6
 
@@ -217,14 +235,28 @@ export function presenceSpec(
         transition: PRESETS.pop.in,
         exitTransition: PRESETS.pop.out
       }
-    case 'panel':
+    case 'panel': {
+      // A panel that knows the space it takes hands that space back through a
+      // negative margin: the column it pushed aside is pushed for the whole
+      // entrance and let go for the whole exit. The panel itself is clipped by
+      // the shell, so it slides in from its own edge.
+      if (options.gutter) {
+        return {
+          initial: { opacity: 0, marginRight: -options.gutter },
+          animate: { opacity: 1, marginRight: 0 },
+          exit: { opacity: 0, marginRight: -options.gutter, pointerEvents: 'none' },
+          transition: PRESETS.panel.in,
+          exitTransition: PRESETS.panel.out
+        }
+      }
       return {
         initial: { opacity: 0, x: side * PANEL_SHIFT },
         animate: { opacity: 1, x: 0 },
-        exit: { opacity: 0, x: side * PANEL_SHIFT },
+        exit: { opacity: 0, x: side * PANEL_SHIFT, pointerEvents: 'none' },
         transition: PRESETS.panel.in,
         exitTransition: PRESETS.panel.out
       }
+    }
     case 'rise':
       // New content wears the overlay's timing: same 0.22 s spring, 6 px up.
       return {
@@ -234,14 +266,17 @@ export function presenceSpec(
         transition: PRESETS.pop.in,
         exitTransition: PRESETS.pop.out
       }
-    case 'collapse':
+    case 'collapse': {
+      const shut: PresenceFrame = options.axis === 'x' ? { width: 0 } : { height: 0 }
+      const opened: PresenceFrame = options.axis === 'x' ? { width: 'auto' } : { height: 'auto' }
       return {
-        initial: { opacity: 0, height: 0 },
-        animate: { opacity: 1, height: 'auto' },
-        exit: { opacity: 0, height: 0 },
+        initial: { opacity: 0, ...shut },
+        animate: { opacity: 1, ...opened },
+        exit: { opacity: 0, ...shut },
         transition: PRESETS.layout.in,
         exitTransition: PRESETS.layout.out
       }
+    }
     case 'fade':
       return {
         initial: { opacity: 0 },

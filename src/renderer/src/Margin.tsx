@@ -9,6 +9,9 @@ import { Icon } from './icons/Icon'
 import { InlineText } from './inlineRender'
 import { inlinePlain } from './inlineText'
 import { MarkdownView } from './Markdown'
+import { Presence } from './Presence'
+import { Row } from './Row'
+import { PresenceList } from './PresenceList'
 import { rightPane } from './rightPane'
 import { askConfirm } from './Confirm'
 import { Spinner } from './Spinner'
@@ -203,12 +206,12 @@ export function Margin() {
     [openInherited, inherited]
   )
 
-  if (!pane) return null
-
   // Root first, then each aside's first question; the layer's own row is the
-  // current one and is not a link.
-  const crumbs =
-    pane.layer === 'aside' && pane.threadId !== mainThreadId
+  // current one and is not a link. A closed column still has to render (its
+  // departure is animated), so every read below tolerates `pane` being absent.
+  const crumbs = !pane
+    ? []
+    : pane.layer === 'aside' && pane.threadId !== mainThreadId
       ? chain.map((thread, index) => ({
           id: thread.id,
           label: index === 0 ? '主对话' : labels[index],
@@ -267,7 +270,17 @@ export function Margin() {
   )
 
   return (
-    <aside className="margin" style={{ width }}>
+    <Presence
+      open={Boolean(pane)}
+      kind="panel"
+      side="right"
+      gutter={width}
+      as="aside"
+      className="margin"
+      style={{ width }}
+    >
+      {pane && (
+        <>
       {grip}
 
       {treeOpen && (
@@ -374,15 +387,22 @@ export function Margin() {
                     <Icon name="inherit" size="sm" />
                     <span>继承 {inherited.length} 条</span>
                     <span className="inherit-toggle">{openInherited ? '收起' : '展开'}</span>
+                    <Icon name="chevron" size="sm" className="inherit-chevron" />
                   </button>
-                  {openInherited && <ol className="inherit-list">{inheritedRows}</ol>}
+                  {/* Kept mounted so the bar's own height can close again: the
+                      rows are cheap (plain text, no markdown). */}
+                  <div className={`disclose${openInherited ? ' is-open' : ''}`}>
+                    <div>{openInherited && <ol className="inherit-list disclose-in">{inheritedRows}</ol>}</div>
+                  </div>
                 </section>
               )}
             </>
           ) : undefined
         }
       />
-    </aside>
+        </>
+      )}
+    </Presence>
   )
 }
 
@@ -471,6 +491,7 @@ function ThreadTree({
         }
       }}
     >
+      <PresenceList>
       {outline.map((row) => {
         // With nothing focused the column shows the conversation, which is the
         // tree's root row.
@@ -480,7 +501,7 @@ function ThreadTree({
         // it belongs to: a run is its session and its thread, never the column.
         const live = Boolean(session && activeRunForThread(runs, session.id, row.id))
         return (
-          <div key={row.id} className="thread-tree-item">
+          <Row key={row.id} className="thread-tree-item">
             <button
               type="button"
               role="menuitem"
@@ -529,9 +550,10 @@ function ThreadTree({
                 <Icon name="trash" size="sm" />
               </button>
             )}
-          </div>
+          </Row>
         )
       })}
+      </PresenceList>
     </div>
   )
 }
