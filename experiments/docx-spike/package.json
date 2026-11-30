@@ -1,0 +1,11 @@
+{
+  "name": "docx-spike",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway spike: read, render and revise .docx for the writing feature. Not part of the app.",
+  "main": "spike.test.mjs",
+  "scripts": {
+    "test": "node --test \"tests/*.test.mjs\"",
+    "fixtures": "python3 fixtures/make_fixtures.py"
+  }
+}
