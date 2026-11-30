@@ -1,0 +1,496 @@
+{
+  "$comment": "Which glyph in each library stands in for each hand-drawn icon. `fit` is good (same shape and intent), fair (same intent, a different drawing) or weak (no real equivalent; nearest guess). `node icons.mjs` copies every file named here into icons/<library>/ and writes icons-data.js from it; run it after editing.",
+  "libraries": [
+    {
+      "id": "aside",
+      "name": "现有自绘",
+      "license": "本仓库自绘",
+      "grid": 24,
+      "mode": "stroke",
+      "stroke": 1.6
+    },
+    {
+      "id": "lucide",
+      "name": "Lucide",
+      "license": "ISC",
+      "version": "lucide-static 1.84.0",
+      "grid": 24,
+      "mode": "stroke",
+      "stroke": 2,
+      "min_stroke": 1.5,
+      "src": "vendor/lucide",
+      "suffix": ""
+    },
+    {
+      "id": "phosphor-thin",
+      "name": "Phosphor thin",
+      "license": "MIT",
+      "version": "phosphor-icons 2",
+      "grid": 256,
+      "mode": "fill",
+      "src": "vendor/phosphor-thin",
+      "suffix": "-thin"
+    },
+    {
+      "id": "phosphor-light",
+      "name": "Phosphor light",
+      "license": "MIT",
+      "version": "phosphor-icons 2",
+      "grid": 256,
+      "mode": "fill",
+      "src": "vendor/phosphor-light",
+      "suffix": "-light"
+    },
+    {
+      "id": "phosphor-regular",
+      "name": "Phosphor regular",
+      "license": "MIT",
+      "version": "phosphor-icons 2",
+      "grid": 256,
+      "mode": "fill",
+      "src": "vendor/phosphor-regular",
+      "suffix": ""
+    },
+    {
+      "id": "tabler",
+      "name": "Tabler",
+      "license": "MIT",
+      "version": "tabler-icons 3",
+      "grid": 24,
+      "mode": "stroke",
+      "stroke": 2,
+      "min_stroke": 1.5,
+      "src": "vendor/tabler",
+      "suffix": ""
+    }
+  ],
+  "icons": {
+    "panel": {
+      "matches": {
+        "lucide": { "file": "panel-left", "fit": "good" },
+        "phosphor-thin": { "file": "sidebar-simple", "fit": "good" },
+        "phosphor-light": { "file": "sidebar-simple", "fit": "good" },
+        "phosphor-regular": { "file": "sidebar-simple", "fit": "good" },
+        "tabler": { "file": "layout-sidebar", "fit": "good" }
+      }
+    },
+    "settings": {
+      "matches": {
+        "lucide": { "file": "settings", "fit": "good" },
+        "phosphor-thin": { "file": "gear", "fit": "good" },
+        "phosphor-light": { "file": "gear", "fit": "good" },
+        "phosphor-regular": { "file": "gear", "fit": "good" },
+        "tabler": { "file": "settings", "fit": "good" }
+      }
+    },
+    "copy": {
+      "matches": {
+        "lucide": { "file": "copy", "fit": "good" },
+        "phosphor-thin": { "file": "copy", "fit": "good" },
+        "phosphor-light": { "file": "copy", "fit": "good" },
+        "phosphor-regular": { "file": "copy", "fit": "good" },
+        "tabler": { "file": "copy", "fit": "good" }
+      }
+    },
+    "retry": {
+      "matches": {
+        "lucide": { "file": "rotate-cw", "fit": "good" },
+        "phosphor-thin": { "file": "arrow-clockwise", "fit": "good" },
+        "phosphor-light": { "file": "arrow-clockwise", "fit": "good" },
+        "phosphor-regular": { "file": "arrow-clockwise", "fit": "good" },
+        "tabler": { "file": "reload", "fit": "good" }
+      }
+    },
+    "restore": {
+      "note": "Tabler's restore carries a dot in the middle that the product's does not.",
+      "matches": {
+        "lucide": { "file": "rotate-ccw", "fit": "good" },
+        "phosphor-thin": { "file": "arrow-counter-clockwise", "fit": "good" },
+        "phosphor-light": { "file": "arrow-counter-clockwise", "fit": "good" },
+        "phosphor-regular": { "file": "arrow-counter-clockwise", "fit": "good" },
+        "tabler": { "file": "restore", "fit": "fair" }
+      }
+    },
+    "close": {
+      "matches": {
+        "lucide": { "file": "x", "fit": "good" },
+        "phosphor-thin": { "file": "x", "fit": "good" },
+        "phosphor-light": { "file": "x", "fit": "good" },
+        "phosphor-regular": { "file": "x", "fit": "good" },
+        "tabler": { "file": "x", "fit": "good" }
+      }
+    },
+    "attach": {
+      "matches": {
+        "lucide": { "file": "paperclip", "fit": "good" },
+        "phosphor-thin": { "file": "paperclip", "fit": "good" },
+        "phosphor-light": { "file": "paperclip", "fit": "good" },
+        "phosphor-regular": { "file": "paperclip", "fit": "good" },
+        "tabler": { "file": "paperclip", "fit": "good" }
+      }
+    },
+    "send": {
+      "note": "The product sends with a plain up arrow, not a paper plane.",
+      "matches": {
+        "lucide": { "file": "arrow-up", "fit": "good" },
+        "phosphor-thin": { "file": "arrow-up", "fit": "good" },
+        "phosphor-light": { "file": "arrow-up", "fit": "good" },
+        "phosphor-regular": { "file": "arrow-up", "fit": "good" },
+        "tabler": { "file": "arrow-up", "fit": "good" }
+      }
+    },
+    "stop": {
+      "note": "The product's stop is a filled square; every library in this comparison draws the square as an outline, so the fill has to come from the app.",
+      "matches": {
+        "lucide": { "file": "square", "fit": "fair" },
+        "phosphor-thin": { "file": "stop", "fit": "fair" },
+        "phosphor-light": { "file": "stop", "fit": "fair" },
+        "phosphor-regular": { "file": "stop", "fit": "fair" },
+        "tabler": { "file": "player-stop", "fit": "fair" }
+      }
+    },
+    "search": {
+      "matches": {
+        "lucide": { "file": "search", "fit": "good" },
+        "phosphor-thin": { "file": "magnifying-glass", "fit": "good" },
+        "phosphor-light": { "file": "magnifying-glass", "fit": "good" },
+        "phosphor-regular": { "file": "magnifying-glass", "fit": "good" },
+        "tabler": { "file": "search", "fit": "good" }
+      }
+    },
+    "find": {
+      "matches": {
+        "lucide": { "file": "file-search", "fit": "good" },
+        "phosphor-thin": { "file": "file-magnifying-glass", "fit": "good" },
+        "phosphor-light": { "file": "file-magnifying-glass", "fit": "good" },
+        "phosphor-regular": { "file": "file-magnifying-glass", "fit": "good" },
+        "tabler": { "file": "file-search", "fit": "good" }
+      }
+    },
+    "folder": {
+      "matches": {
+        "lucide": { "file": "folder", "fit": "good" },
+        "phosphor-thin": { "file": "folder", "fit": "good" },
+        "phosphor-light": { "file": "folder", "fit": "good" },
+        "phosphor-regular": { "file": "folder", "fit": "good" },
+        "tabler": { "file": "folder", "fit": "good" }
+      }
+    },
+    "folder-plus": {
+      "matches": {
+        "lucide": { "file": "folder-plus", "fit": "good" },
+        "phosphor-thin": { "file": "folder-plus", "fit": "good" },
+        "phosphor-light": { "file": "folder-plus", "fit": "good" },
+        "phosphor-regular": { "file": "folder-plus", "fit": "good" },
+        "tabler": { "file": "folder-plus", "fit": "good" }
+      }
+    },
+    "file": {
+      "matches": {
+        "lucide": { "file": "file", "fit": "good" },
+        "phosphor-thin": { "file": "file", "fit": "good" },
+        "phosphor-light": { "file": "file", "fit": "good" },
+        "phosphor-regular": { "file": "file", "fit": "good" },
+        "tabler": { "file": "file", "fit": "good" }
+      }
+    },
+    "file-plus": {
+      "matches": {
+        "lucide": { "file": "file-plus", "fit": "good" },
+        "phosphor-thin": { "file": "file-plus", "fit": "good" },
+        "phosphor-light": { "file": "file-plus", "fit": "good" },
+        "phosphor-regular": { "file": "file-plus", "fit": "good" },
+        "tabler": { "file": "file-plus", "fit": "good" }
+      }
+    },
+    "plus": {
+      "matches": {
+        "lucide": { "file": "plus", "fit": "good" },
+        "phosphor-thin": { "file": "plus", "fit": "good" },
+        "phosphor-light": { "file": "plus", "fit": "good" },
+        "phosphor-regular": { "file": "plus", "fit": "good" },
+        "tabler": { "file": "plus", "fit": "good" }
+      }
+    },
+    "minus": {
+      "matches": {
+        "lucide": { "file": "minus", "fit": "good" },
+        "phosphor-thin": { "file": "minus", "fit": "good" },
+        "phosphor-light": { "file": "minus", "fit": "good" },
+        "phosphor-regular": { "file": "minus", "fit": "good" },
+        "tabler": { "file": "minus", "fit": "good" }
+      }
+    },
+    "chevron": {
+      "note": "Phosphor has no chevron; its caret is a filled triangle, which reads as a different control.",
+      "matches": {
+        "lucide": { "file": "chevron-down", "fit": "good" },
+        "phosphor-thin": { "file": "caret-down", "fit": "weak" },
+        "phosphor-light": { "file": "caret-down", "fit": "weak" },
+        "phosphor-regular": { "file": "caret-down", "fit": "weak" },
+        "tabler": { "file": "chevron-down", "fit": "good" }
+      }
+    },
+    "chevron-left": {
+      "matches": {
+        "lucide": { "file": "chevron-left", "fit": "good" },
+        "phosphor-thin": { "file": "caret-left", "fit": "weak" },
+        "phosphor-light": { "file": "caret-left", "fit": "weak" },
+        "phosphor-regular": { "file": "caret-left", "fit": "weak" },
+        "tabler": { "file": "chevron-left", "fit": "good" }
+      }
+    },
+    "chevron-right": {
+      "matches": {
+        "lucide": { "file": "chevron-right", "fit": "good" },
+        "phosphor-thin": { "file": "caret-right", "fit": "weak" },
+        "phosphor-light": { "file": "caret-right", "fit": "weak" },
+        "phosphor-regular": { "file": "caret-right", "fit": "weak" },
+        "tabler": { "file": "chevron-right", "fit": "good" }
+      }
+    },
+    "check": {
+      "matches": {
+        "lucide": { "file": "check", "fit": "good" },
+        "phosphor-thin": { "file": "check", "fit": "good" },
+        "phosphor-light": { "file": "check", "fit": "good" },
+        "phosphor-regular": { "file": "check", "fit": "good" },
+        "tabler": { "file": "check", "fit": "good" }
+      }
+    },
+    "trash": {
+      "matches": {
+        "lucide": { "file": "trash-2", "fit": "good" },
+        "phosphor-thin": { "file": "trash", "fit": "good" },
+        "phosphor-light": { "file": "trash", "fit": "good" },
+        "phosphor-regular": { "file": "trash", "fit": "good" },
+        "tabler": { "file": "trash", "fit": "good" }
+      }
+    },
+    "edit": {
+      "matches": {
+        "lucide": { "file": "pencil", "fit": "good" },
+        "phosphor-thin": { "file": "pencil-simple", "fit": "good" },
+        "phosphor-light": { "file": "pencil-simple", "fit": "good" },
+        "phosphor-regular": { "file": "pencil-simple", "fit": "good" },
+        "tabler": { "file": "pencil", "fit": "good" }
+      }
+    },
+    "external": {
+      "matches": {
+        "lucide": { "file": "external-link", "fit": "good" },
+        "phosphor-thin": { "file": "arrow-square-out", "fit": "good" },
+        "phosphor-light": { "file": "arrow-square-out", "fit": "good" },
+        "phosphor-regular": { "file": "arrow-square-out", "fit": "good" },
+        "tabler": { "file": "external-link", "fit": "good" }
+      }
+    },
+    "export": {
+      "matches": {
+        "lucide": { "file": "arrow-down-to-line", "fit": "good" },
+        "phosphor-thin": { "file": "arrow-line-down", "fit": "good" },
+        "phosphor-light": { "file": "arrow-line-down", "fit": "good" },
+        "phosphor-regular": { "file": "arrow-line-down", "fit": "good" },
+        "tabler": { "file": "arrow-bar-to-down", "fit": "good" }
+      }
+    },
+    "arrow-left": {
+      "matches": {
+        "lucide": { "file": "arrow-left", "fit": "good" },
+        "phosphor-thin": { "file": "arrow-left", "fit": "good" },
+        "phosphor-light": { "file": "arrow-left", "fit": "good" },
+        "phosphor-regular": { "file": "arrow-left", "fit": "good" },
+        "tabler": { "file": "arrow-left", "fit": "good" }
+      }
+    },
+    "arrow-right": {
+      "matches": {
+        "lucide": { "file": "arrow-right", "fit": "good" },
+        "phosphor-thin": { "file": "arrow-right", "fit": "good" },
+        "phosphor-light": { "file": "arrow-right", "fit": "good" },
+        "phosphor-regular": { "file": "arrow-right", "fit": "good" },
+        "tabler": { "file": "arrow-right", "fit": "good" }
+      }
+    },
+    "marker": {
+      "matches": {
+        "lucide": { "file": "highlighter", "fit": "good" },
+        "phosphor-thin": { "file": "highlighter", "fit": "good" },
+        "phosphor-light": { "file": "highlighter", "fit": "good" },
+        "phosphor-regular": { "file": "highlighter", "fit": "good" },
+        "tabler": { "file": "highlight", "fit": "good" }
+      }
+    },
+    "chat": {
+      "matches": {
+        "lucide": { "file": "message-square", "fit": "good" },
+        "phosphor-thin": { "file": "chat", "fit": "good" },
+        "phosphor-light": { "file": "chat", "fit": "good" },
+        "phosphor-regular": { "file": "chat", "fit": "good" },
+        "tabler": { "file": "message", "fit": "good" }
+      }
+    },
+    "server": {
+      "note": "Phosphor has no server rack; hard-drives is the nearest stack, and it loses the port dots.",
+      "matches": {
+        "lucide": { "file": "server", "fit": "good" },
+        "phosphor-thin": { "file": "hard-drives", "fit": "fair" },
+        "phosphor-light": { "file": "hard-drives", "fit": "fair" },
+        "phosphor-regular": { "file": "hard-drives", "fit": "fair" },
+        "tabler": { "file": "server", "fit": "good" }
+      }
+    },
+    "book": {
+      "matches": {
+        "lucide": { "file": "book-open", "fit": "good" },
+        "phosphor-thin": { "file": "book-open", "fit": "good" },
+        "phosphor-light": { "file": "book-open", "fit": "good" },
+        "phosphor-regular": { "file": "book-open", "fit": "good" },
+        "tabler": { "file": "book", "fit": "good" }
+      }
+    },
+    "chart": {
+      "note": "Tabler's chart-bar has no baseline; the product's chart sits on one.",
+      "matches": {
+        "lucide": { "file": "chart-column", "fit": "good" },
+        "phosphor-thin": { "file": "chart-bar", "fit": "good" },
+        "phosphor-light": { "file": "chart-bar", "fit": "good" },
+        "phosphor-regular": { "file": "chart-bar", "fit": "good" },
+        "tabler": { "file": "chart-bar", "fit": "fair" }
+      }
+    },
+    "sliders": {
+      "note": "The product draws two vertical faders; all three libraries draw three.",
+      "matches": {
+        "lucide": { "file": "sliders-vertical", "fit": "fair" },
+        "phosphor-thin": { "file": "faders", "fit": "fair" },
+        "phosphor-light": { "file": "faders", "fit": "fair" },
+        "phosphor-regular": { "file": "faders", "fit": "fair" },
+        "tabler": { "file": "adjustments", "fit": "fair" }
+      }
+    },
+    "gauge": {
+      "matches": {
+        "lucide": { "file": "gauge", "fit": "good" },
+        "phosphor-thin": { "file": "gauge", "fit": "good" },
+        "phosphor-light": { "file": "gauge", "fit": "good" },
+        "phosphor-regular": { "file": "gauge", "fit": "good" },
+        "tabler": { "file": "gauge", "fit": "good" }
+      }
+    },
+    "database": {
+      "matches": {
+        "lucide": { "file": "database", "fit": "good" },
+        "phosphor-thin": { "file": "database", "fit": "good" },
+        "phosphor-light": { "file": "database", "fit": "good" },
+        "phosphor-regular": { "file": "database", "fit": "good" },
+        "tabler": { "file": "database", "fit": "good" }
+      }
+    },
+    "sun": {
+      "matches": {
+        "lucide": { "file": "sun", "fit": "good" },
+        "phosphor-thin": { "file": "sun", "fit": "good" },
+        "phosphor-light": { "file": "sun", "fit": "good" },
+        "phosphor-regular": { "file": "sun", "fit": "good" },
+        "tabler": { "file": "sun", "fit": "good" }
+      }
+    },
+    "moon": {
+      "matches": {
+        "lucide": { "file": "moon", "fit": "good" },
+        "phosphor-thin": { "file": "moon", "fit": "good" },
+        "phosphor-light": { "file": "moon", "fit": "good" },
+        "phosphor-regular": { "file": "moon", "fit": "good" },
+        "tabler": { "file": "moon", "fit": "good" }
+      }
+    },
+    "monitor": {
+      "matches": {
+        "lucide": { "file": "monitor", "fit": "good" },
+        "phosphor-thin": { "file": "monitor", "fit": "good" },
+        "phosphor-light": { "file": "monitor", "fit": "good" },
+        "phosphor-regular": { "file": "monitor", "fit": "good" },
+        "tabler": { "file": "device-desktop", "fit": "good" }
+      }
+    },
+    "fork": {
+      "note": "Signature icon: a page, a line out and a card beside it. No library has this shape; git-branch keeps the branch and loses the card.",
+      "matches": {
+        "lucide": { "file": "git-branch", "fit": "weak" },
+        "phosphor-thin": { "file": "git-branch", "fit": "weak" },
+        "phosphor-light": { "file": "git-branch", "fit": "weak" },
+        "phosphor-regular": { "file": "git-branch", "fit": "weak" },
+        "tabler": { "file": "git-branch", "fit": "weak" }
+      }
+    },
+    "branch-tree": {
+      "note": "Signature icon: a spine with two cards. A tree list keeps the branching but not the cards.",
+      "matches": {
+        "lucide": { "file": "list-tree", "fit": "fair" },
+        "phosphor-thin": { "file": "tree-structure", "fit": "fair" },
+        "phosphor-light": { "file": "tree-structure", "fit": "fair" },
+        "phosphor-regular": { "file": "tree-structure", "fit": "fair" },
+        "tabler": { "file": "list-tree", "fit": "fair" }
+      }
+    },
+    "inherit": {
+      "note": "Signature icon: lines above, an elbow down into a card. The elbow survives, the card does not.",
+      "matches": {
+        "lucide": { "file": "corner-down-right", "fit": "weak" },
+        "phosphor-thin": { "file": "arrow-elbow-down-right", "fit": "weak" },
+        "phosphor-light": { "file": "arrow-elbow-down-right", "fit": "weak" },
+        "phosphor-regular": { "file": "arrow-elbow-down-right", "fit": "weak" },
+        "tabler": { "file": "corner-down-right", "fit": "weak" }
+      }
+    },
+    "note": {
+      "matches": {
+        "lucide": { "file": "file-pen-line", "fit": "good" },
+        "phosphor-thin": { "file": "note-pencil", "fit": "good" },
+        "phosphor-light": { "file": "note-pencil", "fit": "good" },
+        "phosphor-regular": { "file": "note-pencil", "fit": "good" },
+        "tabler": { "file": "file-pencil", "fit": "good" }
+      }
+    },
+    "process": {
+      "note": "Signature icon: three lines folding into a right arrow. Lucide and Tabler have the exact lines-and-arrow drawing under an indent name; Phosphor has the list but not the arrow.",
+      "matches": {
+        "lucide": { "file": "indent-increase", "fit": "fair" },
+        "phosphor-thin": { "file": "list-dashes", "fit": "weak" },
+        "phosphor-light": { "file": "list-dashes", "fit": "weak" },
+        "phosphor-regular": { "file": "list-dashes", "fit": "weak" },
+        "tabler": { "file": "indent-increase", "fit": "fair" }
+      }
+    },
+    "think": {
+      "matches": {
+        "lucide": { "file": "lightbulb", "fit": "good" },
+        "phosphor-thin": { "file": "lightbulb", "fit": "good" },
+        "phosphor-light": { "file": "lightbulb", "fit": "good" },
+        "phosphor-regular": { "file": "lightbulb", "fit": "good" },
+        "tabler": { "file": "bulb", "fit": "good" }
+      }
+    },
+    "move-main": {
+      "note": "Signature icon: a card sent back to the page. Only the left arrow survives in a library.",
+      "matches": {
+        "lucide": { "file": "arrow-left-to-line", "fit": "weak" },
+        "phosphor-thin": { "file": "arrow-line-left", "fit": "weak" },
+        "phosphor-light": { "file": "arrow-line-left", "fit": "weak" },
+        "phosphor-regular": { "file": "arrow-line-left", "fit": "weak" },
+        "tabler": { "file": "arrow-bar-to-left", "fit": "weak" }
+      }
+    },
+    "quote": {
+      "note": "The product's quote is a rule with text lines, not quotation marks. Tabler's blockquote is the closest; the other two only have quote marks.",
+      "matches": {
+        "lucide": { "file": "text-quote", "fit": "weak" },
+        "phosphor-thin": { "file": "quotes", "fit": "weak" },
+        "phosphor-light": { "file": "quotes", "fit": "weak" },
+        "phosphor-regular": { "file": "quotes", "fit": "weak" },
+        "tabler": { "file": "blockquote", "fit": "fair" }
+      }
+    }
+  }
+}

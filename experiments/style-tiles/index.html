@@ -2,7 +2,8 @@
 <html
   lang="zh-CN"
   data-dir="C"
-  data-pal="mist"
+  data-pal="ink"
+  data-cream="2"
   data-theme="light"
   data-ui="inter"
   data-mat="0"
@@ -19,6 +20,7 @@
     <link rel="stylesheet" href="tiles.css" />
     <link rel="stylesheet" href="palettes.css" />
     <script defer src="../../node_modules/katex/dist/katex.min.js"></script>
+    <script defer src="icons-data.js"></script>
     <script defer src="tiles.js"></script>
   </head>
   <body>
@@ -41,12 +43,20 @@
       <div class="ctl" id="pal-ctl" role="group" aria-label="配色">
         <span class="ctl-label">配色</span>
         <div class="pal-seg" data-key="pal">
-          <button type="button" data-v="mist" class="is-on"><i data-pal-swatch="mist"></i>雾蓝</button>
-          <button type="button" data-v="graphite"><i data-pal-swatch="graphite"></i>石墨</button>
-          <button type="button" data-v="indigo"><i data-pal-swatch="indigo"></i>靛青</button>
-          <button type="button" data-v="celadon"><i data-pal-swatch="celadon"></i>青瓷</button>
-          <button type="button" data-v="garnet"><i data-pal-swatch="garnet"></i>石榴红</button>
-          <button type="button" data-v="plum"><i data-pal-swatch="plum"></i>黛紫</button>
+          <button type="button" data-v="ink" class="is-on"><i data-pal-swatch="ink"></i>墨</button>
+          <button type="button" data-v="slate"><i data-pal-swatch="slate"></i>石板</button>
+          <button type="button" data-v="pine"><i data-pal-swatch="pine"></i>松烟</button>
+          <button type="button" data-v="indigo"><i data-pal-swatch="indigo"></i>黛蓝</button>
+          <button type="button" data-v="steel"><i data-pal-swatch="steel"></i>钢青</button>
+        </div>
+      </div>
+
+      <div class="ctl" id="cream-ctl" role="group" aria-label="米白深浅">
+        <span class="ctl-label">米白深浅</span>
+        <div class="seg" data-key="cream">
+          <button type="button" data-v="1">淡</button>
+          <button type="button" data-v="2" class="is-on">中</button>
+          <button type="button" data-v="3">浓</button>
         </div>
       </div>
 
@@ -97,6 +107,7 @@
           <button type="button" data-v="single" class="is-on">单个</button>
           <button type="button" data-v="side">并排</button>
           <button type="button" data-v="palettes">配色</button>
+          <button type="button" data-v="icons">图标</button>
         </div>
       </div>
     </header>
@@ -537,9 +548,14 @@
       <!-- Side-by-side view: three real iframes of this same page. -->
       <div class="side" id="side" hidden></div>
 
-      <!-- Palette compare: six fixed crops, one per colourway. Built in JS from
-           the same markup as the sample, so nothing here can drift from it. -->
+      <!-- Palette compare: one fixed crop per colourway. Built in JS from the
+           same markup as the sample, so nothing here can drift from it. -->
       <div class="pal-grid" id="pal-grid" hidden></div>
+
+      <!-- Icon comparison: the contact sheet and the real-interface strips.
+           Both are built in JS from icons-data.js (generated from icons-map.json
+           and the SVGs in icons/). -->
+      <div class="icon-view" id="icon-view" hidden></div>
     </main>
   </body>
 </html>

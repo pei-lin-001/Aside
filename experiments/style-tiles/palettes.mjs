@@ -1,21 +1,25 @@
 /**
- * Six palettes for direction C.
+ * Five colourways for direction C, built on one off-white ("米白") base.
  *
  * `node experiments/style-tiles/palettes.mjs` writes `palettes.css` next to
  * this file. The file is committed: the page must open without running node.
  * The script is deterministic — the same table in, the same CSS out.
  *
- * What changes between palettes is only hue and chroma:
+ * The base is one neutral: canvas oklch(0.945), chrome oklch(0.962), sheet
+ * oklch(0.988), hue 85, at three chroma steps chosen by the 米白深浅 switch.
+ * A palette changes only the accent and the aside mark, and the text ink takes
+ * its hue from the accent at a chroma too low to read as colour. The three
+ * surfaces are the whole depth model: the desk is deepest, the chrome one step
+ * up, the paper the brightest and floating on its shadow.
  *
- *   - the chrome (canvas, rail, tab bar, bubbles) takes one hue at a very low
- *     chroma, keeping mist's lightness for every role;
- *   - the accent takes its own hue and chroma;
- *   - the aside mark is either mist's rust or one cool replacement;
- *   - ink is the chrome hue at 0.004 chroma, so text harmonises without anyone
- *     seeing a coloured word.
+ * Everything else is derived, so no value can drift from the rules below:
  *
- * Lightness is copied from direction C as it stands, role by role, so the six
- * differ in hue alone and the comparison is fair.
+ *   surfaces   the three L values, chroma from the cream step (sheet at half)
+ *   accent     the table's light triple; dark is L 0.80 at reduced chroma
+ *   washes     a tint at a fixed lightness, chroma a fraction of the accent
+ *   ink        the previous C text lightness, the accent's hue, chroma ≤ 0.01
+ *   dark       canvas 0.17 / chrome 0.19 / sheet 0.225, chroma scaled down so
+ *              the dark never turns brown
  */
 
 import { writeFileSync } from 'node:fs'
@@ -82,297 +86,252 @@ export function oklchToRgb({ L, C, h }) {
 }
 
 const hex = (rgb) => `#${rgb.map((c) => c.toString(16).padStart(2, '0')).join('')}`
-const fromHex = (value) =>
-  [1, 3, 5].map((i) => parseInt(value.replace('#', '').slice(i - 1, i + 1), 16))
+const fromHex = (value) => [0, 2, 4].map((i) => parseInt(value.slice(1 + i, 3 + i), 16))
+const tok = (L, C, h) => hex(oklchToRgb({ L, C, h }))
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
 
-/** The mist hex as an OKLCH triple, for reuse of its lightness. */
-const lch = (value) => rgbToOklch(fromHex(value))
-
-/** Recolour one mist hex: keep its L, take the palette's hue and a chroma. */
-function recolour(value, h, C) {
-  const base = lch(value)
-  return hex(oklchToRgb({ L: base.L, C: Math.min(C, 0.3), h }))
-}
-
-/**
- * A desk field: mist's lightness shifted one step, at the palette's own hue.
- *
- * An achromatic palette (graphite) borrows its accent's hue here, so the
- * desktop behind the glass is a cool grey rather than a pink one — hue 0 at
- * any chroma is red, not "no colour".
- */
-function desk(value, h, C, step, fallbackHue) {
-  const base = lch(value)
-  const hue = C === 0 ? fallbackHue : h
-  return hex(oklchToRgb({ L: clamp(base.L + step, 0.05, 0.98), C: clamp(C + 0.016, 0.016, 0.04), h: hue }))
-}
-
-/** Same luminance, new chroma ceiling — used for ink, where small is right. */
-function inkOf(value, h, C) {
-  const base = lch(value)
-  return hex(oklchToRgb({ L: base.L, C: Math.min(C, base.C + 1e-4), h }))
+/** Mist's text lightness, kept so the reading tone of direction C does not move. */
+const INK_L = {
+  light: { ink: 0.228, ink2: 0.427, ink3: 0.492 },
+  dark: { ink: 0.946, ink2: 0.779, ink3: 0.676 }
 }
 
 // ---------------------------------------------------------------------------
-// Direction C as it stands — the lightness source and the mist palette itself
+// The base: one off-white in three chroma steps
 // ---------------------------------------------------------------------------
 
-const MIST = {
-  light: {
-    canvas: '#e7e8ea',
-    sheet: '#ffffff',
-    sheetInner: '#f4f5f6',
-    rail: '#f2f3f4',
-    railRaise: '#e5e6e9',
-    tabbar: '#f4f5f6',
-    asideBg: '#f2f3f4',
-    bubble: '#e5e6e9',
-    tabActive: '#ffffff',
-    ink: '#1a1d1e',
-    ink2: '#4a5052',
-    ink3: '#5c6264',
-    accent: '#33587a',
-    accentInk: '#2c4e6d',
-    accentWash: '#e2e8ee',
-    onAccent: '#ffffff',
-    aside: '#9d4b34',
-    asideInk: '#8c4530',
-    asideWash: '#f2e6e0',
-    rule: '#dcdde0',
-    shade: '#141720',
-    matTint: '#f4f5f6',
-    desk1: '#9fb6c2',
-    desk2: '#c7bda6',
-    desk3: '#8697a3'
-  },
-  dark: {
-    canvas: '#101112',
-    sheet: '#1c1f20',
-    sheetInner: '#171a1b',
-    rail: '#141516',
-    railRaise: '#202324',
-    tabbar: '#131415',
-    asideBg: '#141516',
-    bubble: '#202324',
-    tabActive: '#232627',
-    ink: '#eceeea',
-    ink2: '#b4b8b6',
-    ink3: '#949896',
-    accent: '#a8c6dd',
-    accentInk: '#b7d0e2',
-    accentWash: '#1d2a34',
-    onAccent: '#0c1519',
-    aside: '#d68f75',
-    asideInk: '#e5a088',
-    asideWash: '#392722',
-    rule: '#323536',
-    shade: '#000000',
-    matTint: '#141516',
-    desk1: '#27404a',
-    desk2: '#3b352c',
-    desk3: '#1d323a'
-  }
+const HUE = 85
+
+/** 淡 / 中 / 浓 — the amount of cream in the paper. 中 is the default. */
+const CREAMS = [
+  { id: '1', name: '淡', C: 0.004 },
+  { id: '2', name: '中', C: 0.007 },
+  { id: '3', name: '浓', C: 0.011 }
+]
+
+const SURFACE_L = {
+  light: { canvas: 0.945, rail: 0.962, sheet: 0.988 },
+  // The dark canvas is specified at chroma 0.004, which is 中 scaled by this
+  // ratio; the other steps keep their proportion instead of going brown.
+  dark: { canvas: 0.17, rail: 0.19, sheet: 0.225 }
 }
+const DARK_CHROMA_RATIO = 0.57
 
-// ---------------------------------------------------------------------------
-// The six palettes
-// ---------------------------------------------------------------------------
-
-/**
- * `frame`  the chrome hue and its (very low) chroma
- * `accent` the light accent as an OKLCH triple
- * `aside`  'rust' keeps mist's mark, or an OKLCH triple for a cool one
- */
+/** The five colourways. Only the accent and the aside mark differ. */
 const PALETTES = [
-  { id: 'mist', name: '雾蓝', frame: { h: 250, C: 0.004 }, keepMist: true },
   {
-    id: 'graphite',
-    name: '石墨',
-    frame: { h: 0, C: 0 },
-    // Near-black charcoal: the filled button is the darkest thing on the page,
-    // which is what makes it read as the primary action without any hue.
-    accent: { L: 0.32, C: 0.012, h: 260 },
-    aside: 'rust'
+    id: 'ink',
+    name: '墨',
+    // Near-black with a breath of blue: the filled button is the darkest thing
+    // on the page, so the primary action reads without colour.
+    accent: { L: 0.28, C: 0.012, h: 260 },
+    aside: { L: 0.5, C: 0.05, h: 245 }
+  },
+  {
+    id: 'slate',
+    name: '石板',
+    accent: { L: 0.4, C: 0.045, h: 250 },
+    // Grey ochre, kept this quiet on purpose: a warm mark next to a cool
+    // accent only works while it stays almost grey.
+    aside: { L: 0.52, C: 0.045, h: 75 }
+  },
+  {
+    id: 'pine',
+    name: '松烟',
+    accent: { L: 0.4, C: 0.04, h: 175 },
+    aside: { L: 0.5, C: 0.05, h: 250 }
   },
   {
     id: 'indigo',
-    name: '靛青',
-    frame: { h: 275, C: 0.006 },
-    accent: { L: 0.42, C: 0.11, h: 270 },
-    aside: 'rust'
+    name: '黛蓝',
+    accent: { L: 0.38, C: 0.07, h: 265 },
+    aside: { L: 0.52, C: 0.04, h: 200 }
   },
   {
-    id: 'celadon',
-    name: '青瓷',
-    frame: { h: 190, C: 0.006 },
-    accent: { L: 0.45, C: 0.07, h: 195 },
-    aside: 'rust'
-  },
-  {
-    id: 'garnet',
-    name: '石榴红',
-    frame: { h: 60, C: 0.005 },
-    accent: { L: 0.4, C: 0.09, h: 20 },
-    // The warm frame would swallow a warm mark, so this one goes cool.
-    aside: { L: 0.48, C: 0.07, h: 245 }
-  },
-  {
-    id: 'plum',
-    name: '黛紫',
-    frame: { h: 300, C: 0.005 },
-    accent: { L: 0.4, C: 0.08, h: 320 },
-    aside: 'rust'
+    id: 'steel',
+    name: '钢青',
+    accent: { L: 0.45, C: 0.03, h: 230 },
+    aside: { L: 0.5, C: 0.04, h: 300 }
   }
 ]
 
-/**
- * The desk behind the glass is the same hue as the chrome, three steps apart in
- * lightness. Rotating the hue instead produced magenta and green fields under a
- * blue-grey window, which reads as a spill rather than a desktop.
- */
-const DESK_STEPS = [-0.09, 0.05, -0.04]
+// ---------------------------------------------------------------------------
+// Derivation rules
+// ---------------------------------------------------------------------------
 
-/** Shared geometry of the accent family, measured from mist. */
-const ACCENT_SHAPE = {
-  // accent-ink sits this much darker than accent in light.
-  inkDrop: 0.041,
-  // the wash is this fraction of the accent's chroma above 0.9 lightness.
-  washChroma: 0.25,
-  washL: 0.9175,
-  // dark: a pale accent at ~0.80, chroma kept below the glow threshold.
-  darkL: 0.8,
-  darkChromaRatio: 0.87,
-  darkChromaMin: 0.02,
-  darkChromaMax: 0.07,
-  darkInkL: 0.834,
-  darkInkChromaRatio: 0.84,
-  darkWashL: 0.2578,
-  darkWashChromaRatio: 0.46,
-  darkOnAccentL: 0.16
+const SHAPE = {
+  // The accent family, measured from the old hand-tuned C block.
+  accentInkDrop: 0.04,
+  accentWashL: 0.925,
+  accentWashC: 0.22,
+  accentWashCClamp: [0.004, 0.02],
+  onAccentL: 0.988,
+  onAccentC: 0.003,
+  darkAccentL: 0.8,
+  darkAccentCRatio: 0.85,
+  darkAccentCClamp: [0.008, 0.07],
+  darkAccentInkL: 0.842,
+  darkAccentInkCRatio: 0.8,
+  darkAccentWashL: 0.265,
+  darkAccentWashC: 0.4,
+  darkAccentWashCClamp: [0.006, 0.03],
+  darkOnAccentL: 0.16,
+
+  // The aside mark.
+  asideInkDrop: 0.045,
+  asideWashL: 0.943,
+  asideWashC: 0.16,
+  asideWashCClamp: [0.005, 0.018],
+  // One step above the dark accent (0.80) so the mark never reads as the
+  // accent when both are pale: in dark the two are otherwise the same tone.
+  darkAsideL: 0.845,
+  darkAsideCRatio: 0.75,
+  darkAsideInkL: 0.875,
+  darkAsideInkCRatio: 0.7,
+  darkAsideWashL: 0.3,
+  darkAsideWashC: 0.4,
+
+  // Text: hue from the accent, chroma never above 0.01.
+  inkCRatio: 0.12,
+  inkCClamp: [0.004, 0.009],
+  darkInkCRatio: 0.1,
+  darkInkCClamp: [0.003, 0.007],
+
+  // Surfaces that are not the three tiers.
+  sheetInnerDrop: 0.02,
+  sheetInnerCRatio: 0.6,
+  railRaiseL: 0.983,
+  darkRailRaiseL: 0.24,
+  darkSheetInnerL: 0.205,
+  bubbleL: 0.935,
+  darkBubbleL: 0.245,
+
+  ruleL: 0.9,
+  darkRuleL: 0.3,
+  shadeL: 0.2,
+  shadeC: 0.014,
+  darkShadeL: 0.04,
+  darkShadeC: 0.006,
+
+  // The desk behind the glass: the accent's hue at three quiet lightnesses.
+  deskL: [0.8, 0.865, 0.735],
+  darkDeskL: [0.3, 0.36, 0.24],
+  deskCRatio: 0.9,
+  deskCClamp: [0.016, 0.05]
 }
 
-const ASIDE_SHAPE = {
-  inkDrop: 0.045,
-  washL: 0.945,
-  washChromaRatio: 0.17,
-  darkL: 0.78,
-  darkChromaRatio: 0.7,
-  darkInkL: 0.815,
-  darkWashL: 0.28,
-  darkWashChromaRatio: 0.36
-}
+/** One theme of one palette at one cream step. */
+function build(palette, cream, theme) {
+  const dark = theme === 'dark'
+  const L = SURFACE_L[theme]
+  const c = dark ? cream.C * DARK_CHROMA_RATIO : cream.C
+  const accent = palette.accent
+  const aside = palette.aside
+  const accentC = dark
+    ? clamp(accent.C * SHAPE.darkAccentCRatio, ...SHAPE.darkAccentCClamp)
+    : accent.C
+  const asideC = dark ? aside.C * SHAPE.darkAsideCRatio : aside.C
+  const inkC = dark
+    ? clamp(accent.C * SHAPE.darkInkCRatio, ...SHAPE.darkInkCClamp)
+    : clamp(accent.C * SHAPE.inkCRatio, ...SHAPE.inkCClamp)
+  const sheetC = c / 2
+  const deskC = clamp(accent.C * SHAPE.deskCRatio, ...SHAPE.deskCClamp)
 
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
+  const ink = dark
+    ? {
+        ink: tok(INK_L.dark.ink, inkC, accent.h),
+        ink2: tok(INK_L.dark.ink2, inkC, accent.h),
+        ink3: tok(INK_L.dark.ink3, inkC, accent.h)
+      }
+    : {
+        ink: tok(INK_L.light.ink, inkC, accent.h),
+        ink2: tok(INK_L.light.ink2, inkC, accent.h),
+        ink3: tok(INK_L.light.ink3, inkC, accent.h)
+      }
 
-function accentFamily(light, hue) {
-  const { L, C } = light
-  const darkC = clamp(C * ACCENT_SHAPE.darkChromaRatio, ACCENT_SHAPE.darkChromaMin, ACCENT_SHAPE.darkChromaMax)
+  const accentFamily = dark
+    ? {
+        accent: tok(SHAPE.darkAccentL, accentC, accent.h),
+        accentInk: tok(SHAPE.darkAccentInkL, accentC * SHAPE.darkAccentInkCRatio, accent.h),
+        accentWash: tok(
+          SHAPE.darkAccentWashL,
+          clamp(accent.C * SHAPE.darkAccentWashC, ...SHAPE.darkAccentWashCClamp),
+          accent.h
+        ),
+        onAccent: tok(SHAPE.darkOnAccentL, accentC * 0.3, accent.h)
+      }
+    : {
+        accent: tok(accent.L, accentC, accent.h),
+        accentInk: tok(accent.L - SHAPE.accentInkDrop, accentC, accent.h),
+        accentWash: tok(
+          SHAPE.accentWashL,
+          clamp(accent.C * SHAPE.accentWashC, ...SHAPE.accentWashCClamp),
+          accent.h
+        ),
+        onAccent: tok(SHAPE.onAccentL, SHAPE.onAccentC, HUE)
+      }
+
+  const asideFamily = dark
+    ? {
+        aside: tok(SHAPE.darkAsideL, asideC, aside.h),
+        asideInk: tok(SHAPE.darkAsideInkL, asideC * SHAPE.darkAsideInkCRatio, aside.h),
+        asideWash: tok(SHAPE.darkAsideWashL, aside.C * SHAPE.darkAsideWashC, aside.h)
+      }
+    : {
+        aside: tok(aside.L, asideC, aside.h),
+        asideInk: tok(aside.L - SHAPE.asideInkDrop, asideC, aside.h),
+        asideWash: tok(
+          SHAPE.asideWashL,
+          clamp(aside.C * SHAPE.asideWashC, ...SHAPE.asideWashCClamp),
+          aside.h
+        )
+      }
+
+  const surfaces = dark
+    ? {
+        canvas: tok(L.canvas, c, HUE),
+        rail: tok(L.rail, c, HUE),
+        tabbar: tok(L.rail, c, HUE),
+        asideBg: tok(L.rail, c, HUE),
+        matTint: tok(L.rail, c, HUE),
+        sheet: tok(L.sheet, sheetC, HUE),
+        sheetInner: tok(SHAPE.darkSheetInnerL, sheetC * SHAPE.sheetInnerCRatio, HUE),
+        railRaise: tok(SHAPE.darkRailRaiseL, c, HUE),
+        bubble: tok(SHAPE.darkBubbleL, c, HUE),
+        // The active tab is a piece of paper lifted out of the bar.
+        tabActive: tok(L.sheet, sheetC, HUE)
+      }
+    : {
+        canvas: tok(L.canvas, c, HUE),
+        rail: tok(L.rail, c, HUE),
+        tabbar: tok(L.rail, c, HUE),
+        asideBg: tok(L.rail, c, HUE),
+        matTint: tok(L.rail, c, HUE),
+        sheet: tok(L.sheet, sheetC, HUE),
+        sheetInner: tok(L.sheet - SHAPE.sheetInnerDrop, sheetC * SHAPE.sheetInnerCRatio, HUE),
+        railRaise: tok(SHAPE.railRaiseL, sheetC, HUE),
+        bubble: tok(SHAPE.bubbleL, c, HUE),
+        tabActive: tok(L.sheet, sheetC, HUE)
+      }
+
+  const desks = (dark ? SHAPE.darkDeskL : SHAPE.deskL).map((deskL) => tok(deskL, deskC, accent.h))
+
   return {
-    light: {
-      accent: hex(oklchToRgb(light)),
-      accentInk: hex(oklchToRgb({ L: clamp(L - ACCENT_SHAPE.inkDrop, 0.15, 0.9), C, h: hue })),
-      accentWash: hex(oklchToRgb({ L: ACCENT_SHAPE.washL, C: C * ACCENT_SHAPE.washChroma, h: hue })),
-      onAccent: '#ffffff'
-    },
-    dark: {
-      accent: hex(oklchToRgb({ L: ACCENT_SHAPE.darkL, C: darkC, h: hue })),
-      accentInk: hex(
-        oklchToRgb({ L: ACCENT_SHAPE.darkInkL, C: darkC * ACCENT_SHAPE.darkInkChromaRatio, h: hue })
-      ),
-      accentWash: hex(
-        oklchToRgb({ L: ACCENT_SHAPE.darkWashL, C: C * ACCENT_SHAPE.darkWashChromaRatio, h: hue })
-      ),
-      onAccent: hex(oklchToRgb({ L: ACCENT_SHAPE.darkOnAccentL, C: darkC * 0.3, h: hue }))
-    }
-  }
-}
-
-function asideFamily(spec) {
-  if (spec === 'rust') {
-    return {
-      light: { aside: MIST.light.aside, asideInk: MIST.light.asideInk, asideWash: MIST.light.asideWash },
-      dark: { aside: MIST.dark.aside, asideInk: MIST.dark.asideInk, asideWash: MIST.dark.asideWash }
-    }
-  }
-  const { L, C, h } = spec
-  return {
-    light: {
-      aside: hex(oklchToRgb(spec)),
-      asideInk: hex(oklchToRgb({ L: clamp(L - ASIDE_SHAPE.inkDrop, 0.15, 0.9), C, h })),
-      asideWash: hex(oklchToRgb({ L: ASIDE_SHAPE.washL, C: C * ASIDE_SHAPE.washChromaRatio, h }))
-    },
-    dark: {
-      aside: hex(oklchToRgb({ L: ASIDE_SHAPE.darkL, C: C * ASIDE_SHAPE.darkChromaRatio, h })),
-      asideInk: hex(
-        oklchToRgb({ L: ASIDE_SHAPE.darkInkL, C: C * ASIDE_SHAPE.darkChromaRatio, h })
-      ),
-      asideWash: hex(oklchToRgb({ L: ASIDE_SHAPE.darkWashL, C: C * ASIDE_SHAPE.darkWashChromaRatio, h }))
-    }
-  }
-}
-
-/** One palette's tokens, both themes, from mist's lightness and its own hue. */
-function build(palette) {
-  if (palette.keepMist) {
-    // mist IS the hand-tuned block already in tiles.css; nothing to override.
-    return null
-  }
-  const { h, C } = palette.frame
-  const inkC = Math.min(C, 0.004)
-  const accent = palette.accent ?? lch(MIST.light.accent)
-  const accentHue = accent.h
-  const accents = accentFamily({ L: accent.L, C: accent.C, h: accent.h }, accentHue)
-  const asides = asideFamily(palette.aside ?? 'rust')
-
-  const L = MIST.light
-  const D = MIST.dark
-
-  return {
-    light: {
-      // The sheet stays pure white in every palette, so the paper never moves.
-      sheet: '#ffffff',
-      canvas: recolour(L.canvas, h, C),
-      sheetInner: recolour(L.sheetInner, h, C),
-      rail: recolour(L.rail, h, C),
-      railRaise: recolour(L.railRaise, h, C),
-      tabbar: recolour(L.tabbar, h, C),
-      asideBg: recolour(L.asideBg, h, C),
-      bubble: recolour(L.bubble, h, C),
-      tabActive: L.tabActive,
-      ink: inkOf(L.ink, h, inkC),
-      ink2: inkOf(L.ink2, h, inkC),
-      ink3: inkOf(L.ink3, h, inkC),
-      ...accents.light,
-      ...asides.light,
-      rule: recolour(L.rule, h, Math.min(C, 0.004)),
-      shade: recolour(L.shade, h, Math.max(C, 0.012)),
-      matTint: recolour(L.matTint, h, C),
-      desk1: desk(L.desk1, h, C, DESK_STEPS[0], accentHue),
-      desk2: desk(L.desk2, h, C, DESK_STEPS[1], accentHue),
-      desk3: desk(L.desk3, h, C, DESK_STEPS[2], accentHue)
-    },
-    dark: {
-      canvas: recolour(D.canvas, h, C),
-      sheet: recolour(D.sheet, h, C),
-      sheetInner: recolour(D.sheetInner, h, C),
-      rail: recolour(D.rail, h, C),
-      railRaise: recolour(D.railRaise, h, C),
-      tabbar: recolour(D.tabbar, h, C),
-      asideBg: recolour(D.asideBg, h, C),
-      bubble: recolour(D.bubble, h, C),
-      tabActive: recolour(D.tabActive, h, C),
-      ink: inkOf(D.ink, h, inkC),
-      ink2: inkOf(D.ink2, h, inkC),
-      ink3: inkOf(D.ink3, h, inkC),
-      ...accents.dark,
-      ...asides.dark,
-      rule: recolour(D.rule, h, Math.min(C, 0.004)),
-      shade: D.shade,
-      matTint: recolour(D.matTint, h, C),
-      desk1: desk(D.desk1, h, C, DESK_STEPS[0], accentHue),
-      desk2: desk(D.desk2, h, C, DESK_STEPS[1], accentHue),
-      desk3: desk(D.desk3, h, C, DESK_STEPS[2], accentHue)
-    }
+    ...surfaces,
+    ...ink,
+    ...accentFamily,
+    ...asideFamily,
+    rule: tok(dark ? SHAPE.darkRuleL : SHAPE.ruleL, cream.C, HUE),
+    shade: tok(
+      dark ? SHAPE.darkShadeL : SHAPE.shadeL,
+      dark ? SHAPE.darkShadeC : SHAPE.shadeC,
+      accent.h
+    ),
+    desk1: desks[0],
+    desk2: desks[1],
+    desk3: desks[2],
+    matAlpha: dark ? 0.7 : 0.94,
+    hairAlpha: 0.09
   }
 }
 
@@ -380,47 +339,40 @@ function build(palette) {
 // Emit
 // ---------------------------------------------------------------------------
 
-const VAR = {
-  canvas: '--canvas',
-  sheet: '--sheet',
-  sheetInner: '--sheet-inner',
-  rail: '--rail',
-  railRaise: '--rail-raise',
-  tabbar: '--tabbar',
-  asideBg: '--aside-bg',
-  bubble: '--bubble',
-  tabActive: '--tab-active',
-  ink: '--ink',
-  ink2: '--ink-2',
-  ink3: '--ink-3',
-  accent: '--accent',
-  accentInk: '--accent-ink',
-  accentWash: '--accent-wash',
-  onAccent: '--on-accent',
-  aside: '--aside',
-  asideInk: '--aside-ink',
-  asideWash: '--aside-wash',
-  rule: '--rule',
-  shade: '--shade',
-  matTint: '--mat-tint',
-  desk1: '--desk-1',
-  desk2: '--desk-2',
-  desk3: '--desk-3'
-}
+const VAR = [
+  ['canvas', '--canvas'],
+  ['sheet', '--sheet'],
+  ['sheetInner', '--sheet-inner'],
+  ['rail', '--rail'],
+  ['railRaise', '--rail-raise'],
+  ['tabbar', '--tabbar'],
+  ['asideBg', '--aside-bg'],
+  ['bubble', '--bubble'],
+  ['tabActive', '--tab-active'],
+  ['ink', '--ink'],
+  ['ink2', '--ink-2'],
+  ['ink3', '--ink-3'],
+  ['accent', '--accent'],
+  ['accentInk', '--accent-ink'],
+  ['accentWash', '--accent-wash'],
+  ['onAccent', '--on-accent'],
+  ['aside', '--aside'],
+  ['asideInk', '--aside-ink'],
+  ['asideWash', '--aside-wash'],
+  ['rule', '--rule'],
+  ['shade', '--shade'],
+  ['matTint', '--mat-tint'],
+  ['desk1', '--desk-1'],
+  ['desk2', '--desk-2'],
+  ['desk3', '--desk-3']
+]
 
-/** One token per line, in a fixed order. `--sheet` is light-fixed at #ffffff. */
-function block(palette, theme, tokens) {
-  const lines = []
-  for (const [key, name] of Object.entries(VAR)) {
-    if (key === 'sheet' && theme === 'light') continue
-    if (tokens[key] === undefined) continue
-    lines.push(`  ${name}: ${tokens[key]};`)
-  }
-  const hair = tokens.ink
-  const alpha = theme === 'light' ? '0.09' : '0.09'
-  const rgb = fromHex(hair).join(', ')
-  lines.push(`  --hair: rgba(${rgb}, ${alpha});`)
-  return `[data-dir='C'][data-pal='${palette.id}'][data-theme='${theme}'] {\n${lines.join('\n')}\n}`
+function block(palette, cream, theme, tokens) {
+  const lines = VAR.map(([key, name]) => `  ${name}: ${tokens[key]};`)
+  const rgb = fromHex(tokens.ink).join(', ')
+  lines.push(`  --hair: rgba(${rgb}, ${tokens.hairAlpha});`)
+  lines.push(`  --mat-alpha: ${tokens.matAlpha};`)
+  return `[data-dir='C'][data-pal='${palette.id}'][data-cream='${cream.id}'][data-theme='${theme}'] {\n${lines.join('\n')}\n}`
 }
 
 function generate() {
@@ -428,42 +380,37 @@ function generate() {
     '/*',
     ' * Generated by palettes.mjs — do not edit by hand.',
     ' *',
-    ' * Six colourways for direction C. Only hue, chroma and the accent/aside',
-    ' * families change; every role keeps the lightness it has in the hand-tuned',
-    ' * mist block in tiles.css. Palettes other than mist are emitted here; mist',
-    ' * is the base [data-dir="C"] block itself, so its values cannot drift.',
+    ' * Five colourways for direction C on one off-white base. `data-cream` is',
+    ' * the 米白深浅 switch (1 淡 / 2 中 / 3 浓); only the neutral surfaces take it,',
+    ' * so a palette keeps its accent at every depth. The sheet is the brightest',
+    ' * of the three surfaces and floats on the canvas; the chrome sits between.',
     ' */',
     ''
   ]
 
   for (const palette of PALETTES) {
-    const built = build(palette)
-    if (!built) continue
-    out.push(`/* ${palette.name} */`)
-    out.push(block(palette, 'light', built.light))
-    out.push('')
-    out.push(block(palette, 'dark', built.dark))
-    out.push('')
+    out.push(`/* ${palette.name} · ${palette.id} */`)
+    for (const cream of CREAMS) {
+      for (const theme of ['light', 'dark']) {
+        out.push(block(palette, cream, theme, build(palette, cream, theme)))
+        out.push('')
+      }
+    }
   }
 
-  // Swatches for the toolbar, in both themes.
-  out.push('/* Toolbar swatches: the light accent as a small mark, and its dark twin. */')
+  out.push('/* Toolbar swatches: the light accent, and the same accent prepared for dark. */')
   for (const palette of PALETTES) {
-    const accent = palette.accent ?? lch(MIST.light.accent)
-    const light = palette.keepMist ? MIST.light.accent : hex(oklchToRgb(accent))
-    const darkC = clamp(accent.C * ACCENT_SHAPE.darkChromaRatio, ACCENT_SHAPE.darkChromaMin, ACCENT_SHAPE.darkChromaMax)
-    const dark = palette.keepMist
-      ? MIST.dark.accent
-      : hex(oklchToRgb({ L: ACCENT_SHAPE.darkL, C: darkC, h: accent.h }))
-    out.push(`[data-pal-swatch='${palette.id}'] { background: ${light}; }`)
-    out.push(`[data-theme='dark'] [data-pal-swatch='${palette.id}'] { background: ${dark}; }`)
+    const light = build(palette, CREAMS[1], 'light')
+    const dark = build(palette, CREAMS[1], 'dark')
+    out.push(`[data-pal-swatch='${palette.id}'] { background: ${light.accent}; }`)
+    out.push(`[data-theme='dark'] [data-pal-swatch='${palette.id}'] { background: ${dark.accent}; }`)
   }
   out.push('')
   return out.join('\n')
 }
 
 // ---------------------------------------------------------------------------
-// Self-check: the pairs the page has to keep legible, computed without a browser
+// Self-check: every pair the page has to keep legible
 // ---------------------------------------------------------------------------
 
 const relLum = (value) => {
@@ -478,39 +425,68 @@ const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-function verify() {
+/** OKLab distance — for "the mark and the accent must read as two colours". */
+function deltaE(a, b) {
+  const lab = (value) => {
+    const lch = rgbToOklch(fromHex(value))
+    const rad = (lch.h * Math.PI) / 180
+    return [lch.L, lch.C * Math.cos(rad), lch.C * Math.sin(rad)]
+  }
+  const [x, y] = [lab(a), lab(b)]
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2])
+}
+
+function verify(verbose) {
   let failures = 0
   const rows = []
+  const close = []
   for (const palette of PALETTES) {
-    const built = build(palette) ?? MIST
-    for (const theme of ['light', 'dark']) {
-      const t = built[theme]
-      const pairs = [
-        ['ink/sheet', t.ink, t.sheet, 7],
-        ['ink/canvas', t.ink, t.canvas, 7],
-        ['ink/rail', t.ink, t.rail, 7],
-        ['ink2/canvas', t.ink2, t.canvas, 4.5],
-        ['ink3/canvas', t.ink3, t.canvas, 4.5],
-        ['ink3/sheet', t.ink3, t.sheet, 4.5],
-        ['accentInk/sheet', t.accentInk, t.sheet, 4.5],
-        ['onAccent/accent', t.onAccent, t.accent, 4.5],
-        ['asideInk/asideWash', t.asideInk, t.asideWash, 4.5]
-      ]
-      for (const [name, fg, bg, min] of pairs) {
-        const value = contrast(fg, bg)
-        if (value < min) failures++
-        rows.push({
+    for (const cream of CREAMS) {
+      for (const theme of ['light', 'dark']) {
+        const t = build(palette, cream, theme)
+        const pairs = [
+          ['ink/sheet', t.ink, t.sheet, 7],
+          ['ink/canvas', t.ink, t.canvas, 7],
+          ['ink/rail', t.ink, t.rail, 7],
+          ['ink3/tabbar', t.ink3, t.tabbar, 4.5],
+          ['ink2/canvas', t.ink2, t.canvas, 4.5],
+          ['ink2/sheet', t.ink2, t.sheet, 4.5],
+          ['ink3/canvas', t.ink3, t.canvas, 4.5],
+          ['ink3/sheet', t.ink3, t.sheet, 4.5],
+          ['accentInk/sheet', t.accentInk, t.sheet, 4.5],
+          ['accentInk/wash', t.accentInk, t.accentWash, 4.5],
+          ['onAccent/accent', t.onAccent, t.accent, 4.5],
+          ['asideInk/wash', t.asideInk, t.asideWash, 4.5],
+          ['asideInk/sheet', t.asideInk, t.sheet, 4.5],
+          ['aside/sheet', t.aside, t.sheet, 3]
+        ]
+        for (const [name, fg, bg, min] of pairs) {
+          const value = contrast(fg, bg)
+          if (value < min) failures++
+          rows.push({
+            palette: palette.id,
+            cream: cream.id,
+            theme,
+            pair: name,
+            fg,
+            bg,
+            value: value.toFixed(2),
+            min,
+            ok: value >= min ? '' : 'FAIL'
+          })
+        }
+        close.push({
           palette: palette.id,
           theme,
-          pair: name,
-          value: value.toFixed(2),
-          min,
-          ok: value >= min ? '' : 'FAIL'
+          'accent/aside ΔE': deltaE(t.accent, t.aside).toFixed(2),
+          'canvas→rail': contrast(t.canvas, t.rail).toFixed(3),
+          'rail→sheet': contrast(t.rail, t.sheet).toFixed(3)
         })
       }
     }
   }
-  console.table(rows.filter((r) => r.ok || process.argv.includes('--all')))
+  console.table(verbose ? rows : rows.filter((r) => r.ok))
+  console.table(close.filter((row, i) => i % 3 === 0))
   console.log(failures === 0 ? 'palette self-check: all pairs pass' : `palette self-check: ${failures} failing`)
   return failures
 }
@@ -521,11 +497,11 @@ const isEntry = process.argv[1] && import.meta.url === `file://${process.argv[1]
 
 if (isEntry) {
   if (process.argv.includes('--verify')) {
-    process.exitCode = verify() === 0 ? 0 : 1
+    process.exitCode = verify(process.argv.includes('--all')) === 0 ? 0 : 1
   } else {
     const css = generate()
     writeFileSync(join(HERE, 'palettes.css'), css)
-    const failures = verify()
+    const failures = verify(process.argv.includes('--all'))
     console.log(`wrote palettes.css (${css.split('\n').length} lines)`)
     if (failures) process.exitCode = 1
   }

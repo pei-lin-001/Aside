@@ -77,7 +77,8 @@ const root = document.documentElement
 const params = new URLSearchParams(location.search)
 const state = {
   dir: params.get('dir') ?? 'C',
-  pal: params.get('pal') ?? 'mist',
+  pal: params.get('pal') ?? 'ink',
+  cream: params.get('cream') ?? '2',
   theme: params.get('theme') ?? 'light',
   ui: params.get('ui') ?? 'inter',
   mat: params.get('mat') ?? '0',
@@ -93,6 +94,7 @@ const reducedMotion = () =>
 function applyState() {
   root.dataset.dir = state.dir
   root.dataset.pal = state.pal
+  root.dataset.cream = state.cream
   root.dataset.theme = state.theme
   root.dataset.ui = state.ui
   root.dataset.mat = state.mat
@@ -123,6 +125,10 @@ function applyState() {
       btn.setAttribute('aria-pressed', String(btn.dataset.v === state[seg.dataset.key]))
     }
   }
+
+  // The 米白深浅 switch is one attribute on the root; every palette crop carries
+  // its own copy, so the compare view follows without being rebuilt.
+  for (const slice of document.querySelectorAll('.pal-slice')) slice.dataset.cream = state.cream
 
   const bp = document.getElementById('bench-params')
   if (bp) {
@@ -157,12 +163,16 @@ function bindControls() {
       const key = seg.dataset.key
       if (key === 'view' && btn.dataset.v !== 'single' && EMBED) return
       // A palette is a C-only choice: switching to A or B leaves it parked at
-      // mist so the URL never claims a colourway the page is not showing.
-      if (key === 'dir' && btn.dataset.v !== 'C') state.pal = 'mist'
+      // ink so the URL never claims a colourway the page is not showing.
+      if (key === 'dir' && btn.dataset.v !== 'C') state.pal = 'ink'
       state[key] = btn.dataset.v
       applyState()
-      if (key === 'view') renderView()
-      if (key === 'dir' || key === 'theme' || key === 'mat' || key === 'pal') runContrastAudit()
+      // A view, a palette or a theme change has to reach the compare crops and
+      // the three direction iframes; the icons view only needs building once.
+      if (key === 'view' || key === 'dir' || key === 'theme' || key === 'pal' || key === 'cream')
+        renderView()
+      if (key === 'dir' || key === 'theme' || key === 'mat' || key === 'pal' || key === 'cream')
+        runContrastAudit()
     })
   }
 
@@ -181,6 +191,7 @@ function bindControls() {
 
 function renderView() {
   renderPalettes()
+  renderIcons()
   const side = document.getElementById('side')
   if (!side) return
   if (state.view !== 'side' || EMBED) {
@@ -195,6 +206,8 @@ function renderView() {
     const frame = document.createElement('iframe')
     const q = new URLSearchParams({
       dir,
+      pal: state.pal,
+      cream: state.cream,
       theme: state.theme,
       ui: state.ui,
       mat: state.mat,
@@ -235,20 +248,26 @@ function renderView() {
 // ---------------------------------------------------------------------------
 
 const PALETTES = [
-  { id: 'mist', name: '雾蓝' },
-  { id: 'graphite', name: '石墨' },
-  { id: 'indigo', name: '靛青' },
-  { id: 'celadon', name: '青瓷' },
-  { id: 'garnet', name: '石榴红' },
-  { id: 'plum', name: '黛紫' }
+  { id: 'ink', name: '墨' },
+  { id: 'slate', name: '石板' },
+  { id: 'pine', name: '松烟' },
+  { id: 'indigo', name: '黛蓝' },
+  { id: 'steel', name: '钢青' }
+]
+
+/** 淡 / 中 / 浓 — the three chroma steps of the 米白深浅 switch. */
+const CREAMS = [
+  { id: '1', name: '淡' },
+  { id: '2', name: '中' },
+  { id: '3', name: '浓' }
 ]
 
 /**
  * One crop of the sample: a strip of rail, the sheet's title and two
  * paragraphs, an accent button and link, an aside chip, and the selection
  * popover. It is the real markup at real size — the cell clips it, never
- * scales it — so the six colourways are compared on the same typography and
- * the same text, with only the palette differing.
+ * scales it — so the five colourways are compared on the same typography and
+ * the same text, with only the palette (and cream depth) differing.
  */
 function paletteCell({ id, name }) {
   const cell = document.createElement('article')
@@ -256,7 +275,7 @@ function paletteCell({ id, name }) {
   cell.dataset.palCell = id
   cell.innerHTML = `
     <div class="pal-label"><b>${name}</b><code>${id}</code></div>
-    <div class="pal-slice" data-dir="C" data-pal="${id}" data-theme="${state.theme}">
+    <div class="pal-slice" data-dir="C" data-pal="${id}" data-cream="${state.cream}" data-theme="${state.theme}">
       <div class="pal-rail">
         <div class="pal-mark">旁问</div>
         <div class="pal-rail-row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H19v16H6.5A1.5 1.5 0 0 1 5 18.5zM9 4v16"/></svg>论文库<span class="pal-rail-count">12</span></div>
@@ -295,6 +314,144 @@ function renderPalettes() {
   }
   grid.hidden = false
   grid.replaceChildren(...PALETTES.map(paletteCell))
+}
+
+// ---------------------------------------------------------------------------
+// Icon comparison
+// ---------------------------------------------------------------------------
+
+/**
+ * Columns of the contact sheet. The 1.5 ones are the same library re-stroked:
+ * Lucide and Tabler ship at stroke 2, which is heavier than the product's 1.6
+ * and heavier than any Phosphor weight.
+ */
+const ICON_COLUMNS = [
+  { lib: 'aside' },
+  { lib: 'lucide' },
+  { lib: 'lucide', stroke: 1.5, label: 'Lucide 1.5' },
+  { lib: 'phosphor-thin' },
+  { lib: 'phosphor-light' },
+  { lib: 'phosphor-regular' },
+  { lib: 'tabler' },
+  { lib: 'tabler', stroke: 1.5, label: 'Tabler 1.5' }
+]
+
+/** The roles the real-interface strip draws, by the product's own icon names. */
+const SCENE = {
+  rail: 'chat',
+  attach: 'attach',
+  model: 'server',
+  think: 'think',
+  permission: 'sliders',
+  send: 'send',
+  copy: 'copy',
+  note: 'note',
+  retry: 'retry',
+  fork: 'fork',
+  back: 'arrow-left',
+  remove: 'trash',
+  collapse: 'chevron'
+}
+
+const iconLibraries = () => window.ICONS_DATA?.libraries ?? []
+const libOf = (id) => iconLibraries().find((l) => l.id === id)
+
+/** One glyph, inline so it takes currentColor and the requested stroke. */
+function glyph(lib, name, size, stroke) {
+  const cell = window.ICONS_DATA?.icons?.[name]?.[lib.id]
+  if (!cell) return ''
+  const weight =
+    lib.mode === 'stroke' ? ` style="--sw:${stroke ?? lib.stroke}"` : ''
+  return `<span class="glyph" data-mode="${lib.mode}"${weight}><svg viewBox="0 0 ${lib.grid} ${lib.grid}" width="${size}" height="${size}" aria-hidden="true">${cell.body}</svg></span>`
+}
+
+function iconTable() {
+  const data = window.ICONS_DATA
+  const head = ICON_COLUMNS.map((col) => {
+    const lib = libOf(col.lib)
+    return `<th scope="col">${col.label ?? lib.name}</th>`
+  }).join('')
+  const rows = data.names
+    .map((name) => {
+      const cells = ICON_COLUMNS.map((col) => {
+        const lib = libOf(col.lib)
+        const cell = data.icons[name]?.[lib.id]
+        if (!cell) return '<td class="icell is-empty">—</td>'
+        const fit = cell.fit === 'self' ? '' : ` data-fit="${cell.fit}"`
+        // The in-app plate is 16/20px; showing both catches a glyph that only
+        // holds up at the larger size.
+        return `<td class="icell"${fit} title="${lib.name} · ${cell.file}"><span class="icell-pair">${glyph(lib, name, 16, col.stroke)}${glyph(lib, name, 20, col.stroke)}</span></td>`
+      }).join('')
+      return `<tr><th scope="row">${name}</th>${cells}</tr>`
+    })
+    .join('')
+  return `<table class="icon-table"><colgroup><col class="col-name" />${ICON_COLUMNS.map(() => '<col />').join('')}</colgroup><thead><tr><th scope="col">名称</th>${head}</tr></thead><tbody>${rows}</tbody></table>`
+}
+
+function sceneCard(id) {
+  const lib = libOf(id)
+  // Lucide and Tabler are shown at the weight this comparison would ship.
+  const stroke = lib.mode === 'stroke' ? (id === 'aside' ? lib.stroke : Math.min(lib.stroke, 1.5)) : undefined
+  const icon = (name, size = 16) => glyph(lib, name, size, stroke)
+  const meta = id === 'aside' ? '1.6' : lib.mode === 'stroke' ? '1.5' : lib.id.replace('phosphor-', '')
+  return `
+    <article class="scene" data-lib="${id}">
+      <div class="scene-head"><span class="scene-name">${lib.name}</span><span class="scene-meta">${meta}</span></div>
+      <div class="scene-body">
+        <div class="scene-rail">
+          <span class="sv-icon">${icon(SCENE.rail)}</span>
+          <span class="sv-name">训练不收敛排查</span>
+          <span class="sv-count">12</span>
+        </div>
+        <div class="scene-composer">
+          <div class="scene-tools">
+            <span class="sv-btn">${icon(SCENE.attach)}</span>
+            <span class="sv-chip">${icon(SCENE.model)}模型</span>
+            <span class="sv-chip">${icon(SCENE.think)}思考</span>
+            <span class="sv-chip">${icon(SCENE.permission)}权限</span>
+            <span class="sv-send">${icon(SCENE.send)}</span>
+          </div>
+        </div>
+        <div class="scene-acts">
+          <span class="sv-act">${icon(SCENE.copy)}复制</span>
+          <span class="sv-act">${icon(SCENE.note)}存入笔记</span>
+          <span class="sv-act">${icon(SCENE.retry)}重试</span>
+          <span class="sv-act is-aside">${icon(SCENE.fork)}分支</span>
+        </div>
+        <div class="scene-note">
+          <span class="sv-btn">${icon(SCENE.back)}</span>
+          <span class="sv-note-title">光谱先验与退化核</span>
+          <span class="sv-btn">${icon(SCENE.remove)}</span>
+          <span class="sv-btn">${icon(SCENE.collapse)}</span>
+        </div>
+      </div>
+    </article>`
+}
+
+function renderIcons() {
+  const host = document.getElementById('icon-view')
+  if (!host) return
+  if (state.view !== 'icons' || EMBED) {
+    host.hidden = true
+    host.replaceChildren()
+    return
+  }
+  host.hidden = false
+  // The markup depends only on the icon data, not on theme or palette: both
+  // switch through the tokens, so the sheet is built once.
+  if (host.dataset.built === '1') return
+  if (!window.ICONS_DATA) return
+  host.dataset.built = '1'
+  const scenes = iconLibraries().map((lib) => sceneCard(lib.id)).join('')
+  host.innerHTML = `
+    <section class="icon-section" aria-label="图标对照表">
+      <div class="icon-head"><span class="icon-title">对照表</span><span class="icon-meta">16 / 20 px</span></div>
+      ${iconTable()}
+    </section>
+    <section class="icon-section" aria-label="图标实景">
+      <div class="icon-head"><span class="icon-title">实景</span></div>
+      <div class="scene-grid">${scenes}</div>
+    </section>`
 }
 
 // ---------------------------------------------------------------------------
@@ -503,7 +660,8 @@ function over(fg, alpha, bg) {
 }
 
 /**
- * A full audit: every palette in both themes, each with the material off and on.
+ * A full audit: five palettes × three cream depths × both themes, each with the
+ * material off and on, plus A and B for the direction comparison.
  *
  * It runs off the page's own computed tokens, not a copy of them, and it walks
  * the state itself — so a palette that only fails under 材质=开 is caught even
@@ -515,19 +673,23 @@ function auditAll() {
   const results = []
   const tree = ['A', 'B', 'C']
   for (const dir of tree) {
-    // A and B have one colourway each; C has six.
-    const palettes = dir === 'C' ? PALETTES.map((p) => p.id) : ['mist']
+    // A and B have one colourway each; C has five palettes at three depths.
+    const palettes = dir === 'C' ? PALETTES.map((p) => p.id) : ['ink']
+    const creams = dir === 'C' ? CREAMS.map((c) => c.id) : ['2']
     for (const pal of palettes) {
-      for (const theme of ['light', 'dark']) {
-        for (const mat of ['0', '1']) {
-          Object.assign(state, { dir, pal, theme, mat })
-          root.dataset.dir = dir
-          root.dataset.pal = dir === 'C' ? pal : 'mist'
-          root.dataset.theme = theme
-          root.dataset.mat = mat
-          const rows = auditPairs()
-          const failures = rows.filter((r) => !r.ok)
-          results.push({ dir, pal: dir === 'C' ? pal : '-', theme, mat, rows, failures })
+      for (const cream of creams) {
+        for (const theme of ['light', 'dark']) {
+          for (const mat of ['0', '1']) {
+            Object.assign(state, { dir, pal, cream, theme, mat })
+            root.dataset.dir = dir
+            root.dataset.pal = dir === 'C' ? pal : 'ink'
+            root.dataset.cream = dir === 'C' ? cream : '2'
+            root.dataset.theme = theme
+            root.dataset.mat = mat
+            const rows = auditPairs()
+            const failures = rows.filter((r) => !r.ok)
+            results.push({ dir, pal: dir === 'C' ? pal : '-', cream, theme, mat, rows, failures })
+          }
         }
       }
     }
@@ -540,6 +702,7 @@ function auditAll() {
     r.rows.map((row) => ({
       方向: r.dir,
       配色: r.pal,
+      深浅: r.cream,
       主题: r.theme,
       材质: r.mat === '1' ? '开' : '关',
       配对: row.pair,
@@ -580,7 +743,9 @@ function auditPairs() {
   const aside = parseHex(token('--aside'))
   const asideInk = parseHex(token('--aside-ink'))
   const asideWash = parseHex(token('--aside-wash'))
+  const accentWash = parseHex(token('--accent-wash'))
   const sheet = parseHex(token('--sheet'))
+  const sheetInner = parseHex(token('--sheet-inner'))
   const canvas = parseHex(token('--canvas'))
   const rail = parseHex(token('--rail'))
   const tabbar = parseHex(token('--tabbar'))
@@ -617,12 +782,15 @@ function auditPairs() {
   add('三级 / 桌面', ink3, canvas, 4.5)
   add('三级 / 纸面', ink3, sheet, 4.5)
   add('强调文字 / 纸面', accentInk, sheet, 4.5)
+  add('强调文字 / 强调底', accentInk, accentWash, 4.5)
   add('发送图标 / 强调底', onAccent, accent, 4.5)
   // The aside's bar is a graphic, so it answers to the 3:1 graphic rule against
   // the paper it is drawn on; its label answers to 4.5 on its own wash.
   add('旁问文字 / 朱底', asideInk, asideWash, 4.5)
   add('旁问标记 / 纸面', aside, sheet, 3)
+  add('旁问标记 / 侧栏', aside, rail, 3)
   add('旁问文字 / 纸面', asideInk, sheet, 4.5)
+  add('三级 / 纸内', ink3, sheetInner, 4.5)
 
   // Material on: text on the translucent chrome, worst desk patch behind it.
   for (const [pair, fg, min] of [
@@ -688,11 +856,12 @@ function stripEls() {
 
 /** The harness drives the same state the controls do. */
 window.__tilesSet = (next) => {
-  const viewChanged = next.view !== undefined && next.view !== state.view
-  const themeChanged = next.theme !== undefined && next.theme !== state.theme
+  const changed = (key) => next[key] !== undefined && next[key] !== state[key]
+  const viewChanged = changed('view')
+  const redraw = ['dir', 'theme', 'pal', 'cream'].some(changed)
   Object.assign(state, next)
   applyState()
-  if (viewChanged || (themeChanged && state.view === 'palettes')) renderView()
+  if (viewChanged || redraw) renderView()
   runContrastAudit()
   return window.__contrast
 }
