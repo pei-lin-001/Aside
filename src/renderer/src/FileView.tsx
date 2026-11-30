@@ -12,6 +12,9 @@ import { ImageView, type ImageSize } from './ImageView'
 import { clearJumpWash, flashSourceJump } from './jumpWash'
 import { codeLang, markdownFile } from './projectFiles'
 import { PdfView, type PdfJumpTarget, type PdfPageState } from './PdfView'
+import { MOTION } from './motion'
+import { PickChip } from './PickChip'
+import { useHeld } from './pop'
 import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
 import { releasePick, watchSelection, type PickedPassage } from './selection'
 import { codeFence, selectionMarkdown } from './selectionMarkdown'
@@ -102,6 +105,9 @@ export function FileView({
   const goForwardFile = useChat((s) => s.goForwardFile)
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   const [pick, setPick] = useState<DocPick | null>(null)
+  // Where the chip was when the words were quoted: the exit fades it there,
+  // not in the corner of the window.
+  const pickAt = useHeld(pick, MOTION.popOut * 1000)
   const [copied, setCopied] = useState(false)
   // Data the binary views read out of the file itself: the page the reader is
   // on, the image's natural size. The head shows them like any other datum.
@@ -581,8 +587,13 @@ export function FileView({
           </button>
         </div>
       </header>
+      {/* Keyed by file: a switch or a step through the trail is a new page, and
+          the fade is what says so. The reader's place was restored in a layout
+          effect before this node first painted, so the page that fades in is
+          already the right part of the document — never the top, then a jump. */}
       <div
-        className="pane-scroll page-scroll file-scroll"
+        className="pane-scroll page-scroll file-scroll file-body-in"
+        key={key}
         ref={setScroller}
         onClick={onBodyClick}
       >
@@ -629,18 +640,20 @@ export function FileView({
           )
         ) : null}
       </div>
-      {pick &&
-        file &&
+      {file &&
         createPortal(
-          <button
-            type="button"
-            className="fork-pick quote-pick"
-            style={{ left: pick.x, top: pick.y }}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => takeQuote(pick)}
-          >
-            <Icon name="quote" size="sm" /> 引用
-          </button>,
+          // The chip leaves back into the passage: `pick` is cleared the moment
+          // the words are quoted, so its last place is held for the exit.
+          <PickChip open={Boolean(pick)} at={pickAt}>
+            <button
+              type="button"
+              className="fork-pick quote-pick"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => pick && takeQuote(pick)}
+            >
+              <Icon name="quote" size="sm" /> 引用
+            </button>
+          </PickChip>,
           document.body
         )}
     </>

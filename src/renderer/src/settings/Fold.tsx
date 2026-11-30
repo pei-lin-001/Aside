@@ -1,10 +1,17 @@
 import { useId, type ReactNode } from 'react'
 import { Icon } from '../icons/Icon'
+import { PresenceList } from '../PresenceList'
+import { Row } from '../Row'
 
 /**
  * A row that unfolds into its own form. The summary is what the reader scans
  * when nothing needs changing; the body is only mounted while open, so a long
  * list of providers does not mount a long list of inputs.
+ *
+ * The body opens by its own height and fades in behind it (`.row-in`), and the
+ * `Row` around it is what lets a closing body finish collapsing before it is
+ * removed. The arrow follows macOS either way: right while shut, down while
+ * open, one quarter turn.
  */
 export function Fold({
   summary,
@@ -35,11 +42,15 @@ export function Fold({
           <Icon name="chevron" size="sm" />
         </span>
       </button>
-      {open && (
-        <div className="fold-body" id={bodyId}>
-          {children}
-        </div>
-      )}
+      <PresenceList>
+        {open && (
+          <Row key={bodyId} className="fold-body-row">
+            <div className="fold-body" id={bodyId}>
+              {children}
+            </div>
+          </Row>
+        )}
+      </PresenceList>
     </div>
   )
 }

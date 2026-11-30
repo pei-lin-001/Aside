@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
+import type {
+  CSSProperties,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent
+} from 'react'
 import type { Note, NoteSummary } from '../../shared/types'
 import {
   insertQuote,
@@ -18,6 +22,8 @@ import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
 import { NoteEditor, type NoteEditorHandle } from './NoteEditor'
 import { NoteFormatBar } from './NoteFormatBar'
+import { MOTION, PANEL_SHIFT } from './motion'
+import { useHeld } from './pop'
 import {
   DEFAULT_HIGHLIGHT,
   DEFAULT_INK,
@@ -38,6 +44,7 @@ import {
   PANEL_HEIGHT,
   PANEL_WIDTH,
   panelFromLauncher,
+  unfoldOrigin,
   parseLauncherSpot,
   placeLauncher,
   resizePanel,
@@ -200,6 +207,9 @@ export function Notebook() {
     from: number
     to: number
   } | null>(null)
+  // The last place the bar was shown at: it is placed from the selection, and
+  // the selection is gone by the time the exit plays.
+  const formatAt = useHeld(selectionAt, MOTION.popOut * 1000)
   const [markHere, setMarkHere] = useState<{ kind: MarkKind; color: MarkColor } | null>(null)
   const [composerHeight, setComposerHeight] = useState(0)
   // Read once: a remembered pen is free of the composer from the first frame.
@@ -1074,6 +1084,37 @@ export function Notebook() {
 
   const note = draft && draft.id === openId ? draft : null
   const sources = new Map(sessions.map((meta) => [meta.id, meta.title || '未命名的钻研']))
+  /**
+   * Where the sheet's closed shape sits relative to its open one: the panel
+   * variant's own travel, pointed at the pen, and the corner that travel comes
+   * out of. A sheet that unfolds up and to the left of the pen leans down and
+   * right while shut, so it arrives from the button rather than from the middle
+   * of the window.
+   *
+   * Read from the pen as it stands now: a sheet the reader dragged elsewhere
+   * grows out of the corner nearest the pen, which is where it came from.
+   */
+  const unfoldStyle = (next: PanelRect) => {
+    const box = launchRef.current?.getBoundingClientRect()
+    const anchor = box
+      ? { x: box.left, y: box.top }
+      : { x: next.x + next.width, y: next.y + next.height }
+    const size = box ? { width: box.width, height: box.height } : { width: 0, height: 0 }
+    const toward = unfoldOrigin(next, anchor, size)
+    return {
+      left: next.x,
+      top: next.y,
+      width: next.width,
+      height: next.height,
+      // The closed sheet leans the panel variant's own 12px toward the pen, and
+      // grows out of the corner nearest it: written here rather than in CSS so
+      // the distance stays the variant's.
+      '--note-unfold-x': `${(toward.x === 0 ? -1 : 1) * PANEL_SHIFT}px`,
+      '--note-unfold-y': `${(toward.y === 0 ? -1 : 1) * PANEL_SHIFT}px`,
+      '--note-origin': `${toward.x}% ${toward.y}%`
+    }
+  }
+
   // With a query, the rows come from main's full-text search over the bodies;
   // without one, the list already in memory is enough. Both are filtered to the
   // page shown. An empty list while the first search runs beats showing notes
@@ -1170,7 +1211,7 @@ export function Notebook() {
         </div>
       )}
       <div
-        className="note-list"
+        className="note-list note-swap-in"
         ref={listRef}
         onScroll={(event) => {
           listScroll.current = event.currentTarget.scrollTop
@@ -1205,7 +1246,10 @@ export function Notebook() {
   )
 
   const editorView = note && (
-    <>
+    // A note opened reads as a new page in the same sheet: the body fades in,
+    // the header stays put. Both halves of the list ↔ editor pair wear the same
+    // class, so the switch has one speed in both directions.
+    <div className="note-swap-in note-swap-fill" key={note.id}>
       <header className="note-head note-head-editor">
         <button
           type="button"
@@ -1276,9 +1320,12 @@ export function Notebook() {
         onHighlight={highlightSelection}
         editorRef={editorRef}
       />
-      {selectionAt && (
+      {(selectionAt || formatAt) && (
+        // The bar is mounted for one exit after the selection that put it
+        // there is cleared, so it shrinks back into the words it was used on.
         <NoteFormatBar
-          placement={selectionAt}
+          open={Boolean(selectionAt)}
+          placement={selectionAt ?? formatAt!}
           current={markHere}
           highlight={marks.highlight}
           ink={marks.ink}
@@ -1289,7 +1336,7 @@ export function Notebook() {
           bounds={panelRef.current}
         />
       )}
-    </>
+    </div>
   )
 
   return (
@@ -1331,9 +1378,7 @@ export function Notebook() {
         className={`note-panel${open ? ' is-open' : ''}${dragging ? ' is-dragging' : ''}${altHeld ? ' is-alt' : ''}`}
         {...panelHandlers}
         style={
-          rect
-            ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height }
-            : { visibility: 'hidden' }
+          rect ? ({ ...unfoldStyle(rect) } as CSSProperties) : { visibility: 'hidden' }
         }
         role="dialog"
         aria-label="笔记"

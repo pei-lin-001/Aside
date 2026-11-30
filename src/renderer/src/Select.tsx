@@ -1,6 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
+import { MOTION } from './motion'
+import { useSwap } from './pop'
+import { Presence } from './Presence'
 
 export interface SelectOption {
   value: string
@@ -23,6 +26,38 @@ interface Props {
   searchable?: boolean
 }
 
+interface Anchor {
+  left: number
+  top: number
+  bottom: number
+  width: number
+}
+
+/**
+ * The chosen word, crossing over to the new one.
+ *
+ * Picking a row used to replace the label between two frames, which reads as a
+ * blink on a control the reader is still looking at. Both words are in the box
+ * for one quick beat — the old one fading out, the new one fading in — so the
+ * trigger never goes empty and never changes width mid-fade (it is a grid cell,
+ * so the box is the wider of the two).
+ */
+function SelectValue({ label }: { label: string }) {
+  const { now, before } = useSwap(label, MOTION.quick * 1000)
+  return (
+    <span className="select-value swap-text">
+      {before !== null && (
+        <span className="swap-text-out" aria-hidden="true">
+          {before}
+        </span>
+      )}
+      <span key={now} className="swap-text-in">
+        {now}
+      </span>
+    </span>
+  )
+}
+
 /**
  * A select whose chevron, padding and corner radius are ours, so every control
  * on a row shares one baseline. The popup is drawn ourselves too — the native
@@ -32,6 +67,11 @@ interface Props {
  * Opening is not a one-way door: the button toggles its popup (the shared
  * dismiss hook treats the button as inside, so its own click is what closes it),
  * and the popup takes part in the one-popover-at-a-time registry.
+ *
+ * The popup is `Presence`: it grows out of the button — its scale origin is the
+ * button's own corner — and on the way out it goes back there. Closing while it
+ * is still arriving reverses from where it had got to, because Motion animates
+ * from the live value rather than from the start.
  */
 export function Select({
   value,
@@ -45,7 +85,7 @@ export function Select({
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const [query, setQuery] = useState('')
-  const [anchor, setAnchor] = useState({ left: 0, top: 0, bottom: 0, width: 0 })
+  const [anchor, setAnchor] = useState<Anchor>({ left: 0, top: 0, bottom: 0, width: 0 })
   const [flip, setFlip] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const pop = useRef<HTMLDivElement>(null)
@@ -141,6 +181,19 @@ export function Select({
     }
   }
 
+  // The menu's two values, with its scale origin on the button's own edge: a
+  // menu that opens downwards grows from its top, a flipped one from its
+  // bottom. Custom properties are not in React's CSS types, hence the cast.
+  const placeStyle = {
+    left: anchor.left,
+    minWidth: anchor.width,
+    '--origin-x': '12px',
+    '--origin-y': flip ? '100%' : '0px',
+    ...(flip
+      ? { bottom: window.innerHeight - anchor.bottom + 4 }
+      : { top: anchor.top + 4 })
+  } as unknown as React.CSSProperties
+
   return (
     <div className={`select select-${variant}`}>
       <button
@@ -160,70 +213,67 @@ export function Select({
           openMenu()
         }}
       >
-        <span className="select-value">{selected?.label ?? '—'}</span>
+        <SelectValue label={selected?.label ?? '—'} />
         <Icon name="chevron" size="sm" className="select-chevron" />
       </button>
 
-      {open && (
-        <div
-          ref={pop}
-          className="select-pop"
-          style={{
-            left: anchor.left,
-            minWidth: anchor.width,
-            ...(flip
-              ? { bottom: window.innerHeight - anchor.bottom + 4 }
-              : { top: anchor.top + 4 })
-          }}
-          onKeyDown={onKeyDown}
-        >
-          {searchable && (
-            <div className="select-search">
-              <input
-                className="in select-search-in"
-                value={query}
-                placeholder="搜索"
-                aria-label={`${ariaLabel}：搜索`}
-                aria-activedescendant={`${id}-${active}`}
-                spellCheck={false}
-                onChange={(event) => {
-                  setQuery(event.target.value)
-                  setActive(0)
-                }}
-              />
-            </div>
-          )}
-          <div
-            className="select-list"
-            role="listbox"
-            tabIndex={-1}
-            aria-label={ariaLabel}
-            aria-activedescendant={`${id}-${active}`}
-          >
-            {visible.map((option, index) => (
-              <button
-                key={option.value}
-                id={`${id}-${index}`}
-                type="button"
-                role="option"
-                aria-selected={option.value === value}
-                data-active={index === active}
-                className="select-option"
-                onPointerEnter={() => setActive(index)}
-                onClick={() => commit(index)}
-              >
-                <span className="select-option-label">{option.label}</span>
-                {/* A hint right-aligns against the check, so the check reserves
-                    its slot even when the row is not the chosen one. */}
-                {option.hint && <span className="select-option-hint">{option.hint}</span>}
-                <span className="select-check" data-on={option.value === value} aria-hidden="true">
-                  <Icon name="check" size="sm" />
-                </span>
-              </button>
-            ))}
+      {/* The origin is the button's own edge, so a menu that opens downwards
+          grows from its top and one that flipped grows from its bottom. Both
+          axes are on the button, which is where the reader pressed. */}
+      <Presence
+        open={open}
+        kind="pop"
+        ref={pop}
+        className="select-pop"
+        style={placeStyle}
+        onKeyDown={onKeyDown}
+      >
+        {searchable && (
+          <div className="select-search">
+            <input
+              className="in select-search-in"
+              value={query}
+              placeholder="搜索"
+              aria-label={`${ariaLabel}：搜索`}
+              aria-activedescendant={`${id}-${active}`}
+              spellCheck={false}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setActive(0)
+              }}
+            />
           </div>
+        )}
+        <div
+          className="select-list"
+          role="listbox"
+          tabIndex={-1}
+          aria-label={ariaLabel}
+          aria-activedescendant={`${id}-${active}`}
+        >
+          {visible.map((option, index) => (
+            <button
+              key={option.value}
+              id={`${id}-${index}`}
+              type="button"
+              role="option"
+              aria-selected={option.value === value}
+              data-active={index === active}
+              className="select-option"
+              onPointerEnter={() => setActive(index)}
+              onClick={() => commit(index)}
+            >
+              <span className="select-option-label">{option.label}</span>
+              {/* A hint right-aligns against the check, so the check reserves
+                  its slot even when the row is not the chosen one. */}
+              {option.hint && <span className="select-option-hint">{option.hint}</span>}
+              <span className="select-check" data-on={option.value === value} aria-hidden="true">
+                <Icon name="check" size="sm" />
+              </span>
+            </button>
+          ))}
         </div>
-      )}
+      </Presence>
     </div>
   )
 }

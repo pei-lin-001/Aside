@@ -22,7 +22,8 @@ import {
   resizePanel,
   sameRect,
   sanitizeLauncherSpot,
-  sanitizePanelRect
+  sanitizePanelRect,
+  unfoldOrigin
 } from '../src/renderer/src/noteGeometry.ts'
 
 const viewport = { width: 1400, height: 900 }
@@ -411,4 +412,16 @@ test('笔记笔：坏掉的或缺失的位置回到默认处', () => {
     dx: 42,
     dy: 18
   })
+})
+
+test('笔记面板：展开的起点朝着笔钮的那一角', () => {
+  // The pen at the bottom right: the sheet opens up and to the left of it, so
+  // its near corner is its own bottom right — 100% 100%, the origin the CSS
+  // already used before the panel was given a direction.
+  const rect = { x: 200, y: 100, width: PANEL_WIDTH, height: PANEL_HEIGHT }
+  assert.deepEqual(unfoldOrigin(rect, { x: 640, y: 800 }, pen), { x: 100, y: 100 })
+  // Top left: the sheet opens down and right, and grows out of its own corner.
+  assert.deepEqual(unfoldOrigin(rect, { x: 40, y: 40 }, pen), { x: 0, y: 0 })
+  // A pen beside the sheet's left edge but below its middle: left, bottom.
+  assert.deepEqual(unfoldOrigin(rect, { x: 120, y: 500 }, pen), { x: 0, y: 100 })
 })

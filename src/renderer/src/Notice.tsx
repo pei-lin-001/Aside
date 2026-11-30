@@ -74,6 +74,9 @@ export function NoticeBar() {
     <Presence
       open={Boolean(shown)}
       kind="rise"
+      // Always mounted, opened by data: without `initial` the notice would
+      // appear instead of arriving.
+      initial
       className={shown ? `notice is-${shown.kind}` : 'notice'}
       role={shown?.kind === 'error' ? 'alert' : 'status'}
       onClick={dismiss}

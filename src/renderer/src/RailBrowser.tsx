@@ -16,7 +16,10 @@ import {
   parentOf
 } from './fileBrowser'
 import { Icon } from './icons/Icon'
+import { MOTION } from './motion'
 import { openProjectFile } from './openFile'
+import { useHeld } from './pop'
+import { Presence } from './Presence'
 import { recentOf } from './recentFiles'
 import { useChat } from './store'
 
@@ -65,6 +68,9 @@ export function RailBrowser() {
 
   const project = browser ? projects.find((item) => item.id === browser.projectId) : undefined
   const projectId = browser?.projectId
+  // The popover leaves through its own exit, so what it was showing survives
+  // the state change that closed it: the last project, and its last placement.
+  const shownProject = useHeld(project ?? null, MOTION.popOut * 1000)
 
   // Recents are read each time the popover opens or steps, so a file opened a
   // minute ago is already there when the reader comes back.
@@ -173,15 +179,19 @@ export function RailBrowser() {
     if (browser && !projects.some((item) => item.id === browser.projectId)) closeBrowser()
   }, [browser, projects, closeBrowser])
 
-  if (!browser || !project) return null
+  if ((!browser || !project) && !shownProject) return null
+  // While the popover leaves there is no folder left to act on: the rows are
+  // only painted, and nothing in them is reachable any more.
+  const here = browser
 
   const go = (row: Row) => {
+    if (!here) return
     if (row.kind === 'back' || row.kind === 'dir') {
       enterBrowserDir(row.path)
       return
     }
     closeBrowser()
-    openProjectFile(browser.projectId, row.path)
+    openProjectFile(here.projectId, row.path)
   }
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -205,24 +215,29 @@ export function RailBrowser() {
       return
     }
     // Backspace in an empty search is the one-key way up a folder.
-    if (event.key === 'Backspace' && query === '' && browser.path !== '') {
+    if (event.key === 'Backspace' && query === '' && here && here.path !== '') {
       event.preventDefault()
-      enterBrowserDir(parentOf(browser.path))
+      enterBrowserDir(parentOf(here.path))
     }
   }
 
   return createPortal(
-    <div
-      className="browser"
+    <Presence
+      open={Boolean(browser && project)}
+      kind="pop"
+      // The whole surface is unmounted while closed, so this is a first render
+      // on every opening: without `initial` the entrance is skipped.
+      initial
       ref={panel}
+      className="browser"
       role="dialog"
-      aria-label={project.name}
-      style={{ top }}
+      aria-label={(project ?? shownProject)?.name ?? ''}
+      style={{ top, '--origin-x': '0px', '--origin-y': '0px' } as unknown as React.CSSProperties}
       onKeyDown={onKeyDown}
     >
       <div className="browser-head">
-        <p className="browser-project" title={project.root}>
-          {project.name}
+        <p className="browser-project" title={(project ?? shownProject)?.root}>
+          {(project ?? shownProject)?.name}
         </p>
         <label className="search-field browser-search">
           <Icon name="search" size="sm" />
@@ -277,7 +292,7 @@ export function RailBrowser() {
           </p>
         )}
       </div>
-    </div>,
+    </Presence>,
     document.body
   )
 }

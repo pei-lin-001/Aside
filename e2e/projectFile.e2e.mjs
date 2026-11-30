@@ -11,7 +11,7 @@ import {
   writeSession,
   writeSettings
 } from './fixtures.mjs'
-import { launchApp, switchTo } from './harness.mjs'
+import { launchApp, settled, switchTo } from './harness.mjs'
 
 /**
  * The middle column follows the project, not the conversation. A file opened in
@@ -107,7 +107,10 @@ async function openFromPopover(page, projectId, name) {
   await page.waitForSelector('.browser .doc-row', { timeout: 5000 })
   await page.locator('.browser .doc-row', { hasText: name }).first().click()
   await page.waitForSelector(`.file-head .file-name:text-is("${name}")`, { timeout: 5000 })
+  // The column beside the file is still taking its width back from the panel
+  // that just left; a grip measured before that ends sits where it used to.
   await page.waitForTimeout(250)
+  await settled(page)
 }
 
 /** The scroll offset of the middle column's page. */

@@ -3,6 +3,7 @@ import { useDismiss } from '../dismiss'
 import { pressIsBackdrop } from '../transient'
 import { Icon } from '../icons/Icon'
 import type { IconName } from '../icons/icons'
+import { Presence } from '../Presence'
 import { useChat } from '../store'
 import { DataPage } from './Data'
 import { InstructionPage } from './Instruction'
@@ -55,7 +56,10 @@ interface Props {
 
 export function SettingsSheet({ page, onPage }: Props) {
   const setOpen = useChat((s) => s.setSettingsOpen)
-  const settings = useChat((s) => s.settings)
+  // The flag the reader pressed, not the loaded settings: the store clears its
+  // refresh caches before the sheet has anything to show, and a sheet whose
+  // `open` came from the data would arrive a frame late or not at all.
+  const open = useChat((s) => s.settingsOpen)
   const current = PAGES.find((item) => item.id === page) ?? PAGES[0]
   const sheet = useRef<HTMLDivElement>(null)
 
@@ -64,17 +68,28 @@ export function SettingsSheet({ page, onPage }: Props) {
   // picker is then the innermost surface and owns the key. The registry knows
   // which, so the sheet never has to guess.
   useDismiss({
-    open: Boolean(settings),
+    open,
     setOpen: (next) => setOpen(next),
     panel: sheet,
     kind: 'modal',
     closeOffscreen: false
   })
 
-  if (!settings) return null
-
+  /**
+   * One `Presence`, not two.
+   *
+   * Two things happen at once — the page darkens and the sheet arrives — and
+   * the obvious shape is a `Presence` for each. It does not work: Motion keeps
+   * a departing node's children as they were, so the inner layer never learns
+   * it is closing. The veil is therefore the one animated layer: it fades, and
+   * it takes the sheet with it. The sheet's arrival is the CSS half of the
+   * panel variant — `.panel-in` — which is how the confirm card, the quick
+   * open and the format bar already sit inside a fading veil.
+   */
   return (
-    <div
+    <Presence
+      open={open}
+      kind="fade"
       className="scrim"
       onPointerDown={(event) => {
         // A press on the paper itself, not on the sheet.
@@ -82,8 +97,8 @@ export function SettingsSheet({ page, onPage }: Props) {
       }}
     >
       <div
-        className="sheet"
         ref={sheet}
+        className="sheet panel-in"
         role="dialog"
         aria-modal="true"
         aria-label="设置"
@@ -114,13 +129,15 @@ export function SettingsSheet({ page, onPage }: Props) {
               </button>
             ))}
           </nav>
-          <div className="sheet-scroll" key={page}>
+          {/* A page swap fades the new page in and leaves the scroller at the
+              top; the key is what makes the next page a new arrival. */}
+          <div className="sheet-scroll sheet-page-in" key={page}>
             <div className="sheet-page">
               <current.Page />
             </div>
           </div>
         </div>
       </div>
-    </div>
+    </Presence>
   )
 }

@@ -217,6 +217,26 @@ export interface LauncherPoint {
   y: number
 }
 
+/**
+ * Which corner of a placed sheet the pen sits nearest, as a `transform-origin`
+ * token pair. The sheet unfolds from there, so the entrance comes out of the
+ * button instead of out of the middle of the window.
+ *
+ * Pure: it only compares the pen's distance to the two edges of the sheet.
+ */
+export function unfoldOrigin(
+  rect: PanelRect,
+  launcher: LauncherPoint,
+  launcherSize: LauncherSize
+): { x: number; y: number } {
+  const centreX = launcher.x + launcherSize.width / 2
+  const centreY = launcher.y + launcherSize.height / 2
+  return {
+    x: centreX < rect.x + rect.width / 2 ? 0 : 100,
+    y: centreY < rect.y + rect.height / 2 ? 0 : 100
+  }
+}
+
 export interface LauncherSize {
   width: number
   height: number

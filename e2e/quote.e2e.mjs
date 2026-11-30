@@ -9,7 +9,7 @@ import {
   writeSession,
   writeSettings
 } from './fixtures.mjs'
-import { hasJumpWash, launchApp, switchTo, waitForIdle } from './harness.mjs'
+import { hasJumpWash, launchApp, settled, switchTo, waitForIdle } from './harness.mjs'
 
 /**
  * Quoting a passage of a project file into the conversation.
@@ -42,6 +42,9 @@ async function boot(t) {
   await page.waitForSelector('.browser .doc-row', { timeout: 5000 })
   await page.locator('.browser .doc-row', { hasText: 'notes.md' }).first().click()
   await page.waitForSelector('.file-head .file-name', { timeout: 5000 })
+  // The right column is still widening into its place; a drag measured now would
+  // be aimed at where the page is about to stop being.
+  await settled(page)
   return { app, page, folder }
 }
 

@@ -291,6 +291,50 @@ export async function pressElsewhere(page) {
   await page.mouse.click(8, 200)
 }
 
+/**
+ * Wait for the exit of a surface to finish, i.e. for its node to be gone.
+ *
+ * Departures are animated, so `count()` right after the press that closed
+ * something still finds it — that is the animation, not a bug. A scenario that
+ * means "it is gone" waits here; one that means "it is leaving" asserts the
+ * node is still there and *then* waits. The selector is a state, not a class
+ * name: the caller passes what it expects to disappear.
+ */
+export async function gone(page, selector, timeout = 2000) {
+  await page.waitForFunction(
+    (sel) => !document.querySelector(sel),
+    selector,
+    { timeout }
+  )
+}
+
+/**
+ * Wait until the columns stop moving.
+ *
+ * A panel's entrance hands its width back through a margin, so the column beside
+ * it widens over a third of a second. Anything that measures the page in that
+ * window — a grip's box, a paragraph's — reads a place that is about to move,
+ * and a drag aimed there lands somewhere else. The columns' own widths are the
+ * thing that settles, so this polls them rather than a class or a timer.
+ */
+export async function settled(page, timeout = 4000) {
+  const width = () =>
+    page.evaluate(() => {
+      const node = document.querySelector('.page') ?? document.querySelector('.file-head')
+      return node ? Math.round(node.getBoundingClientRect().width * 10) / 10 : -1
+    })
+  const until = Date.now() + timeout
+  let last = await width()
+  let stable = 0
+  while (Date.now() < until) {
+    await frames(page, 2)
+    const now = await width()
+    stable = now === last ? stable + 1 : 0
+    last = now
+    if (stable >= 2) return
+  }
+}
+
 /** The clipboard's text, read through Electron's own clipboard API. */
 async function clipboardText(app) {
   return app.evaluate(async ({ clipboard }) => clipboard.readText())

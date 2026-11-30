@@ -206,21 +206,27 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
 
   return (
     <div className={`thread thread-${voice}${skips ? ' thread-long' : ''}`} ref={attach}>
-      {thread.nodeIds.map((id, index) => {
-        const node = session.nodes[id]
-        if (!node) return null
-        return (
-          <Message
-            key={id}
-            node={node}
-            threadId={threadId}
-            streaming={run?.nodeId === id}
-            voice={voice}
-            tail={index === thread.nodeIds.length - 1 && !run}
-            forked={forkedAt.has(id)}
-          />
-        )
-      })}
+      {/* The fade belongs to the messages, not to the scroller. Keying this box
+          on what is being shown remounts it on a switch, so the fade replays;
+          the scroller above keeps its node, so the place `useLayoutEffect` just
+          restored is the one the first painted frame already shows. */}
+      <div className="thread-in" key={memoryKey}>
+        {thread.nodeIds.map((id, index) => {
+          const node = session.nodes[id]
+          if (!node) return null
+          return (
+            <Message
+              key={id}
+              node={node}
+              threadId={threadId}
+              streaming={run?.nodeId === id}
+              voice={voice}
+              tail={index === thread.nodeIds.length - 1 && !run}
+              forked={forkedAt.has(id)}
+            />
+          )
+        })}
+      </div>
     </div>
   )
 }

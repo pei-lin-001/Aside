@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
-import { ask, frames, launchApp, pressElsewhere, waitForIdle } from './harness.mjs'
+import { ask, gone, launchApp, pressElsewhere, waitForIdle } from './harness.mjs'
 
 /**
  * The chip that offers 分支 over a selected passage. The user saw it linger
@@ -51,8 +51,11 @@ test('选择后立刻在别处按下：chip 几个帧内消失', async (t) => {
     await page.waitForSelector('.fork-pick', { timeout: 3000 })
     // Press elsewhere with no pause at all.
     await pressElsewhere(page)
-    await frames(page, 3)
-    assert.equal(await page.locator('.fork-pick').count(), 0, '按下之后 chip 立刻退场')
+    // The chip leaves into the passage instead of vanishing between two frames:
+    // what the press promises is that it is on its way out at once, and gone
+    // shortly after — not that the node disappears in the same tick.
+    await gone(page, '.fork-pick')
+    assert.equal(await page.locator('.fork-pick').count(), 0, '按下之后 chip 退场')
     await page.waitForTimeout(600)
     assert.equal(await page.locator('.fork-pick').count(), 0, '等一会儿也不会回来')
   } catch (error) {
@@ -76,7 +79,7 @@ test('选择后停 500ms 再在别处按下：chip 同样消失', async (t) => {
     await page.waitForTimeout(500)
     assert.equal(await page.locator('.fork-pick').count(), 1, '停住时 chip 仍在')
     await pressElsewhere(page)
-    await frames(page, 3)
+    await gone(page, '.fork-pick')
     assert.equal(await page.locator('.fork-pick').count(), 0, '按下之后 chip 退场')
     await page.waitForTimeout(600)
     assert.equal(await page.locator('.fork-pick').count(), 0)
@@ -105,6 +108,8 @@ test('点击 chip：右侧打开一条分支', async (t) => {
     await page.waitForSelector('.margin .branch-quote', { timeout: 5000 })
     const quote = await page.locator('.margin .branch-quote').innerText()
     assert.match(quote, /矩阵的迹/, '分支带着选中的那段话')
+    // Used, so it leaves: the node outlives the click by one exit.
+    await gone(page, '.fork-pick')
     assert.equal(await page.locator('.fork-pick').count(), 0, 'chip 用过就没了')
     // The aside has a composer of its own to continue the question in.
     assert.equal(await page.locator('.margin .composer-margin textarea.composer-input').count(), 1)

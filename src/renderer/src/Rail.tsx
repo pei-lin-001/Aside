@@ -12,6 +12,8 @@ import { isEmptyConversation } from './session'
 import { Spinner } from './Spinner'
 import { generatingSessionIds } from './streamRuns'
 import { useChat } from './store'
+import { PresenceList } from './PresenceList'
+import { Row } from './Row'
 
 /** Whether the loose conversations are folded; a reader choice, so it survives restarts. */
 const CHATS_KEY = 'study-rail-chats'
@@ -99,33 +101,38 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const row = (session: SessionMeta, nested: boolean) => {
     const title = session.title || '未命名的钻研'
     return (
-      <div
-        key={session.id}
-        className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
-        data-session-id={session.id}
-      >
-        <button
-          className="rail-open"
-          onClick={() => void openSession(session.id)}
-          // The hover name is the title as words: no dollars, no asterisks.
-          title={inlinePlain(session.title || '未命名的钻研', 80)}
+      // A conversation row is sorted by recency, so a new one, a delete or a
+      // rename that moves it is a place change for everything below: `layout`
+      // is what makes those rows slide instead of jump. Arriving and leaving go
+      // through `.row-in` and Row's own exit, the same as every other list.
+      <Row key={session.id} layout>
+        <div
+          className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
+          data-session-id={session.id}
         >
-          {/* A title is model-written: a formula in it is typeset, not printed. */}
-          <InlineText text={title} className="rail-title" max={80} />
-          <span className="rail-meta">
-            <RailDate at={session.updatedAt} />
-            {generating.has(session.id) && <Spinner label="正在生成" />}
-          </span>
-        </button>
-        <button
-          className="rail-del"
-          aria-label="删除这场对话"
-          data-name="删除对话"
-          onClick={() => void deleteChat(session)}
-        >
-          <Icon name="trash" size="sm" />
-        </button>
-      </div>
+          <button
+            className="rail-open"
+            onClick={() => void openSession(session.id)}
+            // The hover name is the title as words: no dollars, no asterisks.
+            title={inlinePlain(session.title || '未命名的钻研', 80)}
+          >
+            {/* A title is model-written: a formula in it is typeset, not printed. */}
+            <InlineText text={title} className="rail-title" max={80} />
+            <span className="rail-meta">
+              <RailDate at={session.updatedAt} />
+              {generating.has(session.id) && <Spinner label="正在生成" />}
+            </span>
+          </button>
+          <button
+            className="rail-del"
+            aria-label="删除这场对话"
+            data-name="删除对话"
+            onClick={() => void deleteChat(session)}
+          >
+            <Icon name="trash" size="sm" />
+          </button>
+        </div>
+      </Row>
     )
   }
 
@@ -228,7 +235,14 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                 className="rail-chevron"
               />
             </button>
-            {chatsOpen && loose.map((session) => row(session, false))}
+            {/* A group folds by its own height, with the rows still mounted:
+                folding a section is not deleting its conversations, and the
+                rows must come back to where they were without rebuilding. */}
+            <div className={`disclose${chatsOpen ? ' is-open' : ''}`}>
+              <div>
+                <PresenceList>{loose.map((session) => row(session, false))}</PresenceList>
+              </div>
+            </div>
           </>
         )}
 
@@ -253,76 +267,90 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
             <Icon name="folder-plus" size="sm" />
           </button>
         </div>
-        {projectsOpen && projects.map((project) => {
-          const open = !foldedProjects.includes(project.id)
-          // A folded group still reports work: its conversations are out of
-          // sight, so the row itself carries the mark.
-          const working = !open && chatsIn(project).some((meta) => generating.has(meta.id))
-          return (
-            <div className="rail-project" key={project.id}>
-              <div className="rail-project-row">
-                {currentProject === project.id ? (
-                  <button
-                    className="rail-project-open"
-                    onClick={() => activateProject(project)}
-                    title={project.root}
-                    aria-expanded={browserProject === project.id}
-                    data-browser-anchor={project.id}
-                  >
-                    <Icon name="folder" size="sm" />
-                    <span className="rail-project-name">{project.name}</span>
-                  </button>
-                ) : (
-                  <>
-                    {/* Not the conversation's project: the folder is a plain
-                        glyph, and only the name discloses the group. */}
-                    <span className="rail-project-glyph" aria-hidden="true">
-                      <Icon name="folder" size="sm" />
-                    </span>
-                    <button
-                      type="button"
-                      className="rail-project-toggle"
-                      onClick={() => toggleProject(project)}
-                      aria-expanded={open}
-                    >
-                      <span className="rail-project-name">{project.name}</span>
-                    </button>
-                  </>
-                )}
-                {working && <Spinner label="正在生成" />}
-                <button
-                  className="rail-del rail-project-new"
-                  aria-label="在这个项目里新开对话"
-                  data-name="新对话"
-                  onClick={() => void newSession(project.id)}
-                >
-                  <Icon name="plus" size="sm" />
-                </button>
-                <button
-                  className="rail-del rail-project-del"
-                  aria-label={`移除项目「${project.name}」`}
-                  data-name="移除项目"
-                  onClick={() => void remove(project)}
-                >
-                  <Icon name="trash" size="sm" />
-                </button>
-                {/* The current project's name opens its files; another
-                    project's name folds the group like this chevron. */}
-                <button
-                  type="button"
-                  className="rail-chevron-end"
-                  aria-expanded={open}
-                  aria-label={open ? '收起项目' : '展开项目'}
-                  data-name={open ? '收起项目' : '展开项目'}
-                  onClick={() => toggleProject(project)}
-                >
-                  <Icon name="chevron" size="sm" className={`rail-chevron${open ? ' is-open' : ''}`} />
-                </button>
-              </div>
-              {open && chatsIn(project).map((session) => row(session, true))}
-            </div>
-          )
-        })}
+        <div className={`disclose${projectsOpen ? ' is-open' : ''}`}>
+          <div>
+            <PresenceList>
+              {projects.map((project) => {
+                const open = !foldedProjects.includes(project.id)
+                // A folded group still reports work: its conversations are out of
+                // sight, so the row itself carries the mark.
+                const working = !open && chatsIn(project).some((meta) => generating.has(meta.id))
+                return (
+                  // A project is a group with rows inside it; adding or removing
+                  // one moves the groups below, so it is laid out like a row.
+                  <Row key={project.id} layout className="rail-project">
+                    <div className="rail-project-row">
+                      {currentProject === project.id ? (
+                        <button
+                          className="rail-project-open"
+                          onClick={() => activateProject(project)}
+                          title={project.root}
+                          aria-expanded={browserProject === project.id}
+                          data-browser-anchor={project.id}
+                        >
+                          <Icon name="folder" size="sm" />
+                          <span className="rail-project-name">{project.name}</span>
+                        </button>
+                      ) : (
+                        <>
+                          {/* Not the conversation's project: the folder is a plain
+                              glyph, and only the name discloses the group. */}
+                          <span className="rail-project-glyph" aria-hidden="true">
+                            <Icon name="folder" size="sm" />
+                          </span>
+                          <button
+                            type="button"
+                            className="rail-project-toggle"
+                            onClick={() => toggleProject(project)}
+                            aria-expanded={open}
+                          >
+                            <span className="rail-project-name">{project.name}</span>
+                          </button>
+                        </>
+                      )}
+                      {working && <Spinner label="正在生成" />}
+                      <button
+                        className="rail-del rail-project-new"
+                        aria-label="在这个项目里新开对话"
+                        data-name="新对话"
+                        onClick={() => void newSession(project.id)}
+                      >
+                        <Icon name="plus" size="sm" />
+                      </button>
+                      <button
+                        className="rail-del rail-project-del"
+                        aria-label={`移除项目「${project.name}」`}
+                        data-name="移除项目"
+                        onClick={() => void remove(project)}
+                      >
+                        <Icon name="trash" size="sm" />
+                      </button>
+                      {/* The current project's name opens its files; another
+                          project's name folds the group like this chevron. */}
+                      <button
+                        type="button"
+                        className="rail-chevron-end"
+                        aria-expanded={open}
+                        aria-label={open ? '收起项目' : '展开项目'}
+                        data-name={open ? '收起项目' : '展开项目'}
+                        onClick={() => toggleProject(project)}
+                      >
+                        <Icon name="chevron" size="sm" className="rail-chevron" />
+                      </button>
+                    </div>
+                    <div className={`disclose${open ? ' is-open' : ''}`}>
+                      <div>
+                        <PresenceList>
+                          {chatsIn(project).map((session) => row(session, true))}
+                        </PresenceList>
+                      </div>
+                    </div>
+                  </Row>
+                )
+              })}
+            </PresenceList>
+          </div>
+        </div>
 
       </div>
       <div className="rail-foot">

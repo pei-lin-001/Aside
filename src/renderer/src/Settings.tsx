@@ -16,6 +16,20 @@ export function Settings() {
   const open = useChat((s) => s.settingsOpen)
   const target = useChat((s) => s.settingsTarget)
   const [page, setPage] = useState<SettingsPageId>('presets')
+  /**
+   * The sheet is unmounted until it is first opened, then stays mounted for the
+   * rest of the session.
+   *
+   * Both halves matter. Nothing heavy is in the page until the reader asks for
+   * it. But a sheet that unmounts the moment the flag drops has nowhere to play
+   * its departure: the closing frame would be a blank page, and the fade the
+   * reader sees when they change their mind would be a blink. Left mounted, the
+   * sheet's own `Presence` owns both directions and the flag only says which.
+   */
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    if (open) setLoaded(true)
+  }, [open])
 
   // The composer can send the reader straight to the row that declares levels.
   useEffect(() => {
@@ -33,7 +47,7 @@ export function Settings() {
     return () => window.cancelIdleCallback(handle)
   }, [])
 
-  if (!open) return null
+  if (!loaded) return null
 
   return (
     <Suspense fallback={null}>

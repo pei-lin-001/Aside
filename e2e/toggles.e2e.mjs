@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
-import { ask, launchApp, pressElsewhere, waitForIdle } from './harness.mjs'
+import { ask, gone, launchApp, pressElsewhere, waitForIdle } from './harness.mjs'
 
 /**
  * Every transient surface has one contract: the trigger toggles, a press
@@ -56,7 +56,9 @@ test('分支树按钮：点开、再点关闭', async (t) => {
     await page.waitForSelector(TREE_PANEL, { timeout: 3000 })
     assert.equal(await expanded(page, TREE), true)
     await page.locator(TREE).click()
-    await page.waitForSelector(TREE_PANEL, { state: 'detached', timeout: 3000 })
+    // Collapsed is a state the button reports at once; the panel itself then
+    // plays its exit and unmounts when it is done.
+    await gone(page, TREE_PANEL)
     assert.equal(await expanded(page, TREE), false)
   } catch (error) {
     console.log(await app.screenshot('toggle-tree-fail'))
@@ -70,7 +72,7 @@ test('模型选择：点开、再点关闭', async (t) => {
   await page.waitForSelector(MODEL_POP, { timeout: 3000 })
   assert.equal(await expanded(page, MODEL), true)
   await page.locator(MODEL).click()
-  await page.waitForSelector(MODEL_POP, { state: 'detached', timeout: 3000 })
+  await gone(page, MODEL_POP)
   assert.equal(await expanded(page, MODEL), false)
 })
 
@@ -102,7 +104,7 @@ test('Esc 关闭并把焦点还给触发按钮', async (t) => {
   await page.locator(MODEL).click()
   await page.waitForSelector(MODEL_POP, { timeout: 3000 })
   await page.keyboard.press('Escape')
-  await page.waitForSelector(MODEL_POP, { state: 'detached', timeout: 3000 })
+  await gone(page, MODEL_POP)
   assert.equal(
     await page.evaluate(() => document.activeElement?.classList.contains('select-button')),
     true,
@@ -116,9 +118,13 @@ test('打开一个会关掉另一个', async (t) => {
   await page.waitForSelector(TREE_PANEL, { timeout: 3000 })
   await page.locator(MODEL).click()
   await page.waitForSelector(MODEL_POP, { timeout: 3000 })
-  assert.equal(await page.locator(TREE_PANEL).count(), 0, '打开模型选择时分支树已收起')
+  // The tree is closing, not closed: one transient surface at a time means the
+  // one underneath has started to leave, so its state is already off.
+  assert.equal(await expanded(page, TREE), false, '打开模型选择时分支树已收起')
+  await gone(page, TREE_PANEL)
 
   await page.locator(TREE).click()
   await page.waitForSelector(TREE_PANEL, { timeout: 3000 })
-  assert.equal(await page.locator(MODEL_POP).count(), 0, '反过来也一样')
+  assert.equal(await expanded(page, MODEL), false, '反过来也一样')
+  await gone(page, MODEL_POP)
 })

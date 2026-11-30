@@ -1,5 +1,8 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useDismiss } from './dismiss'
+import { useHeld } from './pop'
+import { Presence } from './Presence'
+import { MOTION } from './motion'
 import { pressIsBackdrop } from './transient'
 
 /**
@@ -12,6 +15,12 @@ import { pressIsBackdrop } from './transient'
  * Module state plus `useSyncExternalStore` rather than a zustand slice: the
  * question is a moment, not application state, and a store selector returning a
  * fresh object would re-render on every pass.
+ *
+ * Both layers are `Presence`: the scrim fades and the card grows out of the
+ * middle of the window, and both stay mounted for one exit after the answer, so
+ * the question is dismissed rather than deleted. `settle` resolves the promise
+ * at once — the caller may act on the answer while the card is still fading —
+ * which is why the question the exit draws is held for its own length.
  */
 
 export interface ConfirmRequest {
@@ -60,6 +69,9 @@ export function ConfirmHost() {
   useSyncExternalStore(subscribe, () => version, () => 0)
   const dialog = useRef<HTMLDivElement>(null)
   const request = pending?.request
+  // The promise is already resolved when the card starts leaving, so the
+  // question it was asked about is kept for the exit's length.
+  const shown = useHeld(request ?? null, MOTION.popOut * 1000)
 
   // Escape answers no, and only this question hears it: it is the innermost
   // surface, so the settings sheet underneath keeps its own Escape for later.
@@ -79,19 +91,28 @@ export function ConfirmHost() {
     dialog.current?.focus()
   }, [request])
 
-  if (!request) return null
-  const { title, detail, confirmLabel = '删除', danger = true } = request
+  const { title, detail, confirmLabel = '删除', danger = true } = shown ?? {
+    title: '',
+    confirmLabel: '删除',
+    danger: true
+  }
 
   return (
-    <div
+    // One `Presence` around both layers: Motion keeps a panel that sits inside
+    // another one alive with the outer node, so a nested pair would never play
+    // the inner exit. The veil fades and takes the card with it; the card's own
+    // pop is the CSS entrance, which also gives it a scale origin.
+    <Presence
+      open={Boolean(request)}
+      kind="fade"
       className="scrim scrim-confirm"
       onPointerDown={(event) => {
         if (pressIsBackdrop(event.target, event.currentTarget)) settle(false)
       }}
     >
       <div
-        className="confirm"
         ref={dialog}
+        className="confirm pop-in"
         tabIndex={-1}
         role="alertdialog"
         aria-modal="true"
@@ -119,6 +140,6 @@ export function ConfirmHost() {
           </button>
         </div>
       </div>
-    </div>
+    </Presence>
   )
 }

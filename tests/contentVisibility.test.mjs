@@ -33,7 +33,7 @@ test('未落位的估算随文字变长，问题比同长度的回答矮', () =>
 
 test('内容可见性挂在长对话上，流式消息永远不被跳过', async () => {
   const css = await read('styles.css')
-  const rule = /\.thread-long > \.msg:not\(\[data-live\]\)\s*\{([\s\S]*?)\}/.exec(css)
+  const rule = /\.thread-long > \.thread-in > \.msg:not\(\[data-live\]\)\s*\{([\s\S]*?)\}/.exec(css)
   assert.ok(rule, 'styles.css 没有给已定型的消息加 content-visibility 规则')
   assert.match(rule[1], /content-visibility:\s*auto/)
   assert.match(rule[1], /contain-intrinsic-size:\s*auto\s+\d+px/)

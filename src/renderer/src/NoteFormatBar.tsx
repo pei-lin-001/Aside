@@ -15,6 +15,7 @@ import {
   type MarkKind
 } from './noteMarks'
 import { Icon } from './icons/Icon'
+import { Presence } from './Presence'
 import { escapeTaken } from './transient'
 
 /**
@@ -25,6 +26,15 @@ import { escapeTaken } from './transient'
  * chosen, not a permanent toolbar over the page. Both marks are stored as
  * portable HTML (`noteMarks`), so the bar only picks a preset colour; the two
  * theme blocks own what each name paints.
+ *
+ * Three boxes, three jobs. The outer one is placed from the selection and never
+ * moves. The middle one is the row that scales, so it grows out of the selected
+ * line and shrinks back into it. The colours are their own surface, growing out
+ * of the chevron that opened them and shrinking back into it, so closing them
+ * does not disturb the row.
+ *
+ * `open` is the caller's: the selection is cleared the moment the bar is done
+ * with it, and the caller holds it for one departure so this can play.
  */
 
 /** Label and swatch ink for one preset: names are labels, never sentences. */
@@ -46,6 +56,8 @@ const INK_NAMES: Record<InkColor, string> = {
 }
 
 interface NoteFormatBarProps {
+  /** Whether the selection still offers the bar. */
+  open: boolean
   placement: FormatPlacement
   /** The mark under the selection, so a second press reads as a toggle. */
   current: { kind: MarkKind; color: MarkColor } | null
@@ -62,6 +74,7 @@ interface NoteFormatBarProps {
 }
 
 export function NoteFormatBar({
+  open,
   placement,
   current,
   highlight,
@@ -110,61 +123,84 @@ export function NoteFormatBar({
     onApply(kind, color)
   }
 
+  // The row hangs off the selection's end: its own corner is the passage the
+  // reader just chose, and that is where it grows from and returns to.
+  const rowOrigin = {
+    '--origin-x': '100%',
+    '--origin-y': at.palette === 'above' ? '100%' : '0px'
+  } as unknown as React.CSSProperties
+  // The colours open away from the words, so their origin is the edge nearest
+  // the row: the chevron that was pressed.
+  const paletteOrigin = {
+    '--origin-x': '12px',
+    '--origin-y': at.palette === 'above' ? '100%' : '0px'
+  } as unknown as React.CSSProperties
+
   return (
-    <div
-      className={`note-format is-palette-${at.palette}`}
-      style={{ left: at.left, top: at.top }}
-      role="toolbar"
-      aria-label="格式"
-      onMouseDown={(event) => event.preventDefault()}
-    >
-      <div className="note-format-row">
-        <button
-          type="button"
-          className={`note-format-btn${current?.kind === 'highlight' ? ' is-on' : ''}`}
-          data-name="马克笔"
-          aria-label="马克笔"
-          aria-pressed={current?.kind === 'highlight'}
-          onClick={() => apply('highlight', highlight)}
+    <div className="note-format" style={{ left: at.left, top: at.top }}>
+      <Presence
+        open={open}
+        kind="fade"
+        className={`note-format-bar is-palette-${at.palette}`}
+        role="toolbar"
+        aria-label="格式"
+        onMouseDown={(event) => event.preventDefault()}
+      >
+        {/* The row is the one surface that pops: the layer above it only fades,
+            because a nested `Presence` would never run its own exit. */}
+        <div className="note-format-row pop-in" style={rowOrigin}>
+          <button
+            type="button"
+            className={`note-format-btn${current?.kind === 'highlight' ? ' is-on' : ''}`}
+            data-name="马克笔"
+            aria-label="马克笔"
+            aria-pressed={current?.kind === 'highlight'}
+            onClick={() => apply('highlight', highlight)}
+          >
+            <span className="note-format-swatch is-highlight" data-color={highlight} />
+            马克笔
+          </button>
+          <button
+            type="button"
+            className="note-format-more"
+            aria-label="马克笔颜色"
+            data-name="马克笔颜色"
+            aria-expanded={palette === 'highlight'}
+            onClick={() => setPalette(palette === 'highlight' ? null : 'highlight')}
+          >
+            <Icon name="chevron" size="sm" />
+          </button>
+          <span className="note-format-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className={`note-format-btn${current?.kind === 'ink' ? ' is-on' : ''}`}
+            data-name="字色"
+            aria-label="字色"
+            aria-pressed={current?.kind === 'ink'}
+            onClick={() => apply('ink', ink)}
+          >
+            <span className="note-format-swatch is-ink" data-color={ink} />
+            字色
+          </button>
+          <button
+            type="button"
+            className="note-format-more"
+            aria-label="字色颜色"
+            data-name="字色颜色"
+            aria-expanded={palette === 'ink'}
+            onClick={() => setPalette(palette === 'ink' ? null : 'ink')}
+          >
+            <Icon name="chevron" size="sm" />
+          </button>
+        </div>
+        <Presence
+          open={palette !== null}
+          kind="pop"
+          className={`note-format-palette is-${at.palette}`}
+          style={paletteOrigin}
+          role="group"
+          aria-label={palette === 'ink' ? '字色' : '马克笔'}
         >
-          <span className="note-format-swatch is-highlight" data-color={highlight} />
-          马克笔
-        </button>
-        <button
-          type="button"
-          className="note-format-more"
-          aria-label="马克笔颜色"
-          data-name="马克笔颜色"
-          aria-expanded={palette === 'highlight'}
-          onClick={() => setPalette(palette === 'highlight' ? null : 'highlight')}
-        >
-          <Icon name="chevron" size="sm" />
-        </button>
-        <span className="note-format-divider" aria-hidden="true" />
-        <button
-          type="button"
-          className={`note-format-btn${current?.kind === 'ink' ? ' is-on' : ''}`}
-          data-name="字色"
-          aria-label="字色"
-          aria-pressed={current?.kind === 'ink'}
-          onClick={() => apply('ink', ink)}
-        >
-          <span className="note-format-swatch is-ink" data-color={ink} />
-          字色
-        </button>
-        <button
-          type="button"
-          className="note-format-more"
-          aria-label="字色颜色"
-          data-name="字色颜色"
-          aria-expanded={palette === 'ink'}
-          onClick={() => setPalette(palette === 'ink' ? null : 'ink')}
-        >
-          <Icon name="chevron" size="sm" />
-        </button>
-      </div>
-      {palette && (
-        <div className="note-format-palette" role="group" aria-label={palette === 'ink' ? '字色' : '马克笔'}>
           {colors.map((color) => (
             <button
               key={color}
@@ -175,11 +211,14 @@ export function NoteFormatBar({
               data-name={names[color]}
               aria-label={names[color]}
               aria-pressed={current?.kind === palette && current.color === color}
-              onClick={() => apply(palette, color)}
+              onClick={() => {
+                apply(palette ?? 'highlight', color)
+                setPalette(null)
+              }}
             />
           ))}
-        </div>
-      )}
+        </Presence>
+      </Presence>
     </div>
   )
 }
