@@ -13,6 +13,8 @@ import { _electron as electron } from 'playwright-core'
  *   A-light, A-dark, B-light, B-dark, C-light, C-dark   the six directions
  *   B-light-glass, B-dark-glass, C-light-glass          material on, desk behind
  *   compare                                             the 并排 view
+ *   pal-<id>-light, pal-<id>-dark                       the six C colourways
+ *   pal-compare-light, pal-compare-dark                 the palette compare grid
  *
  * Three rules it exists to keep:
  * - It never touches the reader's data. The profile is a temp folder under this
@@ -37,6 +39,9 @@ const PROFILE_ROOT = join(HERE, '.profile')
 
 const DIRS = ['A', 'B', 'C']
 const THEMES = ['light', 'dark']
+
+/** The six colourways of direction C, in the order the toolbar lists them. */
+const PALETTES = ['mist', 'graphite', 'indigo', 'celadon', 'garnet', 'plum']
 
 /** Material on, so the desk shows through the chrome. */
 const GLASS = [
@@ -86,6 +91,17 @@ app.whenReady().then(async () => {
 })
 app.on('window-all-closed', () => app.exit(0))
 `
+
+/** The audit table as CSV, so a full run leaves its numbers behind. */
+function toCsv(rows) {
+  if (!rows.length) return ''
+  const keys = Object.keys(rows[0])
+  const cell = (value) => {
+    const text = String(value)
+    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  }
+  return [keys.join(','), ...rows.map((row) => keys.map((k) => cell(row[k])).join(','))].join('\n')
+}
 
 /** Only processes whose command line names this run's profile. */
 function killLeftovers(profile) {
@@ -163,7 +179,6 @@ async function main() {
       await page.waitForTimeout(220)
     }
 
-    const reports = []
 
     // --- the six directions -------------------------------------------------
     for (const dir of DIRS) {
@@ -171,20 +186,133 @@ async function main() {
         await set({ dir, theme, mat: '0', rm: '0', view: 'single' })
 
         const audit = await page.evaluate(() => window.__contrast)
-        if (!audit) problems.push(`${dir}/${theme}: 页面没有输出对比度自检`)
-        else if (audit.failures > 0) {
-          const bad = audit.rows.filter((r) => r['结果'] !== '通过')
-          problems.push(
-            `${dir}/${theme}: 对比度不通过 — ${bad
-              .map((r) => `${r['配对']} ${r['对比度']} < ${r['要求']}`)
-              .join('; ')}`
-          )
+        if (!audit) {
+          problems.push(`${dir}/${theme}: 页面没有输出对比度自检`)
+        } else {
+          // The page audits its own state, which is this one; the full sweep is
+          // checked once below.
+          const mine = audit.rows.filter((r) => r['方向'] === dir && r['主题'] === theme)
+          const bad = mine.filter((r) => r['结果'] !== '通过')
+          if (bad.length) {
+            problems.push(
+              `${dir}/${theme}: 对比度不通过 — ${bad
+                .map((r) => `${r['配对']}(${r['材质']}) ${r['对比度']} < ${r['要求']}`)
+                .join('; ')}`
+            )
+          }
         }
-        reports.push(...(audit?.rows ?? []).map((row) => ({ 方向: dir, 主题: theme, ...row })))
 
         await shot(`${dir}-${theme}`)
       }
     }
+
+    // --- one audit for every combination ------------------------------------
+    const sweep = await page.evaluate(() => window.__contrast)
+    if (!sweep) {
+      problems.push('全量对比度审查没有输出')
+    } else {
+      const expectedCombos = 2 * 2 * 2 + PALETTES.length * 2 * 2 // A/B × themes × mat, then C
+      if (sweep.combos !== expectedCombos)
+        problems.push(`对比度审查只覆盖了 ${sweep.combos} 种组合，应为 ${expectedCombos}`)
+      if (sweep.failures > 0) {
+        const bad = sweep.rows.filter((r) => r['结果'] !== '通过')
+        problems.push(
+          `对比度审查 ${sweep.failures} 项不通过 — ${bad
+            .slice(0, 8)
+            .map((r) => `${r['配色']}/${r['主题']}/${r['材质']} ${r['配对']} ${r['对比度']}`)
+            .join('; ')}`
+        )
+      }
+      console.log(
+        `对比度：${sweep.combos} 种组合 · ${sweep.pairs} 个配对 · ${
+          sweep.failures === 0 ? '全部通过' : `${sweep.failures} 个不通过`
+        }`
+      )
+      // The full table goes to a file: ninety-plus rows would bury the summary,
+      // and a failing run needs the detail more than a passing one does.
+      writeFileSync(join(OUT, 'contrast.csv'), toCsv(sweep.rows))
+      written.push('contrast.csv')
+    }
+
+    // --- the six colourways, whole page -------------------------------------
+    for (const pal of PALETTES) {
+      for (const theme of THEMES) {
+        await set({ dir: 'C', pal, theme, mat: '0', rm: '0', view: 'single' })
+        await shot(`pal-${pal}-${theme}`)
+      }
+    }
+    // Each palette must differ from mist somewhere visible: if a generated block
+    // silently failed to apply, every colourway would render identically.
+    await set({ dir: 'C', pal: 'mist', theme: 'light', view: 'single' })
+    const swatches = await page.evaluate((ids) => {
+      const read = (id) => {
+        document.documentElement.dataset.pal = id
+        // Force a style flush so getComputedStyle sees the new block.
+        void document.body.offsetHeight
+        const style = getComputedStyle(document.documentElement)
+        return ['--canvas', '--accent', '--aside'].map((name) => style.getPropertyValue(name).trim())
+      }
+      return Object.fromEntries(ids.map((id) => [id, read(id)]))
+    }, PALETTES)
+    const seen = new Map()
+    for (const [id, values] of Object.entries(swatches)) {
+      const key = values.join('|')
+      if (seen.has(key)) problems.push(`配色 ${id} 与 ${seen.get(key)} 完全相同，生成块没有生效`)
+      else seen.set(key, id)
+    }
+    await page.evaluate(() => window.__tilesSet({ pal: 'mist' }))
+
+    // --- the palette compare grid -------------------------------------------
+    for (const theme of THEMES) {
+      await set({ dir: 'C', theme, mat: '0', view: 'palettes' })
+      await page.waitForTimeout(250)
+      const grid = await page.evaluate(() => {
+        const cells = [...document.querySelectorAll('.pal-cell')]
+        return {
+          count: cells.length,
+          // A cell that clipped its copy, or whose popover overlapped a row,
+          // would show as a slice shorter than its own children need.
+          clipped: cells
+            .filter((c) => {
+              const slice = c.querySelector('.pal-slice')
+              const acts = c.querySelector('.pal-acts')
+              return slice && acts && acts.getBoundingClientRect().bottom > slice.getBoundingClientRect().bottom
+            })
+            .length,
+          widths: [...new Set(cells.map((c) => Math.round(c.getBoundingClientRect().width)))],
+          // The popover may float in the cell's reserved foot band, but it must
+          // not cover a line of text: that is what made the crop unreadable.
+          overlaps: cells.filter((c) => {
+            const pop = c.querySelector('.pal-pop')
+            if (!pop) return false
+            const p = pop.getBoundingClientRect()
+            return [...c.querySelectorAll('.pal-sheet-title, .pal-sheet p, .pal-band, .pal-acts')].some(
+              (el) => {
+                const r = el.getBoundingClientRect()
+                return r.bottom > p.top + 1 && r.top < p.bottom - 1
+              }
+            )
+          }).length
+        }
+      })
+      if (grid.count !== PALETTES.length) problems.push(`配色并排只有 ${grid.count} 格`)
+      if (grid.clipped) problems.push(`配色并排有 ${grid.clipped} 格内容被裁断`)
+      if (grid.overlaps) problems.push(`配色并排有 ${grid.overlaps} 格的浮层压住了内容`)
+      if (grid.widths.length !== 1) problems.push(`配色并排的格子宽度不一致：${grid.widths.join(', ')}`)
+
+      const box = await page.locator('#pal-grid').boundingBox()
+      await page.screenshot({
+        path: join(OUT, `pal-compare-${theme}.png`),
+        clip: {
+          x: Math.max(0, box.x - 16),
+          y: Math.max(0, box.y - 16),
+          width: Math.min(box.width + 32, 1600),
+          height: Math.min(box.height + 32, 1200)
+        }
+      })
+      written.push(`pal-compare-${theme}.png`)
+    }
+    await set({ view: 'single' })
 
     // --- glass: the same window over a coloured desk ------------------------
     for (const [dir, theme] of GLASS) {
@@ -320,7 +448,6 @@ async function main() {
     // Back to the single view so the page is left in its default state.
     await set({ view: 'single' })
 
-    console.table(reports)
 
     await app.close()
     app = undefined

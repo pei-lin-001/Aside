@@ -1,7 +1,8 @@
 <!doctype html>
 <html
   lang="zh-CN"
-  data-dir="A"
+  data-dir="C"
+  data-pal="mist"
   data-theme="light"
   data-ui="inter"
   data-mat="0"
@@ -16,6 +17,7 @@
     <title>旁问 · 设计方向样张</title>
     <link rel="stylesheet" href="../../node_modules/katex/dist/katex.min.css" />
     <link rel="stylesheet" href="tiles.css" />
+    <link rel="stylesheet" href="palettes.css" />
     <script defer src="../../node_modules/katex/dist/katex.min.js"></script>
     <script defer src="tiles.js"></script>
   </head>
@@ -33,6 +35,18 @@
           <button type="button" data-v="A" class="is-on">A</button>
           <button type="button" data-v="B">B</button>
           <button type="button" data-v="C">C</button>
+        </div>
+      </div>
+
+      <div class="ctl" id="pal-ctl" role="group" aria-label="配色">
+        <span class="ctl-label">配色</span>
+        <div class="pal-seg" data-key="pal">
+          <button type="button" data-v="mist" class="is-on"><i data-pal-swatch="mist"></i>雾蓝</button>
+          <button type="button" data-v="graphite"><i data-pal-swatch="graphite"></i>石墨</button>
+          <button type="button" data-v="indigo"><i data-pal-swatch="indigo"></i>靛青</button>
+          <button type="button" data-v="celadon"><i data-pal-swatch="celadon"></i>青瓷</button>
+          <button type="button" data-v="garnet"><i data-pal-swatch="garnet"></i>石榴红</button>
+          <button type="button" data-v="plum"><i data-pal-swatch="plum"></i>黛紫</button>
         </div>
       </div>
 
@@ -82,6 +96,7 @@
         <div class="seg" data-key="view">
           <button type="button" data-v="single" class="is-on">单个</button>
           <button type="button" data-v="side">并排</button>
+          <button type="button" data-v="palettes">配色</button>
         </div>
       </div>
     </header>
@@ -521,6 +536,10 @@
 
       <!-- Side-by-side view: three real iframes of this same page. -->
       <div class="side" id="side" hidden></div>
+
+      <!-- Palette compare: six fixed crops, one per colourway. Built in JS from
+           the same markup as the sample, so nothing here can drift from it. -->
+      <div class="pal-grid" id="pal-grid" hidden></div>
     </main>
   </body>
 </html>

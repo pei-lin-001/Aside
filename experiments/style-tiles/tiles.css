@@ -72,6 +72,8 @@
 
   --pop-h: calc(26px + var(--pop-pad) * 2);
   --pop-gap: var(--s2);
+  /* Room kept clear under the palette crop's last row, for its floating popover. */
+  --pal-pop-band: 46px;
   /* The strip of desk left visible under the sheet. */
   --sheet-lip: 10px;
   --r-pop: 12px;
@@ -491,21 +493,16 @@ kbd,
   top: 0;
   z-index: 30;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s4);
-  height: var(--lab-bar-h);
-  padding: 0 var(--s5);
+  gap: var(--s2) var(--s4);
+  min-height: var(--lab-bar-h);
+  padding: var(--s2) var(--s5);
   background: color-mix(in srgb, var(--canvas) 88%, var(--shade) 6%);
   border-bottom: 1px solid var(--hair);
   font-size: var(--fs-sm);
   color: var(--ink-2);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-.lab-bar::-webkit-scrollbar {
-  display: none;
-}
-
 .lab-brand {
   font-size: var(--fs-md);
   font-weight: 600;
@@ -1947,3 +1944,294 @@ kbd {
     animation-duration: 2.4s;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Palette compare — six colourways of direction C, side by side
+   ---------------------------------------------------------------------------
+   Each cell is a slice of the sample at its natural size: a strip of rail, the
+   sheet with its title and two paragraphs, an accent button, an aside mark and
+   the selection popover. Nothing is scaled below 1, so the body text stays
+   readable; the crop is what makes six of them fit, not the zoom.
+   ------------------------------------------------------------------------- */
+
+.pal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s5);
+  width: var(--win-w);
+}
+
+.pal-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.pal-label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.pal-label b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.pal-label code {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+
+/* The slicer: a window-shaped card, clipped, inside which the sample sits at
+   full size. */
+.pal-slice {
+  position: relative;
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  /* Tall enough for the copy AND a clear band at the foot where the popover
+     floats: the floating layer must overlap paper, never a row of content. */
+  height: 252px;
+  overflow: hidden;
+  border-radius: var(--r-sheet);
+  border: 1px solid var(--hair);
+  background: var(--canvas);
+  box-shadow: var(--shadow-card);
+}
+
+/* The rail strip: enough rows to read the chrome tone and its text ranks. */
+.pal-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--s2) 6px;
+  background: var(--rail);
+  border-right: 1px solid var(--hair);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+}
+.pal-mark {
+  padding: 0 4px var(--s2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+.pal-rail-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: var(--r-rail);
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pal-rail-row .i {
+  width: 12px;
+  height: 12px;
+  opacity: 0.7;
+}
+.pal-rail-row.is-on {
+  background: var(--rail-raise);
+  color: var(--ink);
+}
+.pal-rail-count {
+  margin-left: auto;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+
+/* The sheet, cut at the top so the title and two paragraphs are the whole
+   visible face. */
+.pal-sheet {
+  position: relative;
+  padding: 12px 14px var(--pal-pop-band);
+  background: var(--sheet);
+  border-left: 1px solid var(--hair);
+  overflow: hidden;
+}
+.pal-sheet-meta {
+  display: flex;
+  gap: 6px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.pal-sheet-title {
+  margin: 5px 0 7px;
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.42;
+  color: var(--ink);
+  letter-spacing: 0.005em;
+}
+[data-dir='B'] .pal-sheet-title {
+  font-family: var(--ui);
+  letter-spacing: -0.01em;
+}
+.pal-sheet p {
+  margin: 0 0 6px;
+  font-family: var(--read);
+  font-size: 11.5px;
+  line-height: 1.72;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.pal-sheet .pal-sel {
+  background: var(--aside-wash);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px var(--aside-wash);
+}
+
+/* An accent-wash band: the product's "this is what you jumped to" tint, which
+   gives the accent a field large enough to compare between colourways. */
+.pal-band {
+  margin: 6px 0 0;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+  font-family: var(--read);
+  font-size: 10.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Accent button and aside mark on one row, the two colour jobs side by side. */
+.pal-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  white-space: nowrap;
+}
+.pal-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--on-accent);
+  flex: 0 0 auto;
+}
+.pal-send .i {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.9;
+}
+.pal-link {
+  font-size: var(--fs-sm);
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+}
+.pal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: var(--fs-2xs);
+  color: var(--aside-ink);
+  background: var(--aside-wash);
+  border: 1px solid color-mix(in srgb, var(--aside) 30%, transparent);
+}
+.pal-chip i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--aside);
+}
+
+/* The selection popover, parked over the sheet's lower edge as it is in the
+   real sample — the one floating surface a palette has to get right. */
+.pal-pop {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--sheet);
+  border: 1px solid var(--hair);
+  box-shadow: var(--shadow-pop);
+}
+.pal-pop button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-2);
+}
+.pal-pop button .i {
+  width: 11px;
+  height: 11px;
+}
+.pal-pop button.is-aside {
+  color: var(--aside-ink);
+}
+
+/* Toolbar palette switch: a row of swatch + name, only for direction C. */
+.pal-seg {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.pal-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px 0 5px;
+  border-radius: 5px;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.pal-seg button i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex: 0 0 auto;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent);
+}
+.pal-seg button:hover {
+  color: var(--ink);
+}
+.pal-seg button.is-on {
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
+}
+
+/* The palette switch belongs to C alone. */
+[data-dir='A'] #pal-ctl,
+[data-dir='B'] #pal-ctl {
+  display: none;
+}
+
+[data-view='palettes'] .synthesis,
+[data-view='palettes'] .side {
+  display: none;
+}
+[data-view='single'] .pal-grid,
+[data-view='side'] .pal-grid {
+  display: none;
+}
+
