@@ -10,6 +10,7 @@
 |---|---|
 | [design.md](design.md) | 现行设计规则：纸面层次、一行文字、读者自己写的话等 |
 | [plan/design-system.md](plan/design-system.md) | 设计体系：对齐 Apple HIG、借用的资源、保证统一的机制、设计方向 |
+| [plan/layout.md](plan/layout.md) | 布局骨架：四个区域、尺寸、窄窗口行为、标签页与并排、左栏按类型组织、新功能放在哪 |
 | [plan/motion.md](plan/motion.md) | 动效方案：手感、变量、动效清单、实现方式 |
 | [plan/motion-audit.md](plan/motion-audit.md) | 动效盘点：117 处界面变化的现状 |
 | [plan/icons.md](plan/icons.md) | 自绘图标的盘点与迁移记录 |
