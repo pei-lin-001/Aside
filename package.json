@@ -10,6 +10,7 @@
     "e2e": "pnpm -s e2e:build && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-concurrency=1 e2e/*.e2e.mjs",
     "e2e:build": "electron-vite build --outDir out-e2e",
     "typecheck": "tsc --noEmit",
+    "motion:tokens": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/motionTokens.mjs",
     "start": "electron-vite preview",
     "dist": "electron-vite build && electron-builder"
   },

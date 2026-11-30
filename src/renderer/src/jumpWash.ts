@@ -8,6 +8,8 @@
  * overlay can also stand in for a window that has no highlight API.
  */
 
+import { MOTION, prefersReducedMotion } from './motion.ts'
+
 const HIGHLIGHT = 'jump-wash'
 const OVERLAY = 'jump-wash-layer'
 const RECT = 'jump-wash-rect'
@@ -20,9 +22,16 @@ export interface JumpTiming {
   total: number
 }
 
-/** 1.2 s full, 0.8 s fade; reduced motion holds still for 2 s and removes. */
+/**
+ * Full for `--motion-wash-hold`, fading for `--motion-wash-fade`. Reduced
+ * motion holds the same total with no fade: the passage simply stops being lit.
+ */
 export function jumpTiming(reduced: boolean): JumpTiming {
-  return reduced ? { hold: 2000, fade: 0, total: 2000 } : { hold: 1200, fade: 800, total: 2000 }
+  const hold = MOTION.washHold * 1000
+  const fade = MOTION.washFade * 1000
+  return reduced
+    ? { hold: hold + fade, fade: 0, total: hold + fade }
+    : { hold, fade, total: hold + fade }
 }
 
 interface Active {
@@ -33,11 +42,6 @@ interface Active {
 }
 
 let active: Active | null = null
-
-const reducedMotion = (): boolean =>
-  typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 const highlightSupported = (): boolean =>
   typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight === 'function'
@@ -189,7 +193,7 @@ export function flashSourceJump(
   if (!ranges.length) return
   if (scroller) centreRanges(scroller, ranges)
 
-  const reduced = reducedMotion()
+  const reduced = prefersReducedMotion()
   const timing = jumpTiming(reduced)
   const supported = highlightSupported()
   const state: Active = { overlay: null, highlight: false, timers: [], refresh: null }

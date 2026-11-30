@@ -19,6 +19,7 @@ import { REMARK_PLUGINS, rehypePlugins } from './markdownPlugins'
 import { katexTrust, mathSource, normalizeMath, renderMath } from './mathRender'
 import { useProjectPaths } from './projectPaths'
 import { openNoteHref } from './noteLinks'
+import { prefersReducedMotion } from './motion.ts'
 import { copySelection } from './selectionMarkdown'
 
 /**
@@ -267,7 +268,10 @@ const Link: Components['a'] = ({ href, children, className }) => {
           const scope = event.currentTarget.closest('.prose') ?? document
           const hit =
             scope.querySelector(`[id="${name.replace(/["\\]/g, '\\$&')}"]`) ?? document.getElementById(name)
-          hit?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          hit?.scrollIntoView({
+            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+            block: 'center'
+          })
           return
         }
         if (!ABSOLUTE.test(href) && !href.startsWith('//')) {

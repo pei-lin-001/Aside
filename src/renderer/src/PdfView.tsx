@@ -12,6 +12,7 @@ import type { DocBinaryFile, DocLocator } from '../../shared/types'
 import { openPdf, pdfPaper, type OpenPdf, type PdfPage, type PdfRenderTask } from './pdf'
 import { pdfJumpRects, type PdfMatrix, type PdfRect, type PdfTextBox } from './pdfHighlight'
 import { jumpTiming } from './jumpWash'
+import { prefersReducedMotion } from './motion.ts'
 import {
   pageAtScroll,
   pageBoxes,
@@ -553,10 +554,7 @@ export function PdfView({
   // skips the fade and removes it at the same two seconds.
   useEffect(() => {
     if (!wash) return
-    const timing = jumpTiming(
-      typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    )
+    const timing = jumpTiming(prefersReducedMotion())
     const timers: number[] = []
     if (timing.fade > 0) {
       timers.push(

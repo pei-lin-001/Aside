@@ -4,6 +4,7 @@ import { currentNoteTarget } from '../noteTarget'
 import { uid } from '../session'
 import * as tree from '../session'
 import { jumpTiming } from '../jumpWash'
+import { prefersReducedMotion } from '../motion.ts'
 import { reportError } from './notice'
 import { persist } from './persist'
 import type { SliceCreator, StoreGet, ThreadsSlice } from './types'
@@ -211,9 +212,7 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
     if (thread && thread.id !== session.mainThreadId) get().focus(thread.id)
     // The column is built from the store a frame later; the place is marked and
     // washed the way any other jump is, for as long as the wash lasts.
-    const calm =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const calm = prefersReducedMotion()
     requestAnimationFrame(() => {
       const element = document.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(nodeId)}"]`)
       if (!element) return

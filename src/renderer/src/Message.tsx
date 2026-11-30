@@ -8,6 +8,7 @@ import { Icon } from './icons/Icon'
 import { InlineText } from './inlineRender'
 import { messagePieces } from './inlineText'
 import { renderMath } from './mathRender'
+import { MOTION, SPRING, linearEasing, prefersReducedMotion } from './motion.ts'
 import { ErrorNote } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
 import { estimateMessageHeight } from './contentVisibility'
@@ -318,13 +319,14 @@ function translateY(element: HTMLElement): number {
   return transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42
 }
 
-function motionTiming(element: HTMLElement): KeyframeAnimationOptions {
-  const style = getComputedStyle(element)
-  const duration = parseFloat(style.getPropertyValue('--slow')) * 1000
-  return {
-    duration: Number.isFinite(duration) ? duration : 240,
-    easing: style.getPropertyValue('--ease').trim() || 'ease-out'
-  }
+/**
+ * The row slide under the fold runs on the layout spring's clock. WAAPI takes
+ * the same `linear()` curve the stylesheet uses, generated from the same
+ * numbers, so the ticker and the grid row settle together.
+ */
+const MOTION_TIMING: KeyframeAnimationOptions = {
+  duration: MOTION.layout * 1000,
+  easing: linearEasing(SPRING.layout.visualDuration, SPRING.layout.bounce)
 }
 
 /**
@@ -381,12 +383,12 @@ function LivePreview({ steps, shown }: { steps: LiveStep[]; shown: boolean }) {
         current.seq === seq && current.leaving.length ? { ...current, leaving: [] } : current
       )
     const row = (track.lastElementChild as HTMLElement | null)?.offsetHeight ?? 0
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const still = prefersReducedMotion()
     if (!shown || still || motion.added === 0 || row === 0) {
       settle()
       return
     }
-    const timing = motionTiming(frame)
+    const timing = MOTION_TIMING
     const slide = track.animate(
       [
         { transform: `translateY(${offset + motion.added * row}px)` },
