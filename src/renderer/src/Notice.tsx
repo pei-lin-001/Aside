@@ -9,6 +9,7 @@ import {
   showNotice,
   type NoticeClock
 } from '../../shared/notice'
+import { Presence } from './Presence'
 import { useChat } from './store'
 
 /**
@@ -65,15 +66,16 @@ export function NoticeBar() {
   // lifetime, so the text and the detail toggle can never belong to different
   // notices for a frame.
   const shown = clock.entry
-  if (!shown) return null
 
   const pause = () => setClock((current) => pauseNotice(current, Date.now()))
   const resume = () => setClock((current) => resumeNotice(current, Date.now()))
 
   return (
-    <div
-      className={`notice is-${shown.kind}`}
-      role={shown.kind === 'error' ? 'alert' : 'status'}
+    <Presence
+      open={Boolean(shown)}
+      kind="rise"
+      className={shown ? `notice is-${shown.kind}` : 'notice'}
+      role={shown?.kind === 'error' ? 'alert' : 'status'}
       onClick={dismiss}
       onMouseEnter={pause}
       onMouseLeave={resume}
@@ -82,52 +84,56 @@ export function NoticeBar() {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resume()
       }}
     >
-      <div className="notice-line">
-        <span className="notice-text">{shown.text}</span>
-        {shown.action && (
-          <button
-            type="button"
-            className="notice-action"
-            onClick={(event) => {
-              event.stopPropagation()
-              runAction(shown.action!)
-            }}
-          >
-            {shown.action.label}
-          </button>
-        )}
-        {shown.detail && (
-          <button
-            type="button"
-            className="notice-more"
-            aria-expanded={openDetail}
-            onClick={(event) => {
-              event.stopPropagation()
-              setOpenDetail(!openDetail)
-            }}
-          >
-            详情
-          </button>
-        )}
-        <button
-          type="button"
-          className="notice-close"
-          aria-label="关闭"
-          data-name="关闭"
-          onClick={(event) => {
-            event.stopPropagation()
-            dismiss()
-          }}
-        >
-          <Icon name="close" />
-        </button>
-      </div>
-      {openDetail && shown.detail && (
-        <div className="notice-detail" onClick={(event) => event.stopPropagation()}>
-          <pre>{shown.detail}</pre>
-          <CopyTextButton text={shown.detail} />
-        </div>
+      {shown && (
+        <>
+          <div className="notice-line">
+            <span className="notice-text">{shown.text}</span>
+            {shown.action && (
+              <button
+                type="button"
+                className="notice-action"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  runAction(shown.action!)
+                }}
+              >
+                {shown.action.label}
+              </button>
+            )}
+            {shown.detail && (
+              <button
+                type="button"
+                className="notice-more"
+                aria-expanded={openDetail}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setOpenDetail(!openDetail)
+                }}
+              >
+                详情
+              </button>
+            )}
+            <button
+              type="button"
+              className="notice-close"
+              aria-label="关闭"
+              data-name="关闭"
+              onClick={(event) => {
+                event.stopPropagation()
+                dismiss()
+              }}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          {openDetail && shown.detail && (
+            <div className="notice-detail" onClick={(event) => event.stopPropagation()}>
+              <pre>{shown.detail}</pre>
+              <CopyTextButton text={shown.detail} />
+            </div>
+          )}
+        </>
       )}
-    </div>
+    </Presence>
   )
 }

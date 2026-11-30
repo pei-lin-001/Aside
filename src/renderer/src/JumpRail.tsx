@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDismiss } from './dismiss'
 import { InlineText } from './inlineRender'
 import { activeRound, landingTop, SNIPPET_CHARS, threadRounds } from './jumpRounds'
+import { prefersReducedMotion } from './motion.ts'
 import { useChat } from './store'
 
 /**
@@ -19,9 +20,7 @@ const TOP_GAP = 20
 const LANDING_ATTEMPTS = 20
 
 /** The reader may have asked the system for calm; a jump then simply arrives. */
-const reducedMotion = () =>
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const reducedMotion = prefersReducedMotion
 
 export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' | 'margin' }) {
   const session = useChat((s) => s.session)
