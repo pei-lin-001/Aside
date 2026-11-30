@@ -1,6 +1,6 @@
 {
   "name": "study-chat",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A study workspace where every answer can grow a second voice beside it.",
   "main": "./out/main/index.js",
   "scripts": {
