@@ -20,7 +20,7 @@
 | 项 | 状态 | 说明 |
 |---|---|---|
 | 方向 | 已定：**C** | 中性外框、浮起的纸面、宋体正文。2026-11-30 定 |
-| 配色 | **待定** | 要求：以米白为底，冷静克制，立体感靠三层表面（桌面、外框、纸面）的深浅和阴影来体现。候选是样张页上的五套：墨、石板、松烟、黛蓝、钢青，外加「米白深浅」三档。之前的冷灰六套与暖纸方向 A 都已否决 |
+| 配色 | 已定：**松烟 · 米白淡** | 2026-11-30 定。米白底（C=0.004），强调色深墨绿，分支标记灰蓝；立体感靠三层表面（桌面、外框、纸面）的明度和阴影。色值见样张页 `palettes.css` 的 `pine` / `cream=1`。尚未换进产品 |
 | 现行颜色 | 在用（旧） | `src/renderer/src/styles.css` 里 `:root` 和深色块的颜色变量还是方向 A 的暖纸配色：`--paper`、`--ink*`、`--accent*`（墨绿）、`--aside*`（朱色）、`--rule*`、`--tone-1..5`、`--series-*`。配色定下后整体替换 |
 | 笔记标记色 | 在用 | 马克笔 `--mark-yellow/green/blue/pink/purple`；字色 `--fg-red/orange/green/blue/purple/gray`。浅色和深色各一套，对比度测试守着 |
 | 对比度 | 在用 | `tests/themeContrast.test.mjs`；样张页的 `check.mjs` 做全组合审查 |
@@ -29,7 +29,7 @@
 
 | 用途 | 字体 | 来源与许可 | 状态 |
 |---|---|---|---|
-| 界面 | Inter Variable（中文落到系统字体） | `@fontsource-variable/inter`，OFL | 在用；与系统 SF 二选一，**待定** |
+| 界面 | Inter Variable（中文落到系统字体） | `@fontsource-variable/inter`，OFL | 在用；2026-11-30 定为改用**系统字体**（SF），换进产品时撤掉 |
 | 正文（宋体） | 思源宋体 Noto Serif SC | `@fontsource/noto-serif-sc`，OFL | 在用；方向 C 的正文字体 |
 | 正文（黑体） | 思源黑体 Noto Sans SC | `@fontsource/noto-sans-sc`，OFL | 在用（阅读设置可选） |
 | 正文（楷体） | 霞鹜文楷 屏幕版 | `lxgw-wenkai-screen-webfont`，OFL，按需加载（`webfonts.ts`） | 在用（阅读设置可选） |
@@ -46,7 +46,7 @@
 | Phosphor thin / light / regular | 候选 | MIT。`icons/phosphor-*/` |
 | Tabler outline | 候选 | MIT。`icons/tabler/` |
 | 对照表 | 候选 | `experiments/style-tiles/icons-map.json` 记录每个名字在各库里的对应图标；页面上的「图标」视图有对照表和实际界面效果 |
-| 图标库选择 | **待定** | 用户在样张页上选；选定后换掉 `icons.ts` 的内容，`<Icon name>` 的用法不变 |
+| 图标库选择 | 已定：**继续用自绘** | 2026-11-30 定。保持圆润风格，加立体感；做法先在样张页比较。Lucide / Phosphor / Tabler 的对照留作参考 |
 | SF Symbols | 不用 | 许可只允许在 Apple 平台的原生应用里用 |
 | 应用图标 | 在用 | `build/icon.svg`、`build/icon.png` |
 
@@ -101,7 +101,6 @@
 
 ## 九、待定事项（等用户选）
 
-1. 配色：米白五套里的哪一套，以及米白深浅取哪一档。
-2. 图标库：Lucide、Phosphor（哪种粗细）、Tabler，还是继续用自绘。
-3. 界面字体：Inter，还是系统 SF。
-4. 半透明材质：侧栏和工具栏用不用。
+1. 自绘图标加立体感的具体做法（样张页比较后定）。
+
+已定（2026-11-30）：配色松烟 · 米白淡；界面字体用系统字体；侧栏不用半透明材质；图标继续用自绘。
