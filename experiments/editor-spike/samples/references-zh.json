@@ -1,0 +1,123 @@
+[
+ {
+  "id": "li2020",
+  "type": "article-journal",
+  "title": "面向长文档的增量排版方法",
+  "author": [
+   {
+    "family": "李",
+    "given": "明"
+   },
+   {
+    "family": "王",
+    "given": "芳"
+   }
+  ],
+  "container-title": "计算机学报",
+  "issued": {
+   "date-parts": [
+    [
+     2020
+    ]
+   ]
+  },
+  "volume": "43",
+  "issue": "2",
+  "page": "1-10",
+  "DOI": "10.11897/SP.J.1016.2020.00001"
+ },
+ {
+  "id": "zhang2021",
+  "type": "thesis",
+  "title": "结构化文档的语义建模研究",
+  "author": [
+   {
+    "family": "张",
+    "given": "伟"
+   }
+  ],
+  "publisher": "清华大学",
+  "publisher-place": "北京",
+  "issued": {
+   "date-parts": [
+    [
+     2021
+    ]
+   ]
+  },
+  "genre": "博士学位论文"
+ },
+ {
+  "id": "smith2019",
+  "type": "book",
+  "title": "Document Engineering: Analyzing and Designing Documents",
+  "author": [
+   {
+    "family": "Smith",
+    "given": "John A."
+   },
+   {
+    "family": "Glushko",
+    "given": "Robert J."
+   }
+  ],
+  "publisher": "MIT Press",
+  "publisher-place": "Cambridge, MA",
+  "issued": {
+   "date-parts": [
+    [
+     2019
+    ]
+   ]
+  },
+  "edition": "2"
+ },
+ {
+  "id": "chen2022",
+  "type": "paper-conference",
+  "title": "Real-time collaborative editing for structured documents",
+  "author": [
+   {
+    "family": "Chen",
+    "given": "Lei"
+   }
+  ],
+  "container-title": "Proceedings of the 2022 ACM Conference on Document Engineering",
+  "publisher-place": "New York",
+  "publisher": "ACM",
+  "issued": {
+   "date-parts": [
+    [
+     2022
+    ]
+   ]
+  },
+  "page": "112-121"
+ },
+ {
+  "id": "wang2018",
+  "type": "article-journal",
+  "title": "基于 ProseMirror 的学术写作系统设计与实现",
+  "author": [
+   {
+    "family": "王",
+    "given": "磊"
+   },
+   {
+    "family": "赵",
+    "given": "敏"
+   }
+  ],
+  "container-title": "软件学报",
+  "issued": {
+   "date-parts": [
+    [
+     2018
+    ]
+   ]
+  },
+  "volume": "29",
+  "issue": "11",
+  "page": "3401-3412"
+ }
+]

@@ -74,13 +74,96 @@
 
 ## 六、选型（一天试做里定）
 
-| 部分 | 首选 | 要核实 |
+> 2026-11-30 试做完成。代码在 `experiments/editor-spike/`，135 项单测全过（`node --test experiments/editor-spike/`）。三份样例（中文开题、英文论文、全元素压力）各导出 Word / PDF / LaTeX / Markdown，逐页截图看过；另有一份 4.6 万字长文做性能与导出实测。数字在 `out/acceptance.json`、`out/editor-perf.json`，截图在 `out/shots/`。
+
+### 1. 结论
+
+| 部分 | 选 | 试做证明了什么 |
 |---|---|---|
-| 编辑器内核 | ProseMirror（MIT），结构化 schema 最成熟。Fidus Writer 等学术编辑器就建在它上面，可以参考 | 中文输入法、长文档性能、建议模式的实现 |
-| 可视公式 | MathLive（MIT） | 打包体积；和 KaTeX 渲染一致 |
-| Word 生成 | `docx`（MIT），再加 LaTeX → OMML 的公式转换 | 公式、域、脚注、表格合并单元格 |
-| PDF | Typst（Apache-2.0）：wasm 版或 CLI 二进制 | 体积、中文字体、速度 |
-| 引用格式 | citeproc-js 加 GB/T 7714 的 CSL 样式 | 许可证与本项目开源许可兼容 |
+| 编辑器内核 | **ProseMirror** | 一份 schema 能同时喂饱四个导出器；输入规则、表格、公式、脚注、建议模式都在它上面做出来了 |
+| 可视公式 | **MathLive** 编辑 + **KaTeX** 渲染 | 两者同一份 LaTeX，渲染一致；改公式是改属性，不是改 DOM |
+| Word | **`docx`** + Temml → MathML → OMML | A4/宋体/黑体/1.5 倍/2.5cm/页码全部出来；公式是 Word 原生公式；SEQ/REF 是真域；脚注是真脚注；合并单元格正确 |
+| PDF | **Typst**（`typst-ts-node-compiler`，进程内） | 中文排版正常；图表编号、交叉引用、三线表、公式编号都到位；编译 0.10–0.15 秒，出 PDF 0.37–0.45 秒 |
+| LaTeX | 自己生成 `ctexart` + `.bib` | `xelatex` 直接编译通过，无需手工修 |
+| Markdown | Pandoc 风格 | `pandoc --citeproc` 能识别表格、公式、脚注、图片图题，引用按 GB/T 7714 重排；能直接出 PDF |
+| 引用格式 | **不用 citeproc**，自写 GB/T 7714 | 许可证是障碍，且工作量可控（见下） |
+
+### 2. 实测数字
+
+性能（4.6 万字 / 1779 节点，Electron 的 Chromium，1440×960）：
+
+| 项 | 耗时 | 说明 |
+|---|---|---|
+| 一次按键（文档末尾） | dispatch 1.6 ms，p95 2.7 ms | 含装饰重建；整帧 16.7 ms 是 60 Hz 的一帧，不是编辑器成本 |
+| 一次按键（文档中间） | dispatch 1.0 ms | 没有随位置变慢，说明装饰是线性的、不是二次的 |
+| 全量重编号 | 0.1 ms（p95 0.3 ms） | 单趟遍历，与按键同量级，可以每次按键都重算 |
+| 滚动全文 | 16.5 ms/帧 | 25 000 px，41 帧，无掉帧 |
+| 建议模式：输入 → 接受 | 一次事务，一条建议 | 整段输入是一条建议，不是一字一条 |
+| 建议 API：替换一段 → 拒绝 | 11 字替换，文档原样恢复 | 模型给选区与替换文字即可 |
+
+导出（同一份 4.6 万字文稿）：
+
+| 格式 | 生成耗时 | 产物 |
+|---|---|---|
+| Word | 84 ms | 18 KB，43 页（LibreOffice 渲染），5 个域 |
+| Typst 源码 | 7 ms | 50 KB |
+| Typst 编译 + 出 PDF | 733 ms | 首次含字体加载；三份小样例 0.37–0.45 秒 |
+| LaTeX | 8 ms | 51 KB `.tex` + `.bib` |
+| Markdown | 5 ms | 50 KB |
+
+### 3. 要不要采用
+
+**采用**，但有三处要改：
+
+1. **引用格式自写**，不引 citeproc。`citeproc` 的实际许可是 `CPAL-1.0 OR AGPL-1.0`，两个选项都带传染性；`citation-js` 只是包装它，换不掉。GB/T 7714 顺序编码制只需要 8 种文献类型和固定字段顺序，`export/csl.ts` 已经把「编号 → 上标标记 → 书目条目」的接口定好，换实现不影响四个导出器。预计 3–5 人日。
+2. **`mathml2omml` 的 LGPL 要写进发布清单**：随包提供源码/获取方式即可，不必开源产品。不想承担就自写 MathML→OMML（约 300 行，`export/omml.ts` 已写好 XML 修补那一半）。
+3. **随应用附带开源中文字体**，不能用 macOS 的宋体/黑体。实测：Noto Serif SC + Noto Sans SC 各两个字重，TTF 共 11.5 MB，Typst 直接可用（`out/fonts.md`）。woff2 不能给 Typst，须转成 TTF/OTF。
+
+### 4. 风险
+
+| 风险 | 影响 | 处理 |
+|---|---|---|
+| 没在真 Word 里打开过导出的 .docx | 中 | Word 对域和 OMML 最严格；接入前用真实开题报告过一遍，先按 F9 更新域 |
+| `mathml2omml` 0.5.0 有一个真 bug：n 元运算符的运算对象被丢在 `m:e` 外 | 高（公式显示成空框） | 已在 `export/omml.ts` 用 `fixOmml` 修补并加测试；升级后要重测 |
+| Typst 的数学子集与 LaTeX 不完全一致 | 中 | 已写手写翻译器（`export/latexMath.ts`），三份样例的公式全部编译通过；冷门命令会退化成文本，需在导出时给出「N 条公式未能转换」的提示 |
+| 输入法组合期 | 中 | 建议模式靠**事务**而不是 keydown 捕获（已用「组合文本整段到达」的用例验证，试做里就是这个做法）；但删除侧是 keymap 拦的，组合期间的 Backspace 会被浏览器吞掉、到不了 keymap，所以正式实现必须显式监听 `compositionstart` / `compositionend`，在组合期间不动建议，结束时把这段组合当一次编辑处理。试做**没做**这一步 |
+| 建议与文档结构互斥 | 低 | 建议只作用于文本范围；跨段落、改标题级别、动表格结构都走普通编辑，不进建议流 |
+| 长文滚动 | 低 | 4.6 万字 60 fps；10 万字以上再考虑虚拟滚动，但导出不受影响 |
+
+### 5. 并行开发的模块划分
+
+先定**一份 schema 合同**（`schema/schema.ts` + `schema/json.ts` 的校验与版本号）和三份样例文稿，所有分支只通过这两样对接。
+
+| 模块 | 放哪 | 依赖 | 规模 | 谁先做 |
+|---|---|---|---|---|
+| schema 合同 + 校验 + 编号 | `src/renderer/src/writing/schema/` | 无 | 958 行（试做实测）+ 测试 | **第 0 步，一个人先落地** |
+| 编辑器内核（schema→视图、输入规则、表格、装饰、Undo、图片粘贴） | `src/renderer/src/writing/editor/` | schema | 1 672 行（试做）+ 正式实现补的 | 内核组 |
+| 建议模式（事务捕获、接受/拒绝、评审面板、模型 API） | `src/renderer/src/writing/suggestions/` | 编辑器内核 | 176 行（试做，录制插件）+ 评审交互 | 与内核同一人 |
+| 引用与书目 | `src/shared/writing/citations/` | schema 合同 | 311 行（citeproc 版）；自写 GB/T 7714 另加 ~600 行 | 引用组 |
+| 公式（MathLive 面板、KaTeX 渲染、LaTeX→各格式） | `src/renderer/src/writing/math/` + `src/shared/writing/latexMath.ts` | schema 合同 | 723 行（试做） | 公式组 |
+| Word 导出器 | `src/main/writing/export/word/` | schema 合同 | 805 行（含 OMML 修补） | 导出一组 |
+| PDF（Typst）导出器 | `src/main/writing/export/typst/` | schema 合同 | 429 行 + 字体文件 | 导出二组 |
+| LaTeX / Markdown 导出器 | `src/main/writing/export/text/` | schema 合同 | 703 行 | 导出二组（PDF 之后） |
+| 与旁问对接 | `src/renderer/src/writing/bridge.ts` | 编辑器内核 + 建议模式 | ~400 行 | 内核组，最后接 |
+
+**边界**：
+- 编辑器只产出 schema，导出器只读 schema，引用模块只碰 CSL/GB/T 7714 数据，公式模块只做 LaTeX 字符串的双向转换。任何一方都不 import 另一方的内部实现。
+- 所有导出器共用一层中间表示 `src/main/writing/export/plan.ts`（文档 → 与格式无关的 block/run 序列，525 行）。它放在 main 侧，因为它要调书目格式化（读 CSL 文件、走 `node:fs`）；renderer 不需要它。试做证明这一层是对的：四个导出器加起来只有它一份遍历逻辑。
+- 与旁问的接口只有三条：把选区作为上下文开分支、把模型的替换文字变成一条建议、把建议的接受/拒绝结果写回。不共享 zustand store，走一条显式的 `bridge`。
+
+**工作量**：试做已经写了 6 352 行源码（`schema/` 958、`editor/` 2 028、`export/` 3 366）加 1 869 行测试。正式实现要去掉“试做简化”、补齐目录/样式预设/导入，估 **6 000–7 500 行源码另加测试**，与第七节 12-03 → 12-16 的两周、最多 5 个并行 worker 吻合。关键路径是「schema 合同 → 编辑器内核 → 建议模式 → 与旁问对接」，导出器可以同时开工。
+
+### 6. 试做里没做、正式实现要补的
+
+| 缺 | 为什么现在没做 |
+|---|---|
+| 目录（TOC） | 需要一个排版后的页码来源；Word 用 TOC 域，Typst/LaTeX 各自生成，属于导出器各自的事 |
+| 图表的「见下页」与浮动体位置 | Typst 与 LaTeX 各自处理；Word 里靠段落顺序 |
+| 参考文献去重与「同一条被引两次」 | citeproc 免费得到，自写后要自己实现 |
+| 表格跨页断行、表头重复 | `docx` 支持 `cantSplit`、Typst 支持 `table.header`，都没接 |
+| 样式预设（学校模板） | 试做只做了标准 A4 一种 |
+| 导入 Markdown / LaTeX | 只做了导出方向 |
+| 协作与版本历史 | 不在这一轮 |
 
 ## 七、排期（worker 并行）
 

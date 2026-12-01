@@ -1,0 +1,715 @@
+/* The editor spike's own stylesheet.
+ *
+ * The product's design language (docs/design.md) is 纸 · 墨 · 朱: paper, ink and
+ * one vermilion reserved for "ask aside". A manuscript on screen is a sheet of
+ * paper with ink on it, so this page is built from the same three roles and
+ * nothing else — no brand green, no blue chrome. Tokens are declared here
+ * because the spike is a standalone page; in the product they come from
+ * `styles.css`.
+ */
+
+:root {
+  --paper: #fcfbfa;
+  --paper-raise: #ffffff;
+  --margin: #f4f2ef;
+  --ink: #1a1d1c;
+  --ink-2: #4c504f;
+  --ink-3: #6b6f6e;
+  --rule: color-mix(in srgb, var(--ink) 8%, transparent);
+  --hair: color-mix(in srgb, var(--ink) 6%, transparent);
+  --aside: #4d667f;
+  --aside-ink: #415972;
+  --aside-wash: #e8edf1;
+  --shade: #0f1816;
+  --danger: #8a3b34;
+  --ins-wash: color-mix(in srgb, var(--aside) 12%, transparent);
+  --del-wash: color-mix(in srgb, var(--danger) 8%, transparent);
+
+  --ui: -apple-system, 'PingFang SC', 'Helvetica Neue', system-ui, sans-serif;
+  --read: 'Songti SC', 'Times New Roman', serif;
+  --mono: 'SF Mono', Menlo, monospace;
+
+  --page-width: 21cm;
+  --page-margin: 2.5cm;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--margin);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100%;
+}
+
+/* ---- toolbar ---------------------------------------------------------- */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 16px;
+  background: var(--paper-raise);
+  box-shadow: 0 1px 0 var(--hair);
+  font-size: 12px;
+  position: relative;
+  z-index: 2;
+}
+
+.toolbar .grow {
+  flex: 1;
+}
+
+.sample-name {
+  color: var(--ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tool {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  min-width: 28px;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.tool:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink);
+}
+
+.tool:focus-visible {
+  outline: 2px solid var(--aside);
+  outline-offset: 1px;
+}
+
+.tool.is-active {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+}
+
+.tool.is-on {
+  background: var(--aside-wash);
+  color: var(--aside-ink);
+}
+
+.tool.is-primary {
+  background: var(--ink);
+  color: var(--paper-raise);
+}
+
+.tool.small {
+  font-size: 11px;
+  padding: 3px 6px;
+}
+
+.tool.select {
+  padding-right: 4px;
+}
+
+.separator {
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: var(--rule);
+}
+
+.table-tools {
+  display: none;
+  gap: 2px;
+}
+
+.table-tools.is-visible {
+  display: flex;
+}
+
+/* ---- the sheet -------------------------------------------------------- */
+
+.sheet {
+  display: grid;
+  grid-template-columns: 1fr;
+  overflow: auto;
+  padding: 28px 0 80px;
+  justify-items: center;
+}
+
+.sheet:has(.review.is-visible) {
+  grid-template-columns: 1fr 260px;
+  justify-items: stretch;
+}
+
+.page {
+  width: var(--page-width);
+  min-height: 26cm;
+  padding: var(--page-margin);
+  background: var(--paper-raise);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent),
+    0 12px 32px -12px color-mix(in srgb, var(--shade) 12%, transparent);
+  justify-self: center;
+  border-radius: 2px;
+}
+
+.editor {
+  outline: none;
+  font-family: var(--read);
+  font-size: 12pt;
+  line-height: 1.5;
+  color: var(--ink);
+  min-height: 20cm;
+  counter-reset: fig;
+}
+
+.editor > * + * {
+  margin-top: 0.55em;
+}
+
+.editor p {
+  margin: 0;
+  text-align: justify;
+  text-indent: 2em;
+}
+
+.editor h1 {
+  font-size: 16pt;
+  font-weight: 700;
+  margin: 1.2em 0 0.5em;
+  text-indent: 0;
+  font-family: var(--read);
+}
+
+.editor h2 {
+  font-size: 14pt;
+}
+
+.editor h3 {
+  font-size: 12pt;
+}
+
+.editor h2,
+.editor h3 {
+  font-weight: 700;
+  margin: 0.9em 0 0.35em;
+  text-indent: 0;
+}
+
+.editor h1[data-number]::before,
+.editor h2[data-number]::before,
+.editor h3[data-number]::before {
+  content: attr(data-number) '\3000';
+  color: var(--ink);
+}
+
+.editor .manuscript-title {
+  font-size: 18pt;
+  text-align: center;
+  margin: 0 0 1.2em;
+  text-indent: 0;
+  font-weight: 700;
+}
+
+/* The first paragraph of a section is not indented in Chinese typesetting
+ * either — but the plan keeps it simple: every body paragraph is. */
+.editor blockquote {
+  margin: 0.6em 2em;
+  color: var(--ink-2);
+}
+
+.editor ul,
+.editor ol {
+  margin: 0.3em 0;
+  padding-left: 2.2em;
+}
+
+.editor li > p {
+  text-indent: 0;
+}
+
+.editor pre {
+  background: var(--margin);
+  padding: 10px 12px;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 10.5pt;
+  overflow-x: auto;
+}
+
+.editor code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  padding: 0.05em 0.28em;
+  border-radius: 3px;
+}
+
+/* ---- figures and tables ---------------------------------------------- */
+
+.editor figure {
+  margin: 0.9em 0;
+  text-align: center;
+}
+
+.editor figure img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.editor figcaption,
+.editor caption {
+  text-indent: 0;
+  text-align: center;
+  font-size: 10.5pt;
+  color: var(--ink-2);
+  margin-top: 0.5em;
+}
+
+.editor caption {
+  caption-side: top;
+  margin: 0 0 0.4em;
+}
+
+/* A table caption sits above its table, as in the printed version. */
+.editor [data-table-block=''] figcaption {
+  margin: 0.2em 0 0.4em;
+}
+
+.caption-prefix {
+  color: var(--ink-2);
+}
+
+.editor table {
+  border-collapse: collapse;
+  margin: 0 auto;
+  width: 100%;
+}
+
+/* 三线表: rules above, under the header and below; nothing vertical. */
+.editor table {
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+}
+
+.editor th {
+  border-bottom: 0.5px solid var(--ink);
+  font-weight: 400;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+.editor th,
+.editor td {
+  padding: 4px 8px;
+  border-left: none;
+  border-right: none;
+  min-width: 2em;
+}
+
+.editor td p,
+.editor th p {
+  text-indent: 0;
+  text-align: start;
+}
+
+/* ---- display objects -------------------------------------------------- */
+
+.math-display-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1em;
+  position: relative;
+  margin: 0.9em 0;
+}
+
+/* The number is an attribute on the block, so it is drawn by the block itself
+   and cannot drift outside the page. The value already carries its parentheses
+   — `equationNumber` is what the exporters print too. */
+.math-display-row[data-equation]::after {
+  content: attr(data-equation);
+  position: absolute;
+  right: 0;
+  color: var(--ink);
+  font-family: var(--read);
+}
+
+.math-atom {
+  cursor: pointer;
+  border-radius: 3px;
+  padding: 1px 2px;
+}
+
+.math-atom:hover {
+  background: var(--aside-wash);
+}
+
+.math-atom.is-display {
+  display: block;
+  text-align: center;
+}
+
+.math-render {
+  font-size: 1em;
+}
+
+.math-inline-run {
+  cursor: pointer;
+}
+
+.citation-run::after {
+  content: attr(data-marker);
+  vertical-align: super;
+  font-size: 0.72em;
+  line-height: 0;
+  color: var(--ink-2);
+}
+
+.citation-run {
+  display: inline;
+  width: 0;
+  overflow: hidden;
+}
+
+.citation-run:hover::after {
+  color: var(--aside-ink);
+}
+
+.cross-ref-run::after {
+  content: attr(data-text);
+}
+
+.cross-ref-run.is-broken::after {
+  content: '??';
+  color: var(--danger);
+}
+
+/* An atom whose content is empty still needs a hit target. */
+.citation-run,
+.cross-ref-run {
+  position: relative;
+}
+
+/* ---- footnotes -------------------------------------------------------- */
+
+.footnote-node .footnote-ref {
+  vertical-align: super;
+  font-size: 0.72em;
+  line-height: 0;
+  color: var(--ink-2);
+  cursor: text;
+}
+
+.footnote-node .footnote-number::before {
+  content: counter(footnote);
+}
+
+.footnote-node .footnote-body {
+  display: none;
+}
+
+.footnote-node.is-open .footnote-body {
+  display: inline-block;
+  margin: 0.2em 0.4em;
+  padding: 0.15em 0.5em;
+  border-radius: 4px;
+  background: var(--aside-wash);
+  font-size: 10.5pt;
+  vertical-align: baseline;
+}
+
+.footnote-node.is-open .footnote-body p {
+  text-indent: 0;
+  display: inline;
+}
+
+.footnote-node.is-selected .footnote-body {
+  outline: 1px solid var(--aside);
+}
+
+/* ---- suggestions ------------------------------------------------------ */
+
+.suggestion-insert {
+  background: var(--ins-wash);
+  border-bottom: 1px solid color-mix(in srgb, var(--aside) 40%, transparent);
+}
+
+.suggestion-delete {
+  background: var(--del-wash);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent);
+  color: var(--ink-2);
+}
+
+/* ---- review panel ----------------------------------------------------- */
+
+.review {
+  display: none;
+  width: 260px;
+  padding: 0 16px 24px 20px;
+  font-size: 12px;
+}
+
+.review.is-visible {
+  display: block;
+}
+
+.review-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0 10px;
+  position: sticky;
+  top: 0;
+  background: var(--margin);
+}
+
+.review-count {
+  flex: 1;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.review-item {
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  background: var(--paper-raise);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--shade) 5%, transparent);
+  cursor: pointer;
+}
+
+.review-author {
+  color: var(--ink-3);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+
+.review-text {
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.review-text del {
+  color: var(--ink-2);
+}
+
+.review-text ins {
+  text-decoration: none;
+  background: var(--ins-wash);
+}
+
+.review-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+/* ---- status ----------------------------------------------------------- */
+
+.status {
+  padding: 6px 16px;
+  background: var(--paper-raise);
+  box-shadow: 0 -1px 0 var(--hair);
+  color: var(--ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- math panel ------------------------------------------------------- */
+
+.math-panel {
+  position: fixed;
+  left: 50%;
+  top: 18%;
+  transform: translateX(-50%);
+  width: min(680px, calc(100vw - 48px));
+  background: var(--paper-raise);
+  border-radius: 10px;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--shade) 8%, transparent),
+    0 24px 60px -20px color-mix(in srgb, var(--shade) 28%, transparent);
+  padding: 14px 16px 12px;
+  z-index: 40;
+}
+
+.math-panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.math-panel-title {
+  font-weight: 600;
+}
+
+.math-panel-mode {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.math-panel-body {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+math-field {
+  font-size: 18px;
+  min-height: 42px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--margin);
+  --caret-color: var(--ink);
+  --selection-background-color: var(--aside-wash);
+}
+
+.math-panel-preview {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border-radius: 6px;
+  background: var(--margin);
+  overflow-x: auto;
+}
+
+.math-katex {
+  font-size: 15px;
+}
+
+.math-panel-foot {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.math-latex {
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--margin);
+  color: var(--ink);
+}
+
+.math-latex:focus {
+  outline: 2px solid var(--aside);
+  outline-offset: 0;
+}
+
+/* ---- picker ----------------------------------------------------------- */
+
+.picker {
+  position: fixed;
+  z-index: 50;
+  min-width: 300px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px;
+  background: var(--paper-raise);
+  border-radius: 8px;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--shade) 8%, transparent),
+    0 16px 40px -14px color-mix(in srgb, var(--shade) 24%, transparent);
+  font-size: 12px;
+}
+
+.picker-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.picker-row:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.picker-locator {
+  width: 100%;
+  margin: 4px 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--margin);
+  font: inherit;
+}
+
+.picker-empty {
+  padding: 8px;
+  color: var(--ink-3);
+}
+
+/* ---- ProseMirror furniture ------------------------------------------- */
+
+.ProseMirror-gapcursor::after {
+  border-top-color: var(--ink);
+}
+
+.ProseMirror-selectednode {
+  outline: 2px solid var(--aside);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.prosemirror-dropcursor-block,
+.prosemirror-dropcursor-inline {
+  background: var(--aside) !important;
+}
+
+/* A table being edited shows its cell outline, because cell borders are drawn
+ * by the table's three rules only. */
+.editor table .selectedCell::after {
+  background: var(--aside-wash);
+  opacity: 0.7;
+}
+
+.editor td:focus,
+.editor th:focus {
+  outline: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1c1c1b;
+    --paper-raise: #262524;
+    --margin: #141413;
+    --ink: #eaeeed;
+    --ink-2: #b4b8b7;
+    --ink-3: #959897;
+    --shade: #000000;
+    --aside: #bacfe4;
+    --aside-ink: #c9d8e7;
+    --aside-wash: #262f38;
+    --danger: #d99a94;
+  }
+}

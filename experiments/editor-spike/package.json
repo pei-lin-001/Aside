@@ -1,0 +1,13 @@
+{
+  "name": "editor-spike",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway spike: structured WYSIWYG manuscript editor and four exporters. Not part of the app.",
+  "main": "spike.test.mjs",
+  "scripts": {
+    "test": "node --test \"tests/*.test.mjs\"",
+    "samples": "node --experimental-strip-types samples/build.ts",
+    "export": "node --experimental-strip-types scripts/exportAll.ts",
+    "perf": "node --experimental-strip-types scripts/editorPerf.ts"
+  }
+}
