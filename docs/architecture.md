@@ -144,16 +144,20 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 顺序是：
 
-1. `MAIN_PROMPT`（角色 + 怎么讲，读者可改写）；
-2. `STYLE_RULES`（文风层：直接、不用否定式对照、禁空话、不写总结式收尾、不给追问菜单，附 BAD/GOOD 示例，读者可改写；除是非题、对比、优缺点清单这类题型外不规定长度）；
-3. 有项目根时的沙箱与工具段；
+1. `MAIN_PROMPT`（任务层：读者是谁、第一段怎么开场、往下按什么顺序讲、长度怎么跟问题走，读者可改写）；
+2. `STYLE_RULES`（文风层：说话的样子。纯内置，不可改写——它只有一份，由提示词实验定稿；除句式规则外不管长度，长度只在任务层规定一次）；
+3. 有项目根时是 `PROJECT_SECTION`（沙箱与工具用法，`<root>` 处注入根目录）；
 4. `FIGURE_RULES`（什么时候画、怎么放、能用什么，读者可改写）。
 
-长度只在任务层规定一次（讲透为止，计算不省步骤）。原来的 `PLAIN_RULES` 已拆掉：写法相关的并入 `STYLE_RULES`，讲解方法的几条并入 `MAIN_PROMPT`，重复的只留文风层。主对话和分支共用这两层与图示契约，分开写一定会漂。`systemPromptFor({ root, prompts })` 是唯一拼装点；`promptReserve()` 和主进程的 `runTurn` 用它，渲染层估预算、主进程拼真正发出的 system 消息。
+`MAIN_PROMPT` 和 `STYLE_RULES` 都是实验定稿的原文，逐字搬进代码。原来的 `PLAIN_RULES` 已拆掉，讲解方法的几条并入了 `MAIN_PROMPT`。主对话和分支共用这两层与图示契约，分开写一定会漂。`systemPromptFor({ root, prompts })` 是唯一拼装点；`promptReserve()` 和主进程的 `runTurn` 用它，渲染层估预算、主进程拼真正发出的 system 消息。
+
+文风层以前是第四个可改写槽位，现在按提示词实验的定稿改成纯内置：`PromptOverrides` 只剩 `main`/`branch`/`figure`，`systemPromptFor` 不再读 `prompts.style`，旧 profile 里存的 `style` 字段保留在磁盘上但不生效、不显示，下一次保存时被 `settledOverrides()` 丢掉。主对话、分支的覆盖值照旧显示「有新的内置版本」，不会被自动替换。
+
+其余场景的提示词不在系统提示里，各自在自己的位置：`TITLE_PROMPT`（起标题的请求，`src/main/index.ts`）、`DOC_ASIDE_PROMPT` 与 `CAPTURE_ASIDE_PROMPT`（旁问首问的开头，随请求发送）、`TRANSLATE_SYSTEM` 与 `GLOSSARY_SYSTEM`（`src/main/papers/prompt.ts`）。
 
 注入点在 `runTurn`：`history = [system, ...req.messages]`，之后每一轮工具调用都往同一个 `history` 里 push，所以 system 始终是第一条，位置稳定。OpenAI 兼容和 Ollama 放在 `messages[0]`；Anthropic 不接受 `role=system` 的消息，由 `anthropicMessages()` 过滤掉，放在顶层 `system`；OpenAI Responses 放在顶层 `instructions`；Gemini 放在 `systemInstruction`。
 
-设置 → 指令里可以改写四段：主对话、文风、分支、图示。改写只替换那一段，项目沙箱这种共享规矩不开放改写——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩；编辑框显示的是此刻真正发给模型的文本，点「恢复内置」是把这个键删掉。
+设置 → 指令里可以改写三段：主对话、分支、图示。改写只替换那一段，项目沙箱与文风层这种共享规矩不开放改写——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩；编辑框显示的是此刻真正发给模型的文本，点「恢复内置」是把这个键删掉。
 
 覆盖值不会被新的内置版本悄悄替换。保存时 `settledOverrides()` 给每个覆盖值记下当时内置文本的短哈希（`Preferences.promptBasis`）；页面用 `hasNewerBuiltin()` 比对，覆盖值非空且哈希 ≠ 当前内置的哈希时显示「有新的内置版本」和「改用内置」。没有这个字段的旧 profile 一律显示提示，不改写它的值。
 
@@ -500,7 +504,7 @@ Ollama 请求带 `keep_alive: '10m'`：默认空闲五分钟就卸载模型，�
 |---|---|
 | 模型预设 | 预设（模型、温度、上下文预算、思考档位）、默认主对话 / 分支预设 |
 | 供应商 | 从目录新增或手填、地址、key、协议、自填供应商的思考格式与档位、key 状态、Ollama Cloud 额度 |
-| 指令 | 四段可改写的提示词：主对话、文风、分支、图示 |
+| 指令 | 三段可改写的提示词：主对话、分支、图示（文风层纯内置） |
 | 阅读 | 字体、字号、行距、栏宽，下方是同一套排版管道的实时预览 |
 | 用量 | 按范围的总输入 / 输出、缓存命中、回答次数与每日图表、本对话的缓存命中率、按模型统计、能力缓存与会话文件 |
 | 数据 | 数据目录与「在 Finder 中显示」、导出全部对话、清空全部对话、版本 |

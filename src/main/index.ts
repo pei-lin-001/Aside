@@ -47,6 +47,7 @@ import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './m
 import { streamChat } from './providers'
 import { existingInside } from './tools'
 import { LAUNCH_BACKGROUND, normalizeTheme } from '../shared/theme'
+import { TITLE_PROMPT } from '../shared/prompts'
 import { storedSession } from '../shared/sessionSchema'
 import {
   deleteNote,
@@ -985,10 +986,7 @@ app.whenReady().then(async () => {
             model: request.model,
             temperature: 0.2,
             messages: [
-              {
-                role: 'user',
-                content: `给下面这段问答起一个标题：不超过 12 个字，只输出标题本身，不加引号、不加标点、不要解释。\n\n${request.text}`
-              }
+              { role: 'user', content: `${TITLE_PROMPT}\n\n${request.text}` }
             ]
           },
           await keyForProvider(request.provider),

@@ -57,9 +57,11 @@ test('figId 里不能出现会破坏 CSS 选择器的字符，且以字母开头
   assert.match(id, /^[A-Za-z][\w-]*$/)
 })
 
-test('script / iframe / object / embed 连内容一起丢弃，on* 属性被去掉', () => {
+test('iframe / object / embed 连内容一起丢弃，on* 属性被去掉', () => {
+  // A `<script>` is not in this sample: it now sends the whole fence to the
+  // widget sandbox (see below), so the html path only ever sees other droppables.
   const html =
-    '<div onclick="x()" class="a"><script>alert(1)</script><iframe src="x"></iframe>' +
+    '<div onclick="x()" class="a"><iframe src="x"></iframe>' +
     '<object data="x"></object><embed src="x"><p onMouseOver="y()" style="color:red">留下</p>' +
     '<svg onload="z()" viewBox="0 0 1 1"></svg></div>'
   const tree = run(root(fence('html', html)))
@@ -365,4 +367,37 @@ test('图示的步骤箭头和下拉箭头取 icons.ts 的 path', () => {
   assert.ok(wrapper)
   assert.equal(tags(wrapper, 'select')[0].properties.dataVar, 'x')
   assert.equal(tags(wrapper, 'path')[0].properties.d, iconPath('chevron'))
+})
+
+test('html 围栏里有 <script> 时改交给 widget 的沙箱渲染', () => {
+  const html = '<label>阻尼 <input type="range" value="0.2"></label>\n<canvas id="c"></canvas>\n<script>tick()</script>'
+  const tree = run(root(fence('html', html)))
+  // Nothing is parsed into the prose DOM: the script would be dropped there and
+  // the reader would get an empty box. The fence keeps its text and its type.
+  assert.equal(tree.children.length, 1)
+  assert.deepEqual(tree.children[0], fence('widget', html))
+  // The fence keeps its place in the numbering, and the id is not a figure.
+  assert.equal(findAll(tree, (n) => n.properties?.['data-fig']).length, 0)
+  // The body is left byte for byte: the widget frame runs it as written.
+  assert.equal(textOf(tree), html)
+})
+
+test('脚本改写的编号仍按围栏位置走，后面的图不受影响', () => {
+  // Fresh nodes per frame, like two frames of a stream: the transform edits the
+  // fence it hands over, so a reused node would already be re-labelled.
+  const frame = () =>
+    run(root(fence('html', '<script>draw()</script>'), fence('html', '<p>x</p>')), { scope: 'm1' })
+  const ids = (tree) => tree.children.map((n) => n.properties?.['data-fig'] ?? null)
+  assert.deepEqual(ids(frame()), [null, 'm1-1'])
+  assert.deepEqual(ids(frame()), [null, 'm1-1'])
+})
+
+test('没有 script 的 html 围栏、svg 围栏、widget 围栏都不受影响', () => {
+  const plain = run(root(fence('html', '<p>没有脚本</p>')))
+  assert.equal(plain.children[0].properties?.className?.[0], 'figure')
+  const svg = run(root(fence('svg', '<svg viewBox="0 0 10 10"><text>a</text></svg>')))
+  assert.equal(svg.children[0].properties?.className?.[0], 'figure')
+  // A widget fence is already routed by `Markdown.tsx`; it is left alone here.
+  const widget = fence('widget', '<script>x()</script>')
+  assert.equal(run(root(widget)).children[0], widget)
 })

@@ -1,6 +1,6 @@
 # 内置提示词：分场景规划
 
-日期：2026-12-01
+日期：2026-12-01（2026-12-02 定稿落地）
 
 ## 一、现状
 
@@ -8,7 +8,7 @@
 
 | 场景 | 现在用的提示词 | 读者能否改 |
 | --- | --- | --- |
-| 主对话讲解 | `MAIN_PROMPT` + `PLAIN_RULES` + 项目段 + `FIGURE_RULES`（`src/shared/prompts.ts`） | 能改 `MAIN_PROMPT` 那一段 |
+| 主对话讲解 | `MAIN_PROMPT` + `STYLE_RULES` + 项目段 + `FIGURE_RULES`（`src/shared/prompts.ts`） | 能改 `MAIN_PROMPT` 那一段 |
 | 分支追问 | `BRANCH_PROMPT`（随首个问题发送） | 能 |
 | 文件划段旁问 | `DOC_ASIDE_PROMPT` | 不能 |
 | 截图旁问 | `CAPTURE_ASIDE_PROMPT` | 不能 |
@@ -80,12 +80,39 @@ F 的变体（润色、精简、扩写、学术化、中英互译）共用同一
 
 ## 四、设置页
 
-- **文风**：一个槽位，对应共享文风层。默认值取读者现在主对话提示词里的文风部分。（已完成。）
-- **讲解**：主对话、分支两个槽位，保留现状。
-- **写作**：改写、审稿各一个槽位，放在「高级」里折叠。
+- **讲解**：主对话、分支、图示三个槽位。改写只替换那一段。
+- **文风**：不再是槽位，改为纯内置（2026-12-02）。读者存的 `prompt.style` 保留在磁盘上但不生效、不显示；`systemPromptFor` 不读它，`settledOverrides()` 在下一次保存时把它丢掉。
+- **写作**：改写、审稿各一个槽位，放在「高级」里折叠，等写作 MVP 落地时再加。
 - **其余场景**（翻译、截图、工具等）不开放：它们的输出要被程序解析，改坏了功能就失效。
 
-**迁移**：读者已经改过的主对话和分支提示词，原样保留为覆盖值，不会被新的内置版本悄悄替换。新版本上线后，设置页用标签注明「有新的内置版本」，由读者自己决定是否切换。
+**迁移**：读者已经改过的主对话、分支覆盖值原样保留，不会被新的内置版本悄悄替换。新版本上线后，设置页用标签注明「有新的内置版本」，由读者自己决定是否切换。存下来的文风覆盖值不会迁移成任何新东西，也不会被写回内置——它只是一段不再被读的文本。
+
+## 四之二、十六个场景的落点与状态
+
+提示词实验定稿的文本全部进了代码，下表是每一份的常量、位置与状态。`✓` 表示有调用方并已随请求发出，`待接` 表示常量已在代码里、还没有调用方。
+
+| # | 场景 | 常量 | 位置 | 状态 |
+|---|---|---|---|---|
+| 1 | 主对话讲解 | `MAIN_PROMPT` | `src/shared/prompts.ts` | ✓ 系统提示第 1 段，读者可改写 |
+| 2 | 分支追问 | `BRANCH_PROMPT` | `src/shared/prompts.ts` | ✓ 随分支首问发送，读者可改写 |
+| 3 | 图示 | `FIGURE_RULES` | `src/shared/prompts.ts` | ✓ 系统提示最后一段，读者可改写 |
+| 4 | 文件划段旁问 | `DOC_ASIDE_PROMPT` | `src/shared/prompts.ts` | ✓ 随旁问首问发送，不可改写 |
+| 5 | 截图旁问 | `CAPTURE_ASIDE_PROMPT` | `src/shared/prompts.ts` | ✓ 随框选旁问首问发送，不可改写 |
+| 6 | 项目内读写文件 | `PROJECT_SECTION` | `src/shared/prompts.ts` | ✓ 有项目根时插入系统提示，`<root>` 处注入路径 |
+| 7 | 自动起对话标题 | `TITLE_PROMPT` | `src/shared/prompts.ts`，用点 `src/main/index.ts` 的 `session:title` | ✓ 取代原来那句标题指令 |
+| 8 | 论文英译中 | `TRANSLATE_SYSTEM` | `src/main/papers/prompt.ts` | ✓ `PROMPT_VERSION = 5` |
+| 9 | 论文术语表 | `GLOSSARY_SYSTEM` | `src/main/papers/prompt.ts` | ✓ `PROMPT_VERSION = 5` |
+| S | 讲解文风层 | `STYLE_RULES` | `src/shared/prompts.ts` | ✓ 系统提示第 2 段，纯内置 |
+| 10 | 改写为修订建议 | `REWRITE_SUGGEST_PROMPT` | `src/shared/writingPrompts.ts` | 待接：等 `suggest()` 的调用方 |
+| 11 | 文稿选中提问 | `MANUSCRIPT_ASK_PROMPT` | `src/shared/writingPrompts.ts` | 待接：等右栏写作对话 |
+| 12 | 起草或续写 | `DRAFT_PROMPT` | `src/shared/writingPrompts.ts` | 待接：落点是插入的建议，尚未实现 |
+| 13 | 审稿意见 | `REVIEW_PROMPT` | `src/shared/writingPrompts.ts` | 待接 |
+| 14 | 引用推荐 | `CITE_PROMPT` | `src/shared/writingPrompts.ts` | 待接：`manuscriptContext` 与 `formatCitations` 已就绪，缺调用方与候选条目的拼装 |
+| 15 | 摘要与题目 | `ABSTRACT_TITLE_PROMPT` | `src/shared/writingPrompts.ts` | 待接 |
+| 16 | 论文配图 | `PAPER_FIGURE_PROMPT` | `src/shared/writingPrompts.ts` | 待接；SVG 栅格化进文稿也还没做 |
+| W | 写作文风层 | `WRITING_STYLE` | `src/shared/writingPrompts.ts` | 待接：与 10–15 一起发送；不是槽位 |
+
+写作场景这一组常量不带槽位：`PromptOverrides` 只有 `main`／`branch`／`figure`，加一个 `writing` 键是接口变更，等有调用方时再定。每个常量上面都有一段注释写它的格式契约（来源是各份定稿的「## 格式契约」一节）。
 
 ## 五、怎么验证
 
@@ -99,6 +126,7 @@ F 的变体（润色、精简、扩写、学术化、中英互译）共用同一
 
 1. **先消除冲突（小改，马上做）**：拆分文风层，主对话的长度要求只保留一条，`PLAIN_RULES` 不再和读者的覆盖值叠加。
    **已完成（2026-12-01）。** `STYLE_RULES` 是共享文风层（读者的英文文风规则原文，只把「3-5 sentences」和「Match depth to complexity」改为简单问题简短回答、需要讲解的讲透为止）；`MAIN_PROMPT` 是讲解任务层（读者的核心原则 + 从 `PLAIN_RULES` 留下的讲法：具体先于定义、一步一段、新词先解释、公式用话读、数字说清大小、不确定就说不确定）；`PLAIN_RULES` 常量与拼接已删；拼装顺序为 任务 → 文风 → 项目段 → 图示；`PromptOverrides` / `DEFAULT_PROMPTS` 增加 `style`，设置页指令页四栏；覆盖值不会被自动替换，保存时记下当时内置文本的短哈希（`Preferences.promptBasis`），内置换版后由读者点「改用内置」。`BRANCH_PROMPT` 仍只放分支专属的几条。
+   **2026-12-02 定稿落地。** 实验定稿的十六份文本全部进了代码（落点见第四之二节）：`MAIN_PROMPT`、`STYLE_RULES`、`BRANCH_PROMPT`、`FIGURE_RULES`、三份旁注与项目段在 `src/shared/prompts.ts`，标题指令在 `src/main/index.ts`，翻译与术语表在 `src/main/papers/prompt.ts`（`PROMPT_VERSION` 4 → 5），写作场景七份任务层与共用文风层在新建的 `src/shared/writingPrompts.ts`。文风层从槽位改为纯内置：`PromptOverrides` / `DEFAULT_PROMPTS` 只剩 `main`/`branch`/`figure`，设置页三栏；存下的 `prompt.style` 不生效、不显示，下一次保存时丢掉。`06` 删掉了所有命令相关说法（App 的项目工具只有 read/ls/grep/find/write/edit，没有 shell）。`08` 不再逐字引用 Fabric 的四条英文规则，改成两条中文规则，因此逐字引用的来源只剩一家（见仓库根的 `NOTICE.md`）。
 2. **写作 MVP（12-16 前）**：F（改写为修订建议，含程序校验）、G（文稿选中提问）。
 3. **之后**：H、I、J，以及评测脚本。
 

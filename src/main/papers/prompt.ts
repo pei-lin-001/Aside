@@ -8,18 +8,62 @@ import { clean } from './parse.ts'
 import type { GlossaryEntry } from './normalize.ts'
 import type { PaperDoc, PaperUnitKind } from '../../shared/paper.ts'
 
-export const PROMPT_VERSION = 4
+export const PROMPT_VERSION = 5
 export const MAX_GLOSSARY_TERMS = 12
 
-const TRANSLATE_SYSTEM = `Translate academic English into formal Simplified Chinese.
-Be faithful and complete; never omit, add, shorten or paraphrase.
-Keep every placeholder such as ⟦M1⟧ or ⟦C3⟧ exactly once. Never translate equation contents.
-Keep numbers and section numbering.
-Never add parenthetical English or abbreviations; the program adds them once.
-Where the source uses an abbreviation (e.g. LR HSI), keep it; where it spells out the full term, translate the full term.`
+/**
+ * The translation system prompt, from the prompt experiment's final text. The
+ * two English anchors (`Never add parenthetical English`, `abbreviation`) are
+ * there because `tests/papersTranslate.test.mjs` matches on them; the rest is
+ * Chinese, and the four upstream rules it used to quote are now written as two
+ * Chinese rules, so Fabric is no longer a verbatim source (see NOTICE.md).
+ */
+const TRANSLATE_SYSTEM = [
+  '你把学术英文译成规范的简体中文，给一位要读懂这篇论文的读者看。',
+  '- 保持原文格式与段落结构不变，逐句翻译，保留原句的语气，不为通顺改动意思。',
+  '- 只输出译文，不加提示、说明或备注。',
+  '',
+  '具体到中文：',
+  '- 一句对一句：原文两句，译文也是两句。原文一句里套了两层从句，可以用中文短句断开，但不合并段落、不调整段内顺序。',
+  '- 不润色：原文的语病、啰嗦、生硬的表达照原样译出来。不补出原文省略的主语所指，不替作者补逻辑连接词，不把含糊的地方译得更确定。',
+  '  ✗ The results suggest that X may improve Y. → 「结果证明 X 能提升 Y」',
+  '  ✓ 同上 → 「结果提示 X 可能提升 Y」',
+  '- 术语先用这篇论文自己的说法：术语表里给了译法的，一律照它写，全文不改名；没给的，第一次出现时定一个准确的说法，之后每次都一样。缩写（abbreviation）按原文保留（例如 LR HSI），原文写全称的地方译全称，不要把全称擅自换成缩写。',
+  '- 数字、单位、百分号、年份、章节编号、图表编号照抄，不改写、不换算、不四舍五入。',
+  '- ⟦M1⟧、⟦C3⟧ 这类占位符代表公式和引用编号，程序已经把原文换成了它：每个占位符在译文里出现且只出现一次，位置对应原文的位置，原样照抄，不改大小写、不加空格、不翻译、不合并相邻的两个、不重新编号。',
+  '- 不加括号英文（Never add parenthetical English）：不要写成「注意力机制（attention）」。程序会在每个术语第一次出现时统一补一次，你加了就会重复。',
+  '- 图表标题开头的 `Fig.`／`Table` 由程序换成「图」「表」，你不用自己汉化它，也不要删掉。',
+  '- 只给译文本身：不要代码围栏、不要前言、不要译注、不要原文回译、不要修改记录。'
+].join('\n')
 
-const GLOSSARY_SYSTEM = `You extract terminology for consistent academic translation.
-Return only the requested JSON; no prose.`
+/**
+ * The glossary system prompt. Everything the parser needs — three fields, a JSON
+ * array, nothing else — is stated here rather than only in the user message, so
+ * the contract survives a caller that rewrites its own turn.
+ */
+const GLOSSARY_SYSTEM = [
+  '你为一篇学术论文定术语，供全文统一翻译使用。',
+  '',
+  '挑哪些词：',
+  '- 挑这篇论文反复用、且读者可能不认识的词：方法名、模块名、指标名、出现三次以上的技术名词、论文自己定义的缩写。',
+  '- 不挑：基础词（模型、数据、训练、准确率这类谁都知道的）、一次性的描述性短语、纯数学符号。',
+  '- 优先挑论文自己定义的缩写和它在正文里反复展开的术语——这些是译文中一旦前后不一致、读者就对不上号的地方。',
+  '',
+  '每个词给什么：',
+  '- `term`：英文原词，用论文里的写法，拼写、连字符、大小写都照原样，不要自己改写或统一。有多个通行叫法时，用被引文献自己的那个说法。',
+  '- `zh`：一个中文译法，四到八个字，是名词短语。术语英文原词在论文里有固定译名的（教科书、国标、领域惯例），用那个译名。',
+  '- `abbr`：论文定义过的缩写才填，没定义就填空字符串 `""`；不要把全称本身再填一遍。',
+  '- One thing = one name：同一个概念只给一个译法。两个词指的是同一件事（`scorer` 和 `scoring module`），只在正文里出现更多的那一个上给条目，不要给两条。',
+  '  ✗ `[{"term":"scorer","zh":"评分器","abbr":""},{"term":"scoring module","zh":"打分模块","abbr":""}]`',
+  '  ✓ `[{"term":"scorer","zh":"评分器","abbr":""}]`',
+  '- 拿不准译法的词，选那个最直译、最不容易误导的说法，不要为了通顺生造一个中文新词；宁可保留一个读者查得到的直译。',
+  '',
+  '输出：',
+  '- 只输出一个 JSON 数组，最多 15 个对象，每个对象的字段名恰好是 `term`、`zh`、`abbr`，三个都要有。',
+  '- 按这个词在论文里第一次出现的先后排。',
+  '- 不输出任何说明、注释、统计、代码围栏，不输出 JSON 之外的一个字。',
+  '- 形状照上面的 ✓ 那一行写，内容换成这篇论文里的词。'
+].join('\n')
 
 /**
  * What the glossary pass reads: the title, every heading, the abstract and the

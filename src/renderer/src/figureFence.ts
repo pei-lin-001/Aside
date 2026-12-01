@@ -38,6 +38,15 @@ export interface FigureFenceOptions {
 /** Fence languages that hold a drawing. Mirrors what `Markdown.tsx` used to route. */
 const FENCE_LANGS = new Set(['html', 'svg', 'xml'])
 
+/**
+ * A ```html fence that needs a script is a widget written under the wrong
+ * language. The HTML path drops `<script>` — it runs in the prose DOM, with
+ * `window.api` in reach — so rendering it as one would leave the reader a blank
+ * box. Models get this wrong often enough that the fence is handed to the
+ * widget path instead, which is an opaque-origin sandbox built for scripts.
+ */
+const SCRIPT_IN_MARKUP = /<script[\s>]/i
+
 /** Elements that execute or load something. Dropped with their content. */
 const DROPPED = new Set(['script', 'iframe', 'object', 'embed', 'link', 'meta', 'base'])
 
@@ -381,10 +390,20 @@ export function figureFence(options: FigureFenceOptions) {
         const code = node.tagName === 'pre' ? (node.children ?? []).find(isElement) : undefined
         const lang = code?.tagName === 'code' ? classesOf(code).find((c) => c.startsWith('language-')) : undefined
         if (code && lang && FENCE_LANGS.has(lang.slice('language-'.length))) {
+          const source = textOf(code)
+          // A script under an HTML fence is a widget in the wrong clothes. The
+          // markdown pass turns `widget` into the sandboxed frame, so the fence
+          // is re-labelled and left for it rather than parsed and emptied here.
+          if (lang === 'language-html' && SCRIPT_IN_MARKUP.test(source)) {
+            const classes = classesOf(code).filter((name) => !name.startsWith('language-'))
+            code.properties = { ...code.properties, className: [...classes, 'language-widget'] }
+            count++
+            continue
+          }
           // Numbered by position among fences, so the same fence keeps its id
           // on every frame of a stream.
           const figId = figureId(options.scope, count++)
-          const parsed = parse(textOf(code))
+          const parsed = parse(source)
           const ids = new Set<string>()
           for (const child of parsed) collectIds(child, ids)
           const content = groupControls(
