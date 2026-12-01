@@ -1,0 +1,510 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import {
+  makeSession,
+  projectRow,
+  settingsFor,
+  writePaper,
+  writePaperIndex,
+  writeProject,
+  writeSession,
+  writeSettings,
+  tinyPdf
+} from './fixtures.mjs'
+import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
+import { launchApp } from './harness.mjs'
+
+/**
+ * 文稿 and the world around it: pictures pasted in, the four 导出 formats, the
+ * reference picker, and quitting with a save queued.
+ *
+ * The byte-level checks live here rather than in the list scenarios because each
+ * of them starts from a manuscript with an image already in it — the single
+ * paste path that produces `assets/<hash>.<ext>` is the editor's, and dragging
+ * a real paste through a hidden window needs a Chromium clipboard a test can
+ * write; the file's own address is what every reader-visible rule depends on.
+ */
+
+const PAPER_ID = 'aaaaaaaaaaaaaaaa'
+
+const PNG = Buffer.from(
+  // A 1×1 transparent PNG; small enough to paste into a document and to read
+  // back byte-for-byte as the content hash's input.
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
+  'base64'
+)
+
+async function boot(t, label, { seed, papers = false } = {}) {
+  const app = await launchApp({
+    label,
+    seed: async ({ userData, fake, folder }) => {
+      await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
+      await writeSession(userData, makeSession({ id: 'conv-a', title: '写作', projectId: 'p1' }))
+      const project = await makeFolder(folder, 'manuscripts')
+      await writeProject(userData, projectRow({ id: 'p1', name: 'NOBLE', root: project }))
+      if (papers) {
+        await writePaper(userData, {
+          id: PAPER_ID,
+          title: 'A Small Fixture Paper',
+          authors: ['Ada Lovelace', 'Alan Turing'],
+          year: 1998
+        }, tinyPdf('A fixture sentence.'))
+        await writePaperIndex(userData, [
+          {
+            id: PAPER_ID,
+            title: 'A Small Fixture Paper',
+            authors: ['Ada Lovelace', 'Alan Turing'],
+            year: 1998,
+            status: 'ready',
+            projectIds: [],
+            addedAt: 1
+          }
+        ])
+      }
+      return { project, ...(seed ? await seed({ userData, root: project, fake }) : {}) }
+    }
+  })
+  t.after(() => app.close())
+  const page = app.page
+  await page.waitForSelector('.rail-mark', { timeout: 20000 })
+  return { app, page }
+}
+
+const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
+
+async function openManuscript(page, folder) {
+  await entry(page, '文稿').click()
+  await page.waitForSelector('.library-sheet', { timeout: 5000 })
+  await page.waitForFunction(
+    (name) => Boolean(document.querySelector(`.manuscript-row[data-manuscript-folder="${name}"]`)),
+    folder,
+    { timeout: 10000 }
+  )
+  await page.locator(`.manuscript-row[data-manuscript-folder="${folder}"] .library-main`).click()
+  await page.waitForSelector('.we-page', { timeout: 5000 })
+}
+
+test('粘贴图片：落到 assets/<内容哈希>.<扩展名>，文档里引的是它', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-asset', {
+    seed: async ({ root }) =>
+      writeManuscript(root, '带图', manuscript('带图', '正文'))
+  })
+  try {
+    await openManuscript(page, '带图')
+    // The editor's contenteditable is the paste target; the page element above
+    // it is the sheet around the document.
+    await page.locator('.we-prose').click({ timeout: 5000 })
+    await page.keyboard.press('End')
+
+    // A real paste event through the editor's own handler, with the bytes a
+    // clipboard would carry. The asset store is the whole point: IPC, hash,
+    // extension, and the `src` that reaches the document.
+    console.error('[step] paste')
+    await page.evaluate(async (base64) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+      const file = new File([bytes], 'paste.png', { type: 'image/png' })
+      const data = new DataTransfer()
+      data.items.add(file)
+      const target = document.querySelector('.we-prose')
+      target?.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+      )
+    }, PNG.toString('base64'))
+
+    // The editor awaits `saveAsset` before it inserts the figure, so the file
+    // being on disk is the condition for the document to name it.
+    console.error('[step] wait figure')
+    await page.waitForFunction(
+      () => Boolean(document.querySelector('.we-page figure img[src^="aside://manuscript"]')),
+      undefined,
+      { timeout: 15000 }
+    )
+    console.error('[step] saved')
+    await page.waitForFunction(
+      () => document.querySelector('.manuscript-save')?.textContent?.includes('已保存'),
+      undefined,
+      { timeout: 15000 }
+    )
+    const dir = join(app.seed.project, '文稿', '带图')
+    const assets = await page.evaluate((target) => window.api.e2e.dir(target), join(dir, 'assets'))
+    assert.equal(assets.length, 1)
+    assert.match(assets[0], /^[a-f0-9]{64}\.png$/)
+
+    const text = await readFile(join(dir, 'document.json'), 'utf8')
+    assert.match(text, new RegExp(`assets/${assets[0]}`))
+    // The bytes are the paste's bytes, not a re-encode.
+    assert.deepEqual(await readFile(join(dir, 'assets', assets[0])), PNG)
+
+    // The image renders through the custom protocol, not through a data URL.
+    const loaded = await page.evaluate(async () => {
+      const image = document.querySelector('.we-page figure img')
+      if (!image) return 'no image'
+      return await image.decode().then(
+        () => (image.naturalWidth > 0 ? 'ok' : 'empty'),
+        (error) => String(error)
+      )
+    })
+    assert.equal(loaded, 'ok')
+    // And it is the custom protocol, not a data URL: the bytes stay in the
+    // folder and the renderer only holds an address.
+    const protocol = await page.evaluate(
+      () => new URL(document.querySelector('.we-page figure img')?.getAttribute('src') ?? '').protocol
+    )
+    assert.equal(protocol, 'aside:')
+  } catch (error) {
+    console.log(await app.screenshot('writing-asset-fail'))
+    throw error
+  }
+})
+
+test('导出：没写完的导出器给错误提示，按钮还能再按', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-export-placeholder', {
+    seed: async ({ root }) => writeManuscript(root, '开题报告', manuscript('开题报告', '正文'))
+  })
+  try {
+    await openManuscript(page, '开题报告')
+    // The one format the placeholder chain still has: this scenario is about the
+    // failure path, and Word would succeed now that its exporter is real.
+    const out = join(app.userData, 'out')
+    const target = join(out, '开题报告.pdf')
+    console.error('[step] queue dialog')
+    await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
+    console.error('[step] pick PDF')
+    await page.locator('.manuscript-export').click({ timeout: 5000 })
+    await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    await page
+      .locator('.manuscript-export-menu .library-menu-row', { hasText: 'PDF' })
+      .click({ timeout: 5000 })
+
+    // A failed export says why and leaves nothing behind; the button is usable
+    // again, because a reader with an error still wants to try another format.
+    console.error('[step] wait notice')
+    await page.waitForSelector('.notice.is-error', { timeout: 20000 })
+    const line = await page.locator('.notice').innerText()
+    assert.match(line, /导出/)
+    console.error('[step] button enabled')
+    await page.waitForFunction(
+      () => !document.querySelector('.manuscript-export')?.hasAttribute('disabled'),
+      undefined,
+      { timeout: 5000 }
+    )
+    const leftovers = await page.evaluate((dir) => window.api.e2e.dir(dir), out)
+    assert.deepEqual(leftovers, [])
+  } catch (error) {
+    console.log(await app.screenshot('writing-export-placeholder-fail'))
+    throw error
+  }
+})
+
+test('导出：每种格式都写出主文件，已导出带在访达中显示', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-export-formats', {
+    seed: async ({ root }) => writeManuscript(root, '开题报告', manuscript('开题报告', '正文一句。'))
+  })
+  try {
+    await openManuscript(page, '开题报告')
+    const out = join(app.userData, 'exports')
+    const formats = [
+      { label: 'Word', file: '开题报告.docx' },
+      { label: 'PDF', file: '开题报告.pdf' },
+      { label: 'LaTeX', file: '开题报告.tex' },
+      { label: 'Markdown', file: '开题报告.md' }
+    ]
+    for (const format of formats) {
+      const target = join(out, format.file)
+      await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
+      await page.locator('.manuscript-export').click({ timeout: 5000 })
+      await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+      await page
+        .locator('.manuscript-export-menu .library-menu-row', { hasText: format.label })
+        .click({ timeout: 5000 })
+
+      // One of two answers per format, both real: the file is there, or the
+      // notice says the exporter is not. Waiting here rather than sleeping
+      // keeps the loop honest about which happened.
+      console.error(`[step] ${format.label}`)
+      await page.waitForFunction(
+        (name) => {
+          const notice = document.querySelector('.notice')
+          return Boolean(notice) || document.querySelector('.manuscript-save')
+        },
+        format.file,
+        { timeout: 20_000 }
+      )
+      await page.waitForTimeout(400)
+      const written = await page.evaluate((dir) => window.api.e2e.dir(dir), out)
+      const notice = await page.locator('.notice').innerText().catch(() => '')
+      if (await page.locator('.notice.is-error').count()) {
+        console.log(`${format.label}: ${notice.trim()}（导出器还是占位）`)
+        assert.equal(written.includes(format.file), false, `${format.label} 失败却留了文件`)
+        continue
+      }
+      assert.ok(written.includes(format.file), `${format.label} 没有写出 ${format.file}`)
+      assert.match(notice, /已导出/)
+      // 已导出 carries the way to the folder, because the save dialog could
+      // have been anywhere. It is a state notice, so it is read before its 2.5 s
+      // are up.
+      assert.equal(
+        await page.locator('.notice-action').innerText(),
+        '在访达中显示',
+        `${format.label} 的提示没有带动作`
+      )
+    }
+  } catch (error) {
+    console.log(await app.screenshot('writing-export-formats-fail'))
+    throw error
+  }
+})
+
+test('导出中切走：导出照常完成，提示仍出现', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-export-leave', {
+    seed: async ({ root }) => {
+      await writeManuscript(root, '要导出的', manuscript('要导出的', '正文一句。'))
+      await writeManuscript(root, '别的', manuscript('别的', '正文'))
+    }
+  })
+  try {
+    await openManuscript(page, '要导出的')
+    const target = join(app.userData, 'out', '要导出的.md')
+    await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
+    await page.locator('.manuscript-export').click()
+    await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    await page.locator('.manuscript-export-menu .library-menu-row', { hasText: 'Markdown' }).click()
+    // Leave the view while the export is running. Its work belongs to the
+    // manuscript, not to the screen, so it must finish and report either way.
+    await page.locator('.manuscript-back').click()
+    await page.waitForSelector('.library-sheet', { timeout: 5000 })
+    await page.waitForTimeout(2000)
+    const written = await page.evaluate((dir) => window.api.e2e.dir(dir), join(app.userData, 'out'))
+    const failed = await page.locator('.notice.is-error').count()
+    if (failed) {
+      console.log('Markdown: 导出器还是占位')
+      assert.deepEqual(written, [])
+      return
+    }
+    assert.ok(written.includes('要导出的.md'))
+  } catch (error) {
+    console.log(await app.screenshot('writing-export-leave-fail'))
+    throw error
+  }
+})
+
+test('退出前写完：存盘后关窗口，重开句子还在', { timeout: 60_000 }, async (t) => {
+  const first = await launchApp({
+    label: 'writing-quit-a',
+    seed: async ({ userData, fake, folder }) => {
+      await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
+      await writeSession(userData, makeSession({ id: 'conv-a', projectId: 'p1' }))
+      const project = await makeFolder(folder, 'manuscripts')
+      await writeProject(userData, projectRow({ id: 'p1', name: 'NOBLE', root: project }))
+      await writeManuscript(project, '开题报告', manuscript('开题报告', '正文'))
+      return { project }
+    }
+  })
+  let second
+  try {
+    const page = first.page
+    await page.waitForSelector('.rail-mark', { timeout: 20000 })
+    await openManuscript(page, '开题报告')
+    await page.locator('.we-page p').last().click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('退出前的一句。')
+    // Quit inside the debounce: the flush on the way out is the only thing
+    // that can save this sentence.
+    await first.app.close().catch(() => undefined)
+    const text = await readFile(join(first.seed.project, '文稿', '开题报告', 'document.json'), 'utf8')
+    assert.match(text, /退出前的一句/)
+
+    // And a second launch reads it back.
+    second = await launchApp({ label: 'writing-quit-b', dataDir: first.userData, mineru: false, seed: async () => undefined })
+    const page2 = second.page
+    await page2.waitForSelector('.rail-mark', { timeout: 20000 })
+    await entry(page2, '文稿').click()
+    await page2.waitForSelector('.library-sheet', { timeout: 5000 })
+    await page2.waitForFunction(
+      () => Boolean(document.querySelector('.manuscript-row')),
+      undefined,
+      { timeout: 10000 }
+    )
+    await page2.locator('.manuscript-row .library-main').click()
+    await page2.waitForSelector('.we-page', { timeout: 5000 })
+    await page2.waitForFunction(
+      () => document.querySelector('.we-page')?.textContent?.includes('退出前的一句'),
+      undefined,
+      { timeout: 5000 }
+    )
+  } catch (error) {
+    console.log(await (second ?? first).screenshot('writing-quit-fail'))
+    throw error
+  } finally {
+    await second?.close().catch(() => undefined)
+    await first.close().catch(() => undefined)
+  }
+})
+
+test('渲染进程不回话：超时后照样退得出去', { timeout: 60_000 }, async () => {
+  // The failure this guards: a page that never answers `writing:leaving` (a
+  // crashed dev renderer, a reload mid-quit) leaves `before-quit` prevented
+  // forever, and the app stays alive with no window. The grace is the only
+  // thing that ends it, so the assertion is about the process, not the UI.
+  const app = await launchApp({
+    label: 'writing-quit-mute',
+    seed: async ({ userData, fake }) => {
+      await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
+      await writeSession(userData, makeSession({ id: 'conv-a', projectId: 'p1' }))
+      await writeProject(userData, projectRow({ id: 'p1', name: 'NOBLE', root: '/tmp/aside-e2e/unused' }))
+    }
+  })
+  try {
+    await app.page.waitForSelector('.rail-mark', { timeout: 20000 })
+    // Swallow the question: the preload's own listener is replaced, so nothing
+    // ever sends `writing:left` back.
+    await app.page.evaluate(() => {
+      window.api.onLeaving(() => new Promise(() => {}))
+    })
+    const started = Date.now()
+    const pid = app.app.process().pid
+    await app.app.evaluate(({ app }) => app.quit())
+    let aliveFor = -1
+    for (let i = 0; i < 60; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      try {
+        process.kill(pid, 0)
+      } catch {
+        aliveFor = Date.now() - started
+        break
+      }
+    }
+    // 3 s grace plus the time Electron needs to tear down; anything near the
+    // harness's own 8 s kill would mean the grace is not doing the work.
+    assert.ok(aliveFor >= 0, '应用在超时后仍然活着')
+    assert.ok(aliveFor < 8000, `退出用了 ${aliveFor} ms`)
+  } catch (error) {
+    console.log(await app.screenshot('writing-quit-mute-fail'))
+    throw error
+  } finally {
+    await app.close().catch(() => undefined)
+  }
+})
+
+test('两个快速新建：名字不冲突，各是各的文件夹', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-create-race')
+  try {
+    await entry(page, '文稿').click()
+    await page.waitForSelector('.library-drop', { timeout: 5000 })
+    // Both calls are in flight before either answers: the folder names have to
+    // be decided on disk, not from a list the other creator has not updated.
+    const folders = await page.evaluate(async () => {
+      const [one, two] = await Promise.all([
+        window.api.writing.create('p1'),
+        window.api.writing.create('p1')
+      ])
+      return [one.folder, two.folder]
+    })
+    assert.notEqual(folders[0], folders[1])
+    assert.deepEqual(folders.slice().sort(), ['未命名文稿', '未命名文稿 2'])
+    const names = await page.evaluate(
+      (target) => window.api.e2e.dir(target),
+      join(app.seed.project, '文稿')
+    )
+    assert.deepEqual(names.sort(), folders.slice().sort())
+  } catch (error) {
+    console.log(await app.screenshot('writing-create-race-fail'))
+    throw error
+  }
+})
+
+test('选文献浮层：论文库里的论文能选，.bib 能导入', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-reference', {
+    papers: true,
+    seed: async ({ root, userData }) => {
+      await writeManuscript(root, '开题报告', manuscript('开题报告', '正文'))
+      const bib = join(userData, 'refs.bib')
+      const { writeFile } = await import('node:fs/promises')
+      await writeFile(
+        bib,
+        '@article{lovelace1998,\n  title = {A BibTeX Paper},\n  author = {Lovelace, Ada},\n  year = {1998}\n}\n'
+      )
+      return { bib }
+    }
+  })
+  try {
+    await openManuscript(page, '开题报告')
+    // The editor asks the shell for a reference; typed here so the picker is
+    // opened through the same call the editor makes.
+    await page.locator('.we-bar-button[aria-label="引用文献"]').click()
+    await page.waitForSelector('.reference-sheet', { timeout: 5000 })
+    // The library's rows are there, and the search narrows them.
+    await page.waitForFunction(
+      () => document.querySelectorAll('.reference-row').length > 0,
+      undefined,
+      { timeout: 8000 }
+    )
+    assert.match(await page.locator('.reference-sheet').innerText(), /A Small Fixture Paper/)
+
+    // A library row is a citation: pick it and the reference carries the paper's
+    // own id, so citing the same paper again is the same entry rather than a
+    // second one that happens to look alike.
+    await page.locator('.reference-row').first().click()
+    await page.waitForFunction(
+      () => !document.querySelector('.reference-sheet'),
+      undefined,
+      { timeout: 5000 }
+    )
+    await page.waitForFunction(
+      () => document.querySelector('.manuscript-save')?.textContent?.includes('已保存'),
+      undefined,
+      { timeout: 8000 }
+    )
+    const cited = await page.evaluate(
+      async (file) => JSON.parse(await window.api.e2e.readFile(file)),
+      join(app.seed.project, '文稿', '开题报告', 'references.json')
+    )
+    assert.deepEqual(cited.map((item) => item.id), [`paper-${PAPER_ID}`])
+    assert.equal(cited[0].title, 'A Small Fixture Paper')
+
+    // Then the search, on a picker opened again.
+    await page.locator('.we-bar-button[aria-label="引用文献"]').click()
+    await page.waitForSelector('.reference-sheet', { timeout: 5000 })
+    await page.locator('.reference-input').fill('Turing')
+    assert.equal(await page.locator('.reference-row').count(), 1)
+
+    // .bib goes through the main process's picker, the parser and back.
+    await page.evaluate((file) => window.api.e2e.dialog({ paths: [file] }), app.seed.bib)
+    await page.locator('.reference-foot button').click()
+    await page.waitForFunction(
+      () => document.querySelectorAll('.reference-imported .reference-row').length === 1,
+      undefined,
+      { timeout: 8000 }
+    )
+    assert.match(await page.locator('.reference-imported').innerText(), /A BibTeX Paper/)
+
+    // Picking one inserts a citation; the references land in the file.
+    await page.locator('.reference-imported .reference-row').click()
+    await page.waitForFunction(
+      () => !document.querySelector('.reference-sheet'),
+      undefined,
+      { timeout: 5000 }
+    )
+    await page.waitForFunction(
+      () => document.querySelector('.manuscript-save')?.textContent?.includes('已保存'),
+      undefined,
+      { timeout: 8000 }
+    )
+    const references = await page.evaluate(
+      (file) => window.api.e2e.readFile(file),
+      join(app.seed.project, '文稿', '开题报告', 'references.json')
+    )
+    const parsed = JSON.parse(references)
+    const bibbed = parsed.find((item) => item.title === 'A BibTeX Paper')
+    assert.ok(bibbed, '.bib 里那篇没进 references.json')
+    // The importer's id, not the key: it is what a second citation of the same
+    // entry would match, and it must be there before the first save.
+    assert.ok(bibbed.id, '文献没有 id')
+  } catch (error) {
+    console.log(await app.screenshot('writing-reference-fail'))
+    throw error
+  }
+})

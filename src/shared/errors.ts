@@ -17,6 +17,8 @@ export type ErrorTarget =
   | { kind: 'provider-settings'; providerId: string }
   /** Open Settings; the caller decides the page. */
   | { kind: 'settings' }
+  /** Show a file in Finder; used by the export notice. */
+  | { kind: 'reveal-file'; path: string }
 
 export interface ErrorAction {
   /** A short label button, e.g. 去设置. */

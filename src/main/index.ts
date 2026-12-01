@@ -41,6 +41,9 @@ import {
   settleAttachments
 } from './attachmentStore'
 import { readJSONFile } from './atomicJson'
+import { createLeaveAsker } from './leaveGrace'
+import { registerWritingIpc } from './writing/ipc'
+import { resolveAssetUrl } from './writing/store'
 import { indexProjectFiles, listProjectDir, probeProjectPaths, projectRootOf, readDocFile } from './docRead'
 import { contentType, docTokens, inside, parseRange, pdfjsAssetPath } from './docProtocol'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
@@ -182,6 +185,40 @@ const approvals = new Approvals()
  * after a reload reaches the window that is there now rather than the one that
  * was.
  */
+/**
+ * Leaving: the window close and the app quit both wait for the manuscript that
+ * is being written. The editor debounces its saves by 800 ms, so a ⌘W or a quit
+ * inside that window would drop the reader's last sentence — the one thing a
+ * writing app may never do.
+ *
+ * The grace is what keeps a renderer that cannot answer (a page mid-reload, a
+ * crashed dev renderer) from making the app unquittable: after `LEAVE_GRACE` the
+ * close or quit goes on regardless. See `leaveGrace.ts`.
+ */
+const LEAVE_GRACE = 3000
+
+let leaveAllowed = false
+/** The app is quitting, not just closing a window; `before-quit` sets it. */
+let quitting = false
+
+/** The page the current ask is for; set by `askRenderer` before it asks. */
+let leaveTarget: WebContents | null = null
+
+const leave = createLeaveAsker({
+  grace: LEAVE_GRACE,
+  send: () => {
+    const contents = leaveTarget
+    if (!contents || contents.isDestroyed()) throw new Error('没有页面')
+    contents.send('writing:leaving')
+  }
+})
+
+/** Ask the renderer to flush, then continue; answers, or the grace, release it. */
+function askRenderer(contents: WebContents, then: () => void): void {
+  leaveTarget = contents
+  leave.ask(then)
+}
+
 let papers: ReturnType<typeof createPapers> | null = null
 let papersWindow: WebContents | null = null
 
@@ -421,7 +458,42 @@ async function handleAside(request: Request): Promise<Response> {
     return serveDoc(request.method, url, request.headers.get('range'))
   if (url.hostname === 'pdfjs') return servePdfjs(request.method, url)
   if (url.hostname === 'paper') return servePaper(request.method, url, request.headers.get('range'))
+  if (url.hostname === 'manuscript') return serveManuscript(request.method, url)
   return asideNotFound()
+}
+
+/**
+ * A picture inside one manuscript's `assets/`. The URL names the project by id
+ * and the manuscript by folder; both are resolved again against the project
+ * list and `assetPathOf` refuses anything outside that manuscript's own
+ * `assets/`, so the URL is an address, never a capability to read a path.
+ *
+ * Images are small and fetched once per view, so they are served whole with no
+ * Range handling, the same way `pdfjs` assets are.
+ */
+async function serveManuscript(method: string, url: URL): Promise<Response> {
+  const target = await resolveAssetUrl(async (projectId) => {
+    return projectRootOf(await listProjects(), projectId)
+  }, url)
+  if (!target) return asideNotFound()
+  let size: number
+  try {
+    const info = await stat(target.path)
+    if (!info.isFile()) return asideNotFound()
+    size = info.size
+  } catch {
+    return asideNotFound()
+  }
+  const headers: Record<string, string> = {
+    ...ASIDE_HEADERS,
+    'Content-Type': target.mime,
+    'Content-Length': String(size)
+  }
+  if (method === 'HEAD' || size === 0) return new Response(null, { status: 200, headers })
+  return new Response(Readable.toWeb(createReadStream(target.path)) as unknown as BodyInit, {
+    status: 200,
+    headers
+  })
 }
 
 /**
@@ -565,6 +637,28 @@ function createWindow() {
   // An unshown window must not become the focused one either: a click in the
   // harness would otherwise be a click on the reader's desktop.
   if (E2E) win.setFocusable(false)
+
+  /**
+   * Closing the window waits for the manuscript that is being written.
+   *
+   * The editor debounces its saves by 800 ms. A quit or a ⌘W inside that window
+   * would drop the last sentence — the one thing a writing app may never do.
+   * The renderer therefore holds the close: it flushes, then asks again with
+   * `leaveAllowed` already set, and this time the window closes. A renderer that
+   * cannot answer within `LEAVE_GRACE` closes anyway: a hung page must not make
+   * the app unquittable.
+   */
+  win.on('close', (event) => {
+    if (leaveAllowed || win.webContents.isDestroyed()) {
+      leaveAllowed = false
+      return
+    }
+    event.preventDefault()
+    askRenderer(win.webContents, () => {
+      leaveAllowed = true
+      win.close()
+    })
+  })
 
   // External links open in the user's browser, never inside the app shell.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -851,6 +945,25 @@ app.whenReady().then(async () => {
     await gcAttachments().catch(() => undefined)
   })
 
+  // --- writing --------------------------------------------------------------
+
+  // Manuscripts, their assets, the reference file picker and the export command.
+  // The window only ever names a project and a manuscript folder; both are
+  // resolved against the project list inside.
+  registerWritingIpc()
+
+  // The renderer has flushed whatever was being written; closing may go on. A
+  // window that never answered is closed by `askRenderer`'s grace.
+  ipcMain.on('writing:left', () => leave.answer())
+
+  // e2e only: the native dialogs answer a queued path instead of opening on the
+  // reader's screen, and the harness can read a file's exact bytes. Imported
+  // dynamically so a shipped build contains no reference to it at all.
+  if (E2E) {
+    const hooks = await import('./e2eWriting')
+    hooks.installWritingHooks(ipcMain, dialog, shell, join(app.getPath('userData'), 'e2e-trash'))
+  }
+
   // --- documents ------------------------------------------------------------
 
   ipcMain.handle('doc:read', async (_e, request: { projectId: string; path: string }) => {
@@ -1040,9 +1153,23 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-// A quit stops the pipeline on purpose rather than leaving a request in flight:
-// the next launch resumes from the meta files, which is the same path a crash
-// takes and the only one that is tested.
-app.on('before-quit', () => {
+/**
+ * Quitting waits for the same flush a window close does, and for the same
+ * reason. `quitting` lets the second `quit` through: the first one was
+ * prevented, so without the flag the app would ask itself for a flush forever.
+ */
+app.on('before-quit', (event) => {
+  // A quit stops the pipeline on purpose rather than leaving a request in flight:
+  // the next launch resumes from the meta files, which is the same path a crash
+  // takes and the only one that is tested.
   papers?.dispose()
+  if (quitting) return
+  const win = BrowserWindow.getAllWindows()[0]
+  if (!win) return
+  event.preventDefault()
+  askRenderer(win.webContents, () => {
+    quitting = true
+    leaveAllowed = true
+    app.quit()
+  })
 })

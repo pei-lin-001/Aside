@@ -3,6 +3,8 @@ import { ConfirmHost } from './Confirm'
 import { ConversationView } from './ConversationView'
 import { FileView } from './FileView'
 import { LibraryView } from './LibraryView'
+import { ManuscriptView } from './ManuscriptView'
+import { ManuscriptsView } from './ManuscriptsView'
 import { Margin } from './Margin'
 import { Notebook } from './Notebook'
 import { HoverNames } from './HoverNames'
@@ -52,6 +54,17 @@ export function App() {
   useEffect(() => {
     void boot()
   }, [boot])
+
+  // Quitting or closing the window waits for the manuscript being written: the
+  // editor debounces its saves, and the last sentence may still be in that
+  // window. The main process closes only after this answers.
+  useEffect(
+    () =>
+      window.api.onLeaving(async () => {
+        await useChat.getState().flushManuscript()
+      }),
+    []
+  )
 
   // ⌘, is what the sheet's own key says in the rail. There is no native menu
   // item for it, so the page holds it: a shortcut the footer advertises and
@@ -112,6 +125,10 @@ export function App() {
         <main className="page">
           {view.kind === 'library' ? (
             <LibraryView rail={rail} onToggleRail={toggleRail} />
+          ) : view.kind === 'manuscripts' ? (
+            <ManuscriptsView rail={rail} onToggleRail={toggleRail} />
+          ) : view.kind === 'manuscript' ? (
+            <ManuscriptView manuscript={view.doc} rail={rail} onToggleRail={toggleRail} />
           ) : view.kind === 'file' ? (
             <FileView doc={view.doc} rail={rail} onToggleRail={toggleRail} />
           ) : (

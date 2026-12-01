@@ -9,7 +9,8 @@ import type {
   Note,
   Provider,
   Session,
-  Settings
+  Settings,
+  WritingApi
 } from '../shared/types'
 
 /**
@@ -45,6 +46,33 @@ const papers: PaperApi = {
   },
   mineruKeyStatus: () => ipcRenderer.invoke('paper:mineru-status'),
   setMineruKey: (key: string) => ipcRenderer.invoke('paper:mineru-key', key)
+}
+
+/**
+ * The manuscript half of `window.api`.
+ *
+ * An asset URL is built here rather than in the view so the renderer never
+ * concatenates a project-relative path into an address: each segment is
+ * encoded, and the main process reads the project id and the manuscript folder
+ * back out of it.
+ */
+const writing: WritingApi = {
+  list: (filter) => ipcRenderer.invoke('writing:list', filter),
+  create: (projectId) => ipcRenderer.invoke('writing:create', projectId),
+  read: (request) => ipcRenderer.invoke('writing:read', request),
+  save: (request) => ipcRenderer.invoke('writing:save', request),
+  saveAsset: (request) => ipcRenderer.invoke('writing:asset', request),
+  assetUrl: (projectId, folder, src) =>
+    `aside://manuscript/${encodeURIComponent(projectId)}/${encodeURIComponent(folder)}/${String(src)
+      .split('/')
+      .map((part) => encodeURIComponent(part))
+      .join('/')}`,
+  probe: (request) => ipcRenderer.invoke('writing:probe', request),
+  reveal: (request) => ipcRenderer.invoke('writing:reveal', request),
+  trash: (request) => ipcRenderer.invoke('writing:trash', request),
+  revealFile: (path: string) => ipcRenderer.invoke('writing:reveal-file', path),
+  pickReferenceFile: () => ipcRenderer.invoke('writing:reference-file'),
+  export: (request) => ipcRenderer.invoke('writing:export', request)
 }
 
 const api: Api = {
@@ -109,6 +137,19 @@ const api: Api = {
   saveAttachment: (file: AttachmentUpload) => ipcRenderer.invoke('attachment:save', file),
   readAttachmentImage: (ref: AttachmentRef) => ipcRenderer.invoke('attachment:image', ref),
   openAttachment: (ref: AttachmentRef) => ipcRenderer.invoke('attachment:open', ref),
+  /**
+   * The window is about to close. The renderer flushes what the editor has
+   * queued and then answers `writing:left`, which is what lets the close
+   * proceed (`createWindow` in the main process owns the handshake).
+   */
+  onLeaving: (listener: () => Promise<void> | void) => {
+    const handler = () => {
+      void Promise.resolve(listener()).finally(() => ipcRenderer.send('writing:left'))
+    }
+    ipcRenderer.removeAllListeners('writing:leaving')
+    ipcRenderer.on('writing:leaving', handler)
+    return () => ipcRenderer.off('writing:leaving', handler)
+  },
   onChatEvent: (listener: (event: ChatEvent) => void) => {
     const handler = (_e: unknown, payload: ChatEvent) => listener(payload)
     // One subscriber, ever. boot() subscribes and can run again (the retry
@@ -118,7 +159,19 @@ const api: Api = {
     ipcRenderer.on('chat:event', handler)
     return () => ipcRenderer.off('chat:event', handler)
   },
-  papers
+  papers,
+  writing,
+  // e2e only: the harness reads files and answers dialogs. Present in every
+  // build because the preload cannot know, and harmless — the channels only
+  // exist under ASIDE_E2E.
+  e2e: {
+    readFile: (path: string) => ipcRenderer.invoke('e2e:readFile', path),
+    dir: (path: string) => ipcRenderer.invoke('e2e:dir', path),
+    remove: (path: string) => ipcRenderer.invoke('e2e:remove', path),
+    trash: () => ipcRenderer.invoke('e2e:trash'),
+    dialog: (answer: { filePath?: string; paths?: string[] }) =>
+      ipcRenderer.invoke('e2e:dialog', answer)
+  }
 }
 
 contextBridge.exposeInMainWorld('api', api)

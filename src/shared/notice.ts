@@ -49,7 +49,8 @@ export const EMPTY_NOTICE_CLOCK: NoticeClock = {
 function targetKey(notice: Notice): string {
   const target = notice.action?.target
   if (!target) return ''
-  return target.kind === 'provider-settings' ? `provider:${target.providerId}` : target.kind
+  if (target.kind === 'provider-settings') return `provider:${target.providerId}`
+  return target.kind === 'reveal-file' ? `file:${target.path}` : target.kind
 }
 
 /** The same line again restarts the timer instead of stacking a second notice. */

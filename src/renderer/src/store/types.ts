@@ -7,6 +7,9 @@ import type { ForkExtras } from '../session'
 import type { StreamRun } from '../streamRuns'
 import type { PaperEvent, PaperImportResult, PaperMeta, PaperId } from '../../../shared/paper'
 import type { PaperFilter } from '../papersList'
+import type { ManuscriptFilter } from '../../../shared/writing/manuscripts'
+import type { ManuscriptRecord, ManuscriptRow } from '../../../shared/types'
+import type { SaveState } from '../writing/autosave'
 import type {
   AttachmentRef,
   CloudAccount,
@@ -34,6 +37,34 @@ type View =
   | { kind: 'file'; doc: DocRef }
   /** The library list: a document of the middle column, like a file. */
   | { kind: 'library' }
+  /** 文稿: the list, and one manuscript open in the editor. */
+  | { kind: 'manuscripts' }
+  | { kind: 'manuscript'; doc: ManuscriptRef }
+
+/** What the middle column shows, for helpers that only ask "a document or not". */
+export type ColumnView = View['kind']
+
+/** One manuscript's address: its project and its folder name. */
+export interface ManuscriptRef {
+  projectId: string
+  folder: string
+}
+
+/** The manuscript the middle column is showing; null outside that view. */
+export interface OpenManuscript {
+  /** `${projectId}:${folder}`; a read for another manuscript is dropped. */
+  key: string
+  ref: ManuscriptRef
+  status: 'loading' | 'ready' | 'missing' | 'version' | 'invalid' | 'error'
+  /** Present for every status that has a readable file behind it. */
+  record?: ManuscriptRecord
+  /** `version`: the number the file carries. */
+  found?: unknown
+  /** `invalid`: what the validator found; the editor opens so it can be fixed. */
+  problems?: Array<{ path: string; message: string }>
+  /** `error`: the translated reason. */
+  error?: string
+}
 
 /** The file the file view is showing; null outside that view. */
 interface OpenDoc {
@@ -141,6 +172,16 @@ interface Store {
   paperFilter: PaperFilter
   /** The row the reader clicked; the library's own selection, not a document. */
   selectedPaper: PaperId | null
+  /** Every manuscript, newest write first, before the filter. */
+  manuscripts: ManuscriptRow[]
+  /** The first read of the list has answered (successfully or not). */
+  manuscriptsReady: boolean
+  /** Which project's manuscripts the list shows. */
+  manuscriptFilter: ManuscriptFilter
+  /** The manuscript the view is showing; null outside it. */
+  manuscriptDoc: OpenManuscript | null
+  /** The head's save line: 已保存 / 保存中 / 保存失败. */
+  manuscriptSave: SaveState
 
   boot(): Promise<void>
   newSession(projectId?: string): Promise<void>
@@ -287,6 +328,27 @@ interface Store {
   deletePaper(id: PaperId): Promise<void>
   /** Replaces the paper's project list. */
   setPaperProjects(id: PaperId, projectIds: string[]): Promise<void>
+  /** Reads every manuscript (or one project's) for the list. */
+  loadManuscripts(): Promise<void>
+  setManuscriptFilter(filter: ManuscriptFilter): Promise<void>
+  /** Shows the list in the middle column. */
+  showManuscripts(): void
+  /** 新建文稿 in the filter's project (else the conversation's, else the first). */
+  createManuscript(): Promise<void>
+  /** Opens one manuscript in the middle column, reading it unless given. */
+  openManuscript(ref: ManuscriptRef, record?: ManuscriptRecord): Promise<void>
+  /** Reads the open manuscript again; the snapshot stays until it arrives. */
+  readManuscript(ref: ManuscriptRef): Promise<void>
+  /** Puts the conversation back; a queued save is written first. */
+  closeManuscript(): void
+  /** Writes whatever the editor has queued, now. */
+  flushManuscript(): Promise<void>
+  /** Records the head's save state (the autosave owns the writes). */
+  setManuscriptSave(save: SaveState): void
+  /** Moves the folder to the trash and drops the row. */
+  removeManuscript(row: ManuscriptRow): Promise<void>
+  /** Shows the manuscript's folder in Finder. */
+  revealManuscript(row: ManuscriptRow): void
 }
 
 export type { Browser, OpenDir, OpenDoc, Store, View }
@@ -372,6 +434,21 @@ export type ModelsSlice = Pick<
 >
 
 export type ProjectsSlice = Pick<Store, 'addProject' | 'removeProject'>
+
+export type ManuscriptSlice = Pick<
+  Store,
+  | 'loadManuscripts'
+  | 'setManuscriptFilter'
+  | 'showManuscripts'
+  | 'createManuscript'
+  | 'openManuscript'
+  | 'readManuscript'
+  | 'closeManuscript'
+  | 'flushManuscript'
+  | 'setManuscriptSave'
+  | 'removeManuscript'
+  | 'revealManuscript'
+>
 
 export type PapersSlice = Pick<
   Store,

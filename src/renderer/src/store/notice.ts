@@ -44,6 +44,12 @@ export const noticeSlice: SliceCreator<NoticeSlice> = (set, get) => ({
   },
 
   runNoticeAction(action) {
+    // An exported file: the action is the Finder, not a page in this window.
+    if (action.target.kind === 'reveal-file') {
+      void window.api.writing.revealFile(action.target.path).catch(() => undefined)
+      set({ notice: null })
+      return
+    }
     // The provider may have been deleted while the notice was on screen: fall
     // back to plain settings instead of opening a row that no longer exists.
     const providerId = noticeProviderId(

@@ -69,8 +69,11 @@ export const bootSlice: SliceCreator<BootSlice> = (set, get) => ({
     }
     set({ settings, keyStatus, sessions, projects, ready: true, bootError: null })
     // The library is the rail's count and the list's rows; it loads beside the
-    // first paint rather than gating it.
+    // first paint rather than gating it. 文稿 does the same: its entry carries
+    // a count, and a count that only appears after the first click is a lie
+    // about what the reader has.
     void get().loadPapers()
+    void get().loadManuscripts()
 
     window.api.onChatEvent((event) => {
       const state = get()

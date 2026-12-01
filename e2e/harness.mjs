@@ -181,7 +181,20 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
      * server dies would report a network error instead of the scenario's own.
      */
     async close() {
-      await child.close().catch(() => undefined)
+      // A close that never comes back is the app hanging on the way out: a
+      // dialog nobody answered, a window whose close handshake never finished.
+      // Waiting forever makes the run look idle with no clue, so the child is
+      // killed after a moment and the scenario keeps the console it collected.
+      const closing = child.close().catch(() => undefined)
+      const settled = await Promise.race([
+        closing.then(() => true),
+        new Promise((resolve) => setTimeout(() => resolve(false), 8000))
+      ])
+      if (!settled) {
+        console.log(`[harness] ${label}: 关闭没有返回，杀掉进程`)
+        child.process().kill('SIGKILL')
+        await closing
+      }
       await fake.close().catch(() => undefined)
       await mineruServer?.close().catch(() => undefined)
     },

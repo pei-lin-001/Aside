@@ -64,7 +64,14 @@ export function forgetLastFile(store: KeyValue, projectId: string): void {
 
 export interface FileSwitchInput {
   /** What the middle column shows before the switch. */
-  view: { kind: 'conversation' } | { kind: 'file'; doc: DocRef } | { kind: 'library' }
+  // 文稿 is a document of the middle column too, but it is not a file of the
+  // project: switching conversations leaves it alone exactly like the library.
+  view:
+    | { kind: 'conversation' }
+    | { kind: 'file'; doc: DocRef }
+    | { kind: 'library' }
+    | { kind: 'manuscripts' }
+    | { kind: 'manuscript'; doc: unknown }
   /** The project the conversation being opened belongs to; undefined for a plain one. */
   projectId: string | undefined
   /** The file that project last had open, if one is remembered. */

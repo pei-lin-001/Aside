@@ -116,7 +116,8 @@ test('左栏入口：论文库打开中栏列表，点对话回到对话', async
   const { app, page } = await boot(t)
   try {
     await page.waitForFunction(
-      () => document.querySelectorAll('.rail-entry').length === 2,
+      // Three type entries since 文稿 exists; all of them are places.
+      () => document.querySelectorAll('.rail-entry').length === 3,
       undefined,
       { timeout: 10000 }
     )

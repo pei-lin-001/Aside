@@ -79,6 +79,8 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const papers = useChat((s) => s.papers)
   const viewKind = useChat((s) => s.view.kind)
   const showLibrary = useChat((s) => s.showLibrary)
+  const showManuscripts = useChat((s) => s.showManuscripts)
+  const manuscripts = useChat((s) => s.manuscripts)
   const notes = useNoteCount()
   const notesOpen = useNotesShown('all')
   const mac = window.api.platform === 'darwin'
@@ -182,6 +184,15 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
     showLibrary()
   }
 
+  /**
+   * 文稿: like the library, a place in the middle column, so the entry is a door
+   * rather than a fold. A conversation opened from below leaves it, which is
+   * what makes those rows the way back.
+   */
+  const openManuscripts = () => {
+    showManuscripts()
+  }
+
   // Starting a conversation should reveal it, even if the list was folded.
   const startChat = () => {
     if (!chatsOpen) {
@@ -258,6 +269,19 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           <Icon name="note" size="sm" />
           <span className="rail-entry-label">笔记</span>
           <span className="rail-entry-count">{notes}</span>
+        </button>
+        <button
+          type="button"
+          className={`rail-entry${viewKind === 'manuscripts' || viewKind === 'manuscript' ? ' is-active' : ''}`}
+          aria-label="文稿"
+          aria-current={
+            viewKind === 'manuscripts' || viewKind === 'manuscript' ? 'page' : undefined
+          }
+          onClick={openManuscripts}
+        >
+          <Icon name="book" size="sm" />
+          <span className="rail-entry-label">文稿</span>
+          <span className="rail-entry-count">{manuscripts.length}</span>
         </button>
       </nav>
       <div className="rail-list">

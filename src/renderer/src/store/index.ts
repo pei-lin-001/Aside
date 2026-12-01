@@ -2,9 +2,11 @@ import { create } from 'zustand'
 import { bootSlice } from './boot'
 import { browseSlice, initialMarginOpen, initialRailOpen } from './browse'
 import { fileSlice } from './file'
+import { manuscriptSlice } from './manuscripts'
 import { modelsSlice } from './models'
 import { bindNoticeSink, noticeSlice } from './notice'
 import { ALL_PAPERS } from '../papersList'
+import { ALL_MANUSCRIPTS } from '../../../shared/writing/manuscripts'
 import { papersSlice } from './papers'
 import { projectsSlice } from './projects'
 import { sessionsSlice } from './sessions'
@@ -46,7 +48,12 @@ const initialState = {
   papers: [],
   papersReady: false,
   paperFilter: ALL_PAPERS,
-  selectedPaper: null
+  selectedPaper: null,
+  manuscripts: [],
+  manuscriptsReady: false,
+  manuscriptFilter: ALL_MANUSCRIPTS,
+  manuscriptDoc: null,
+  manuscriptSave: { state: 'idle' } as const
 }
 
 export const useChat = create<Store>()((set, get, api) => ({
@@ -61,7 +68,8 @@ export const useChat = create<Store>()((set, get, api) => ({
   ...settingsSlice(set, get, api),
   ...modelsSlice(set, get, api),
   ...projectsSlice(set, get, api),
-  ...papersSlice(set, get, api)
+  ...papersSlice(set, get, api),
+  ...manuscriptSlice(set, get, api)
 }))
 
 // `reportError` lives in notice.ts and slices import it, so it cannot import

@@ -769,6 +769,28 @@ export interface Api {
   openAttachment(ref: AttachmentRef): Promise<void>
   /** The paper library: import, read, retry, delete. */
   papers: PaperApi
+  /** Manuscripts: the list, the view's document, their assets, export. */
+  writing: WritingApi
+  /**
+   * The window is closing: answer by flushing what is still unsaved. The
+   * renderer's promise gates the close (2.5 s at most, so a hung page cannot
+   * make the app unquittable).
+   */
+  onLeaving(listener: () => Promise<void> | void): () => void
+  /**
+   * The end-to-end harness's own channels: answer a native dialog, read a file
+   * the renderer only sees through the app, remove a folder behind the app's
+   * back. The handlers exist only under `ASIDE_E2E`; the bridge is here so a
+   * scenario drives the real IPC instead of reaching into the page.
+   */
+  e2e: {
+    readFile(path: string): Promise<string>
+    dir(path: string): Promise<string[]>
+    remove(path: string): Promise<boolean>
+    /** What the stubbed trash holds; the macOS trash is not writable in a test. */
+    trash(): Promise<string[]>
+    dialog(answer: { filePath?: string; paths?: string[] }): Promise<boolean>
+  }
 }
 
 export interface AppInfo {
@@ -790,4 +812,113 @@ export interface ExportResult {
   canceled?: boolean
   path?: string
   count?: number
+}
+
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
+
+/**
+ * One manuscript as the window receives it: the list's row and the view's own
+ * document, read from its folder inside a project.
+ */
+export interface ManuscriptRow {
+  projectId: string
+  folder: string
+  title: string
+  words: number
+  updatedAt: number
+}
+
+/** `document.json`: the shared manuscript contract's own file shape. */
+export interface ManuscriptDocumentFile {
+  schemaVersion: number
+  doc: unknown
+}
+
+export interface ManuscriptRecord {
+  projectId: string
+  folder: string
+  title: string
+  /** Absolute path of the manuscript folder, inside its project. */
+  path: string
+  document: ManuscriptDocumentFile
+  references: import('./writing/schema/json').Reference[]
+  /** File names inside `assets/`; an image's `src` is `assets/<name>`. */
+  assets: string[]
+  updatedAt: number
+}
+
+export interface ManuscriptProblem {
+  path: string
+  message: string
+}
+
+/** What one read of a manuscript ended in; the view draws each one differently. */
+export type ManuscriptRead =
+  | { status: 'missing' }
+  | { status: 'version'; found: unknown }
+  | { status: 'invalid'; problems: ManuscriptProblem[]; record: ManuscriptRecord }
+  | { status: 'ready'; record: ManuscriptRecord }
+
+/** What an export answered: the file it wrote and what it could not convert. */
+export interface ManuscriptExportResult {
+  canceled?: boolean
+  /** Absolute path of the main file (the .docx, .pdf, .tex, .md). */
+  path?: string
+  files?: string[]
+  /** Already in Chinese; each one a line the notice lists. */
+  warnings?: string[]
+  /** The folder the export went to, for 在访达中显示. */
+  folder?: string
+}
+
+export interface ManuscriptExportRequest {
+  format: 'docx' | 'pdf' | 'tex' | 'md'
+  projectId: string
+  folder: string
+  /** The document as the editor holds it; decoding happens in the main process. */
+  doc: unknown
+  references: import('./writing/schema/json').Reference[]
+  baseName: string
+  /** A path already chosen, when the reader retries the same export. */
+  target?: string
+}
+
+/** The manuscript half of `window.api`. */
+export interface WritingApi {
+  /** Every manuscript, or one project's; rows for the list. */
+  list(filter: { kind: 'all' } | { kind: 'project'; projectId: string }): Promise<ManuscriptRow[]>
+  create(projectId: string): Promise<ManuscriptRecord>
+  read(request: { projectId: string; folder: string }): Promise<ManuscriptRead>
+  save(request: {
+    projectId: string
+    folder: string
+    document: ManuscriptDocumentFile
+    references?: import('./writing/schema/json').Reference[]
+  }): Promise<{ title: string; updatedAt: number }>
+  /** Stores one pasted or dropped image; resolves to `assets/<hash>.<ext>`. */
+  saveAsset(request: {
+    projectId: string
+    folder: string
+    name: string
+    mime: string
+    bytes: Uint8Array
+  }): Promise<string>
+  /** `aside://manuscript/<project>/<folder>/assets/<name>`. */
+  assetUrl(projectId: string, folder: string, src: string): string
+  /** Whether a project path is a manuscript (its folder or its document.json). */
+  probe(request: {
+    projectId: string
+    path: string
+  }): Promise<{ kind: 'manuscript'; folder: string } | { kind: 'none' }>
+  /** Shows the manuscript's folder in Finder. */
+  reveal(request: { projectId: string; folder: string }): Promise<void>
+  /** Moves the manuscript's folder to the trash. */
+  trash(request: { projectId: string; folder: string }): Promise<void>
+  /** Shows one exported file in Finder. */
+  revealFile(path: string): Promise<void>
+  /** The native picker, then `.bib` / `.ris` parsed into CSL-JSON; null on cancel. */
+  pickReferenceFile(): Promise<import('./writing/schema/json').Reference[] | null>
+  export(request: ManuscriptExportRequest): Promise<ManuscriptExportResult>
 }

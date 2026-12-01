@@ -134,6 +134,12 @@
 | `Row` 的左栏入口行（`.rail-entry`） | 论文库、笔记两个去处：图标 + 名字 + 右侧计数（`--fs-2xs`，`tabular-nums`）；当前所在的一处用 `--margin-raise` 抬起，和对话行同一种说法 |
 | `LibraryView`（`LibraryView.tsx`） | 中栏的论文库：标题 + 篇数 + 导入，项目筛选行，一张浮起的纸上一行一篇；行内是题名 / `作者 · 年份` / 所属项目 / 状态；失败行带重试，删除走 `Confirm` |
 | `papersList.ts` | 论文库的纯逻辑：排序、筛选、状态文字、按事件更新列表；`tests/papersList.test.mjs` 守着 |
+| `ManuscriptsView`（`ManuscriptsView.tsx`） | 中栏的文稿列表：标题 + 篇数 + 新建文稿，项目筛选行（复用论文库那套），一张浮起的纸上一行一篇；行内是题名 / `项目 · 字数 · 相对时间`；行的更多菜单是 在访达中显示 和 删除 |
+| `ManuscriptView`（`ManuscriptView.tsx`） | 中栏的一份文稿：页眉一行（回列表、标题、`已保存`/`保存中`/`保存失败` + `重试`、`导出`），下面整块交给编辑器（编辑器自带纸面与工具条）；缺失、版本不认识、读不了三种状态各是一张纸 |
+| `writing/ReferencePicker.tsx` | 「引用文献」浮层：搜索框 + 论文库行（`paperToReference`），底部 `从 .bib / .ris 导入` |
+| `writing/exportMenu.ts` | 导出菜单的四项（Word / PDF / LaTeX / Markdown）与扩展名，一处定义 |
+| `manuscriptList.ts` | 文稿列表的列文字：`1 234 字`、`项目 · 字数 · 时间` 一行 |
+| `shared/writing/manuscripts.ts`、`writing/autosave.ts` | 文稿的纯逻辑：命名去重、标题、字数、排序筛选（`tests/manuscripts.test.mjs`），以及 800ms 去抖的保存（`tests/autosave.test.mjs`） |
 
 ## 七之二、左栏与论文库（2026-12-01）
 
@@ -142,6 +148,18 @@
 论文库占据中栏，和打开一个文件同一个位置：选一个对话就回到对话，再点 `论文库` 回到列表，列表的筛选和滚动都还在。行的状态是流水线自己给的：解析 / 整理 / 翻译带阶段和计数，完成不显示状态，失败显示原因并可重试；已完成但有段落欠账的显示 `N 段未译 · N 段待译`。点一行打开原 PDF（`aside://paper/<id>/source.pdf`，支持 Range），文件头显示论文题目而不是 id。题名这一栏在 MinerU 给出标题之前用导入时的文件名（`meta.fileName`，导入那一刻存下的 `basename`）：排在解析中的行显示 `开题报告.pdf`，不是内容哈希。
 
 截图（浅 / 深）：`/tmp/aside-e2e/shots/rail/` 下的 `rail-*.png`、`library-*.png`、`library-empty-*.png`、`library-filter-*.png`、`rail-notes-*.png`，由 `e2e/railShots.mjs` 生成。
+
+## 七之三、文稿（2026-12-01）
+
+左栏第三行是 `文稿`，和 `论文库` 同样的入口行（图标 + 名字 + 篇数）。中栏的文稿列表沿用论文库那张纸的说法：抬头一行标题、篇数、`新建文稿`，同一行项目筛选，下面一行一篇。一行说清一份文稿是什么：题名（`title` 节点的文字，空则文件夹名），第二行是 `项目 · N 字 · 相对时间`；悬停时右侧出现「更多」，菜单里是 `在访达中显示` 和 `删除`。
+
+一份文稿的视图：页眉只有一行——回列表的箭头、标题、保存状态、`导出`。保存状态是三种字（`已保存`、`保存中` 带转圈、`保存失败` + 红色 `重试`），不是一个浮出的提示。`导出` 点开是四项菜单；导出进行中按钮变成 `导出中`，不可重复按。正文和它的工具条属于编辑器（`writing/editor/editor.css` 的 `.we-*`），这一层不给纸面加样式。
+
+`引用文献` 浮层是 `--shadow-pop` 的纸面，上面一个搜索框，下面论文库的行（题名 + 作者年份），底部是 `从 .bib / .ris 导入`；导入的行带着 CSL id 附在同一个列表下面。
+
+新增的界面资源：`aside://manuscript` 自定义协议（读文稿 `assets/`），`ManuscriptsView.tsx`、`ManuscriptView.tsx`、`writing/ReferencePicker.tsx`、`writing/exportMenu.ts`、`manuscriptList.ts`，样式在 `styles.css` 的「文稿」一节（`.manuscript-*`、`.reference-*`）。没有新增图标：文稿入口用 `book`，新建用 `plus`，导出菜单的 `export`，引用用 `cite`，删除用 `trash`，更多用 `chevron`。
+
+截图（浅 / 深）：`/tmp/aside-e2e/shots/writing/` 下的 `manuscripts-*.png`、`manuscript-*.png`、`export-menu-*.png`、`reference-picker-*.png`，由 `e2e/writingShots.mjs` 生成。
 
 ## 八、样张与截图
 

@@ -1,0 +1,159 @@
+/**
+ * 边写边存 for manuscripts: one debounce per open manuscript, plus the rule for
+ * "the reader is leaving — write first".
+ *
+ * This is the one place that decides *when* a manuscript is written. The view
+ * hands over a save function after each edit; leaving the view, saving the
+ * window's layout or quitting flushes whatever is still queued. Nothing else
+ * may call `window.api.writing.save` — two writers would race, and the loser's
+ * text is the reader's.
+ *
+ * Pure enough to test: time and the save call are injected, so the debounce,
+ * the flush and the failure path are exercised without a browser.
+ */
+
+export type SaveState =
+  /** Nothing queued and nothing failed: the file matches the screen. */
+  | { state: 'idle' }
+  /** An edit is waiting for the debounce, or a write is in flight. */
+  | { state: 'saving' }
+  /** The last write failed; `retry` writes the same text again. */
+  | { state: 'failed'; message: string }
+
+/** How long the editor may go quiet before the manuscript is written. */
+export const SAVE_DELAY = 800
+
+export interface AutosaveHooks<T> {
+  /** Writes the manuscript the reader is looking at; resolves when it is on disk. */
+  save(payload: T): Promise<void>
+  /** The head's state line, and anything else that mirrors it. */
+  onState(state: SaveState): void
+  /** Injected so tests step the clock instead of sleeping. */
+  now?: () => number
+  delay?: number
+}
+
+/**
+ * One manuscript's writer.
+ *
+ * `change` is the editor's `onChange`: every keystroke replaces the queued text
+ * instead of queueing another write, so a burst of typing costs one save. A
+ * failed write keeps its text — `flush` on the way out retries it, because the
+ * reader's words must not be lost just because a disk was momentarily busy.
+ */
+export class Autosave<T = unknown> {
+  private readonly hooks: AutosaveHooks<T>
+  private timer: ReturnType<typeof setTimeout> | null = null
+  /** The manuscript waiting for the debounce; null when everything is written. */
+  private pending: T | null = null
+  /** One write at a time: a second save while one is in flight waits for it. */
+  private writing: Promise<void> | null = null
+  private disposed = false
+
+  constructor(hooks: AutosaveHooks<T>) {
+    this.hooks = hooks
+  }
+
+  /** The editor changed; the manuscript is written once the typing stops. */
+  change(payload: T): void {
+    if (this.disposed) return
+    this.pending = payload
+    this.hooks.onState({ state: 'saving' })
+    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer = setTimeout(() => {
+      this.timer = null
+      void this.write()
+    }, this.hooks.delay ?? SAVE_DELAY)
+  }
+
+  /** Writes whatever is queued, now. Resolves once it is on disk (or failed). */
+  async flush(): Promise<void> {
+    if (this.timer !== null) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    await this.write()
+  }
+
+  /** The reader retried a failed save: the same text goes out again. */
+  async retry(): Promise<void> {
+    if (this.pending === null) return
+    await this.write()
+  }
+
+  /** Nothing more will be written by this instance; a leave flushes first. */
+  dispose(): void {
+    this.disposed = true
+    if (this.timer !== null) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+  }
+
+  /** Whether anything the reader typed is still only in memory. */
+  get dirty(): boolean {
+    return this.pending !== null || this.writing !== null
+  }
+
+  private async write(): Promise<void> {
+    // A write in flight already carries the newest text it could see; waiting
+    // for it and then checking again is cheaper than two writes per keystroke
+    // burst and still writes the last one.
+    while (this.writing) await this.writing.catch(() => undefined)
+    const payload = this.pending
+    if (payload === null) return
+    this.pending = null
+    this.hooks.onState({ state: 'saving' })
+    const operation = this.hooks
+      .save(payload)
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        // The manuscript goes back into the queue: a flush on the way out
+        // retries it, and the head offers the retry button in the meantime.
+        this.pending ??= payload
+        this.hooks.onState({
+          state: 'failed',
+          message: error instanceof Error ? error.message : String(error)
+        })
+        throw error
+      })
+    this.writing = operation
+    try {
+      await operation
+    } catch {
+      // Reported through `onState`; the caller sees the state, not a rejection.
+    } finally {
+      if (this.writing === operation) this.writing = null
+    }
+    if (this.pending === null) this.hooks.onState({ state: 'idle' })
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The writer that is live on screen
+// ---------------------------------------------------------------------------
+
+/**
+ * The one autosave the view currently mounts. The store cannot import the view,
+ * and the view must not be the only thing that knows a save is pending: leaving
+ * the view, hiding the window or quitting all ask here.
+ */
+let live: Autosave<unknown> | null = null
+
+/** Registers the mounted writer; the returned function unregisters that one. */
+export function bindAutosave<T>(writer: Autosave<T>): () => void {
+  live = writer as Autosave<unknown>
+  return () => {
+    if (live === writer) live = null
+  }
+}
+
+/** Writes whatever the editor has queued, if it is still there. */
+export async function flushAutosave(): Promise<void> {
+  await live?.flush()
+}
+
+/** Whether the screen holds text that is not on disk yet. */
+export function autosaveDirty(): boolean {
+  return live?.dirty ?? false
+}

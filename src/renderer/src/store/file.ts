@@ -267,6 +267,18 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
         get().notify('文件不在了')
         return
       }
+      if (probe.kind === 'dir' || relative.endsWith('document.json')) {
+        // 文稿: a folder holding a `document.json`, or that file, is a
+        // manuscript, not a directory to browse. Asking first keeps every other
+        // folder on the browse path.
+        const manuscript = await window.api.writing
+          .probe({ projectId, path: relative })
+          .catch(() => ({ kind: 'none' as const }))
+        if (manuscript.kind === 'manuscript') {
+          await get().openManuscript({ projectId, folder: manuscript.folder })
+          return
+        }
+      }
       if (probe.kind === 'dir') {
         // A folder path is a browse step: the popover opens on that folder.
         get().openBrowser(projectId, relative)

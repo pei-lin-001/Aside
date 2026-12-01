@@ -8454,6 +8454,326 @@ button.crumb:hover {
   color: var(--ink-3);
 }
 
+/* ---------------------------------------------------------------------------
+   文稿：写作列表与文稿视图。
+
+   The list reuses the library's page grammar on purpose: both answer "which of
+   these do I open next". The row's second line carries the manuscript's own
+   data (project · 字数 · last write), never a hint about what a manuscript is.
+
+   The view's head is one line: title, save state, 导出. The editor owns the
+   sheet below it (`writing/editor/editor.css`); this file only places the head
+   and the three states the document can be in.
+--------------------------------------------------------------------------- */
+
+.manuscript-head {
+  padding-bottom: 4px;
+}
+
+.manuscript-head-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(var(--col) + 64px);
+  padding-inline: 32px;
+  margin-inline: auto;
+  -webkit-app-region: no-drag;
+}
+
+/* The way back to the list: one chevron, no label. */
+.manuscript-back {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.manuscript-back:hover {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.manuscript-head-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--read);
+  font-size: var(--fs-title-sm);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+/* 已保存 / 保存中 / 保存失败: a state line, so it never shifts the title. */
+.manuscript-save {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 64px;
+  justify-content: flex-end;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.manuscript-save.is-failed {
+  color: var(--danger);
+}
+
+.manuscript-retry {
+  font-size: var(--fs-2xs);
+  color: var(--danger);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.manuscript-export {
+  flex: 0 0 auto;
+}
+
+.manuscript-export-menu {
+  min-width: 168px;
+}
+
+.manuscript-export-ext {
+  flex: 0 0 auto;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The editor is a column of its own (`writing/editor/editor.css`): the view
+   gives it everything below the head and never wraps it in a scroller. */
+.manuscript-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.manuscript-mount {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.manuscript-scroll {
+  display: flex;
+  flex-direction: column;
+  padding-top: 12px;
+}
+
+/* 文稿文件夹不在了 / 版本打不开 / 读不了: what happened, then the way back. */
+.manuscript-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(var(--col) + 64px);
+  margin: 16px auto;
+  padding: 32px 24px;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  text-align: center;
+}
+.manuscript-state p {
+  margin: 0;
+}
+.manuscript-state[data-state='missing'] p,
+.manuscript-state[data-state='version'] p,
+.manuscript-state[data-state='error'] p {
+  color: var(--danger);
+}
+
+/* The validator's findings, above the sheet: one line each, quiet. */
+.manuscript-problems {
+  flex: 0 0 auto;
+  max-width: calc(var(--col) + 64px);
+  margin: 8px auto;
+  padding: 8px 16px;
+  border-radius: var(--r-sm);
+  background: var(--danger-wash);
+  color: var(--danger);
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+}
+.manuscript-problems p {
+  margin: 0;
+}
+
+/* 引用: the picker is a small sheet over the page, not a page of its own. */
+.reference-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 48px 24px;
+  background: var(--scrim);
+}
+
+.reference-sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 48px));
+  max-height: min(640px, calc(100vh - 96px));
+  padding: 18px 18px 16px;
+  border-radius: var(--r-lg);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+}
+
+.reference-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 4px;
+  color: var(--ink-3);
+}
+
+.reference-title {
+  flex: 1;
+  margin: 0;
+  font-family: var(--read);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.reference-close {
+  display: grid;
+  place-items: center;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.reference-close:hover {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.reference-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 4px 8px;
+  padding: 0 10px;
+  height: var(--ctl);
+  border-radius: var(--r-sm);
+  background: var(--margin-raise);
+  color: var(--ink-3);
+}
+
+.reference-input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  outline: none;
+}
+
+.reference-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0;
+}
+
+.reference-imported {
+  flex: 0 0 auto;
+  max-height: 200px;
+  margin-top: 8px;
+  border-top: 1px solid var(--hair);
+}
+
+.reference-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  transition: background var(--motion-instant) var(--ease-out);
+}
+.reference-row:hover,
+.reference-row:focus-visible {
+  background: var(--fill-hover);
+}
+
+.reference-row-title {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+
+.reference-row-byline {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+
+.reference-empty {
+  margin: 0;
+  padding: 8px;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
+.reference-foot {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px 0;
+  border-top: 1px solid var(--hair);
+}
+
+.reference-error {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  color: var(--danger);
+}
+
+.manuscript-menu-danger:hover {
+  color: var(--danger);
+}
+
+.manuscript-meta {
+  max-width: 260px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* --- calm ----------------------------------------------------------------
    The one place reduced motion is decided, declared last so nothing above can
    out-order it. Calm is not stillness: travel, scale, height and every loop

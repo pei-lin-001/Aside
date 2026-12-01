@@ -26,7 +26,9 @@ export interface PaneThread {
 }
 
 export function rightPane(input: {
-  view: { kind: 'conversation' | 'file' | 'library' }
+  // A manuscript fills the middle column like a file; the right column's own
+  // rules only ask whether a document is open, so the two share this shape.
+  view: { kind: 'conversation' | 'file' | 'library' | 'manuscripts' | 'manuscript' }
   focusThreadId: string | null
   mainThreadId: string
   /** The reader opened the conversation layer beside the file. */
