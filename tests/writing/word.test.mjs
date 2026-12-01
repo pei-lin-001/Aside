@@ -7,7 +7,8 @@ import { unzipSync, strFromU8 } from 'fflate'
 import { buildDocx, exportDocx } from '../../src/main/writing/export/word/index.ts'
 import { fixOmml, latexToOmml, markUpright, stripMpadded } from '../../src/main/writing/export/word/omml.ts'
 import { fitImage, imageSize, loadImage } from '../../src/main/writing/export/word/assets.ts'
-import { paragraphStyles, STYLE_PRESETS, textWidthPx } from '../../src/main/writing/export/word/styles.ts'
+import { paragraphStyles, A4, MARGIN, TEXT_WIDTH, STYLE_PRESETS, textWidthPx, wordStyleOptions } from '../../src/main/writing/export/word/styles.ts'
+import { resolveLayout } from '../../src/main/writing/export/layout.ts'
 import { anchorName } from '../../src/shared/writing/citations/index.ts'
 import { manuscriptSchema as schema } from '../../src/shared/writing/schema/schema.ts'
 import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
@@ -137,6 +138,43 @@ test('the English preset is Times New Roman 12pt throughout, bold headings, no i
   assert.ok(heading.includes('w:eastAsia="Times New Roman"'))
   assert.ok(heading.includes('<w:b/>'), 'English headings are bold')
   assert.ok(!heading.includes('w:b w:val="false"'))
+})
+
+test('the Word preset is the shared layout, with Word’s font names for the two roles', () => {
+  for (const lang of ['zh', 'en']) {
+    const layout = resolveLayout(lang)
+    assert.deepEqual(wordStyleOptions(layout), STYLE_PRESETS[lang])
+    assert.equal(STYLE_PRESETS[lang].bodySizePt, layout.bodySizePt)
+    assert.deepEqual([...STYLE_PRESETS[lang].headingSizesPt], [...layout.headingSizesPt])
+    assert.equal(STYLE_PRESETS[lang].lineSpacing, layout.lineSpacing)
+    assert.equal(STYLE_PRESETS[lang].firstLineIndentChars, layout.firstLineIndentChars)
+    assert.equal(STYLE_PRESETS[lang].headingBold, layout.headingBold)
+  }
+  // 宋体 body with Times for Latin; 黑体 headings on both scripts.
+  assert.deepEqual([STYLE_PRESETS.zh.bodyFontEastAsia, STYLE_PRESETS.zh.bodyFontLatin], ['SimSun', 'Times New Roman'])
+  assert.deepEqual(
+    [STYLE_PRESETS.zh.headingFontEastAsia, STYLE_PRESETS.zh.headingFontLatin],
+    ['SimHei', 'SimHei']
+  )
+  for (const key of ['bodyFontLatin', 'bodyFontEastAsia', 'headingFontLatin', 'headingFontEastAsia']) {
+    assert.equal(STYLE_PRESETS.en[key], 'Times New Roman', `English ${key}`)
+  }
+  // The role → name table is Word's alone: a layout that swaps the roles swaps
+  // the faces Word writes, which a hard-coded preset could not do.
+  const swapped = wordStyleOptions({ ...resolveLayout('zh'), fonts: { body: 'sans', heading: 'serif' } })
+  assert.equal(swapped.bodyFontEastAsia, 'SimHei')
+  assert.equal(swapped.headingFontEastAsia, 'SimSun')
+})
+
+test('layout numbers reach the stylesheet, so the .docx and the PDF cannot drift', () => {
+  const options = wordStyleOptions(resolveLayout('zh', { bodySizePt: 10, lineSpacing: 2, headingSizesPt: [18, 16, 14] }))
+  const styleOf = (id) => paragraphStyles(options).find((style) => style.id === id)
+  const normal = styleOf('Normal')
+  assert.equal(normal.run.size, 20, '10 pt body is 20 half-points')
+  assert.equal(normal.paragraph.spacing.line, 480, '2× line spacing is 480 twips')
+  assert.equal(normal.paragraph.indent.firstLine, 400, '2 characters × 10 pt × 20 twips')
+  assert.equal(styleOf('Heading1').run.size, 36)
+  assert.equal(styleOf('Title').run.size, 36)
 })
 
 test('the page is A4 with 2.5 cm margins and a centred page number', async () => {

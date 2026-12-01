@@ -5,24 +5,39 @@
  * Everything goes through style ids Word already knows (Normal, Heading 1–3,
  * Caption, List Paragraph, Quote, Footnote Text…), so the navigation pane, the
  * TOC field and "change the style, the whole document follows" keep working.
- * The two presets are the standard A4 defaults from docs/plan/writing.md;
- * a user-facing settings page will later edit these numbers, which is why they
- * are one plain object rather than baked into the writer.
+ * The numbers are not written here: they come from the shared layout
+ * (`export/layout.ts`), the same one the PDF and the LaTeX export read. This
+ * file adds the one thing that is Word's alone — font names — and turns the
+ * result into named paragraph styles.
  */
 import { AlignmentType, LineRuleType, type IParagraphStyleOptions } from 'docx'
 import type { Lang } from '../../../../shared/writing/schema/numbering.ts'
+import { LAYOUTS, MARGIN_CM, PAGE, type FontRole, type Layout } from '../layout.ts'
 
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 
-/** A4 in twips: 210 × 297 mm. */
-export const A4 = { width: 11906, height: 16838 }
-/** 2.5 cm in twips. */
-export const MARGIN = 1417
-/** Twips per centimetre. */
-export const TWIP_PER_CM = 567
-/** The text column: page width minus both margins, in twips. */
+/** Twips per millimetre: 1440 to the inch, 25.4 mm to the inch. */
+const TWIP_PER_MM = 1440 / 25.4
+
+/** A4 in twips, rounded once from the shared page size. */
+export const A4 = {
+  width: Math.round(PAGE.widthMm * TWIP_PER_MM),
+  height: Math.round(PAGE.heightMm * TWIP_PER_MM)
+}
+/**
+ * The layout's 2.5 cm margin in twips. Converted from millimetres on purpose:
+ * `2.5 × 567` rounds to 1418, one twip off what Word itself writes.
+ */
+export const MARGIN = Math.round(MARGIN_CM * 10 * TWIP_PER_MM)
+/** Twips per centimetre, for the indents Word stores in twips. */
+export const TWIP_PER_CM = Math.round(10 * TWIP_PER_MM)
+/**
+ * The text column: page width minus both margins, in twips. Kept as that
+ * difference rather than converted from the layout's 16 cm, which rounds to
+ * 9071 — the sheet Word lays out is exactly A4 minus its margins.
+ */
 export const TEXT_WIDTH = A4.width - 2 * MARGIN
 /** The text block's height, in twips. */
 export const TEXT_HEIGHT = A4.height - 2 * MARGIN
@@ -64,37 +79,51 @@ export interface WordStyleOptions {
 }
 
 /**
- * The standard A4 presets. Chinese: 宋体 12pt body, 黑体 headings, 2-character
- * first-line indent. English: Times New Roman 12pt throughout, bold headings,
- * no indent.
+ * The shared layout's font roles as Word font names.
+ *
+ * Chinese body text is 宋体 for Chinese and Times for Latin; headings are 黑体
+ * on both scripts, like the PDF's heading face, which carries its own Latin
+ * letters. English uses Times New Roman throughout.
  */
-export const STYLE_PRESETS: Record<Lang, WordStyleOptions> = {
+const WORD_FONTS: Record<Lang, Record<FontRole, { latin: string; eastAsia: string }>> = {
   zh: {
-    lang: 'zh',
-    bodyFontLatin: 'Times New Roman',
-    bodyFontEastAsia: 'SimSun',
-    headingFontLatin: 'SimHei',
-    headingFontEastAsia: 'SimHei',
-    bodySizePt: 12,
-    headingSizesPt: [16, 14, 12],
-    titleSizePt: 18,
-    headingBold: false,
-    lineSpacing: 1.5,
-    firstLineIndentChars: 2
+    serif: { latin: 'Times New Roman', eastAsia: 'SimSun' },
+    sans: { latin: 'SimHei', eastAsia: 'SimHei' }
   },
   en: {
-    lang: 'en',
-    bodyFontLatin: 'Times New Roman',
-    bodyFontEastAsia: 'Times New Roman',
-    headingFontLatin: 'Times New Roman',
-    headingFontEastAsia: 'Times New Roman',
-    bodySizePt: 12,
-    headingSizesPt: [16, 14, 12],
-    titleSizePt: 18,
-    headingBold: true,
-    lineSpacing: 1.5,
-    firstLineIndentChars: 0
+    serif: { latin: 'Times New Roman', eastAsia: 'Times New Roman' },
+    sans: { latin: 'Times New Roman', eastAsia: 'Times New Roman' }
   }
+}
+
+/** A shared layout in Word's terms: the same numbers, names for the two roles. */
+export function wordStyleOptions(layout: Layout): WordStyleOptions {
+  const body = WORD_FONTS[layout.lang][layout.fonts.body]
+  const heading = WORD_FONTS[layout.lang][layout.fonts.heading]
+  return {
+    lang: layout.lang,
+    bodyFontLatin: body.latin,
+    bodyFontEastAsia: body.eastAsia,
+    headingFontLatin: heading.latin,
+    headingFontEastAsia: heading.eastAsia,
+    bodySizePt: layout.bodySizePt,
+    headingSizesPt: layout.headingSizesPt,
+    titleSizePt: layout.titleSizePt,
+    headingBold: layout.headingBold,
+    lineSpacing: layout.lineSpacing,
+    firstLineIndentChars: layout.firstLineIndentChars
+  }
+}
+
+/**
+ * The standard A4 presets, derived from the layout so the .docx and the PDF
+ * cannot drift apart: a number moves in one place. Chinese: 宋体 12pt body,
+ * 黑体 headings, 2-character first-line indent. English: Times New Roman 12pt
+ * throughout, bold headings, no indent.
+ */
+export const STYLE_PRESETS: Record<Lang, WordStyleOptions> = {
+  zh: wordStyleOptions(LAYOUTS.zh),
+  en: wordStyleOptions(LAYOUTS.en)
 }
 
 export function resolveStyles(lang: Lang, overrides: Partial<WordStyleOptions> = {}): WordStyleOptions {
