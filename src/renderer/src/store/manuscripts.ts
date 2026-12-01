@@ -1,7 +1,8 @@
 import { describeError } from '../../../shared/errors'
-import { canOpenProjectFile, sessionProjectId } from '../../../shared/docRef'
+import { sessionProjectId } from '../../../shared/docRef'
 import type { ManuscriptRecord, ManuscriptRow } from '../../../shared/types'
 import { resolveManuscriptFilter } from '../../../shared/writing/manuscripts'
+import { followProject } from '../manuscriptOpen'
 import { flushAutosave } from '../writing/autosave'
 import { reportError } from './notice'
 import type { ManuscriptSlice, SliceCreator } from './types'
@@ -78,26 +79,47 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
     await get().openManuscript({ projectId, folder: record.folder }, record)
   },
 
+  /**
+   * 文稿 is a place of its own, like the library: opening one from the list
+   * must not depend on which conversation happens to be open. The window
+   * follows the manuscript's project first — the conversation already there,
+   * that project's latest one, or a new one when the project has none.
+   */
   async openManuscript(ref, record) {
-    // A manuscript belongs to its project, exactly like a file: another
-    // project's manuscript is not opened from here.
-    if (!canOpenProjectFile(get().session, ref.projectId)) return
     const key = `manuscript:${ref.projectId}:${ref.folder}`
     // Already open: keep the editor, its selection and its undo history.
-    if (get().manuscriptDoc?.key === key) {
-      set({ view: { kind: 'manuscript', doc: ref } })
-      return
-    }
+    const same = get().manuscriptDoc?.key === key
     // A save still queued for the manuscript being left has to land before the
     // next one takes the screen; the debounce is owned by `autosave.ts`.
-    await get().flushManuscript()
+    if (!same) await get().flushManuscript()
+    // A row whose project is gone has no conversation to show either; the read
+    // below reports what happened to the folder, and no conversation is made
+    // for a project that is not in the list anymore.
+    if (get().projects.some((project) => project.id === ref.projectId))
+      await followProject(
+        { session: get().session, projectId: ref.projectId, conversations: get().sessions },
+        {
+          // The middle column is the manuscript's in a moment: the switch must
+          // not put the project's last file there on the way, and a quiet read
+          // failure becomes a new conversation rather than a notice about one.
+          open: (id) => get().openSession(id, { quiet: true, keepMiddle: true }),
+          start: (projectId) => get().newSession(projectId, { keepMiddle: true })
+        }
+      )
+    if (same) {
+      set({ view: { kind: 'manuscript', doc: ref }, openDoc: null })
+      return
+    }
     set({
       view: { kind: 'manuscript', doc: ref },
       manuscriptDoc: { key, ref, status: record ? 'ready' : 'loading', record },
       manuscriptSave: { state: 'idle' },
       convoOpen: window.innerWidth >= 1040,
       browser: null,
-      quickOpen: false
+      quickOpen: false,
+      // The manuscript is the open document; a file left open behind the list
+      // is not, and the right column's aside must not read its text.
+      openDoc: null
     })
     if (!record) await get().readManuscript(ref)
   },

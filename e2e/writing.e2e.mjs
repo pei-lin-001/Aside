@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 
@@ -31,23 +32,65 @@ async function documentSays(page, path, needle, timeout = 8000) {
   }
 }
 
-async function boot(t, label, { seed } = {}) {
+async function boot(t, label, { seed, session = true } = {}) {
   const app = await launchApp({
     label,
     seed: async ({ userData, fake, folder }) => {
       await writeSettings(userData, SETTINGS(fake))
-      await writeSession(userData, makeSession({ id: 'conv-a', title: '写作', projectId: 'p1' }))
+      // A window that starts with nothing open is a reader who has not typed
+      // anything yet: the app's own empty conversation, no project.
+      if (session)
+        await writeSession(userData, makeSession({ id: 'conv-a', title: '写作', projectId: 'p1' }))
       // `folder` is the project (the harness's own notes.md, second.md, code.ts
       // are in it); `mkdtemp` keeps each launch's manuscripts apart.
       const project = await makeFolder(folder, 'manuscripts')
       await writeProject(userData, projectRow({ id: 'p1', name: 'NOBLE', root: project }))
-      return { project, ...(seed ? await seed({ userData, root: project, fake }) : {}) }
+      return { project, ...(seed ? await seed({ userData, root: project, folder, fake }) : {}) }
     }
   })
   t.after(() => app.close())
   const page = app.page
   await page.waitForSelector('.rail-mark', { timeout: 20000 })
   return { app, page }
+}
+
+/** The session file a just-started conversation writes, once it is on disk. */
+async function sessionFile(userData, id, timeout = 8000) {
+  const path = join(userData, 'sessions', `${id}.json`)
+  const deadline = Date.now() + timeout
+  for (;;) {
+    try {
+      return JSON.parse(await readFile(path, 'utf8'))
+    } catch (error) {
+      if (Date.now() > deadline) throw error
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+}
+
+/** Waits until the rail's active conversation is `id`; the row follows the store. */
+async function waitForSession(page, id) {
+  await page.waitForFunction(
+    (sessionId) =>
+      document.querySelector('.rail-item.is-active')?.getAttribute('data-session-id') === sessionId,
+    id,
+    { timeout: 10000 }
+  )
+  return id
+}
+
+/** Waits until a conversation other than `id` is active, and names it. */
+async function waitForOtherSession(page, id) {
+  await page.waitForFunction(
+    (sessionId) => {
+      const active = document.querySelector('.rail-item.is-active')
+      const current = active?.getAttribute('data-session-id')
+      return Boolean(current) && current !== sessionId
+    },
+    id,
+    { timeout: 10000 }
+  )
+  return page.locator('.rail-item.is-active').getAttribute('data-session-id')
 }
 
 const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
@@ -295,6 +338,175 @@ test('Esc：文稿视图里不关视图，浮层里的 Esc 只关浮层', { time
     assert.ok(await page.locator('.we-page').count())
   } catch (error) {
     console.log(await app.screenshot('writing-escape-fail'))
+    throw error
+  }
+})
+
+/**
+ * 文稿 is a place of the left rail, beside the paper library: opening one is
+ * the list's to decide, not the conversation that happens to be on screen.
+ * These three scenarios are the reader's report — a click that did nothing
+ * whenever no conversation, or another project's conversation, was open.
+ */
+
+test('没有打开的对话：新建文稿直接进编辑器，能写字', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-idle', { session: false })
+  try {
+    // The app opens on its own empty conversation: no project, no question.
+    await page.waitForSelector('.composer-page textarea.composer-input', { timeout: 20000 })
+    await openList(page, 0)
+    await page.locator('.library-import').click()
+    await page.waitForSelector('.we-page', { timeout: 10000 })
+
+    // The conversation beside the manuscript belongs to the manuscript's
+    // project now: its blank input box, and a row inside that project.
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.margin textarea.composer-input')?.getAttribute('placeholder') ===
+        '问点什么…',
+      undefined,
+      { timeout: 10000 }
+    )
+    await page.waitForFunction(
+      () => document.querySelector('.rail-item.is-active')?.classList.contains('rail-item-nested'),
+      undefined,
+      { timeout: 10000 }
+    )
+    assert.equal(
+      await page
+        .locator('.rail-item.is-active')
+        .evaluate((row) => row.classList.contains('rail-item-nested')),
+      true,
+      '新对话不在文稿的项目里'
+    )
+
+    await page.locator('.we-page p').last().click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('刚建的一份。')
+    await documentSays(page, join(app.seed.project, '文稿', '未命名文稿', 'document.json'), '刚建的一份。')
+  } catch (error) {
+    console.log(await app.screenshot('writing-idle-fail'))
+    throw error
+  }
+})
+
+test('对话在项目 A：打开项目 B 的文稿，右侧是 B 最近的对话', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-other-project', {
+    seed: async ({ userData, root, folder }) => {
+      const other = await makeFolder(folder, 'manuscripts-b')
+      await writeProject(userData, [
+        projectRow({ id: 'p1', name: 'NOBLE', root }),
+        projectRow({ id: 'p2', name: 'HSISR', root: other })
+      ])
+      await writeManuscript(other, 'B 的文稿', manuscript('B 的文稿', 'B 的正文'))
+      // Two conversations in B: opening its manuscript must pick the latest.
+      await writeSession(
+        userData,
+        makeSession({
+          id: 'conv-old',
+          title: 'B 早先的对话',
+          projectId: 'p2',
+          createdAt: 1000,
+          updatedAt: 1000,
+          nodes: { u: { id: 'u', role: 'user', content: 'B 较早的一问' } }
+        })
+      )
+      await writeSession(
+        userData,
+        makeSession({
+          id: 'conv-new',
+          title: 'B 最近的对话',
+          projectId: 'p2',
+          createdAt: 2000,
+          updatedAt: 2000,
+          nodes: { v: { id: 'v', role: 'user', content: 'B 最近的一问' } }
+        })
+      )
+      return {}
+    }
+  })
+  try {
+    // The window starts in project A; the manuscript is B's.
+    await page.waitForFunction(
+      () => document.querySelector('.rail-item.is-active')?.getAttribute('data-session-id') === 'conv-a',
+      undefined,
+      { timeout: 10000 }
+    )
+    await openList(page, 1)
+    await page
+      .locator('.manuscript-row[data-manuscript-folder="B 的文稿"] .library-main')
+      .click()
+    await page.waitForSelector('.we-page', { timeout: 10000 })
+
+    assert.equal(await waitForSession(page, 'conv-new'), 'conv-new', '右侧不是 B 最近的对话')
+    await page.waitForFunction(
+      () => document.querySelector('.margin')?.textContent?.includes('B 最近的一问'),
+      undefined,
+      { timeout: 10000 }
+    )
+    const margin = await page.locator('.margin').innerText()
+    assert.equal(margin.includes('B 较早的一问'), false, '右侧开的是 B 较早的对话')
+    assert.equal(
+      await page.locator('.margin textarea.composer-input').getAttribute('placeholder'),
+      '问点什么…'
+    )
+  } catch (error) {
+    console.log(await app.screenshot('writing-other-project-fail'))
+    throw error
+  }
+})
+
+test('项目 B 没有对话：右侧是 B 的新对话空白输入框', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-new-project-convo', {
+    seed: async ({ userData, root, folder }) => {
+      const other = await makeFolder(folder, 'manuscripts-b')
+      await writeProject(userData, [
+        projectRow({ id: 'p1', name: 'NOBLE', root }),
+        projectRow({ id: 'p2', name: 'HSISR', root: other })
+      ])
+      await writeManuscript(other, 'B 的文稿', manuscript('B 的文稿', 'B 的正文'))
+      return {}
+    }
+  })
+  try {
+    await openList(page, 1)
+    await page
+      .locator('.manuscript-row[data-manuscript-folder="B 的文稿"] .library-main')
+      .click()
+    await page.waitForSelector('.we-page', { timeout: 10000 })
+
+    // A blank conversation for B, with the input box the reader types into.
+    const id = await waitForOtherSession(page, 'conv-a')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.margin textarea.composer-input')?.getAttribute('placeholder') ===
+        '问点什么…',
+      undefined,
+      { timeout: 10000 }
+    )
+    const session = await sessionFile(app.userData, id)
+    assert.equal(session.projectId, 'p2', '新对话不在文稿的项目里')
+    assert.deepEqual(session.nodes, {}, '新对话不该带着消息')
+
+    // A closed layer comes back from the head's 对话, exactly as on a file.
+    await page.locator('.margin .close[aria-label="关闭对话"]').click()
+    const talk = page.locator('.manuscript-head .file-act')
+    await talk.waitFor({ timeout: 5000 })
+    await talk.click()
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.margin textarea.composer-input')?.getAttribute('placeholder') ===
+        '问点什么…',
+      undefined,
+      { timeout: 10000 }
+    )
+    assert.equal(
+      await page.locator('.rail-item.is-active').getAttribute('data-session-id'),
+      id,
+      '叫回右栏换了对话'
+    )
+  } catch (error) {
+    console.log(await app.screenshot('writing-new-project-convo-fail'))
     throw error
   }
 })

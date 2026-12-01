@@ -139,7 +139,7 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     }
   },
 
-  async newSession(projectId) {
+  async newSession(projectId, options) {
     // A running conversation is parked, never stopped: it keeps streaming in
     // the background and the reader can come back to it.
     switchSeq += 1
@@ -152,7 +152,9 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       settingsOpen: false,
       quickOpen: false
     })
-    void get().syncProjectFile(projectId)
+    // `keepMiddle` is for a caller that is about to put its own document in the
+    // middle column; the project's last file must not flash there on the way.
+    if (!options?.keepMiddle) void get().syncProjectFile(projectId)
     // A quote's jump is a place in the file that was on screen; a switch to
     // another session must not carry it over (see `dropStaleJump`).
     dropStaleJump(get)
@@ -171,7 +173,8 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     if (before.session?.id === id) {
       // The library is a column opened beside this conversation, not another
       // conversation: asking for this one again is the way back to it.
-      if (before.view.kind === 'library') set({ view: { kind: 'conversation' } })
+      if (before.view.kind === 'library' && !options?.keepMiddle)
+        set({ view: { kind: 'conversation' } })
       get().updateSettings({ activeSessionId: id })
       return true
     }
@@ -191,7 +194,9 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
         focusThreadId: null,
         quickOpen: false
       })
-      void get().syncProjectFile(sessionProjectId(adopted))
+      // The middle column follows the project, not the conversation — unless
+      // the caller is about to put its own document there (`keepMiddle`).
+      if (!options?.keepMiddle) void get().syncProjectFile(sessionProjectId(adopted))
       dropStaleJump(get)
       get().updateSettings({ activeSessionId: id })
       if (adopted.doc?.kind === 'file') void reopenDocument(get, adopted.id, adopted.doc)
@@ -231,8 +236,9 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       const shown = nowAdopted ?? session
       // The middle column follows the project, not the conversation: a switch
       // inside it keeps the file, leaving it closes or restores one. Only then
-      // is a quote's jump measured against what is actually on screen.
-      void get().syncProjectFile(sessionProjectId(shown))
+      // is a quote's jump measured against what is actually on screen — unless
+      // the caller is about to put its own document there (`keepMiddle`).
+      if (!options?.keepMiddle) void get().syncProjectFile(sessionProjectId(shown))
       dropStaleJump(get)
       get().updateSettings({ activeSessionId: id })
       if (shown.doc?.kind === 'file') void reopenDocument(get, shown.id, shown.doc)

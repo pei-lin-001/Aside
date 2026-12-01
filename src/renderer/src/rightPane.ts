@@ -1,11 +1,12 @@
 /**
  * What the right column shows, decided in one pure place.
  *
- * The right column is the conversation the file was opened beside: the reader's
- * focus when there is one, otherwise — while a file fills the middle column and
- * the conversation layer is open — the main conversation itself. Closing the
- * file drops the layer with it, because a conversation with nothing focused
- * belongs in the middle column, not shown twice.
+ * The right column is the conversation the document was opened beside: the
+ * reader's focus when there is one, otherwise — while a file or a manuscript
+ * fills the middle column and the conversation layer is open — the main
+ * conversation itself. Closing the document drops the layer with it, because a
+ * conversation with nothing focused belongs in the middle column, not shown
+ * twice.
  *
  * The third layer is the branch bar with nothing focused: the conversation's
  * own list of branches. It is not a conversation, so it carries no thread id —
@@ -39,9 +40,9 @@ export function rightPane(input: {
   // A focused aside is what the reader is reading, whatever the middle column
   // shows: opening a file never moves the right column's focus (Q1).
   if (input.focusThreadId) return { threadId: input.focusThreadId, layer: 'aside' }
-  // Nothing focused beside a file: the layer is the conversation itself, and
-  // only while the reader has it open.
-  if (input.view.kind === 'file' && input.convoOpen)
+  // Nothing focused beside a document (a file or a manuscript): the layer is
+  // the conversation itself, and only while the reader has it open.
+  if ((input.view.kind === 'file' || input.view.kind === 'manuscript') && input.convoOpen)
     return { threadId: input.mainThreadId, layer: 'conversation' }
   // The bar the reader opened, with no branch picked: the conversation's list.
   if (input.marginOpen) return { layer: 'branches' }

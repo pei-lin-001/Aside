@@ -184,12 +184,17 @@ interface Store {
   manuscriptSave: SaveState
 
   boot(): Promise<void>
-  newSession(projectId?: string): Promise<void>
+  /**
+   * Starts a conversation. `keepMiddle`: the caller puts its own document in
+   * the middle column right after, so the switch must not show the project's
+   * last file there on the way.
+   */
+  newSession(projectId?: string, options?: { keepMiddle?: boolean }): Promise<void>
   addProject(): Promise<void>
   removeProject(id: string): Promise<void>
   approveTool(callId: string, allow: boolean): void
   /** Resolves false when the file could not be opened; `quiet` skips the notice. */
-  openSession(id: string, options?: { quiet?: boolean }): Promise<boolean>
+  openSession(id: string, options?: { quiet?: boolean; keepMiddle?: boolean }): Promise<boolean>
   removeSession(id: string): Promise<void>
   /** Resolves false when nothing was sent, so the composer keeps the draft. */
   send(

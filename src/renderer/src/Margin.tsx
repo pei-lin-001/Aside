@@ -30,10 +30,10 @@ import { useChat } from './store'
 const MIN = 330
 const MAX = 800
 /**
- * What a window must still hold beside the rail: a file keeps its reading page
- * (the sheet has its own padding on top), a conversation its own column. With a
- * file open the right column gives way first, so the middle column is never the
- * one that gets squeezed to nothing.
+ * What a window must still hold beside the rail: a document keeps its reading
+ * page (the sheet has its own padding on top), a conversation its own column.
+ * With a document open the right column gives way first, so the middle column
+ * is never the one that gets squeezed to nothing.
  */
 const FILE_RESERVE = 700
 const PAGE_RESERVE = 480
@@ -135,15 +135,19 @@ export function Margin() {
     useShallow((s) => (s.session && asideId ? inheritedNodes(s.session, asideId) : NO_NODES))
   )
   // A width remembered from a wider window must not squeeze the main column.
-  // The reserve follows the view: opening a file takes room back from the
-  // conversation column instead of from the sheet.
+  // The reserve follows the view: opening a document (a file or a manuscript)
+  // takes room back from the conversation column instead of from the page.
   const clampWidth = useCallback(
     (value: number) =>
       Math.min(
         Math.max(value, MIN),
         Math.min(
           MAX,
-          Math.max(MIN, window.innerWidth - (view.kind === 'file' ? FILE_RESERVE : PAGE_RESERVE))
+          Math.max(
+            MIN,
+            window.innerWidth -
+              (view.kind === 'file' || view.kind === 'manuscript' ? FILE_RESERVE : PAGE_RESERVE)
+          )
         )
       ),
     [view.kind]

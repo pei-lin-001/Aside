@@ -135,7 +135,7 @@
 | `LibraryView`（`LibraryView.tsx`） | 中栏的论文库：标题 + 篇数 + 导入，项目筛选行，一张浮起的纸上一行一篇；行内是题名 / `作者 · 年份` / 所属项目 / 状态；失败行带重试，删除走 `Confirm` |
 | `papersList.ts` | 论文库的纯逻辑：排序、筛选、状态文字、按事件更新列表；`tests/papersList.test.mjs` 守着 |
 | `ManuscriptsView`（`ManuscriptsView.tsx`） | 中栏的文稿列表：标题 + 篇数 + 新建文稿，项目筛选行（复用论文库那套），一张浮起的纸上一行一篇；行内是题名 / `项目 · 字数 · 相对时间`；行的更多菜单是 在访达中显示 和 删除 |
-| `ManuscriptView`（`ManuscriptView.tsx`） | 中栏的一份文稿：页眉一行（回列表、标题、`已保存`/`保存中`/`保存失败` + `重试`、`导出`），下面整块交给编辑器（编辑器自带纸面与工具条）；缺失、版本不认识、读不了三种状态各是一张纸 |
+| `ManuscriptView`（`ManuscriptView.tsx`） | 中栏的一份文稿：页眉一行（回列表、标题、`已保存`/`保存中`/`保存失败` + `重试`、右栏收起时的 `对话`、`导出`），下面整块交给编辑器（编辑器自带纸面与工具条）；缺失、版本不认识、读不了三种状态各是一张纸 |
 | `writing/ReferencePicker.tsx` | 「引用文献」浮层：搜索框 + 论文库行（`paperToReference`），底部 `从 .bib / .ris 导入` |
 | `writing/exportMenu.ts` | 导出菜单的四项（Word / PDF / LaTeX / Markdown）与扩展名，一处定义 |
 | `manuscriptList.ts` | 文稿列表的列文字：`1 234 字`、`项目 · 字数 · 时间` 一行 |

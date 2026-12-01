@@ -51,6 +51,12 @@ export function ManuscriptView({
   const setSave = useChat((s) => s.setManuscriptSave)
   const showList = useChat((s) => s.showManuscripts)
   const closeManuscript = useChat((s) => s.closeManuscript)
+  // A manuscript fills the middle column like a file, so the right column is
+  // the conversation beside it — and the way back to it when it is closed is
+  // the same quiet 对话 the file head shows.
+  const convoOpen = useChat((s) => s.convoOpen)
+  const focusThreadId = useChat((s) => s.focusThreadId)
+  const setConvoOpen = useChat((s) => s.setConvoOpen)
   const notify = useChat((s) => s.notify)
   const notifyError = useChat((s) => s.notifyError)
   const [mount, setMount] = useState<HTMLDivElement | null>(null)
@@ -244,6 +250,11 @@ export function ManuscriptView({
           </button>
           <h1 className="manuscript-head-title">{title}</h1>
           <SaveLine state={save} onRetry={() => void flush()} />
+          {!convoOpen && focusThreadId === null && (
+            <button type="button" className="file-act" onClick={() => setConvoOpen(true)}>
+              对话
+            </button>
+          )}
           <button
             type="button"
             ref={menuTrigger}
