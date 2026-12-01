@@ -23,7 +23,7 @@ import {
   type Lang,
   type Numbering
 } from '../../../shared/writing/schema/numbering.ts'
-import { formatCitations, type FormattedCitation } from '../../../shared/writing/citations/index.ts'
+import { formatCitations, withLocator, type FormattedCitation } from '../../../shared/writing/citations/index.ts'
 
 // ---------------------------------------------------------------------------
 // Runs
@@ -43,7 +43,7 @@ export interface MarkSet {
 export type Run =
   | { kind: 'text'; text: string; marks: MarkSet }
   | { kind: 'math'; latex: string }
-  /** "[2]" — already formatted by citeproc. */
+  /** "[2]" — number cluster; the node's own page locator is appended to this. */
   | { kind: 'citation'; marker: string; keys: string[]; superscript: boolean }
   /** "图 " + a link to the target's number, or just the number. */
   | { kind: 'crossref'; target: string; form: 'label' | 'number'; label: string; number: string }
@@ -219,13 +219,12 @@ class PlanBuilder {
         let caption: Run[] = []
         let rows: Cell[][] = []
         let grid: number[] = []
-        let headerRows = 0
         node.forEach((child) => {
           if (child.type.name === 'table_caption') caption = this.inline(child)
           if (child.type.name === 'table') {
             grid = (child.attrs.grid as number[] | null) ?? deriveGrid(child)
             rows = []
-            child.forEach((row, _offset, rowIndex) => {
+            child.forEach((row) => {
               const cells: Cell[] = []
               row.forEach((cell) => {
                 cells.push({
@@ -235,11 +234,16 @@ class PlanBuilder {
                   blocks: this.blocksOf(cell)
                 })
               })
-              if (rowIndex === 0 && cells.every((cell) => cell.header)) headerRows = 1
               rows.push(cells)
             })
           }
         })
+        // Every leading row made only of header cells repeats on each page (a
+        // table may have a multi-row header), and the first body row ends it.
+        let headerRows = 0
+        while (headerRows < rows.length && rows[headerRows].length > 0 && rows[headerRows].every((cell) => cell.header)) {
+          headerRows += 1
+        }
         return [
           {
             kind: 'table',
@@ -321,12 +325,16 @@ class PlanBuilder {
           break
         case 'citation': {
           const key = (node.attrs.ids as string[]).join(',')
-          const marker = this.init.citation.markers[key] ?? '[?]'
+          // Markers are keyed by ids only, so the same cluster cited twice with
+          // different pages stays one key; the locator is appended per node and
+          // must not be cached with the marker.
+          const base = this.init.citation.markers[key] ?? '[?]'
+          const locator = typeof node.attrs.locator === 'string' ? node.attrs.locator : null
           out.push({
             kind: 'citation',
-            marker,
+            marker: withLocator(base, locator),
             keys: (node.attrs.ids as string[]) ?? [],
-            superscript: isSuperscriptStyle(marker)
+            superscript: isSuperscriptStyle(base)
           })
           break
         }

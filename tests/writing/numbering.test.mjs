@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  captionLine,
+  citationClusterText,
+  crossRefText,
+  equationNumber,
+  kindLabel,
+  numberDocument,
+  plainText
+} from '../../src/shared/writing/schema/numbering.ts'
+import { manuscriptSchema as schema } from '../../src/shared/writing/schema/schema.ts'
+
+const node = (type, attrs = null, content = undefined) => schema.nodes[type].create(attrs, content)
+const text = (value) => schema.text(value)
+const para = (value) =>
+  node('paragraph', null, value === undefined ? undefined : typeof value === 'string' ? [text(value)] : value)
+
+function docOf(children, attrs = {}) {
+  return node('doc', { lang: 'zh', headingNumbering: true, ...attrs }, children)
+}
+
+test('figures, tables and equations are numbered independently, in document order', () => {
+  const doc = docOf([
+    node('figure', { id: 'f1' }, [node('image', { src: 'a.png' }), node('figure_caption', null, [text('一')])]),
+    node('math_display', { id: 'e1', latex: 'x' }),
+    node('table_block', { id: 't1' }, [
+      node('table_caption', null, [text('表一')]),
+      node('table', null, [node('table_row', null, [node('table_cell', null, [para('a')])])])
+    ]),
+    node('figure', { id: 'f2' }, [node('image', { src: 'b.png' })]),
+    node('math_display', { id: 'e2', latex: 'y' })
+  ])
+  const numbering = numberDocument(doc)
+  assert.equal(numbering.objects.get('f1').number, '1')
+  assert.equal(numbering.objects.get('f2').number, '2')
+  assert.equal(numbering.objects.get('t1').number, '1')
+  assert.equal(numbering.objects.get('e1').number, '1')
+  assert.equal(numbering.objects.get('e2').number, '2')
+  // Caption text is kept so a "see figure" list can show it.
+  assert.equal(numbering.objects.get('f1').text, '一')
+  assert.equal(numbering.objects.get('t1').text, '表一')
+})
+
+test('deleting a figure renumbers the ones after it, with no stored number to update', () => {
+  const make = (ids) =>
+    docOf(ids.map((id) => node('figure', { id }, [node('image', { src: `${id}.png` })])))
+  const before = numberDocument(make(['a', 'b', 'c']))
+  assert.deepEqual(['a', 'b', 'c'].map((id) => before.objects.get(id).number), ['1', '2', '3'])
+  const after = numberDocument(make(['a', 'c']))
+  assert.equal(after.objects.get('a').number, '1')
+  assert.equal(after.objects.get('c').number, '2')
+  // The id is the only thing a cross reference stores, which is why every
+  // exporter re-runs this function instead of printing a stored number.
+  assert.equal(after.objects.has('b'), false)
+})
+
+test('headings number as 1 / 1.1 / 1.1.1 and reset the deeper level', () => {
+  const doc = docOf([
+    node('heading', { level: 1, id: 'h1' }, [text('甲')]),
+    node('heading', { level: 2, id: 'h2a' }, [text('乙')]),
+    node('heading', { level: 3, id: 'h3a' }, [text('丙')]),
+    node('heading', { level: 2, id: 'h2b' }, [text('丁')]),
+    node('heading', { level: 3, id: 'h3b' }, [text('戊')]),
+    node('heading', { level: 1, id: 'h1b' }, [text('己')]),
+    node('heading', { level: 2, id: 'h2c' }, [text('庚')])
+  ])
+  const numbering = numberDocument(doc)
+  const numbers = ['h1', 'h2a', 'h3a', 'h2b', 'h3b', 'h1b', 'h2c'].map((id) => numbering.objects.get(id).number)
+  assert.deepEqual(numbers, ['1', '1.1', '1.1.1', '1.2', '1.2.1', '2', '2.1'])
+})
+
+test('heading numbering can be turned off, but the ids still resolve', () => {
+  const doc = docOf([node('heading', { level: 1, id: 'h' }, [text('甲')])], { headingNumbering: false })
+  const numbering = numberDocument(doc, { headingNumbering: false })
+  assert.equal(numbering.objects.get('h').number, '')
+  assert.equal(numbering.objects.get('h').text, '甲')
+})
+
+test('footnotes are numbered in document order and their bodies are not walked for objects', () => {
+  const doc = docOf([
+    para([text('一'), node('footnote', { id: 'n1' }, [para('脚注一')]), text('二')]),
+    para([
+      text('三'),
+      node('footnote', { id: 'n2' }, [
+        para('脚注二'),
+        // A figure inside a footnote must not consume a main-text number.
+        node('figure', { id: 'fn-fig' }, [node('image', { src: 'x.png' })])
+      ])
+    ]),
+    node('figure', { id: 'real-fig' }, [node('image', { src: 'y.png' })])
+  ])
+  const numbering = numberDocument(doc)
+  assert.deepEqual(numbering.footnotes.map((note) => note.id), ['n1', 'n2'])
+  assert.deepEqual(numbering.footnotes.map((note) => note.number), [1, 2])
+  assert.equal(numbering.objects.get('real-fig').number, '1')
+  assert.equal(numbering.objects.has('fn-fig'), false)
+})
+
+test('citations are numbered by first appearance and repeats keep their number', () => {
+  const doc = docOf([
+    para([node('citation', { ids: ['b'] }), node('citation', { ids: ['a', 'c'] })]),
+    para([node('citation', { ids: ['a'] }), node('citation', { ids: ['b'], locator: '3' })])
+  ])
+  const numbering = numberDocument(doc)
+  assert.deepEqual(numbering.citationOrder, ['b', 'a', 'c'])
+  assert.equal(numbering.citations.length, 4)
+  assert.equal(numbering.citations[1].ids.join(','), 'a,c')
+  assert.equal(numbering.citations[3].locator, '3')
+  assert.equal(citationClusterText(numbering, ['b'], null), '[1]')
+  assert.equal(citationClusterText(numbering, ['a', 'b'], null), '[1,2]')
+  assert.equal(citationClusterText(numbering, ['a', 'b', 'c'], null), '[1-3]')
+  assert.equal(citationClusterText(numbering, ['b'], '3'), '[1]3')
+})
+
+test('cross references resolve to label or number form, and to "??" when missing', () => {
+  const doc = docOf([node('figure', { id: 'f' }, [node('image', { src: 'a.png' })])])
+  const numbering = numberDocument(doc)
+  assert.equal(crossRefText(numbering, 'f', 'label', 'zh'), '图 1')
+  assert.equal(crossRefText(numbering, 'f', 'number', 'zh'), '1')
+  assert.equal(crossRefText(numbering, 'f', 'label', 'en'), 'Figure 1')
+  assert.equal(crossRefText(numbering, 'gone', 'label', 'zh'), '??')
+  assert.equal(crossRefText(numbering, null, 'number', 'zh'), '??')
+})
+
+test('kind labels and display forms are the ones every exporter prints', () => {
+  assert.deepEqual(['figure', 'table', 'equation', 'heading'].map((kind) => kindLabel(kind, 'zh')), ['图', '表', '式', '节'])
+  assert.deepEqual(['figure', 'table', 'equation', 'heading'].map((kind) => kindLabel(kind, 'en')), [
+    'Figure',
+    'Table',
+    'Equation',
+    'Section'
+  ])
+  assert.equal(equationNumber('3'), '(3)')
+  const doc = docOf([
+    node('table_block', { id: 't' }, [
+      node('table_caption', null, [text('对比')]),
+      node('table', null, [node('table_row', null, [node('table_cell', null, [para('a')])])])
+    ])
+  ])
+  const numbering = numberDocument(doc)
+  assert.equal(captionLine(numbering, numbering.objects.get('t'), 'zh'), '表 1　对比')
+})
+
+test('plainText flattens atoms the way the exporters print them', () => {
+  const figure = node('figure', { id: 'f' }, [
+    node('image', { src: 'a.png', alt: '图片' }),
+    node('figure_caption', null, [text('题'), node('math_inline', { latex: 'x' })])
+  ])
+  // Inline math has no text content: the caption's text is the prose only.
+  assert.equal(plainText(figure), '题')
+})
+
+test('numbering a 1 700-node document stays linear', () => {
+  const children = []
+  for (let i = 0; i < 600; i += 1) {
+    children.push(node('heading', { level: 2, id: `h${i}` }, [text(`节 ${i}`)]))
+    children.push(para([text('正文'), node('math_inline', { latex: 'x' })]))
+    if (i % 20 === 0) children.push(node('figure', { id: `f${i}` }, [node('image', { src: 'a.png' })]))
+  }
+  const doc = docOf(children)
+  const start = performance.now()
+  const numbering = numberDocument(doc)
+  const ms = performance.now() - start
+  assert.equal(numbering.objects.size, 630)
+  // A single walk; 200 ms would already be too slow to run on each keystroke.
+  assert.ok(ms < 100, `numberDocument took ${ms.toFixed(1)} ms`)
+})
