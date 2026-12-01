@@ -212,12 +212,6 @@ importers:
       '@codemirror/view':
         specifier: ^6.44.2
         version: 6.44.2
-      '@fontsource/noto-sans-sc':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource/noto-serif-sc':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
@@ -324,6 +318,12 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0(@types/react@19.3.0)(react@19.3.1)
     devDependencies:
+      '@fontsource/noto-sans-sc':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource/noto-serif-sc':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6
