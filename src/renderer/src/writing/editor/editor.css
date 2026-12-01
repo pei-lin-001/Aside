@@ -1,0 +1,865 @@
+/* ---------------------------------------------------------------------------
+   The writing editor's own sheet.
+
+   Everything here reads the app's tokens from `styles.css` — the palette, the
+   radius scale, the shadows, the motion lengths, the three type roles. Nothing
+   is hard-coded except the geometry of paper: A4's ratio, the margin a printed
+   manuscript uses, and the leading the exporters also use. Those are the
+   document's own numbers, not the interface's, so they belong here.
+
+   Layers: the desk (the pane behind), the sheet (paper lying on it), and the
+   bar (chrome above the sheet, which keeps its own tone so it never reads as
+   part of the page).
+--------------------------------------------------------------------------- */
+
+.we {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--margin);
+  color: var(--ink);
+  font-family: var(--ui);
+}
+
+/* --- the bar ------------------------------------------------------------ */
+
+.we-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--paper-raise) 88%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--hair);
+}
+
+.we-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.we-bar-group + .we-bar-group {
+  margin-left: 6px;
+  padding-left: 7px;
+  border-left: 1px solid var(--hair);
+}
+
+.we-bar-button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background var(--motion-instant) linear, color var(--motion-instant) linear;
+}
+
+.we-bar-button:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+
+.we-bar-button:active {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.we-bar-button.is-active {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.we-bar-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: transparent;
+}
+
+.we-bar-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.we-bar-button.is-danger:hover {
+  color: var(--danger);
+  background: var(--danger-wash);
+}
+
+.we-icon {
+  width: var(--icon-md, 16px);
+  height: var(--icon-md, 16px);
+  display: block;
+}
+
+/* The heading control looks like the buttons beside it, but is a native select
+   so the level can be reached and changed from the keyboard. */
+.we-bar-select {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 26px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.we-bar-select:hover,
+.we-bar-select.is-active {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+
+.we-bar-select.is-active {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.we-bar-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.we-bar-select:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* --- the table strip ---------------------------------------------------- */
+
+.we-table-bar {
+  display: none;
+  align-items: center;
+  gap: 1px;
+  margin-left: 6px;
+  padding-left: 7px;
+  border-left: 1px solid var(--hair);
+}
+
+.we-table-bar.is-visible {
+  display: flex;
+}
+
+/* --- the popover -------------------------------------------------------- */
+
+.we-popover {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  min-width: 190px;
+  max-width: 320px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 4px;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop), 0 0 0 1px var(--hair);
+}
+
+.we-popover.is-open {
+  display: block;
+}
+
+.we-popover-item {
+  display: block;
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.we-popover-item:hover {
+  background: var(--accent-wash);
+}
+
+.we-popover-empty {
+  padding: 8px 9px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+/* --- the sheet ---------------------------------------------------------- */
+
+.we-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scroll-behavior: smooth;
+}
+
+.we-sheet {
+  display: flex;
+  justify-content: center;
+  padding: clamp(16px, 3vw, 40px) var(--page-pad) 96px;
+}
+
+/* A4's ratio, and the same 2.5cm margin the exported page uses, so a line breaks
+   where it will break on paper. The sheet is capped by the column and by a
+   readable measure: a 21cm sheet inside a 600px pane would set 4 characters to a
+   line if it kept its physical width. */
+.we-page {
+  position: relative;
+  width: min(100%, 21cm);
+  min-height: 29.7cm;
+  padding: clamp(20px, 6%, 2.5cm);
+  border-radius: var(--r-xs);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+}
+
+.we-doc {
+  min-height: 4em;
+}
+
+/* --- the manuscript ----------------------------------------------------- */
+
+.we-prose {
+  font-family: var(--stack-serif);
+  font-size: 12pt;
+  line-height: 1.6;
+  color: var(--ink);
+  outline: none;
+  counter-reset: we-figure we-table;
+}
+
+.we-prose > * {
+  margin: 0;
+}
+
+.we-prose > * + * {
+  margin-top: 0.55em;
+}
+
+.we-prose p {
+  text-align: justify;
+  text-indent: 2em;
+  hanging-punctuation: allow-end;
+}
+
+.we-prose .manuscript-title {
+  margin: 0.2em 0 1.4em;
+  font-family: var(--stack-sans);
+  font-size: 20pt;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  text-indent: 0;
+}
+
+/* Headings carry their number as an attribute so the number never enters the
+   text: deleting a section renumbers the rest, and nothing has to be edited. */
+.we-prose h2,
+.we-prose h3,
+.we-prose h4 {
+  font-family: var(--stack-sans);
+  font-weight: 700;
+  line-height: 1.4;
+  text-indent: 0;
+  scroll-margin-top: 24px;
+}
+
+.we-prose h2 {
+  margin-top: 1.5em;
+  font-size: 16pt;
+}
+
+.we-prose h3 {
+  margin-top: 1.1em;
+  font-size: 14pt;
+}
+
+.we-prose h4 {
+  margin-top: 0.9em;
+  font-size: 12.5pt;
+}
+
+.we-prose h2[data-number]::before,
+.we-prose h3[data-number]::before,
+.we-prose h4[data-number]::before {
+  content: attr(data-number) '\00a0\00a0';
+  font-variant-numeric: tabular-nums;
+}
+
+.we-prose blockquote {
+  margin: 0.8em 0 0.8em 2em;
+  padding-left: 0.9em;
+  border-left: 2px solid var(--rule-2);
+  color: var(--ink-2);
+}
+
+.we-prose blockquote p {
+  text-indent: 0;
+}
+
+.we-prose ul,
+.we-prose ol {
+  margin: 0.5em 0;
+  padding-left: 2em;
+}
+
+.we-prose li {
+  margin: 0.2em 0;
+}
+
+.we-prose li p {
+  text-indent: 0;
+}
+
+.we-prose li > ul,
+.we-prose li > ol {
+  margin: 0.2em 0;
+}
+
+.we-prose code {
+  padding: 0.05em 0.28em;
+  border-radius: var(--r-xs);
+  background: var(--code-wash);
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+.we-prose pre {
+  margin: 0.7em 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  font-family: var(--mono);
+  font-size: 10.5pt;
+  line-height: 1.5;
+}
+
+.we-prose pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.we-prose a {
+  color: var(--accent-ink);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* --- figures and tables -------------------------------------------------- */
+
+.we-prose figure {
+  margin: 1em 0;
+  text-align: center;
+}
+
+.we-prose figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 1px;
+}
+
+.we-prose figcaption {
+  margin-top: 0.5em;
+  color: var(--ink-2);
+  font-size: 10.5pt;
+  text-indent: 0;
+  text-align: center;
+}
+
+.we-prose [data-table-block] {
+  margin: 1em 0;
+}
+
+/* The caption sits above its table, as it prints. */
+.we-prose [data-table-block] figcaption {
+  margin: 0 0 0.4em;
+}
+
+.we-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11pt;
+}
+
+.we-prose th,
+.we-prose td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.we-prose th {
+  border-bottom: 1px solid var(--rule-2);
+  font-family: var(--stack-sans);
+  font-weight: 600;
+  text-align: left;
+}
+
+.we-prose td p,
+.we-prose th p {
+  text-indent: 0;
+  text-align: left;
+}
+
+/* Three rules, like the printed table: above the head, under the head, and
+   under the last row. */
+.we-prose [data-table-block] table {
+  border-top: 1.2px solid var(--ink-2);
+}
+
+.we-prose [data-table-block] tr:last-child td {
+  border-bottom: 1.2px solid var(--ink-2);
+}
+
+.we-prose .selectedCell::after {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  content: '';
+  pointer-events: none;
+}
+
+/* The "图 1" / "表 2" an editor adds to a caption is derived, and quieter than
+   the words the author wrote. */
+.we-prose .caption-prefix {
+  color: var(--ink-3);
+}
+
+/* --- formulas ------------------------------------------------------------ */
+
+.we-prose .math-display-row {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  margin: 0.9em 0;
+}
+
+/* The number is an attribute, so it is drawn by the block itself and cannot end
+   up outside the page. `equationNumber` already includes the parentheses. */
+.we-prose .math-display-row[data-equation]::after {
+  content: attr(data-equation);
+  position: absolute;
+  right: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.we-prose .math-atom {
+  padding: 1px 2px;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+}
+
+.we-prose .math-atom:hover {
+  background: var(--accent-wash);
+}
+
+.we-prose .math-atom.is-selected {
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.we-prose .math-render.is-broken {
+  color: var(--danger);
+}
+
+/* --- inline objects ------------------------------------------------------ */
+
+/* Citation and cross reference nodes are atoms with no text of their own; the
+   marker is drawn from a data attribute so it can never be edited or copied as
+   literal text. */
+.we-prose .citation-run,
+.we-prose .cross-ref-run {
+  position: relative;
+  display: inline;
+}
+
+.we-prose .citation-run::after {
+  content: attr(data-marker);
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: super;
+  color: var(--ink-2);
+}
+
+.we-prose .citation-run:hover::after,
+.we-prose .cross-ref-run:hover::after {
+  color: var(--accent-ink);
+}
+
+.we-prose .cross-ref-run::after {
+  content: attr(data-text);
+}
+
+.we-prose .cross-ref-run.is-broken::after {
+  content: '??';
+  color: var(--danger);
+}
+
+/* --- footnotes ----------------------------------------------------------- */
+
+/* The note is written in place: its number sits where the reference is, and the
+   note's own text follows in a quieter voice, so the author never leaves the
+   sentence to go and write it somewhere else. */
+.we-prose .footnote-node {
+  display: inline;
+}
+
+/* The body is quieter than the sentence around it, and has no box of its own:
+   a note read inline is still the author's prose, and a border down the middle
+   of a sentence reads as a stray character. The faint wash appears only while
+   the caret is in the note, which is when it needs to be seen as one object. */
+.we-prose .footnote-node > .footnote-body {
+  margin: 0 0.1em;
+  padding: 0 0.15em;
+  border-radius: var(--r-xs);
+  color: var(--ink-2);
+  font-size: 0.82em;
+  line-height: 1.45;
+}
+
+.we-prose .footnote-node:focus-within > .footnote-body,
+.we-prose .footnote-node:hover > .footnote-body {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.we-prose .footnote-node[data-number]::before {
+  content: attr(data-number);
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: super;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.we-prose .footnote-body p {
+  display: inline;
+  text-indent: 0;
+}
+
+.we-prose .footnote-body p + p::before {
+  content: ' ';
+}
+
+/* --- suggestions --------------------------------------------------------- */
+
+/* Inserted text reads as an addition (a tint and a rule under it); deleted text
+   stays readable and struck through, because the point of a suggestion is that
+   nothing has been decided yet. */
+.we-prose .suggestion-insert {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.we-prose .suggestion-delete {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+/* The gap cursor and the drop cursor both have to be visible on paper. */
+.we-prose .ProseMirror-gapcursor::after {
+  border-top-color: var(--accent);
+}
+
+/* --- the bibliography ---------------------------------------------------- */
+
+.we-bib {
+  display: none;
+  margin-top: 1.6em;
+}
+
+.we-bib.is-visible {
+  display: block;
+}
+
+.we-bib-heading {
+  margin: 0 0 0.6em;
+  font-family: var(--stack-sans);
+  font-size: 16pt;
+  font-weight: 700;
+}
+
+.we-bib-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.we-bib-item {
+  display: flex;
+  gap: 0.6em;
+  margin: 0.35em 0;
+  font-family: var(--stack-serif);
+  font-size: 10.5pt;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.we-bib-label {
+  flex: none;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.we-bib-text {
+  min-width: 0;
+}
+
+/* --- the review surface -------------------------------------------------- */
+
+.we-review {
+  display: none;
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2;
+  width: min(300px, calc(100% - 32px));
+  max-height: 46%;
+  overflow: auto;
+  padding: 8px;
+  border-radius: var(--r-lg);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop), 0 0 0 1px var(--hair);
+}
+
+.we-review.is-visible {
+  display: block;
+}
+
+.we-review-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 7px;
+}
+
+.we-review-count {
+  flex: 1;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+}
+
+.we-review-action {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+}
+
+.we-review-action:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+
+.we-review-action.is-accept:hover {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.we-review-action.is-reject:hover {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+.we-review-card {
+  padding: 7px 8px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+.we-review-card + .we-review-card {
+  margin-top: 6px;
+}
+
+.we-review-text {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.we-review-removed {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.we-review-added {
+  color: var(--accent-ink);
+}
+
+.we-review-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+/* --- the formula panel --------------------------------------------------- */
+
+.we-math {
+  position: fixed;
+  z-index: 40;
+  right: 24px;
+  bottom: 24px;
+  width: min(420px, calc(100vw - 48px));
+  padding: 10px;
+  border-radius: var(--r-lg);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop), 0 0 0 1px var(--hair);
+  color: var(--ink);
+  font-family: var(--ui);
+}
+
+.we-math-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 2px 6px;
+}
+
+.we-math-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.we-math-mode {
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+}
+
+.we-math-preview {
+  display: grid;
+  place-items: center;
+  min-height: 46px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  overflow-x: auto;
+}
+
+.we-math-preview .we-math-katex {
+  color: var(--ink);
+}
+
+.we-math-field {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  background: transparent;
+  border: 1px solid var(--rule);
+  font-size: 15px;
+}
+
+.we-math-field:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.we-math-foot {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.we-math-latex {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+}
+
+.we-math-latex:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.we-math-done,
+.we-math-remove {
+  display: grid;
+  place-items: center;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--paper-raise);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.we-math-remove {
+  padding: 0 8px;
+  background: transparent;
+  color: var(--ink-3);
+}
+
+.we-math-remove:hover {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+/* --- motion and contrast ------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  .we-scroll {
+    scroll-behavior: auto;
+  }
+
+  .we-bar-button {
+    transition: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .we-prose .caption-prefix {
+    color: var(--ink-2);
+  }
+
+  .we-prose td,
+  .we-prose th {
+    border-bottom-color: var(--rule-2);
+  }
+}

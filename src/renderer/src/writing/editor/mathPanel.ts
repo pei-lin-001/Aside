@@ -1,0 +1,142 @@
+/**
+ * The formula panel: MathLive for typing a formula visually, a LaTeX field for
+ * typing or pasting one, and KaTeX showing the result the manuscript will carry.
+ *
+ * Showing the LaTeX is not a debug view. MathLive's serialiser is the source of
+ * truth for what lands in the document, and the KaTeX preview is the same string
+ * rendered the way the reader will see it — so a formula that MathLive accepts
+ * but KaTeX draws differently is visible immediately, in the panel, rather than
+ * after an export.
+ *
+ * One instance at a time, created on open and removed on close: MathLive's
+ * custom element is heavy enough that a per-formula instance would be wasteful.
+ */
+import katex from 'katex'
+
+export interface MathPanelOptions {
+  latex: string
+  /** Display equation, or inline. */
+  display: boolean
+  /** Called on every keystroke, so the document follows the panel. */
+  onChange(latex: string): void
+  onClose(): void
+}
+
+interface MathFieldElement extends HTMLElement {
+  value: string
+  setOptions?(options: Record<string, unknown>): void
+  focus(): void
+}
+
+let active: HTMLElement | null = null
+let stylesLoaded = false
+
+export async function openMathPanel(options: MathPanelOptions): Promise<void> {
+  // MathLive's stylesheet carries its fonts; loading it lazily keeps the first
+  // paint of the draft free of them.
+  if (!stylesLoaded) {
+    stylesLoaded = true
+    await import('mathlive/static.css')
+  }
+  await import('mathlive')
+  closeMathPanel()
+
+  const panel = document.createElement('div')
+  panel.className = 'we-math'
+  panel.innerHTML = `
+    <div class="we-math-head">
+      <span class="we-math-title">公式</span>
+      <span class="we-math-mode">${options.display ? '独立' : '行内'}</span>
+    </div>
+    <div class="we-math-preview"></div>
+    <math-field class="we-math-field"></math-field>
+    <div class="we-math-foot">
+      <input class="we-math-latex" spellcheck="false" aria-label="LaTeX" placeholder="LaTeX" />
+      <button type="button" class="we-math-remove" aria-label="删除公式" title="删除公式">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" class="we-icon"><path d="M4.5 6.5h15"/><path d="M9.5 6.5V4.8A1.8 1.8 0 0 1 11.3 3h1.4a1.8 1.8 0 0 1 1.8 1.8v1.7"/><path d="M6.5 6.5l.8 12a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12"/></svg>
+      </button>
+      <button type="button" class="we-math-done">完成</button>
+    </div>
+  `
+
+  const field = panel.querySelector('math-field') as MathFieldElement
+  const latexInput = panel.querySelector('.we-math-latex') as HTMLInputElement
+  const preview = panel.querySelector('.we-math-preview') as HTMLElement
+
+  field.setOptions?.({
+    virtualKeyboardMode: 'manual',
+    smartFence: false,
+    // The panel is small; a bare keyboard layout is enough and the app already
+    // draws its own surroundings.
+    mathVirtualKeyboardPolicy: 'manual'
+  })
+  field.value = options.latex
+  latexInput.value = options.latex
+
+  const drawPreview = (latex: string): void => {
+    const holder = document.createElement('div')
+    holder.className = 'we-math-katex'
+    try {
+      holder.innerHTML = katex.renderToString(latex || '\\square', {
+        throwOnError: false,
+        displayMode: options.display,
+        strict: 'ignore'
+      })
+    } catch {
+      holder.textContent = latex
+    }
+    preview.replaceChildren(holder)
+  }
+  drawPreview(options.latex)
+
+  let syncing = false
+  const commit = (latex: string): void => {
+    drawPreview(latex)
+    options.onChange(latex)
+  }
+
+  // Two-way binding: whichever surface the author touches wins, and the other
+  // follows without echoing a change back.
+  field.addEventListener('input', () => {
+    if (syncing) return
+    syncing = true
+    latexInput.value = field.value
+    syncing = false
+    commit(field.value)
+  })
+  latexInput.addEventListener('input', () => {
+    if (syncing) return
+    syncing = true
+    field.value = latexInput.value
+    syncing = false
+    commit(latexInput.value)
+  })
+
+  const finish = (): void => {
+    commit(field.value)
+    closeMathPanel()
+    options.onClose()
+  }
+  panel.querySelector('.we-math-done')?.addEventListener('click', finish)
+  panel.querySelector('.we-math-remove')?.addEventListener('click', () => {
+    // An empty formula is the schema's own "remove me" signal; the editor turns
+    // a completed panel with no LaTeX into a deletion.
+    field.value = ''
+    latexInput.value = ''
+    finish()
+  })
+  panel.addEventListener('keydown', (event) => {
+    if ((event as KeyboardEvent).key !== 'Escape') return
+    event.preventDefault()
+    finish()
+  })
+
+  document.body.append(panel)
+  active = panel
+  requestAnimationFrame(() => field.focus())
+}
+
+export function closeMathPanel(): void {
+  active?.remove()
+  active = null
+}

@@ -1,0 +1,519 @@
+/**
+ * Editing, selection and suggestion commands — everything the editor UI calls.
+ *
+ * All of it operates on a `EditorState` and returns a `Transaction` (or a
+ * command that returns a `Transaction`), so each piece is testable without a
+ * DOM: `tests/editor.test.mjs` drives these directly.
+ *
+ * Suggestion mode is the interesting part. Two rules make it behave like a
+ * reviewer's tracked changes rather than a text highlighter:
+ *
+ * 1. **Typing while recording** inserts the text with `suggestion_insert`, and
+ *    — crucially — the *next* keystroke extends the same suggestion instead of
+ *    starting a new one, so a typed sentence is one accept/reject decision.
+ * 2. **Deleting while recording** never actually removes text: the deleted
+ *    range gets `suggestion_delete`, and deleting more extends that mark. The
+ *    document content is therefore never lost while a suggestion is pending.
+ *
+ * Accept/reject operate on a whole `id`, so a replacement (a deletion and an
+ * insertion sharing one id) moves in one step, which is what a model-produced
+ * "change this sentence" means.
+ */
+import { Mark, Node as PMNode, type Schema } from 'prosemirror-model'
+import { EditorState, TextSelection, type Transaction } from 'prosemirror-state'
+import { liftTarget } from 'prosemirror-transform'
+import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list'
+import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable, mergeCells, splitCell } from 'prosemirror-tables'
+import { newId } from '../../../../shared/writing/schema/schema.ts'
+
+export interface SuggestionOptions {
+  /** Who is recorded on new suggestion marks. */
+  author: string
+  /** ISO 8601; the caller supplies it so tests can pin a value. */
+  time: string
+}
+
+/** The api the model-facing suggestion endpoint uses. */
+export interface SuggestionRequest {
+  from: number
+  to: number
+  /** Replacement text. Empty means "delete this range". */
+  text: string
+  author?: string
+  time?: string
+}
+
+// ---------------------------------------------------------------------------
+// Suggestion marks
+// ---------------------------------------------------------------------------
+
+export function suggestionMark(schema: Schema, kind: 'insert' | 'delete', options: SuggestionOptions, id?: string): Mark {
+  return schema.marks[kind === 'insert' ? 'suggestion_insert' : 'suggestion_delete'].create({
+    id: id ?? newId('sg'),
+    author: options.author,
+    time: options.time
+  })
+}
+
+/** Marks a range as deleted by the given suggestion. */
+export function markDeleted(
+  state: EditorState,
+  from: number,
+  to: number,
+  options: SuggestionOptions,
+  id?: string
+): Transaction {
+  const mark = suggestionMark(state.schema, 'delete', options, id)
+  let tr = state.tr
+  // Remove an existing insertion on the same range first: text cannot be both
+  // inserted and deleted by the same reviewer.
+  tr = tr.removeMark(from, to, state.schema.marks.suggestion_insert)
+  tr = tr.addMark(from, to, mark)
+  return tr.setMeta('addToHistory', true)
+}
+
+/**
+ * The `suggestion_delete` mark touching a caret, if any.
+ *
+ * Both neighbours are checked: after one Backspace the caret sits *before* the
+ * struck run, after a Delete it sits after it, and either way the next stroke
+ * should extend the same suggestion.
+ */
+function findSuggestionAt(state: EditorState, pos: number): Mark | undefined {
+  const type = state.schema.marks.suggestion_delete
+  const from = Math.max(1, pos - 1)
+  const to = Math.min(pos + 1, state.doc.content.size)
+  let found: Mark | undefined
+  state.doc.nodesBetween(from, to, (node) => {
+    const mark = node.marks.find((candidate) => candidate.type === type)
+    if (mark && !found) found = mark
+  })
+  return found
+}
+
+/**
+ * Extends a pending deletion backwards, which is what pressing Backspace
+ * repeatedly should do rather than creating one suggestion per character.
+ */
+export function extendDeletion(state: EditorState, options: SuggestionOptions, direction: 'back' | 'forward'): Transaction | null {
+  const { from, to, empty } = state.selection
+  if (!empty) {
+    // A real selection: delete it as one suggestion.
+    return markDeleted(state, from, to, options)
+  }
+  // `nodeBefore` is the *whole* adjacent text node, which — once a deletion is
+  // marked — already contains the struck characters, so marking it again would
+  // strike the entire run. One character is taken by offset instead.
+  const start = direction === 'back' ? from - 1 : to
+  const end = direction === 'back' ? from : to + 1
+  if (start < 0 || end > state.doc.content.size) return null
+  const $edge = state.doc.resolve(direction === 'back' ? start : to)
+  // Only text can be struck through; an atom (a citation, a formula) is deleted
+  // for real, which the caller does by falling back to the normal keymap.
+  const atStart = state.doc.textBetween(start, Math.min(start + 1, state.doc.content.size))
+  if (!atStart || atStart === '\n') return null
+  void $edge
+  // Reuse the id already present on the neighbouring struck text, so pressing
+  // Backspace three times is one suggestion.
+  // The id to reuse: whatever suggestion already covers the gap the caret is
+  // touching. `rangeHasMark` is used rather than `nodeBefore`/`nodeAfter`
+  // because ProseMirror splits text nodes at mark boundaries, so a neighbour can
+  // be a single struck character with no other clue.
+  const existing = findSuggestionAt(state, from)
+  const tr = markDeleted(state, start, end, options, existing?.attrs.id)
+  return tr.setSelection(TextSelection.create(tr.doc, start, start))
+}
+
+/**
+ * Accept or reject every mark sharing `id`.
+ *
+ * The two marks move together because they share the id: accepting a
+ * replacement drops the struck text and clears the mark from the new text;
+ * rejecting does the opposite.
+ */
+export function resolveSuggestion(state: EditorState, id: string, decision: 'accept' | 'reject'): Transaction {
+  const tr = state.tr
+  const struck = state.schema.marks.suggestion_delete
+  const inserted = state.schema.marks.suggestion_insert
+  const ranges: Array<{ from: number; to: number; marks: readonly Mark[] }> = []
+  state.doc.descendants((node, pos) => {
+    for (const mark of node.marks) {
+      if (mark.attrs.id !== id) continue
+      ranges.push({ from: pos, to: pos + node.nodeSize, marks: node.marks })
+    }
+    return true
+  })
+  // Apply from the end backwards, so earlier positions stay valid.
+  for (const range of ranges.reverse()) {
+    const deletion = range.marks.some((mark) => mark.type === struck)
+    const insertion = range.marks.some((mark) => mark.type === inserted)
+    if (decision === 'accept') {
+      if (deletion) tr.delete(range.from, range.to)
+      else if (insertion) tr.removeMark(range.from, range.to, inserted)
+    } else {
+      if (insertion) tr.delete(range.from, range.to)
+      else if (deletion) tr.removeMark(range.from, range.to, struck)
+    }
+  }
+  return tr
+}
+
+export interface PendingSuggestion {
+  id: string
+  author: string
+  time: string
+  /** Text that would disappear if accepted. */
+  deleted: string
+  /** Text that would appear if accepted. */
+  inserted: string
+  from: number
+  to: number
+}
+
+/** All pending suggestions, grouped by id, in document order. */
+export function pendingSuggestions(doc: PMNode): PendingSuggestion[] {
+  const found = new Map<string, PendingSuggestion>()
+  doc.descendants((node, pos) => {
+    for (const mark of node.marks) {
+      if (mark.type.name !== 'suggestion_delete' && mark.type.name !== 'suggestion_insert') continue
+      const id = String(mark.attrs.id ?? '')
+      if (!id) continue
+      const entry = found.get(id) ?? {
+        id,
+        author: String(mark.attrs.author ?? ''),
+        time: String(mark.attrs.time ?? ''),
+        deleted: '',
+        inserted: '',
+        from: pos,
+        to: pos + node.nodeSize
+      }
+      const text = node.text ?? ''
+      if (mark.type.name === 'suggestion_delete') entry.deleted += text
+      else entry.inserted += text
+      entry.from = Math.min(entry.from, pos)
+      entry.to = Math.max(entry.to, pos + node.nodeSize)
+      found.set(id, entry)
+    }
+    return true
+  })
+  return [...found.values()].sort((a, b) => a.from - b.from)
+}
+
+/**
+ * The API the model's proposals go through: replace a range with new text,
+ * recording both sides as one suggestion.
+ *
+ * Returns null when the range does not describe an editable text range — a
+ * proposal must never destroy structure it does not understand.
+ */
+export function suggestReplacement(state: EditorState, request: SuggestionRequest): Transaction | null {
+  const { from, to } = request
+  if (from < 0 || to > state.doc.content.size || from > to) return null
+  const $from = state.doc.resolve(from)
+  const $to = state.doc.resolve(to)
+  if (!$from.parent.isTextblock || !$to.parent.isTextblock) return null
+  // One text block, always. A range that crossed a paragraph boundary would be
+  // applied by `insertText` as a replacement of the boundary itself — that is,
+  // it would silently merge two paragraphs, which no reviewer asked for.
+  if ($from.parent !== $to.parent) return null
+  const id = newId('sg')
+  const options: SuggestionOptions = {
+    author: request.author ?? '模型',
+    time: request.time ?? new Date().toISOString()
+  }
+  let tr = state.tr
+  // Existing inserts of the same author in the range are replaced, not stacked.
+  tr = tr.removeMark(from, to, state.schema.marks.suggestion_insert)
+  if (!request.text) {
+    // A deletion only: the text stays where it is, struck through.
+    if (to > from) tr = tr.addMark(from, to, suggestionMark(state.schema, 'delete', options, id))
+    return tr.scrollIntoView()
+  }
+  // A replacement inserts the new text *before* the old and strikes the old, so
+  // both halves stay visible until the author decides — the new sentence first,
+  // then what it replaces, which is how a reviewer reads a rewrite.
+  // `replaceWith` cannot be used: it deletes first, which loses the mark it was
+  // meant to add.
+  const insertMark = suggestionMark(state.schema, 'insert', options, id)
+  tr = tr.insertText(request.text, from)
+  tr = tr.addMark(from, from + request.text.length, insertMark)
+  if (to > from) tr = tr.addMark(from + request.text.length, to + request.text.length, suggestionMark(state.schema, 'delete', options, id))
+  return tr.scrollIntoView()
+}
+
+// ---------------------------------------------------------------------------
+// Character formatting
+// ---------------------------------------------------------------------------
+
+export function toggleMark(state: EditorState, name: string): Transaction | null {
+  const type = state.schema.marks[name]
+  if (!type) return null
+  const { from, to, empty } = state.selection
+  if (empty) {
+    // A collapsed cursor stores the stored mark for the *next* character; that
+    // is ProseMirror's `storedMarks`, not a mark on nothing.
+    const has = state.storedMarks?.some((mark) => mark.type === type)
+    return has
+      ? state.tr.removeStoredMark(type)
+      : state.tr.addStoredMark(type.create())
+  }
+  const has = state.doc.rangeHasMark(from, to, type)
+  return has ? state.tr.removeMark(from, to, type) : state.tr.addMark(from, to, type.create())
+}
+
+export function isMarkActive(state: EditorState, name: string): boolean {
+  const type = state.schema.marks[name]
+  if (!type) return false
+  const { from, to, empty } = state.selection
+  if (empty) {
+    return Boolean(state.storedMarks?.some((mark) => mark.type === type)) ||
+      Boolean(state.doc.resolve(from).marks().some((mark) => mark.type === type))
+  }
+  return state.doc.rangeHasMark(from, to, type)
+}
+
+// ---------------------------------------------------------------------------
+// Blocks
+// ---------------------------------------------------------------------------
+
+/** The block node containing the cursor, and its position. */
+export function currentBlock(state: EditorState): { node: PMNode; pos: number } | null {
+  const { $from } = state.selection
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const node = $from.node(depth)
+    if (node.isTextblock && node.type.name !== 'figure_caption' && node.type.name !== 'table_caption') {
+      return { node, pos: $from.before(depth) }
+    }
+    if (node.type.name === 'figure_caption' || node.type.name === 'table_caption') {
+      return { node, pos: $from.before(depth) }
+    }
+  }
+  return null
+}
+
+/**
+ * Sets a heading level, or turns the heading back into a paragraph.
+ *
+ * The id is created here, once, and kept across level changes: a cross
+ * reference points at the section, not at its depth.
+ */
+export function setHeading(state: EditorState, level: number | 0, options: { id?: string } = {}): Transaction | null {
+  const block = currentBlock(state)
+  if (!block) return null
+  const { node, pos } = block
+  const tr = state.tr
+  if (level === 0) {
+    if (node.type.name !== 'heading') return null
+    tr.setBlockType(pos, pos + node.nodeSize, state.schema.nodes.paragraph)
+    return tr
+  }
+  if (node.type.name === 'heading') {
+    const attrs = { ...node.attrs, level }
+    tr.setNodeMarkup(pos, node.type, attrs)
+  } else {
+    tr.setBlockType(pos, pos + node.nodeSize, state.schema.nodes.heading, {
+      level,
+      id: options.id ?? newId('h')
+    })
+  }
+  return tr
+}
+
+/** Wraps the selection in a bullet/ordered list, or lifts it out of one. */
+export function toggleList(state: EditorState, ordered: boolean, dispatch?: (tr: Transaction) => void): boolean {
+  const type = state.schema.nodes[ordered ? 'ordered_list' : 'bullet_list']
+  const listItem = state.schema.nodes.list_item
+  const { $from } = state.selection
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    if ($from.node(depth).type === type) return liftListItem(listItem)(state, dispatch)
+  }
+  return wrapInList(type)(state, dispatch)
+}
+
+/**
+ * Toggles a blockquote around the current block(s).
+ *
+ * `wrapIn` handles the wrap and the range bookkeeping; lifting back out uses
+ * `liftTarget`, which only works from a range, so the resolved position is
+ * widened to one first.
+ */
+export function toggleBlockquote(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+  const quote = state.schema.nodes.blockquote
+  const { $from, $to } = state.selection
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    if ($from.node(depth).type !== quote) continue
+    const range = $from.blockRange($to)
+    const target = range ? liftTarget(range) : null
+    if (target === null) return false
+    if (dispatch) dispatch(state.tr.lift(range as NonNullable<typeof range>, target).scrollIntoView())
+    return true
+  }
+  const range = $from.blockRange($to)
+  if (!range) return false
+  if (dispatch) dispatch(state.tr.wrap(range, [{ type: quote }]).scrollIntoView())
+  return true
+}
+
+/** Splits the current list item on Enter. */
+export function splitItem(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+  return splitListItem(state.schema.nodes.list_item)(state, dispatch)
+}
+
+/** Tab / Shift-Tab inside a list: nest or lift one item. */
+export function sinkOrLiftItem(state: EditorState, direction: 'in' | 'out', dispatch?: (tr: Transaction) => void): boolean {
+  const listItem = state.schema.nodes.list_item
+  return direction === 'in' ? sinkListItem(listItem)(state, dispatch) : liftListItem(listItem)(state, dispatch)
+}
+
+// ---------------------------------------------------------------------------
+// Objects
+// ---------------------------------------------------------------------------
+
+/**
+ * Where a block-sized object goes: after the block the caret is in.
+ *
+ * Inserting *at* the caret would put a figure inside the paragraph the reader
+ * typed in, which the schema rejects — and would make the editor throw in the
+ * middle of a paste.
+ */
+function objectPosition(state: EditorState): number {
+  const { $from } = state.selection
+  return $from.depth >= 1 ? $from.after(1) : state.doc.content.size
+}
+
+export function insertFigure(state: EditorState, image: { src: string; alt: string; width: number; height: number }, id = newId('f')): Transaction {
+  const figure = state.schema.nodes.figure.create({ id }, [
+    state.schema.nodes.image.create(image),
+    state.schema.nodes.figure_caption.create(null)
+  ])
+  return state.tr.insert(objectPosition(state), figure).scrollIntoView()
+}
+
+export function insertTable(state: EditorState, rows = 3, columns = 3, id = newId('t')): Transaction {
+  const { schema } = state
+  const cell = (header: boolean): PMNode =>
+    (header ? schema.nodes.table_header : schema.nodes.table_cell).createAndFill(null, [
+      schema.nodes.paragraph.create()
+    ]) as PMNode
+  const tableRows: PMNode[] = []
+  for (let r = 0; r < rows; r += 1) {
+    const cells: PMNode[] = []
+    for (let c = 0; c < columns; c += 1) cells.push(cell(r === 0))
+    tableRows.push(schema.nodes.table_row.create(null, cells))
+  }
+  const block = schema.nodes.table_block.create({ id }, [
+    schema.nodes.table_caption.create(),
+    schema.nodes.table.create(null, tableRows)
+  ])
+  return state.tr.insert(objectPosition(state), block).scrollIntoView()
+}
+
+export function insertDisplayMath(state: EditorState, latex = '', id = newId('e')): Transaction {
+  const node = state.schema.nodes.math_display.create({ id, latex })
+  return state.tr.insert(objectPosition(state), node).scrollIntoView()
+}
+
+export function insertInlineMath(state: EditorState, latex = ''): Transaction {
+  return state.tr.replaceSelectionWith(state.schema.nodes.math_inline.create({ latex })).scrollIntoView()
+}
+
+/** Inserts a footnote at the cursor and puts the caret inside it. */
+export function insertFootnote(state: EditorState, text = ''): Transaction {
+  const { schema } = state
+  const node = schema.nodes.footnote.create({ id: newId('fn') }, [
+    schema.nodes.paragraph.create(null, text ? [schema.text(text)] : [])
+  ])
+  const tr = state.tr.replaceSelectionWith(node)
+  // The footnote body starts right after the opening token.
+  const inside = state.selection.from + 2
+  tr.setSelection(TextSelection.near(tr.doc.resolve(inside)))
+  return tr.scrollIntoView()
+}
+
+export function insertCitation(state: EditorState, ids: string[], locator: string | null = null): Transaction {
+  const node = state.schema.nodes.citation.create({ ids, locator, label: locator ? 'page' : null, prefix: null, suffix: null })
+  return state.tr.replaceSelectionWith(node).scrollIntoView()
+}
+
+export function insertCrossRef(state: EditorState, target: string, form: 'label' | 'number' = 'label'): Transaction {
+  const node = state.schema.nodes.cross_ref.create({ target, form })
+  return state.tr.replaceSelectionWith(node).scrollIntoView()
+}
+
+/** Replaces the LaTeX of the selected formula, or inserts a new one. */
+export function setMathLatex(state: EditorState, latex: string): Transaction | null {
+  const { from, to } = state.selection
+  const node = state.doc.nodeAt(from)
+  if (node && (node.type.name === 'math_inline' || node.type.name === 'math_display')) {
+    return state.tr.setNodeMarkup(from, undefined, { ...node.attrs, latex }).scrollIntoView()
+  }
+  if (from !== to) return null
+  return insertInlineMath(state, latex)
+}
+
+// ---------------------------------------------------------------------------
+// Table commands
+// ---------------------------------------------------------------------------
+
+export const tableCommands = {
+  addRow: (state: EditorState) => runTableCommand(state, addRowAfter),
+  addColumn: (state: EditorState) => runTableCommand(state, addColumnAfter),
+  deleteRow: (state: EditorState) => runTableCommand(state, deleteRow),
+  deleteColumn: (state: EditorState) => runTableCommand(state, deleteColumn),
+  deleteTable: (state: EditorState) => runTableCommand(state, deleteTable),
+  merge: (state: EditorState) => runTableCommand(state, mergeCells),
+  split: (state: EditorState) => runTableCommand(state, splitCell)
+}
+
+function runTableCommand(state: EditorState, command: (state: EditorState, dispatch: (tr: Transaction) => void) => boolean): Transaction | null {
+  let result: Transaction | null = null
+  const handled = command(state, (tr) => {
+    result = tr
+  })
+  return handled ? result : null
+}
+
+// ---------------------------------------------------------------------------
+// Paste / drop of images
+// ---------------------------------------------------------------------------
+
+/**
+ * Converts a data-URL image into a figure, for pasting and dropping.
+ *
+ * Width and height come from the caller (the browser decodes the image before
+ * this runs) so the schema stores real dimensions — the exporters scale against
+ * them, and a width of 0 would make Word guess.
+ */
+export function figureFromImage(src: string, alt: string, width: number, height: number): { type: string; attrs: Record<string, unknown>; content: unknown[] } {
+  return {
+    type: 'figure',
+    attrs: { id: newId('f') },
+    content: [
+      { type: 'image', attrs: { src, alt, width, height } },
+      { type: 'figure_caption', content: [] }
+    ]
+  }
+}
+
+/** True when the caret sits in a table cell (the table menu is enabled). */
+export function inTable(state: EditorState): boolean {
+  const { $from } = state.selection
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const role = $from.node(depth).type.spec.tableRole
+    if (role === 'cell' || role === 'header_cell') return true
+  }
+  return false
+}
+
+/** A consecutive run of suggestions sharing an author, for the "accept all" action. */
+export function suggestionsByAuthor(doc: PMNode): Map<string, PendingSuggestion[]> {
+  const byAuthor = new Map<string, PendingSuggestion[]>()
+  for (const suggestion of pendingSuggestions(doc)) {
+    const list = byAuthor.get(suggestion.author) ?? []
+    list.push(suggestion)
+    byAuthor.set(suggestion.author, list)
+  }
+  return byAuthor
+}
+
+

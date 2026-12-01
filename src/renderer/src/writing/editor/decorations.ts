@@ -1,0 +1,421 @@
+/**
+ * Decorations and node views: what makes the document *look* like a paper while
+ * the JSON says only what things are.
+ *
+ * Everything here is computed from the document on each render, never stored:
+ * the figure number, the "(2)" on an equation, the "[1]" citation marker, the
+ * "图 3" cross reference text. That is the whole reason a deleted figure
+ * renumbers everything — there is nothing to keep in sync.
+ *
+ * The numbering pass is the expensive part, so `numberingPlugin` caches it and
+ * only recomputes when the document changed.
+ */
+import type { Node as PMNode } from 'prosemirror-model'
+import { Plugin, PluginKey, type EditorState } from 'prosemirror-state'
+import { Decoration, DecorationSet, type EditorView, type NodeView } from 'prosemirror-view'
+import {
+  crossRefText,
+  equationNumber,
+  kindLabel,
+  numberDocument,
+  type Lang,
+  type Numbering
+} from '../../../../shared/writing/schema/numbering.ts'
+import type { Reference } from '../../../../shared/writing/schema/json.ts'
+import {
+  formatCitations,
+  withLocator,
+  type FormattedCitation
+} from '../../../../shared/writing/citations/index.ts'
+import katex from 'katex'
+import { newId } from '../../../../shared/writing/schema/schema.ts'
+import { headingsWithoutIds } from './headingIds.ts'
+
+// ---------------------------------------------------------------------------
+// Cached numbering
+// ---------------------------------------------------------------------------
+
+export interface NumberingState {
+  numbering: Numbering
+  /** The document this numbering describes; compared by identity. */
+  doc: PMNode | null
+}
+
+export const numberingKey = new PluginKey<NumberingState>('numbering')
+
+export function numberingPlugin(): Plugin<NumberingState> {
+  return new Plugin<NumberingState>({
+    key: numberingKey,
+    state: {
+      init: (_config, state) => ({ numbering: computeNumbering(state), doc: state.doc }),
+      apply(tr, previous, _old, newState) {
+        if (previous.doc === newState.doc) return previous
+        const numbering = computeNumbering(newState)
+        return { numbering, doc: newState.doc }
+      }
+    }
+  })
+}
+
+export function computeNumbering(state: EditorState): Numbering {
+  return numberDocument(state.doc, { headingNumbering: state.doc.attrs.headingNumbering !== false })
+}
+
+export function numberingOf(state: EditorState): Numbering {
+  return numberingKey.getState(state)?.numbering ?? computeNumbering(state)
+}
+
+export function langOf(doc: PMNode): Lang {
+  return doc.attrs.lang === 'en' ? 'en' : 'zh'
+}
+
+// ---------------------------------------------------------------------------
+// Decorations
+// ---------------------------------------------------------------------------
+
+export interface DecorationOptions {
+  /** Show the "图 3" prefix on a caption. */
+  showCaptionNumbers?: boolean
+  /** Highlight the caret's footnote so its body can be edited in place. */
+  expandFootnote?: boolean
+}
+
+/**
+ * The decorations for a document.
+ *
+ * Widget decorations are used for the things that are *not* in the JSON: the
+ * "图 3" prefix and the "(2)" beside an equation. Putting a number in the
+ * document would make it impossible to keep right.
+ */
+export function buildDecorations(
+  state: EditorState,
+  references: Reference[] = [],
+  options: DecorationOptions = {}
+): DecorationSet {
+  const numbering = numberingOf(state)
+  const lang = langOf(state.doc)
+  // The marker text comes from the citations module, not from a local formatter:
+  // the editor and every exporter have to agree on what "[1-3]" looks like, and
+  // that module is the one place that decides.
+  const citation = formatCitations(references, numbering)
+  const decorations: Decoration[] = []
+
+  state.doc.descendants((node, pos) => {
+    switch (node.type.name) {
+      case 'figure':
+      case 'table_block': {
+        const object = numbering.objects.get(String(node.attrs.id))
+        if (!object || options.showCaptionNumbers === false) return true
+        node.forEach((child, offset) => {
+          if (child.type.name !== 'figure_caption' && child.type.name !== 'table_caption') return
+          const at = pos + 1 + offset + 1
+          decorations.push(
+            Decoration.widget(at, () => captionPrefix(`${kindLabel(object.kind, lang)} ${object.number}`), {
+              side: -1,
+              // The prefix is a widget, so it must not interfere with typing.
+              ignoreSelection: true
+            })
+          )
+        })
+        return true
+      }
+      case 'math_display': {
+        const object = numbering.objects.get(String(node.attrs.id))
+        if (!object) return true
+        // The number goes on the node itself as an attribute, not as a widget
+        // after it: a widget after a block lands *outside* the block's element
+        // (and so outside the page), while a node decoration is merged into the
+        // element the node view already owns.
+        decorations.push(
+          Decoration.node(pos, pos + node.nodeSize, {
+            class: 'math-display-row',
+            'data-equation': equationNumber(object.number)
+          })
+        )
+        return false
+      }
+      case 'math_inline':
+        decorations.push(
+          Decoration.node(pos, pos + node.nodeSize, {
+            class: 'math-inline-run',
+            'data-latex': node.attrs.latex
+          })
+        )
+        return false
+      case 'citation': {
+        const ids: string[] = node.attrs.ids ?? []
+        const text = citationMarker(citation, ids, node.attrs.locator ?? null)
+        decorations.push(
+          Decoration.node(pos, pos + node.nodeSize, {
+            class: 'citation-run',
+            'data-marker': text
+          })
+        )
+        return false
+      }
+      case 'cross_ref': {
+        const text = crossRefText(numbering, node.attrs.target ?? null, node.attrs.form ?? 'label', lang)
+        decorations.push(
+          Decoration.node(pos, pos + node.nodeSize, {
+            class: `cross-ref-run${text === '??' ? ' is-broken' : ''}`,
+            'data-text': text
+          })
+        )
+        return false
+      }
+      case 'heading': {
+        const object = numbering.objects.get(String(node.attrs.id))
+        if (!object || !object.number) return true
+        decorations.push(
+          Decoration.node(pos, pos + node.nodeSize, { 'data-number': object.number })
+        )
+        return true
+      }
+      case 'footnote': {
+        const entry = numbering.footnotes.find((note) => note.id === node.attrs.id)
+        // The class merges into the node view's own element, so the number is
+        // available to CSS as `attr(data-number)` without a per-note DOM write.
+        decorations.push(
+          Decoration.node(pos, pos + node.nodeSize, {
+            'data-number': String(entry?.number ?? '?')
+          })
+        )
+        return false
+      }
+      default:
+        return true
+    }
+  })
+
+  // Suggestions: inserted text is tinted, deleted text is struck through. The
+  // marks come from the schema, so the CSS can colour them by `data-author`.
+  const insert = state.schema.marks.suggestion_insert
+  const remove = state.schema.marks.suggestion_delete
+  for (const type of [insert, remove]) {
+    state.doc.descendants((node, pos) => {
+      const mark = node.marks.find((candidate) => candidate.type === type)
+      if (!mark) return true
+      decorations.push(
+        Decoration.inline(pos, pos + node.nodeSize, {
+          class: type === insert ? 'suggestion-insert' : 'suggestion-delete',
+          'data-suggestion': String(mark.attrs.id ?? ''),
+          'data-author': String(mark.attrs.author ?? ''),
+          'data-time': String(mark.attrs.time ?? '')
+        })
+      )
+      return true
+    })
+  }
+
+  return DecorationSet.create(state.doc, decorations)
+}
+
+/**
+ * The marker a citation node shows.
+ *
+ * `formatCitations` returns the bracket alone (`[4]`); the node's own page
+ * locator is appended by `withLocator`, which is the function the exporters use
+ * too — the editor must not spell the locator itself, or `[4]42` in the editor
+ * and `[4] 42` on paper would disagree.
+ *
+ * A cluster the module has not seen — a citation whose reference has not loaded
+ * yet — falls back to `[?]`, so a broken citation is visible rather than silent.
+ */
+export function citationMarker(citation: FormattedCitation, ids: string[], locator: string | null): string {
+  return withLocator(citation.markers[ids.join(',')] ?? '[?]', locator)
+}
+
+function captionPrefix(text: string): HTMLElement {
+  const span = document.createElement('span')
+  span.className = 'caption-prefix'
+  span.textContent = `${text}　`
+  span.contentEditable = 'false'
+  return span
+}
+
+export const decorationsKey = new PluginKey<DecorationSet>('decorations')
+
+/**
+ * The decoration plugin.
+ *
+ * `references` is read on every rebuild rather than captured: the shell can add
+ * a paper to the library while a citation is on screen, and the marker numbers
+ * must follow without the document changing.
+ */
+export function decorationsPlugin(getReferences: () => Reference[], options: DecorationOptions = {}): Plugin<DecorationSet> {
+  return new Plugin<DecorationSet>({
+    key: decorationsKey,
+    state: {
+      init: (_config, state) => buildDecorations(state, getReferences(), options),
+      apply(tr, previous, _old, newState) {
+        // `references` can change without a transaction (the library picker
+        // returns while the document is untouched), so the plugin also
+        // recomputes when the caller says so.
+        const forced = tr.getMeta(decorationsKey) === 'refresh'
+        if (!tr.docChanged && !tr.selectionSet && !forced) return previous
+        return buildDecorations(newState, getReferences(), options)
+      }
+    },
+    props: {
+      decorations(state) {
+        return decorationsKey.getState(state)
+      }
+    }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Node views
+// ---------------------------------------------------------------------------
+
+/** KaTeX for both inline and display formulas. */
+export function renderMath(latex: string, display: boolean): HTMLElement {
+  const holder = document.createElement(display ? 'div' : 'span')
+  holder.className = display ? 'math-render is-display' : 'math-render is-inline'
+  try {
+    holder.innerHTML = katex.renderToString(latex, {
+      throwOnError: false,
+      displayMode: display,
+      output: 'html',
+      // The editor's font is the reader's, not KaTeX's own; `inherit` keeps the
+      // formula visually part of the paragraph while its metrics stay KaTeX's.
+      strict: 'ignore'
+    })
+  } catch (error) {
+    holder.textContent = `$${latex}$`
+    holder.classList.add('is-broken')
+    holder.title = (error as Error).message
+  }
+  return holder
+}
+
+export type MathEditHandler = (position: number, latex: string, display: boolean) => void
+
+/**
+ * A math atom renders with KaTeX and opens the MathLive editor on click.
+ *
+ * The node itself has no editable content (`atom: true`), so the view is a
+ * `NodeView` with an empty `dom` and a `contentDOM`; clicking it is what starts
+ * editing, not a caret inside it.
+ */
+export function mathNodeView(display: boolean, onEdit: MathEditHandler) {
+  return (node: PMNode, view: EditorView, getPos: () => number | undefined): NodeView => {
+    const dom = document.createElement(display ? 'div' : 'span')
+    dom.className = display ? 'math-atom is-display' : 'math-atom is-inline'
+    dom.contentEditable = 'false'
+    const render = (current: PMNode): void => {
+      dom.replaceChildren(renderMath(String(current.attrs.latex ?? ''), display))
+    }
+    render(node)
+    dom.addEventListener('click', (event) => {
+      event.preventDefault()
+      const pos = getPos()
+      if (pos === undefined) return
+      onEdit(pos, String(node.attrs.latex ?? ''), display)
+    })
+    void view
+    const nodeView: NodeView = {
+      dom,
+      update(updated: PMNode) {
+        if (updated.type !== node.type) return false
+        render(updated)
+        return true
+      }
+    }
+    return nodeView
+  }
+}
+
+/**
+ * An image whose `src` goes through the shell before it is loaded.
+ *
+ * The document stores a path inside the draft's own folder (`assets/3f2a.png`),
+ * because that is what every exporter needs; only the renderer knows how to turn
+ * that into something the page can load (`aside://draft/…`, a blob URL). Doing
+ * the translation here — rather than writing a resolved URL into the document —
+ * is what keeps the saved file portable.
+ */
+export function imageNodeView(resolveSrc: (src: string) => string) {
+  return (node: PMNode): NodeView => {
+    const dom = document.createElement('img')
+    const apply = (current: PMNode): void => {
+      const src = String(current.attrs.src ?? '')
+      dom.setAttribute('src', src ? resolveSrc(src) : '')
+      dom.setAttribute('alt', String(current.attrs.alt ?? ''))
+      const width = Number(current.attrs.width ?? 0)
+      const height = Number(current.attrs.height ?? 0)
+      if (width > 0) dom.setAttribute('width', String(width))
+      else dom.removeAttribute('width')
+      if (height > 0) dom.setAttribute('height', String(height))
+      else dom.removeAttribute('height')
+    }
+    apply(node)
+    return {
+      dom,
+      update(updated: PMNode) {
+        if (updated.type !== node.type) return false
+        apply(updated)
+        return true
+      }
+    }
+  }
+}
+
+/**
+ * A footnote is written where it sits.
+ *
+ * The note body stays visible, small and quiet, right after its number — so the
+ * author writes the note in the sentence it belongs to instead of opening a
+ * dialog and losing the thread. `display: none` is deliberately not used: the
+ * body is the node's contentDOM, and hiding it would leave ProseMirror mapping
+ * a caret into an invisible element.
+ *
+ * The number itself is a decoration (`data-number`), so it follows an insertion
+ * or deletion of an earlier note without the note being touched.
+ */
+export function footnoteNodeView() {
+  // The factory shape is what `nodeViews` wants: (node, view, getPos) => NodeView.
+  return (node: PMNode): NodeView => {
+    const dom = document.createElement('span')
+    dom.className = 'footnote-node'
+    const body = document.createElement('span')
+    body.className = 'footnote-body'
+    dom.append(body)
+    return {
+      dom,
+      contentDOM: body,
+      update(updated: PMNode) {
+        return updated.type === node.type
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Heading ids
+// ---------------------------------------------------------------------------
+
+/**
+ * Gives headings typed with `# ` an id as soon as they exist, so they can be
+ * cross-referenced immediately.
+ */
+export const headingIdKey = new PluginKey('headingIds')
+
+export function headingIdsPlugin(): Plugin {
+  return new Plugin({
+    key: headingIdKey,
+    appendTransaction(transactions, _oldState, newState) {
+      if (!transactions.some((tr) => tr.docChanged)) return null
+      const missing = headingsWithoutIds(newState.doc, () => newId('h'))
+      if (!missing.length) return null
+      const tr = newState.tr
+      // The positions come from a walk of the *new* document, so no mapping is
+      // needed; applying from the end keeps them valid.
+      for (const { pos, id } of missing.reverse()) {
+        tr.setNodeMarkup(pos, undefined, { ...newState.doc.nodeAt(pos)?.attrs, id })
+      }
+      tr.setMeta('addToHistory', false)
+      return tr
+    }
+  })
+}
