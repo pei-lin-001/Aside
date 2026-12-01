@@ -184,6 +184,26 @@ function serviceFor({ root, mineru, translator, key = 'mineru-test-key', onEvent
   return { service, events }
 }
 
+/**
+ * Waits for a disposed service's step to unwind.
+ *
+ * `dispose()` aborts the work and wakes its waits, but the aborted step still
+ * finishes its own unwinding on the way out, and a step that was between two
+ * writes can still land the last one. A restart happens once the old process is
+ * gone, so a test that starts the next instance has to wait for the same thing:
+ * this polls the library until the step has released the paper and nothing is
+ * writing any more.
+ */
+async function quiesce(service, timeout = 20000) {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    if (service.running.size === 0 && service.queue.length === 0) return
+    if (Date.now() > deadline)
+      throw new Error(`旧实例没有停下来：${service.running.size} 个还在跑`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
 /** Waits for a paper to reach one of the statuses, reading the library. */
 async function settle(service, id, statuses, timeout = 20000) {
   const wanted = new Set(statuses)
@@ -246,7 +266,14 @@ test('服务：导入那一刻就记住文件名，解析出标题后标题盖�
   assert.equal(parsing.meta.title, '', '还没有标题')
   assert.equal(parsing.meta.fileName, '开题报告.pdf', '导入时存下了文件名')
 
-  // The same paper once the pipeline has named it.
+  // The same paper once the pipeline has named it, as a restart sees it: the
+  // instance that imported it has quit, and only then does the next one start.
+  // `dispose()` stops the step but does not await it, so the test waits for it
+  // to unwind — two live instances polling one paper reinstall the same
+  // `mineru/` folder under each other (the other side reads it half-removed and
+  // the step fails), which is not what a restart looks like.
+  service.dispose()
+  await quiesce(service)
   const second = serviceFor({ root, mineru, translator: fakeTranslator() })
   t.after(() => second.service.dispose())
   mineru.setPolls(0)
