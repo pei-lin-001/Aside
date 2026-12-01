@@ -11,14 +11,14 @@ import { useChat } from '../store'
 import { fmtExact } from './charts/scale'
 
 /**
- * The four slots a reader may rewrite, in the order the system prompt sends
- * them: the task, the shared style, then the two notes. What is shown in a box
- * is what the model is actually told right now — not a placeholder — so the
- * page needs no explanation of the difference between "empty" and "default".
+ * The three slots a reader may rewrite, in the order the system prompt sends
+ * them: the task, then the two notes. What is shown in a box is what the model
+ * is actually told right now — not a placeholder — so the page needs no
+ * explanation of the difference between "empty" and "default". The style layer
+ * used to be a fourth box; it is one built-in now, so it has no row here.
  */
 const SLOTS = [
   { key: 'main', label: '主对话' },
-  { key: 'style', label: '文风' },
   { key: 'branch', label: '分支' },
   { key: 'figure', label: '图示' }
 ] as const

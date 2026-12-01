@@ -140,7 +140,7 @@
 | `writing/exportMenu.ts` | 导出菜单的四项（Word / PDF / LaTeX / Markdown）与扩展名，一处定义 |
 | `manuscriptList.ts` | 文稿列表的列文字：`1 234 字`、`项目 · 字数 · 时间` 一行 |
 | `shared/writing/manuscripts.ts`、`writing/autosave.ts` | 文稿的纯逻辑：命名去重、标题、字数、排序筛选（`tests/manuscripts.test.mjs`），以及 800ms 去抖的保存（`tests/autosave.test.mjs`） |
-| `settings/Instruction.tsx` | 指令页的四个提示词槽位（主对话、文风、分支、图示）：一行标题（名字 + 一颗状态标签 + token 数 + 一颗按钮）加一个与文字同高的 `textarea`；标签是 `内置` / `已修改` / `有新的内置版本`，按钮随之是 `恢复内置` / `改用内置` |
+| `settings/Instruction.tsx` | 指令页的三个提示词槽位（主对话、分支、图示）：一行标题（名字 + 一颗状态标签 + token 数 + 一颗按钮）加一个与文字同高的 `textarea`；标签是 `内置` / `已修改` / `有新的内置版本`，按钮随之是 `恢复内置` / `改用内置` |
 | `shared/prompts.ts` 的 `hasNewerBuiltin()`、`settledOverrides()` | 槽位状态的纯逻辑：保存时给每个覆盖值记下当时内置文本的短哈希（`Preferences.promptBasis`），之后内置换版也能判准；`tests/prompts.test.mjs` 守着新写的、旧设置没有字段的、内置换版三种情况 |
 
 ## 七之二、左栏与论文库（2026-12-01）

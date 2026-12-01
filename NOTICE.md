@@ -1,0 +1,36 @@
+# NOTICE
+
+旁问（Study-Chat）内置提示词中**逐字引用**了下列开源作品的原文。每节写明：仓库、文件、许可证、署名文字，以及引用到的原文用在哪一份提示词里。
+
+只借了结构、规则和思路而没有复制句子的来源**不在**本文里（「改编自」「思路来自」另行记在各份提示词的「来源与改编」一节，不构成署名义务）。CC BY-NC 的来源没有引用原文，也不在本文里。
+
+本文只列一处：`11-manuscript-ask`。这一处把原句放进了提示词正文；其余场景的措辞是自己写的。
+
+（`10-rewrite-suggest` 曾逐字引用 dengzhe-hou/Research-Writing-Prompts 的两句。该仓库自述其 §3.1 改编自 Leey21/awesome-ai-research-writing，而后者没有 LICENSE，原句的权利可能属于 Leey21，故这两句已改写成本项目自己的措辞，不再是逐字引用，也不再列入本文。）
+
+---
+
+## 1. Apprenticew/academic-writing
+
+- 仓库：https://github.com/Apprenticew/academic-writing
+- 文件：`SKILL.md`
+- 许可证：MIT
+- 版权行：`Copyright (c) 2026 Honghan Wang`
+- 署名文字：Includes text from the academic-writing skill by Honghan Wang (https://github.com/Apprenticew/academic-writing), MIT License.
+
+| 原文 | 用在哪 |
+| --- | --- |
+| `先确定具体问题，再动笔。` | `MANUSCRIPT_ASK_PROMPT`（`src/shared/writingPrompts.ts`） |
+| `无法明确判断改后更好时，保留原文。` | `MANUSCRIPT_ASK_PROMPT`（`src/shared/writingPrompts.ts`） |
+| `研究事实以提供的稿件及支持材料为依据，不编造数据、文献或研究结果。` | `MANUSCRIPT_ASK_PROMPT`（`src/shared/writingPrompts.ts`） |
+| `撤回没有明确收益的改写。` | `MANUSCRIPT_ASK_PROMPT`（`src/shared/writingPrompts.ts`） |
+
+---
+
+## 一次性汇总的署名段落（可直接粘贴）
+
+App 内置提示词的部分内容逐字引用了下列开源作品：
+
+- academic-writing — Honghan Wang, MIT, © 2026, https://github.com/Apprenticew/academic-writing（逐字引用，见上）
+
+思路另有来源（未复制文字，不构成署名义务）：NousResearch/hermes-agent（MIT）、davila7/claude-code-templates（MIT）、LehengTHU/humanize-ml-paper（MIT）、Alto-R/nature-figure-craft（CC BY 4.0）、jing1312/nature-figure-skill（MIT）、xuhangc/ChatGPT-Academic-Prompt（MIT）、blader/humanizer（MIT）、Haimbeau1o/thesis-optimizer（MIT）、danielmiessler/Fabric（MIT）、Leey21/awesome-ai-research-writing（无 LICENSE）、ahmetbersoz/chatgpt-prompts-for-academic-writing（无 LICENSE）、binary-husky/gpt_academic（GPL-3.0）、anthropics/prompt-eng-interactive-tutorial（无 LICENSE），以及 `0xeb_TheBigPromptLibrary`、`dontriskit_awesome-ai-system-prompts` 收录的各家产品提示词。

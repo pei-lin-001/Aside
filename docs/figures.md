@@ -10,11 +10,16 @@
 |---|---|---|
 | `html` 围栏 | 默认。布局、表格、SVG、颜色、联动、滑块、分步，都写在里面 | 正文 DOM 里的 `div.figure[data-fig]` |
 | `widget` 围栏 | 只有必须写脚本时（canvas、动画循环、拖拽计算） | 沙箱 iframe，透明、自动高度 |
+| `html` 围栏里带 `<script>` | 模型把脚本写错了语言 | 同上，按 `widget` 渲染 |
 | `svg` / `xml` 围栏 | 兼容写法；提示词只教模型用 `html` | 同 `html` |
 | `latex` / `tex` / `math` / `katex` / `amsmath` 围栏 | 公式 | KaTeX |
 | 其他围栏 | 代码 | shiki 代码块 |
 
-围栏之外裸写的 `<svg>` 仍由 `richText.ts` 的白名单兜住，但已不是推荐写法。模型写的 `\[...\]` / `\(...\)` 会先由 `normalizeMath()` 换成 `$` / `$$`；独立公式由 `displayMath.ts` 扶正。
+围栏之外裸写的 `<svg>` 仍由 `richText.ts` 的白名单兜住，但已不是推荐写法。
+
+`html` 围栏里出现 `<script>` 时，`figureFence.ts` 把围栏语言改写成 `widget`，交给原来的沙箱路径渲染，脚本原样运行。理由是模型常把该写成 `widget` 的交互写进 `html` 围栏（实验里 8 次中有 2 到 3 次）：`html` 路径会把 `<script>` 连内容一起丢掉，读者看到的就是一块空白。改判之后沙箱规则不变——`sandbox="allow-scripts"`、没有同源、CSP 只放行内联脚本——所以它拿到的能力不比 `widget` 多。围栏仍占一个编号位，同一块正文里其它图的 `data-fig` 不会因为这次改判而错位。
+
+模型写的 `\[...\]` / `\(...\)` 会先由 `normalizeMath()` 换成 `$` / `$$`；独立公式由 `displayMath.ts` 扶正。
 
 ## 同一棵 DOM + `@layer` / `@scope`
 
