@@ -244,14 +244,14 @@ function barWith(overrides = {}) {
 }
 
 const stripTitles = new Set(['加一行', '删一行', '加一列', '删一列', '合并单元格', '拆分单元格', '删除表格'])
-const barButtons = (bar) => bar.element.all('we-bar-button').filter((button) => !stripTitles.has(button.title))
+const barButtons = (bar) => bar.element.all('we-bar-button').filter((button) => !stripTitles.has(button.dataset.name))
 
 // ---------------------------------------------------------------------------
 
 test('the bar offers every action the editor implements, and nothing else', () => {
   const dom = installDom()
   const { bar } = barWith()
-  const labels = barButtons(bar).map((button) => button.title)
+  const labels = barButtons(bar).map((button) => button.dataset.name)
 
   // Exactly these, no more: the list below is the whole bar.
   assert.deepEqual(labels.slice().sort(), [
@@ -274,8 +274,8 @@ test('the bar offers every action the editor implements, and nothing else', () =
   ].sort())
 
   for (const button of barButtons(bar)) {
-    assert.ok(button.getAttribute('aria-label'), `${button.title} has an aria-label`)
-    assert.ok(button.children.length, `${button.title} has an icon`)
+    assert.ok(button.getAttribute('aria-label'), `${button.dataset.name} has an aria-label`)
+    assert.ok(button.children.length, `${button.dataset.name} has an icon`)
   }
   bar.destroy()
   void dom
@@ -328,7 +328,7 @@ test('the style button opens its menu and Esc closes it', () => {
 test('a bar click reports the action and keeps the selection', () => {
   const dom = installDom()
   const { bar, calls } = barWith()
-  const bold = barButtons(bar).find((button) => button.title === '加粗 ⌘B')
+  const bold = barButtons(bar).find((button) => button.dataset.name === '加粗 ⌘B')
   // A word processor keeps focus in the document: mousedown must not move it.
   let prevented = false
   bold.fire('mousedown', {
@@ -353,7 +353,7 @@ test('the bar shows the state it is given: marks, style, recording, review count
     canCite: false,
     pendingSuggestions: 3
   })
-  const byTitle = (title) => barButtons(bar).find((button) => button.title === title)
+  const byTitle = (title) => barButtons(bar).find((button) => button.dataset.name === title)
   assert.equal(byTitle('加粗 ⌘B').classList.contains('is-active'), true)
   assert.equal(byTitle('斜体 ⌘I').classList.contains('is-active'), false)
   assert.equal(byTitle('建议模式').classList.contains('is-active'), true)
@@ -390,9 +390,9 @@ test('the table strip only appears in a table, and reports table actions', () =>
   bar.setTableVisible(true)
   assert.equal(strip.classList.contains('is-visible'), true)
 
-  const labels = strip.all('we-bar-button').map((button) => button.title)
+  const labels = strip.all('we-bar-button').map((button) => button.dataset.name)
   assert.deepEqual(labels, ['加一行', '删一行', '加一列', '删一列', '合并单元格', '拆分单元格', '删除表格'])
-  strip.all('we-bar-button').find((button) => button.title === '合并单元格').fire('click')
+  strip.all('we-bar-button').find((button) => button.dataset.name === '合并单元格').fire('click')
   assert.deepEqual(calls.tables, ['cell-merge'])
   assert.equal(strip.all('we-bar-button').at(-1).classList.contains('is-danger'), true)
   bar.destroy()
@@ -459,7 +459,7 @@ test('the review button drops the list from the bar, and nothing else opens it',
   bar.setState({ marks: {}, heading: 0, recording: false, canCite: true, pendingSuggestions: 2 })
 
   const surface = globalThis.document.body.all('we-menu-review')[0]
-  const button = barButtons(bar).find((candidate) => candidate.title === '审阅')
+  const button = barButtons(bar).find((candidate) => candidate.dataset.name === '审阅')
   assert.equal(surface.hidden, true, 'nothing is open until the button is pressed')
   button.fire('click')
   assert.equal(surface.hidden, false)
@@ -485,7 +485,7 @@ test('with nothing pending, the review button opens nothing', () => {
   review.render([])
   bar.setState({ marks: {}, heading: 0, recording: false, canCite: true, pendingSuggestions: 0 })
   const surface = globalThis.document.body.all('we-menu-review')[0]
-  barButtons(bar).find((candidate) => candidate.title === '审阅').fire('click')
+  barButtons(bar).find((candidate) => candidate.dataset.name === '审阅').fire('click')
   assert.equal(surface.hidden, true)
   bar.destroy()
   void dom

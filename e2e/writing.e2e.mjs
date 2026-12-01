@@ -510,3 +510,131 @@ test('项目 B 没有对话：右侧是 B 的新对话空白输入框', { timeou
     throw error
   }
 })
+
+/**
+ * The page's three bands are one column: the head, the toolbar and the sheet
+ * share their left and right edges and sit centred in the middle column. The
+ * head is laid out by the view, the toolbar and paper by the editor, so a
+ * geometry that only holds at one width or one view switch is exactly the bug
+ * this measures — the sheet used to size itself to its content and stay left.
+ */
+test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换之后都对', { timeout: 180_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-layout', {
+    seed: async ({ root }) =>
+      writeManuscript(
+        root,
+        '开题报告',
+        manuscript('开题报告', '长文档的排版长期依赖人工逐段调整，费时且容易前后不一致。')
+      )
+  })
+  try {
+    await openList(page, 1)
+    await page.locator('.manuscript-row .library-main').click()
+    await page.waitForSelector('.we-prose', { timeout: 10000 })
+
+    // Opening a blank page puts the caret at its first line; there is no
+    // picture-of-a-page state a reader has to click into.
+    const focus = await page.evaluate(() => {
+      const prose = document.querySelector('.we-prose')
+      const selection = window.getSelection()
+      return {
+        active: Boolean(prose && prose.contains(document.activeElement)),
+        offset: selection?.anchorOffset ?? -1
+      }
+    })
+    assert.equal(focus.active, true, '打开文稿后编辑器没有拿到焦点')
+    assert.equal(focus.offset, 0, '光标不在正文开头')
+
+    const measurements = []
+    const check = async (label) => {
+      for (const width of [1280, 1728, 2560]) {
+        // A hidden window cannot grow past the screen; the emulated viewport
+        // gives the renderer the width the reader would have on a 2560 display.
+        await page.setViewportSize({ width, height: 900 })
+        await page.waitForFunction((next) => window.innerWidth === next, width, { timeout: 10000 })
+        await page.waitForTimeout(250)
+        measurements.push({
+          label,
+          width,
+          ...(await page.evaluate(() => {
+            const edge = (selector) => {
+              const node = document.querySelector(selector)
+              if (!node) return null
+              const box = node.getBoundingClientRect()
+              return { left: box.left, right: box.right }
+            }
+            return {
+              header: edge('.manuscript-head-row'),
+              bar: edge('.we-bar'),
+              paper: edge('.we-page'),
+              pane: edge('.page')
+            }
+          }))
+        })
+      }
+    }
+
+    await check('右栏开着')
+    await page.locator('.margin .close[aria-label="关闭对话"]').click()
+    await page.waitForFunction(() => !document.querySelector('.margin'), undefined, { timeout: 5000 })
+    await check('右栏收起')
+    await page.locator('.manuscript-head .file-act').click()
+    await page.waitForSelector('.margin textarea.composer-input', { timeout: 5000 })
+    await check('右栏叫回')
+    await page.locator('.manuscript-back').click()
+    await page.waitForSelector('.manuscript-row', { timeout: 5000 })
+    await page.locator('.manuscript-row .library-main').click()
+    await page.waitForSelector('.we-prose', { timeout: 10000 })
+    await page.waitForTimeout(300)
+    await check('列表来回')
+
+    for (const item of measurements) {
+      const where = `${item.label} @${item.width}`
+      assert.ok(item.header && item.bar && item.paper && item.pane, `${where}：缺少页眉/工具条/纸面`)
+      assert.ok(
+        Math.abs(item.header.left - item.paper.left) <= 1,
+        `${where}：页眉左 ${item.header.left} ≠ 纸面左 ${item.paper.left}`
+      )
+      assert.ok(
+        Math.abs(item.bar.left - item.paper.left) <= 1,
+        `${where}：工具条左 ${item.bar.left} ≠ 纸面左 ${item.paper.left}`
+      )
+      assert.ok(
+        Math.abs(item.bar.right - item.paper.right) <= 1,
+        `${where}：工具条右 ${item.bar.right} ≠ 纸面右 ${item.paper.right}`
+      )
+      const center = (item.paper.left + item.paper.right) / 2
+      const paneCenter = (item.pane.left + item.pane.right) / 2
+      assert.ok(
+        Math.abs(center - paneCenter) <= 2,
+        `${where}：纸面中心 ${center} ≠ 中栏中心 ${paneCenter}`
+      )
+    }
+
+    // 导出菜单: real Escape and a real press outside both close it, and it
+    // grows left from the button so its right edge stays inside the head.
+    await page.locator('.manuscript-export').click()
+    await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    const menu = await page.evaluate(() => {
+      const box = document.querySelector('.manuscript-export-menu').getBoundingClientRect()
+      const head = document.querySelector('.manuscript-head-row').getBoundingClientRect()
+      return { right: box.right, top: box.top, headRight: head.right, width: window.innerWidth }
+    })
+    assert.ok(menu.right <= menu.headRight + 0.5, `菜单右 ${menu.right} 超出页眉右 ${menu.headRight}`)
+    assert.ok(menu.right <= menu.width, '菜单跑出了窗口右边')
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('.manuscript-export-menu'), undefined, {
+      timeout: 5000
+    })
+
+    await page.locator('.manuscript-export').click()
+    await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    await page.mouse.click(menu.headRight - 40, menu.top + 200)
+    await page.waitForFunction(() => !document.querySelector('.manuscript-export-menu'), undefined, {
+      timeout: 5000
+    })
+  } catch (error) {
+    console.log(await app.screenshot('writing-layout-fail'))
+    throw error
+  }
+})

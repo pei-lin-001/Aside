@@ -8225,11 +8225,16 @@ button.crumb:hover {
 
 .library-scroll {
   padding-top: 16px;
+  /* The paper stops at its last row; the dock's clearance lives here, where it
+     costs no blank sheet. */
+  padding-bottom: var(--note-dock-clear);
 }
 
 .library-sheet {
   max-width: calc(var(--col) + 64px);
-  min-height: calc(100% + var(--note-dock-clear));
+  /* The paper is as tall as its rows: one manuscript must not leave a blank
+     sheet under it. The notebook's dock clear stays on the scroller instead. */
+  min-height: 0;
   margin-inline: auto;
   padding: 8px 0;
   border-radius: var(--r-md);
@@ -8276,6 +8281,7 @@ button.crumb:hover {
 /* One paper: title and byline on the left, where it is filed and how far its
    work has got on the right, the row's actions on hover. */
 .library-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -8362,9 +8368,16 @@ button.crumb:hover {
 
 /* The row's actions are quiet until the row is looked at, the same grammar as
    a conversation's delete button. */
+/* The row's actions are laid over its right end, so the data on the row
+   reaches the sheet's padding while idle; on hover the data steps aside by the
+   button's width and the actions fade in over the space it left. Transform, not
+   width: the row never reflows, it slides. */
 .library-row-acts {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
-  flex: 0 0 auto;
   align-items: center;
   gap: 2px;
   opacity: 0;
@@ -8373,6 +8386,16 @@ button.crumb:hover {
 .library-row:hover .library-row-acts,
 .library-row:focus-within .library-row-acts {
   opacity: 1;
+}
+.library-projects,
+.library-status {
+  transition: transform var(--motion-instant) var(--ease-out);
+}
+.library-row:hover .library-projects,
+.library-row:focus-within .library-projects,
+.library-row:hover .library-status,
+.library-row:focus-within .library-status {
+  transform: translateX(-32px);
 }
 
 .library-act {
@@ -8475,8 +8498,10 @@ button.crumb:hover {
   display: flex;
   align-items: center;
   gap: 12px;
-  max-width: calc(var(--col) + 64px);
-  padding-inline: 32px;
+  /* The sheet's own edges and inner margin (`pageLayout.ts` via the header's
+     CSS variables), so the head, the toolbar and the paper share one column. */
+  width: min(100%, var(--sheet-w, 21cm));
+  padding-inline: var(--sheet-margin, 2.5cm);
   margin-inline: auto;
   -webkit-app-region: no-drag;
 }

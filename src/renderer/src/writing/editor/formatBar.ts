@@ -87,8 +87,8 @@ interface BarOptions {
 
 /**
  * The label each button carries: a name plus its shortcut, never a sentence.
- * The same string is the `title`, the `aria-label` and — through CSS — nothing
- * else, so there is one place to keep true.
+ * The same string is the `data-name` (the delayed hover tip), the `aria-label`
+ * and — through CSS — nothing else, so there is one place to keep true.
  */
 const LABELS: Record<BarAction, string> = {
   bold: '加粗 ⌘B',
@@ -145,7 +145,9 @@ function button(name: IconName, label: string, onClick: () => void): HTMLButtonE
   const element = document.createElement('button')
   element.type = 'button'
   element.className = 'we-bar-button'
-  element.title = label
+  // A delayed name from `HoverNames`, carrying the shortcut the label already
+  // holds; a native title opens in a frame and cannot be styled.
+  element.dataset.name = label
   element.setAttribute('aria-label', label)
   element.append(icon(name))
   // Keeping focus in the document is what makes a formatting button feel like a

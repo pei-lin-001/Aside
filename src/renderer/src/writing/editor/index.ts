@@ -37,6 +37,7 @@ import { formatCitations } from '../../../../shared/writing/citations/index.ts'
 
 import type { CreateWritingEditor, WritingEditor, WritingEditorOptions } from './api.ts'
 import './editor.css'
+import { sheetStyle } from '../pageLayout.ts'
 import {
   inTable,
   insertCitation,
@@ -88,6 +89,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   // --- the sheet -----------------------------------------------------------
   const root = document.createElement('div')
   root.className = 'we'
+  // The sheet's geometry comes from `pageLayout.ts`, the same numbers the
+  // exporters print; the manuscript head above reads the same variables.
+  for (const [name, value] of Object.entries(sheetStyle())) root.style.setProperty(name, value)
 
   const scroller = document.createElement('div')
   scroller.className = 'we-scroll'
@@ -204,7 +208,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     scroller,
     review
   })
-  root.insertBefore(bar.element, scroller)
+  // A child of the scroller, not a band above it: the bar keeps the paper's
+  // width and sticks to the top while the sheet scrolls under it.
+  scroller.prepend(bar.element)
 
   // The pair of buttons that sits over the suggestion the caret is in. It is a
   // sibling of the bar, not a child: it floats over the page and must not be
@@ -575,6 +581,12 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   }
 
   refresh()
+
+  // The page opens with the caret at its first line: a blank sheet with no
+  // caret reads as a picture of a page rather than a document to write in.
+  // After `refresh()`, because a selection transaction refreshes the bar.
+  view.dispatch(view.state.tr.setSelection(TextSelection.atStart(view.state.doc)))
+  view.focus()
 
   return {
     destroy,

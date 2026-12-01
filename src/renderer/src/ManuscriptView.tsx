@@ -20,6 +20,7 @@ import type { ManuscriptDocumentFile } from '../../shared/types'
 import type { ManuscriptRef } from './store/types'
 import type { Reference } from '../../shared/writing/schema/json'
 import { manuscriptSchema } from '../../shared/writing/schema/schema'
+import { sheetStyle } from './writing/pageLayout'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
 import { Presence } from './Presence'
@@ -73,7 +74,9 @@ export function ManuscriptView({
   // underneath the toolbar whatever its z-index says.
   const [menuOpen, setMenuOpen] = useState(false)
   const menuTrigger = useRef<HTMLButtonElement | null>(null)
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
+  // Anchored by its right edge, so the menu grows left from the 导出 button and
+  // never past the head's right edge however narrow the pane is.
+  const [menuAt, setMenuAt] = useState<{ right: number; y: number } | null>(null)
 
   const status = open?.status
   const record = open?.record
@@ -225,7 +228,7 @@ export function ManuscriptView({
 
   return (
     <>
-      <header className="page-head manuscript-head">
+      <header className="page-head manuscript-head" style={sheetStyle() as React.CSSProperties}>
         {!rail && (
           <button
             type="button"
@@ -265,7 +268,7 @@ export function ManuscriptView({
             disabled={status !== 'ready' && status !== 'invalid'}
             onClick={() => {
               const box = menuTrigger.current?.getBoundingClientRect()
-              setMenuAt(box ? { x: box.left, y: box.bottom + 4 } : null)
+              setMenuAt(box ? { right: window.innerWidth - box.right, y: box.bottom + 4 } : null)
               setMenuOpen(!menuOpen)
             }}
           >
@@ -352,7 +355,7 @@ function ExportMenu({
   onPick
 }: {
   open: boolean
-  at: { x: number; y: number } | null
+  at: { right: number; y: number } | null
   trigger: { current: HTMLElement | null }
   busy: boolean
   onClose: () => void
@@ -371,9 +374,10 @@ function ExportMenu({
       aria-label="导出格式"
       style={
         {
-          left: at?.x ?? 0,
+          right: at?.right ?? 0,
           top: at?.y ?? 0,
-          '--origin-x': '0px',
+          // Grows out of the button's own corner: the menu is right-anchored.
+          '--origin-x': '100%',
           '--origin-y': '0px'
         } as React.CSSProperties
       }
