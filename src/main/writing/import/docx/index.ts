@@ -17,15 +17,15 @@ import { buildManuscript, createState, readFootnoteElements } from './document.t
 import { readNumbering } from './numbering.ts'
 import { partText, partXml, readPackage, readRelationships } from './package.ts'
 import { readStyles } from './styles.ts'
-import type { DocxImport } from './types.ts'
+import type { DocxImport, DocxImportOptions } from './types.ts'
 
-export type { DocxImport, ImportedAsset } from './types.ts'
+export type { DocxImport, DocxImportOptions, ImportedAsset } from './types.ts'
 
 /**
  * `.docx` bytes → manuscript. Throws a Chinese Error when the file cannot be
  * read or is protected; every *content* problem is a warning instead.
  */
-export async function importDocx(data: Uint8Array): Promise<DocxImport> {
+export async function importDocx(data: Uint8Array, options: DocxImportOptions = {}): Promise<DocxImport> {
   const pkg = readPackage(data)
   rejectProtected(pkg)
 
@@ -37,7 +37,14 @@ export async function importDocx(data: Uint8Array): Promise<DocxImport> {
   const body = root ? kid(root, NS.w, 'body') : null
   if (!body) throw new Error('无法读取这个 .docx 文件：找不到正文（word/document.xml 里没有 w:body）。')
 
-  const state = createState({ pkg, styles, numbering, rels, footnotes: readFootnoteElements(pkg) })
+  const state = createState({
+    pkg,
+    styles,
+    numbering,
+    rels,
+    footnotes: readFootnoteElements(pkg),
+    revisions: options.revisions ?? 'suggest'
+  })
   const built = buildManuscript(body, state)
 
   let doc: PMNode

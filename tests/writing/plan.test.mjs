@@ -207,3 +207,31 @@ test('the plan itself never reports a conversion failure; that is the exporter�
     assert.deepEqual(planOf(name).mathFailures, [])
   }
 })
+
+test('a plan accepts suggestions unless Word asks to keep them', () => {
+  const mark = (type, id) => schema.marks[type].create({ id, author: '导师', time: '2026-12-01T00:00:00Z' })
+  const doc = schema.node('doc', { lang: 'zh', headingNumbering: false }, [
+    schema.node('paragraph', null, [
+      schema.text('保留'),
+      schema.text('插入', [mark('suggestion_insert', 's1')]),
+      schema.text('删除', [mark('suggestion_delete', 'd1')])
+    ]),
+    schema.node('paragraph', null, [
+      schema.node('math_inline', { latex: 'x' }, null, [mark('suggestion_insert', 'm1')])
+    ])
+  ])
+  const accepted = buildPlan(doc, [])
+  assert.equal(runsText(accepted.blocks[0].runs), '保留插入')
+  assert.ok(!JSON.stringify(accepted.blocks).includes('suggestion'), 'no suggestion survives acceptance')
+
+  const kept = buildPlan(doc, [], { keepSuggestions: true })
+  assert.deepEqual(
+    kept.blocks[0].runs.map((run) => [run.kind === 'text' ? run.text : run.kind, run.suggestion?.kind]),
+    [
+      ['保留', undefined],
+      ['插入', 'insert'],
+      ['删除', 'delete']
+    ]
+  )
+  assert.equal(kept.blocks[1].runs[0].suggestion?.id, 'm1')
+})

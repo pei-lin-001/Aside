@@ -7,6 +7,16 @@ export interface ImportedAsset {
   data: Uint8Array
 }
 
+/** How Word's tracked changes are read. */
+export interface DocxImportOptions {
+  /**
+   * `suggest` (default) keeps insertions and deletions as suggestion marks;
+   * `accept` bakes them in and drops deletions, the behaviour before revisions
+   * were supported.
+   */
+  revisions?: 'suggest' | 'accept'
+}
+
 /** What `importDocx` answers: a manuscript plus the files it needs beside it. */
 export interface DocxImport {
   manuscript: Manuscript

@@ -40,14 +40,33 @@ export interface MarkSet {
   link?: string | null
 }
 
+/**
+ * An undecided edit carried by an inline node. Word exports these as tracked
+ * changes; every other exporter works on a plan where they are already
+ * accepted (see `keepSuggestions`), so the field never reaches it by default.
+ */
+export interface Suggestion {
+  kind: 'insert' | 'delete'
+  id: string
+  author: string
+  time: string
+}
+
 export type Run =
-  | { kind: 'text'; text: string; marks: MarkSet }
-  | { kind: 'math'; latex: string }
+  | { kind: 'text'; text: string; marks: MarkSet; suggestion?: Suggestion }
+  | { kind: 'math'; latex: string; suggestion?: Suggestion }
   /** "[2]" — number cluster; the node's own page locator is appended to this. */
-  | { kind: 'citation'; marker: string; keys: string[]; superscript: boolean }
+  | { kind: 'citation'; marker: string; keys: string[]; superscript: boolean; suggestion?: Suggestion }
   /** "图 " + a link to the target's number, or just the number. */
-  | { kind: 'crossref'; target: string; form: 'label' | 'number'; label: string; number: string }
-  | { kind: 'footnote'; number: number; blocks: Block[] }
+  | {
+      kind: 'crossref'
+      target: string
+      form: 'label' | 'number'
+      label: string
+      number: string
+      suggestion?: Suggestion
+    }
+  | { kind: 'footnote'; number: number; blocks: Block[]; suggestion?: Suggestion }
 
 // ---------------------------------------------------------------------------
 // Blocks
@@ -114,6 +133,12 @@ export interface Plan {
 export interface PlanOptions {
   /** Force the reference list to the end even if no such heading exists. */
   appendBibliography?: boolean
+  /**
+   * Keep undecided suggestions on the runs. Only the Word exporter wants
+   * them (as tracked changes); every other output is defined as "accept all",
+   * which is also the default, so adding an exporter cannot leak deleted text.
+   */
+  keepSuggestions?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -139,7 +164,8 @@ export function buildPlan(
   })
 
   const withBibliography = insertBibliography(blocks, citation, lang, options)
-  return { lang, title, blocks: withBibliography, numbering, citation, mathFailures }
+  const accepted = options.keepSuggestions ? withBibliography : acceptAll(withBibliography)
+  return { lang, title, blocks: accepted, numbering, citation, mathFailures }
 }
 
 interface BuilderInit {
@@ -316,12 +342,12 @@ class PlanBuilder {
     const out: Run[] = []
     parent.forEach((node) => {
       if (node.isText) {
-        out.push({ kind: 'text', text: node.text ?? '', marks: readMarks(node) })
+        out.push({ kind: 'text', text: node.text ?? '', marks: readMarks(node), suggestion: readSuggestion(node) })
         return
       }
       switch (node.type.name) {
         case 'math_inline':
-          out.push({ kind: 'math', latex: String(node.attrs.latex ?? '') })
+          out.push({ kind: 'math', latex: String(node.attrs.latex ?? ''), suggestion: readSuggestion(node) })
           break
         case 'citation': {
           const key = (node.attrs.ids as string[]).join(',')
@@ -334,7 +360,8 @@ class PlanBuilder {
             kind: 'citation',
             marker: withLocator(base, locator),
             keys: (node.attrs.ids as string[]) ?? [],
-            superscript: isSuperscriptStyle(base)
+            superscript: isSuperscriptStyle(base),
+            suggestion: readSuggestion(node)
           })
           break
         }
@@ -347,13 +374,22 @@ class PlanBuilder {
             target,
             form,
             label: object ? kindLabel(object.kind, this.init.lang) : '',
-            number: crossRefText(this.init.numbering, target, 'number', this.init.lang) === '??' ? '??' : (object?.number ?? '??')
+            number:
+              crossRefText(this.init.numbering, target, 'number', this.init.lang) === '??'
+                ? '??'
+                : (object?.number ?? '??'),
+            suggestion: readSuggestion(node)
           })
           break
         }
         case 'footnote': {
           this.footnoteCount += 1
-          out.push({ kind: 'footnote', number: this.footnoteCount, blocks: this.blocksOf(node) })
+          out.push({
+            kind: 'footnote',
+            number: this.footnoteCount,
+            blocks: this.blocksOf(node),
+            suggestion: readSuggestion(node)
+          })
           break
         }
         default:
@@ -362,6 +398,20 @@ class PlanBuilder {
     })
     return out
   }
+}
+
+/** The undecided edit on a node, if it carries one. */
+function readSuggestion(node: PMNode): Suggestion | undefined {
+  for (const mark of node.marks) {
+    if (mark.type.name !== 'suggestion_insert' && mark.type.name !== 'suggestion_delete') continue
+    return {
+      kind: mark.type.name === 'suggestion_insert' ? 'insert' : 'delete',
+      id: String(mark.attrs.id ?? ''),
+      author: String(mark.attrs.author ?? ''),
+      time: String(mark.attrs.time ?? '')
+    }
+  }
+  return undefined
 }
 
 function readMarks(node: PMNode): MarkSet {
@@ -395,6 +445,42 @@ function readMarks(node: PMNode): MarkSet {
     }
   }
   return marks
+}
+
+/**
+ * "Accept all" on the plan: insertion text stays (without the marker), deletion
+ * text goes away. Used for every exporter except Word, so the default plan can
+ * never hand a deleted sentence to Typst or Markdown.
+ */
+function acceptAll(blocks: Block[]): Block[] {
+  return blocks.map((block) => {
+    switch (block.kind) {
+      case 'title':
+      case 'heading':
+      case 'paragraph':
+        return { ...block, runs: acceptRuns(block.runs) }
+      case 'figure':
+        return { ...block, caption: acceptRuns(block.caption) }
+      case 'table':
+        return {
+          ...block,
+          caption: acceptRuns(block.caption),
+          rows: block.rows.map((row) => row.map((cell) => ({ ...cell, blocks: acceptAll(cell.blocks) })))
+        }
+      default:
+        return block
+    }
+  })
+}
+
+function acceptRuns(runs: Run[]): Run[] {
+  if (!runs.some((run) => run.suggestion)) return runs
+  const out: Run[] = []
+  for (const run of runs) {
+    if (run.suggestion?.kind === 'delete') continue
+    out.push(run.suggestion ? { ...run, suggestion: undefined } : run)
+  }
+  return out
 }
 
 /** GB/T 7714 numbers citations as a superscript; other CSL styles don't. */

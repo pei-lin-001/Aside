@@ -52,8 +52,8 @@ export type MarkJson = { type: string; attrs?: Record<string, unknown> }
 
 export type InlineJson =
   | { type: 'text'; text: string; marks?: MarkJson[] }
-  | { type: 'math_inline'; attrs: { latex: string } }
-  | { type: 'footnote'; attrs: { id: string }; content: BlockJson[] }
+  | { type: 'math_inline'; attrs: { latex: string }; marks?: MarkJson[] }
+  | { type: 'footnote'; attrs: { id: string }; content: BlockJson[]; marks?: MarkJson[] }
 
 export type BlockJson = Record<string, unknown> & { type: string; content?: unknown[] }
 
@@ -123,6 +123,8 @@ type RawBlock = RawParagraph | RawFigure | RawTable | RawMath
 
 const MESSAGE: Record<string, (count: number) => string> = {
   revisions: (count) => `${count} 条修订已按接受处理`,
+  revisionSuggestions: (count) => `保留了 ${count} 处修订作为修改建议`,
+  paragraphRevisions: (count) => `${count} 处段落标记修订已按接受处理`,
   comments: (count) => `${count} 条批注已丢弃`,
   crossrefs: (count) => `${count} 处交叉引用已转为文字`,
   toc: (count) => `${count} 处目录已丢弃`,
@@ -253,6 +255,10 @@ export interface ImportState {
   references: Reference[]
   /** The number printed in the document (`[3]` → 3) mapped to the item's id. */
   referenceByNumber: Map<number, string>
+  /** How tracked changes are read: as suggestions (default) or accepted. */
+  revisions: 'suggest' | 'accept'
+  /** Paragraph-mark revisions, which cannot become inline suggestions. */
+  paragraphRevisions: number
 }
 
 class AssetStore {
@@ -279,6 +285,7 @@ export function createState(input: {
   numbering: NumberingTable
   rels: Map<string, Relationship>
   footnotes: Map<number, El>
+  revisions?: 'suggest' | 'accept'
 }): ImportState {
   const warnings = new Warnings()
   return {
@@ -291,7 +298,9 @@ export function createState(input: {
     headingCounters: [0, 0, 0, 0, 0, 0, 0, 0, 0],
     footnoteDepth: 0,
     references: [],
-    referenceByNumber: new Map()
+    referenceByNumber: new Map(),
+    revisions: input.revisions ?? 'suggest',
+    paragraphRevisions: 0
   }
 }
 
@@ -362,6 +371,7 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
   state.fields.beginParagraph()
   const droppingAtStart = state.fields.dropping
   const pPr = kid(p, NS.w, 'pPr')
+  if (state.revisions === 'suggest' && hasParagraphRevision(pPr)) state.paragraphRevisions += 1
   const styleId = wVal(kid(pPr, NS.w, 'pStyle'))
   const outlineText = wVal(kid(pPr, NS.w, 'outlineLvl'))
   const directOutline = outlineText === null || outlineText === '' ? null : Number(outlineText)
@@ -378,7 +388,7 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
   const math = mathOutsideTextboxes(p)
   const mathParas = math.filter((el) => el.localName === 'oMathPara')
   const inlineMath = math.filter((el) => el.localName === 'oMath')
-  const isDisplay = mathParas.length > 0 || style.kind === 'equation' || (inlineMath.length > 0 && mathOnly(p))
+  const isDisplay = mathParas.length > 0 || style.kind === 'equation' || (inlineMath.length > 0 && mathOnly(p, state))
   if (isDisplay) {
     const formulas = mathParas.length
       ? mathParas.flatMap((para) => kids(para, NS.m, 'oMath'))
@@ -402,6 +412,13 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
   if (!out.length && dropped) return []
   if (out.length === 1 && out[0].type === 'paragraph' && out[0].inline.length === 0 && dropped) return []
   return out.length ? out : [paragraphEntry([], style, list, '')]
+}
+
+/** `w:pPr/w:rPr/w:ins` and `w:del` mark the paragraph mark itself as changed. */
+function hasParagraphRevision(pPr: El | null): boolean {
+  const markRPr = kid(pPr, NS.w, 'rPr')
+  if (!markRPr) return false
+  return ['ins', 'del', 'moveTo', 'moveFrom'].some((name) => kid(markRPr, NS.w, name) !== null)
 }
 
 function listInfo(numPr: { numId: string; ilvl: number }, state: ImportState): ListInfo | null {
@@ -458,7 +475,15 @@ function splitPieces(pieces: InlinePiece[], style: ParagraphStyle, list: ListInf
  * Every `w:t` outside math and outside fields: the test for "this paragraph is
  * just an equation". Parentheses, digits (the number) and spaces do not count.
  */
-function mathOnly(p: El): boolean {
+function mathOnly(p: El, state: ImportState): boolean {
+  // An undecided edit makes the paragraph prose, even when its visible text is
+  // only a citation marker ("[1]") that the filter below would strip.
+  if (
+    state.revisions === 'suggest' &&
+    ['ins', 'del', 'moveTo', 'moveFrom'].some((name) => descendants(p, NS.w, name).length > 0)
+  ) {
+    return false
+  }
   const parts: string[] = []
   const walk = (el: El, inField: boolean): void => {
     for (const child of elementChildren(el)) {
@@ -622,7 +647,7 @@ function walkInline(
     const ns = child.namespaceURI
     if (ns === NS.m) {
       if (state.fields.dropping) continue
-      if (child.localName === 'oMath') addMath(child, pieces, state)
+      if (child.localName === 'oMath') addMath(child, pieces, state, marks)
       // `m:oMathPara` is handled as a display block by readParagraph.
       continue
     }
@@ -650,9 +675,19 @@ function walkInline(
       }
       case 'del':
       case 'moveFrom':
+        // A deletion is a suggestion in suggest mode, nothing in accept mode.
+        if (state.revisions === 'suggest') {
+          walkInline(child, state, withMark(marks, suggestionMark('delete', child)), textboxes, pieces)
+        }
         break
       case 'ins':
       case 'moveTo':
+        if (state.revisions === 'suggest') {
+          walkInline(child, state, withMark(marks, suggestionMark('insert', child)), textboxes, pieces)
+        } else {
+          walkInline(child, state, marks, textboxes, pieces)
+        }
+        break
       case 'smartTag':
       case 'customXml':
       case 'dir':
@@ -714,6 +749,13 @@ function readRun(
       case 't':
         if (!state.fields.dropping) appendText(pieces, child.textContent ?? '', marks)
         break
+      case 'delText':
+        // Word writes deleted text as `w:delText`; accept mode never walks into
+        // a deletion, so only a run already marked as a suggestion gets here.
+        if (!state.fields.dropping && hasSuggestion(marks)) {
+          appendText(pieces, child.textContent ?? '', marks)
+        }
+        break
       case 'tab':
       case 'cr':
         if (!state.fields.dropping) appendText(pieces, ' ', marks)
@@ -737,7 +779,9 @@ function readRun(
       case 'footnoteReference': {
         if (state.fields.dropping) break
         const note = footnoteNode(Number(wAttr(child, 'id') ?? 0), state)
-        if (note) pieces.push({ kind: 'inline', node: note })
+        if (!note) break
+        const suggestion = suggestionMarksOf(marks)
+        pieces.push({ kind: 'inline', node: suggestion.length ? { ...note, marks: suggestion } : note })
         break
       }
       case 'endnoteReference':
@@ -773,8 +817,31 @@ function readRun(
   }
 }
 
-function addMath(math: El, pieces: InlinePiece[], state: ImportState): void {
-  pieces.push({ kind: 'inline', node: { type: 'math_inline', attrs: { latex: mathLatex(math, state) } } })
+function addMath(math: El, pieces: InlinePiece[], state: ImportState, marks: MarkJson[]): void {
+  const node: InlineJson = { type: 'math_inline', attrs: { latex: mathLatex(math, state) } }
+  const suggestion = suggestionMarksOf(marks)
+  if (suggestion.length) node.marks = suggestion
+  pieces.push({ kind: 'inline', node })
+}
+
+/** Marks that say "this is an undecided edit", as opposed to formatting. */
+function suggestionMarksOf(marks: MarkJson[]): MarkJson[] {
+  return marks.filter((mark) => mark.type === 'suggestion_insert' || mark.type === 'suggestion_delete')
+}
+
+function hasSuggestion(marks: MarkJson[]): boolean {
+  return suggestionMarksOf(marks).length > 0
+}
+
+function suggestionMark(kind: 'insert' | 'delete', el: El): MarkJson {
+  return {
+    type: kind === 'insert' ? 'suggestion_insert' : 'suggestion_delete',
+    attrs: {
+      id: `docx-${wAttr(el, 'id') ?? ''}`,
+      author: wAttr(el, 'author') ?? '',
+      time: wAttr(el, 'date') ?? ''
+    }
+  }
 }
 
 function mathLatex(math: El, state: ImportState): string {
@@ -1269,6 +1336,7 @@ function restoreCitations(blocks: BlockJson[], state: ImportState): { converted:
         converted += scan.converted
         missed += scan.missed
         if (!scan.converted) continue
+        const suggestion = suggestionMarksOf(node.marks ?? [])
         const parts = scan.parts
           .filter((part) => part.kind !== 'text' || part.text.length > 0)
           .map((part) =>
@@ -1276,7 +1344,11 @@ function restoreCitations(blocks: BlockJson[], state: ImportState): { converted:
               ? node.marks?.length
                 ? { type: 'text', text: part.text, marks: node.marks }
                 : { type: 'text', text: part.text }
-              : { type: 'citation', attrs: { ids: part.ids, locator: part.locator } }
+              : {
+                  type: 'citation',
+                  attrs: { ids: part.ids, locator: part.locator },
+                  ...(suggestion.length ? { marks: suggestion } : {})
+                }
           )
         inline.splice(index, 1, ...parts)
         index += parts.length - 1
@@ -1334,6 +1406,14 @@ export function buildManuscript(body: El, state: ImportState): BuiltDocument {
   }
   const blocks = buildBlocks(entries, state)
   const citations = restoreCitations(blocks, state)
+  if (state.revisions === 'suggest') {
+    const suggestions = countSuggestions([
+      ...(title ? [{ type: 'title', content: title }] : []),
+      ...blocks
+    ])
+    if (suggestions) state.warnings.count('revisionSuggestions', suggestions)
+    if (state.paragraphRevisions) state.warnings.count('paragraphRevisions', state.paragraphRevisions)
+  }
   if (state.references.length) {
     state.warnings.note(`恢复了 ${state.references.length} 条参考文献、${citations.converted} 处引用`)
     if (partialReferences) {
@@ -1354,13 +1434,19 @@ export function buildManuscript(body: El, state: ImportState): BuiltDocument {
   return { doc, warnings: state.warnings.toArray(), assets: state.assets.list(), references: state.references }
 }
 
-/** Revisions and comments are counted before the walk, which drops them. */
+/**
+ * Comments are always dropped. Revisions are only counted in accept mode,
+ * where the walk also drops them; in suggest mode they survive as marks and
+ * are counted after the walk instead.
+ */
 function countAncillary(body: El, state: ImportState): void {
-  const revisions = ['ins', 'del', 'moveTo', 'moveFrom'].reduce(
-    (sum, name) => sum + descendants(body, NS.w, name).length,
-    0
-  )
-  if (revisions) state.warnings.count('revisions', revisions)
+  if (state.revisions === 'accept') {
+    const revisions = ['ins', 'del', 'moveTo', 'moveFrom'].reduce(
+      (sum, name) => sum + descendants(body, NS.w, name).length,
+      0
+    )
+    if (revisions) state.warnings.count('revisions', revisions)
+  }
   const commentIds = new Set(
     descendants(body, NS.w, 'commentRangeStart')
       .map((el) => wAttr(el, 'id'))
@@ -1373,6 +1459,25 @@ function countAncillary(body: El, state: ImportState): void {
     }
   }
   if (commentIds.size) state.warnings.count('comments', commentIds.size)
+}
+
+/** Unique suggestion ids left in the document, for the import warning. */
+function countSuggestions(content: unknown[]): number {
+  const ids = new Set<string>()
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return
+    const { marks, content: children } = node as {
+      marks?: { type?: string; attrs?: { id?: unknown } }[]
+      content?: unknown[]
+    }
+    for (const mark of marks ?? []) {
+      if (mark?.type !== 'suggestion_insert' && mark?.type !== 'suggestion_delete') continue
+      ids.add(String(mark.attrs?.id ?? ''))
+    }
+    for (const child of children ?? []) walk(child)
+  }
+  for (const node of content) walk(node)
+  return ids.size
 }
 
 function languageOf(content: unknown[]): 'zh' | 'en' {

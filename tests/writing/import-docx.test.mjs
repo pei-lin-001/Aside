@@ -353,11 +353,54 @@ test('comments are dropped and counted', async () => {
 })
 
 test('tracked changes are accepted, deletions are gone', async () => {
-  const result = await importDocx(new Uint8Array(readFileSync(join(SPIKE, 'tracked.docx'))))
+  const result = await importDocx(new Uint8Array(readFileSync(join(SPIKE, 'tracked.docx'))), {
+    revisions: 'accept'
+  })
   const text = nodeText(result.manuscript.doc.toJSON())
   assert.match(text, /古籍数字化是文化传承的重要基础工作。/, 'insertion kept')
   assert.ok(!text.includes('文化传承的基础工作。'), 'deletion dropped')
   assert.ok(result.warnings.some((warning) => /3 条修订已按接受处理/.test(warning)), result.warnings.join('; '))
+})
+
+test('tracked changes become suggestions by default', async () => {
+  const result = await importDocx(new Uint8Array(readFileSync(join(SPIKE, 'tracked.docx'))))
+  const json = result.manuscript.doc.toJSON()
+  const text = nodeText(json)
+  assert.match(text, /古籍数字化是文化传承的重要基础工作。/, 'insertion stays in the text')
+  assert.match(text, /古籍数字化是文化传承的基础工作。/, 'deletion stays in the text')
+  const marks = []
+  const walk = (node) => {
+    for (const mark of node.marks ?? []) {
+      if (mark.type === 'suggestion_insert' || mark.type === 'suggestion_delete') {
+        marks.push({ text: node.text, mark })
+      }
+    }
+    for (const child of node.content ?? []) walk(child)
+  }
+  walk(json)
+  assert.equal(marks.length, 3, JSON.stringify(marks))
+  assert.deepEqual(
+    marks.map(({ text, mark }) => ({ text, type: mark.type, author: mark.attrs.author, time: mark.attrs.time })),
+    [
+      {
+        text: '古籍数字化是文化传承的基础工作。',
+        type: 'suggestion_delete',
+        author: '审阅者',
+        time: '2026-11-20T09:00:00Z'
+      },
+      {
+        text: '古籍数字化是文化传承的重要基础工作。',
+        type: 'suggestion_insert',
+        author: '审阅者',
+        time: '2026-11-20T09:00:00Z'
+      },
+      { text: '第一，构建', type: 'suggestion_insert', author: '审阅者', time: '2026-11-21T10:00:00Z' }
+    ]
+  )
+  assert.ok(
+    result.warnings.some((warning) => /^保留了 3 处修订作为修改建议$/.test(warning)),
+    result.warnings.join('; ')
+  )
 })
 
 test('fields: TOC dropped, PAGEREF kept as text', async () => {

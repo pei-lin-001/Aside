@@ -24,9 +24,11 @@ import {
   BorderStyle,
   Bookmark,
   Document,
+  DeletedTextRun,
   ExternalHyperlink,
   Footer,
   FootnoteReferenceRun,
+  InsertedTextRun,
   ImageRun,
   ImportedXmlComponent,
   LevelFormat,
@@ -53,7 +55,7 @@ import {
 } from 'docx'
 import { anchorName } from '../../../../shared/writing/citations/index.ts'
 import { equationNumber } from '../../../../shared/writing/schema/numbering.ts'
-import { buildPlan, type Block, type Cell, type MarkSet, type Plan, type Run } from '../plan.ts'
+import { buildPlan, type Block, type Cell, type MarkSet, type Plan, type Run, type Suggestion } from '../plan.ts'
 import type { ExportInput, ExportOutput, Exporter } from '../types.ts'
 import { fitImage, loadImage } from './assets.ts'
 import { latexToOmml } from './omml.ts'
@@ -96,6 +98,8 @@ export interface WordBuildResult {
   mathFailures: string[]
   /** Image `src` values that could not be read from `assets/`. */
   missingImages: string[]
+  /** Suggestions on a cross-reference or footnote, output as accepted. */
+  suggestionFallbacks: number
   /** Already in Chinese, ready for ExportOutput.warnings. */
   warnings: string[]
 }
@@ -113,7 +117,9 @@ export async function exportWord(input: ExportInput, options: WordExportOptions 
 
 /** Build the package and return what the tests and the UI want to know about it. */
 export async function buildDocx(input: ExportInput, options: WordExportOptions = {}): Promise<WordBuildResult> {
-  const plan = buildPlan(input.doc, input.references)
+  // Word is the only output that keeps undecided edits; every other exporter
+  // receives an already-accepted plan.
+  const plan = buildPlan(input.doc, input.references, { keepSuggestions: true })
   const styles = resolveStyles(plan.lang, options.styles)
   const writer = new WordWriter({ plan, styles, options, assetsDir: input.assetsDir })
   // The children are built first: that is where list definitions, image sizes
@@ -143,14 +149,27 @@ export async function buildDocx(input: ExportInput, options: WordExportOptions =
   const warnings: string[] = []
   if (writer.mathFailures.length) warnings.push(`${writer.mathFailures.length} 条公式未能转换`)
   if (writer.missingImages.length) warnings.push(`${writer.missingImages.length} 张图片未能读取`)
+  if (writer.suggestionFallbacks) {
+    warnings.push(`${writer.suggestionFallbacks} 处公式或引用上的建议已按接受导出`)
+  }
   return {
     data,
     plan,
     fields: writer.fieldCount,
     mathFailures: writer.mathFailures,
     missingImages: writer.missingImages,
+    suggestionFallbacks: writer.suggestionFallbacks,
     warnings
   }
+}
+
+/** XML attribute text, for the hand-written revision wrapper. */
+function escapeAttribute(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
 }
 
 // ---------------------------------------------------------------------------
@@ -247,6 +266,13 @@ class WordWriter {
   fieldCount = 0
   mathFailures: string[] = []
   missingImages: string[] = []
+  /** Suggestions on runs that cannot carry a Word revision (see `runs`). */
+  suggestionFallbacks = 0
+  /** One Word revision id per logical suggestion, shared by a replacement pair. */
+  private readonly revisionIds = new Map<string, number>()
+  private nextRevisionId = 1
+  /** Revisions without a time all get the export's own timestamp. */
+  private readonly exportTime = new Date().toISOString()
   /** Bookmark names that exist, so a REF to a deleted object degrades to text. */
   private readonly bookmarks = new Set<string>()
   /** One Word numbering definition per manuscript list (and per list kind). */
@@ -527,18 +553,18 @@ class WordWriter {
     return new Paragraph({
       style: 'EquationBlock',
       tabStops,
-      children: [tab(), omml, tab(), ...number] as unknown as ParagraphChild[]
+      children: [tab(), ImportedXmlComponent.fromXmlString(omml), tab(), ...number] as unknown as ParagraphChild[]
     })
   }
 
-  /** LaTeX → an inline OMML node, remembering every source that fails. */
-  private omml(latex: string): ImportedXmlComponent | null {
+  /** LaTeX → OMML XML, remembering every source that fails. */
+  private omml(latex: string): string | null {
     const xml = latexToOmml(latex)
     if (!xml) {
       this.mathFailures.push(latex)
       return null
     }
-    return ImportedXmlComponent.fromXmlString(xml)
+    return xml
   }
 
   // --- bibliography --------------------------------------------------------
@@ -568,23 +594,34 @@ class WordWriter {
         case 'text': {
           if (!run.text) break
           const options = this.runOptions(run.text, run.marks)
-          out.push(
-            run.marks.link
-              ? new ExternalHyperlink({ link: run.marks.link, children: [new TextRun({ ...options, style: 'Hyperlink' })] })
-              : new TextRun(options)
-          )
+          const child = run.suggestion
+            ? this.revisionRun(run.suggestion, options)
+            : new TextRun(run.marks.link ? { ...options, style: 'Hyperlink' } : options)
+          out.push(run.marks.link ? new ExternalHyperlink({ link: run.marks.link, children: [child] }) : child)
           break
         }
         case 'math': {
           const omml = this.omml(run.latex)
-          out.push((omml ?? new TextRun({ text: `$${run.latex}$` })) as unknown as ParagraphChild)
+          if (!omml) {
+            // The LaTeX fallback is plain text, so it can still be tracked.
+            out.push(run.suggestion ? this.revisionRun(run.suggestion, { text: `$${run.latex}$` }) : new TextRun({ text: `$${run.latex}$` }))
+            break
+          }
+          out.push(
+            run.suggestion
+              ? (this.revisionComponent(run.suggestion, omml) as unknown as ParagraphChild)
+              : (ImportedXmlComponent.fromXmlString(omml) as unknown as ParagraphChild)
+          )
           break
         }
-        case 'citation':
+        case 'citation': {
           // GB/T 7714 prints citation markers as a superscript.
-          out.push(new TextRun({ text: run.marker, superScript: run.superscript || undefined }))
+          const options: IRunOptions = { text: run.marker, superScript: run.superscript || undefined }
+          out.push(run.suggestion ? this.revisionRun(run.suggestion, options) : new TextRun(options))
           break
+        }
         case 'crossref': {
+          if (run.suggestion) this.suggestionFallbacks += 1
           // The label is literal text, the number is a field: Word updates it
           // when the object moves. `\h` makes the field a hyperlink in Word.
           if (run.form === 'label' && run.label) out.push(new TextRun({ text: `${run.label} ` }))
@@ -607,6 +644,7 @@ class WordWriter {
         case 'footnote':
           // The body travels with the reference: that is what makes docx write
           // a real `w:footnote`, and Word numbers them in document order.
+          if (run.suggestion) this.suggestionFallbacks += 1
           out.push(new FootnoteReferenceRun({ children: this.footnoteParagraphs(run.blocks) }))
           break
         default:
@@ -649,6 +687,45 @@ class WordWriter {
         : undefined,
       size: marks.code ? Math.round(this.init.styles.bodySizePt * 2 * 0.9) : undefined
     }
+  }
+
+  /** A text run wrapped in Word's own tracked insertion or deletion. */
+  private revisionRun(suggestion: Suggestion, options: IRunOptions): ParagraphChild {
+    // `w:del` already shows its text struck through; the plan's `strike` comes
+    // from the same mark and would only duplicate Word's own formatting.
+    const { strike: _strike, ...rest } = options
+    const changed = { ...rest, ...this.revisionAttrs(suggestion) }
+    return suggestion.kind === 'insert' ? new InsertedTextRun(changed) : new DeletedTextRun(changed)
+  }
+
+  /**
+   * An equation is not a run, so it cannot go through InsertedTextRun: OMML is
+   * wrapped by hand. `w:ins`/`w:del` allow math directly (CT_RunTrackChange),
+   * while a run around `m:oMath` would not be valid WordprocessingML.
+   */
+  private revisionComponent(suggestion: Suggestion, inner: string): ImportedXmlComponent {
+    const { id, author, date } = this.revisionAttrs(suggestion)
+    const tag = suggestion.kind === 'insert' ? 'w:ins' : 'w:del'
+    return ImportedXmlComponent.fromXmlString(
+      `<${tag} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ` +
+        `w:id="${id}" w:author="${escapeAttribute(author)}" w:date="${escapeAttribute(date)}">${inner}</${tag}>`
+    )
+  }
+
+  /**
+   * The Word id of one logical suggestion. Word groups a replacement's `w:del`
+   * and `w:ins` when they share it, so the map is keyed by the manuscript id
+   * rather than by the run.
+   */
+  private revisionAttrs(suggestion: Suggestion): { id: number; author: string; date: string } {
+    const key = suggestion.id.trim() || `${suggestion.kind}\u0000${suggestion.author}\u0000${suggestion.time}`
+    let id = this.revisionIds.get(key)
+    if (!id) {
+      id = this.nextRevisionId
+      this.nextRevisionId += 1
+      this.revisionIds.set(key, id)
+    }
+    return { id, author: suggestion.author || '旁问', date: suggestion.time || this.exportTime }
   }
 
   // --- table of contents ---------------------------------------------------
