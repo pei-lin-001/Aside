@@ -71,6 +71,36 @@ test('the preferred side wins while it fits, even if the other is roomier', () =
   assert.equal(above.top, 300 - 6 - 100)
 })
 
+test('a panel never covers the line being edited: the other side wins', () => {
+  // The anchor is at 300–320; the caret's line sits just below at 326–344.
+  // Below would cover it, above has room, so the panel flips up.
+  const placement = computePlacement(rect(300), size(200, 120), {
+    bounds: BOUNDS,
+    avoid: rect(326, 18)
+  })
+  assert.equal(placement.side, 'above')
+  assert.equal(placement.top, 300 - 6 - 120)
+})
+
+test('with the caret line above the anchor, below is still preferred', () => {
+  const placement = computePlacement(rect(300), size(200, 120), {
+    bounds: BOUNDS,
+    avoid: rect(250, 18)
+  })
+  assert.equal(placement.side, 'below')
+  assert.equal(placement.top, 326)
+})
+
+test('when neither side fits, the side that leaves the line readable wins', () => {
+  // Taller than either side's room; only below would cover the caret's line.
+  const placement = computePlacement(rect(300), size(200, 700), {
+    bounds: BOUNDS,
+    avoid: rect(326, 18)
+  })
+  assert.equal(placement.side, 'above')
+  assert.ok(placement.maxHeight < 700, 'it scrolls on the side it chose')
+})
+
 test('the maximum height is respected even when the pane has room', () => {
   const placement = computePlacement(rect(100), size(240, 900), { bounds: BOUNDS, maxHeight: 400 })
   assert.equal(placement.maxHeight, 400)

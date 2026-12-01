@@ -518,6 +518,66 @@ test('项目 B 没有对话：右侧是 B 的新对话空白输入框', { timeou
  * geometry that only holds at one width or one view switch is exactly the bug
  * this measures — the sheet used to size itself to its content and stay left.
  */
+/**
+ * The writing view's geometry, read only once it has stopped moving.
+ *
+ * Resizing the window, opening the right pane and reopening a manuscript all
+ * animate; a fixed wait can land between two frames and catch the bar and the
+ * paper from different layouts, which reads as the shared-edge rule failing.
+ * Three identical frames in a row is the point where the numbers can be
+ * asserted. `pane` is the scroller's content box — the box the paper is centred
+ * in — not `.page`, so a classic scrollbar does not shift the compared centre.
+ */
+async function settledLayout(page) {
+  return page.evaluate(async () => {
+    const snapshot = () => {
+      const edge = (selector) => {
+        const node = document.querySelector(selector)
+        if (!node) return null
+        const box = node.getBoundingClientRect()
+        return { left: box.left, right: box.right }
+      }
+      const bar = document.querySelector('.we-bar')
+      const barStyle = getComputedStyle(bar)
+      const groups = [...bar.querySelectorAll('.we-bar-group, .we-bar-more')].filter(
+        (node) => node.offsetParent !== null
+      )
+      const tops = groups.map((node) => node.getBoundingClientRect().top)
+      const paperWidth = document.querySelector('.we-page').getBoundingClientRect().width
+      const scroller = document.querySelector('.we-scroll')
+      const scrollerBox = scroller.getBoundingClientRect()
+      // 96dpi, the unit the browser lays out in.
+      const cm = 96 / 2.54
+      return {
+        header: edge('.manuscript-head-row'),
+        bar: edge('.we-bar'),
+        paper: edge('.we-page'),
+        pane: { left: scrollerBox.left, right: scrollerBox.left + scroller.clientWidth },
+        oneRow: tops.every((top) => Math.abs(top - tops[0]) <= 1),
+        barHeight: bar.clientHeight,
+        barOneLine: parseFloat(barStyle.paddingTop) + parseFloat(barStyle.paddingBottom) + 26,
+        overflow: bar.scrollWidth - bar.clientWidth,
+        prose: document.querySelector('.we-prose').getBoundingClientRect().width,
+        // The measure the request guarantees: the printed 16cm, or the paper
+        // minus the 24px floor of its two side margins.
+        measure: Math.min(16 * cm, paperWidth - 48),
+        more: !document.querySelector('.we-bar-more').hidden
+      }
+    }
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+    let last = snapshot()
+    let stable = 0
+    const deadline = performance.now() + 3000
+    while (stable < 3 && performance.now() < deadline) {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve()))
+      const next = snapshot()
+      stable = same(next, last) ? stable + 1 : 0
+      last = next
+    }
+    return last
+  })
+}
+
 test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换之后都对', { timeout: 180_000 }, async (t) => {
   const { app, page } = await boot(t, 'writing-layout', {
     seed: async ({ root }) =>
@@ -552,25 +612,7 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
         // gives the renderer the width the reader would have on a 2560 display.
         await page.setViewportSize({ width, height: 900 })
         await page.waitForFunction((next) => window.innerWidth === next, width, { timeout: 10000 })
-        await page.waitForTimeout(250)
-        measurements.push({
-          label,
-          width,
-          ...(await page.evaluate(() => {
-            const edge = (selector) => {
-              const node = document.querySelector(selector)
-              if (!node) return null
-              const box = node.getBoundingClientRect()
-              return { left: box.left, right: box.right }
-            }
-            return {
-              header: edge('.manuscript-head-row'),
-              bar: edge('.we-bar'),
-              paper: edge('.we-page'),
-              pane: edge('.page')
-            }
-          }))
-        })
+        measurements.push({ label, width, ...(await settledLayout(page)) })
       }
     }
 
@@ -585,7 +627,6 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
     await page.waitForSelector('.manuscript-row', { timeout: 5000 })
     await page.locator('.manuscript-row .library-main').click()
     await page.waitForSelector('.we-prose', { timeout: 10000 })
-    await page.waitForTimeout(300)
     await check('列表来回')
 
     for (const item of measurements) {
@@ -609,7 +650,93 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
         Math.abs(center - paneCenter) <= 2,
         `${where}：纸面中心 ${center} ≠ 中栏中心 ${paneCenter}`
       )
+      // The bar keeps one row whatever the width: every group sits on the same
+      // line, and the band is no taller than a single line of buttons.
+      assert.equal(item.oneRow, true, `${where}：工具条分组不在同一行`)
+      assert.ok(
+        item.barHeight <= item.barOneLine + 2,
+        `${where}：工具条高 ${item.barHeight}，单行应为 ${item.barOneLine}`
+      )
+      assert.ok(item.overflow <= 1, `${where}：工具条横向溢出 ${item.overflow}px`)
+      // The measure: the margin gives way before the text column does.
+      assert.ok(
+        item.prose >= item.measure - 1,
+        `${where}：正文行宽 ${item.prose} < 保底 ${item.measure}`
+      )
     }
+
+    // 更多: with the right pane open at 1280 the last group does not fit, so it
+    // folds; the menu carries its buttons with the same glyph and name, and
+    // choosing one runs the real button.
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 1280, undefined, { timeout: 10000 })
+    await settledLayout(page)
+    const fold = await page.evaluate(() => ({
+      more: !document.querySelector('.we-bar-more').hidden,
+      folded: document.querySelectorAll('.we-bar-group.is-folded').length,
+      barHeight: document.querySelector('.we-bar').clientHeight
+    }))
+    assert.equal(fold.more, true, '1280 右栏开着时没有出现「更多」')
+    assert.ok(fold.folded > 0, '「更多」出现了，却没有分组收起')
+    await page.locator('.we-bar-more button').click()
+    await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+    const moreItems = await page.evaluate(() => {
+      const menu = document.querySelector('.we-menu-more')
+      const box = menu.getBoundingClientRect()
+      const bar = document.querySelector('.we-bar').getBoundingClientRect()
+      return {
+        items: [...menu.querySelectorAll('.we-menu-item')].map((item) => ({
+          name: item.querySelector('.we-menu-text')?.textContent ?? '',
+          icon: Boolean(item.querySelector('svg'))
+        })),
+        right: box.right,
+        barRight: bar.right
+      }
+    })
+    assert.ok(moreItems.items.length > 0, '「更多」菜单是空的')
+    for (const item of moreItems.items) {
+      assert.ok(item.name, '「更多」菜单里有没名字的项')
+      assert.equal(item.icon, true, `「更多」里的「${item.name}」没有图标`)
+    }
+    assert.ok(moreItems.right <= moreItems.barRight + 0.5, '「更多」菜单超出工具条右缘')
+    // A real Escape closes it, like every other surface the bar opens.
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.querySelector('.we-menu-more')?.hidden !== false, undefined, {
+      timeout: 5000
+    })
+    // Choosing an item runs the button it stands for: 建议模式 flips the bar's
+    // own state, so the click is visible in the DOM that made it.
+    await page.locator('.we-bar-more button').click()
+    await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+    await page.locator('.we-menu-more .we-menu-item', { hasText: '建议模式' }).click()
+    await page.waitForFunction(
+      () => document.querySelector('.we-bar-button[aria-label="建议模式"]')?.classList.contains('is-active'),
+      undefined,
+      { timeout: 5000 }
+    )
+    // Turn it back off through the same menu, then check the row survived it.
+    await page.locator('.we-bar-more button').click()
+    await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+    await page.locator('.we-menu-more .we-menu-item', { hasText: '建议模式' }).click()
+    await page.waitForFunction(
+      () => !document.querySelector('.we-bar-button[aria-label="建议模式"]')?.classList.contains('is-active'),
+      undefined,
+      { timeout: 5000 }
+    )
+    const afterMenu = await page.evaluate(() => {
+      const bar = document.querySelector('.we-bar')
+      const tops = [...bar.querySelectorAll('.we-bar-group, .we-bar-more')]
+        .filter((node) => node.offsetParent !== null)
+        .map((node) => node.getBoundingClientRect().top)
+      return {
+        oneRow: tops.every((top) => Math.abs(top - tops[0]) <= 1),
+        height: bar.clientHeight,
+        overflow: bar.scrollWidth - bar.clientWidth
+      }
+    })
+    assert.equal(afterMenu.oneRow, true, '点过「更多」之后工具条折行了')
+    assert.ok(afterMenu.height <= fold.barHeight + 1, '点过「更多」之后工具条变高了')
+    assert.ok(afterMenu.overflow <= 1, '点过「更多」之后工具条横向溢出')
 
     // 导出菜单: real Escape and a real press outside both close it, and it
     // grows left from the button so its right edge stays inside the head.

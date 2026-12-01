@@ -29,6 +29,8 @@ export interface MathPanelOptions {
   onClose(): void
   /** Where the formula is on screen; re-read on scroll, since the page moves. */
   anchor(): Rect | null
+  /** The line the caret is on: the panel must not cover it. */
+  caret?(): Rect | null
   /** The pane the panel is clamped to. */
   scroller: HTMLElement
   /** The bottom of the bar, which the panel must not slide under. */
@@ -150,11 +152,13 @@ export async function openMathPanel(options: MathPanelOptions): Promise<void> {
 
   // Below the formula, clamped to the pane; `attachPanel` also keeps it there
   // while the sheet scrolls, which is what makes it feel attached to the node
-  // rather than to the viewport.
+  // rather than to the viewport. The caret's line is what the panel may not
+  // cover: below is the default, above is the flip, and never on the text.
   const placement = attachPanel(panel, options.anchor, () => ({
     bounds: paneBounds(options.scroller, options.topLimit()),
     prefer: 'below',
     align: 'start',
+    avoid: options.caret?.() ?? undefined,
     maxHeight: Math.round(window.innerHeight * 0.55)
   }))
   activePlacement = placement

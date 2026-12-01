@@ -8,7 +8,12 @@ import {
   PAGE,
   TEXT_WIDTH_CM
 } from '../src/main/writing/export/layout.ts'
-import { SHEET, sheetStyle } from '../src/renderer/src/writing/pageLayout.ts'
+import {
+  MIN_SIDE_MARGIN_PX,
+  SHEET,
+  sheetStyle,
+  sideMarginPx
+} from '../src/renderer/src/writing/pageLayout.ts'
 
 /**
  * The editor draws an A4 sheet; the exporters print one. They are two files
@@ -35,4 +40,19 @@ test('sheetStyle：纸面的几何是这一组 CSS 变量', () => {
   assert.equal(style['--sheet-ratio'], String(297 / 210))
   assert.equal(style['--sheet-body'], '12pt')
   assert.equal(style['--sheet-leading'], '1.5')
+  assert.equal(style['--sheet-text'], '16cm')
+  assert.match(style['--sheet-pad'] ?? '', /clamp\(24px, .*var\(--sheet-text\).*var\(--sheet-margin\)/)
+})
+
+test('窄栏先缩页边距：16cm 行宽保住，直到页边距降到 24px', () => {
+  const a4 = (SHEET.widthMm / 10) * (96 / 2.54)
+  assert.ok(Math.abs(sideMarginPx(a4) - SHEET.marginCm * (96 / 2.54)) < 0.01, '整张 A4 上是 2.5cm')
+  const text = TEXT_WIDTH_CM * (96 / 2.54)
+  // At exactly the measure plus two floors the margin is still 24px…
+  assert.equal(sideMarginPx(text + MIN_SIDE_MARGIN_PX * 2), MIN_SIDE_MARGIN_PX)
+  // …and a narrower paper keeps the 24px floor while the column gives way.
+  assert.equal(sideMarginPx(text + 20), MIN_SIDE_MARGIN_PX)
+  // Between the two the measure is unchanged and the margin takes the slack.
+  const between = text + 2 * 60
+  assert.ok(Math.abs(sideMarginPx(between) - 60) < 0.01)
 })

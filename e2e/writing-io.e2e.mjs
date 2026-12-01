@@ -565,6 +565,15 @@ test('两个快速新建：名字不冲突，各是各的文件夹', { timeout: 
   }
 })
 
+/** The citation button, which folds into 更多 when the bar is narrow. */
+async function clickCite(page) {
+  const button = page.locator('.we-bar-button[aria-label="引用文献"]')
+  if (await button.isVisible()) return button.click({ timeout: 5000 })
+  await page.locator('.we-bar-more button').click()
+  await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+  await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click()
+}
+
 test('选文献浮层：论文库里的论文能选，.bib 能导入', { timeout: 60_000 }, async (t) => {
   const { app, page } = await boot(t, 'writing-reference', {
     papers: true,
@@ -581,9 +590,38 @@ test('选文献浮层：论文库里的论文能选，.bib 能导入', { timeout
   })
   try {
     await openManuscript(page, '开题报告')
+    // Two widths: at 1280 with the conversation open the citation button is
+    // folded into 更多, at 1728 it sits on the row. Both paths must open the
+    // same picker.
+    await page.waitForSelector('.margin', { timeout: 5000 })
+    for (const width of [1280, 1728]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.waitForFunction((next) => window.innerWidth === next, width, { timeout: 10000 })
+      const folded = width === 1280
+      await page.waitForFunction(
+        (expected) =>
+          (document.querySelector('.we-bar-button[aria-label="引用文献"]')?.offsetParent === null) ===
+          expected,
+        folded,
+        { timeout: 5000 }
+      )
+      assert.equal(
+        await page.evaluate(
+          () => document.querySelector('.we-bar-button[aria-label="引用文献"]')?.offsetParent === null
+        ),
+        folded,
+        `${width} 宽时「引用文献」的收折状态不对`
+      )
+      await clickCite(page)
+      await page.waitForSelector('.reference-sheet', { timeout: 5000 })
+      await page.locator('.reference-close').click()
+      await page.waitForFunction(() => !document.querySelector('.reference-sheet'), undefined, {
+        timeout: 5000
+      })
+    }
     // The editor asks the shell for a reference; typed here so the picker is
     // opened through the same call the editor makes.
-    await page.locator('.we-bar-button[aria-label="引用文献"]').click({ timeout: 5000 })
+    await clickCite(page)
     await page.waitForSelector('.reference-sheet', { timeout: 5000 })
     // The library's rows are there, and the search narrows them.
     await page.waitForFunction(
@@ -615,7 +653,7 @@ test('选文献浮层：论文库里的论文能选，.bib 能导入', { timeout
     assert.equal(cited[0].title, 'A Small Fixture Paper')
 
     // Then the search, on a picker opened again.
-    await page.locator('.we-bar-button[aria-label="引用文献"]').click({ timeout: 5000 })
+    await clickCite(page)
     await page.waitForSelector('.reference-sheet', { timeout: 5000 })
     await page.locator('.reference-input').fill('Turing', { timeout: 5000 })
     assert.equal(await page.locator('.reference-row').count(), 1)

@@ -8499,9 +8499,11 @@ button.crumb:hover {
   align-items: center;
   gap: 12px;
   /* The sheet's own edges and inner margin (`pageLayout.ts` via the header's
-     CSS variables), so the head, the toolbar and the paper share one column. */
+     CSS variables), so the head, the toolbar and the paper share one column.
+     The side margin is the paper's own: it narrows with the pane down to 24px
+     before the text column does, keeping the head's words on the paper's. */
   width: min(100%, var(--sheet-w, 21cm));
-  padding-inline: var(--sheet-margin, 2.5cm);
+  padding-inline: var(--sheet-pad, var(--sheet-margin, 2.5cm));
   margin-inline: auto;
   -webkit-app-region: no-drag;
 }

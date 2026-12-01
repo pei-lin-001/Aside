@@ -253,7 +253,8 @@ test('the bar offers every action the editor implements, and nothing else', () =
   const { bar } = barWith()
   const labels = barButtons(bar).map((button) => button.dataset.name)
 
-  // Exactly these, no more: the list below is the whole bar.
+  // Exactly these, no more: the list below is the whole bar. 更多 is the row's
+  // overflow control, not an action, but it is still a button on the bar.
   assert.deepEqual(labels.slice().sort(), [
     '上标',
     '下标',
@@ -262,6 +263,7 @@ test('the bar offers every action the editor implements, and nothing else', () =
     '加粗 ⌘B',
     '图片',
     '审阅',
+    '更多',
     '引用文献',
     '建议模式',
     '引文块 ⇧⌘.',

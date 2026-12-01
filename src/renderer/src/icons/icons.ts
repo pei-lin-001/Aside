@@ -47,6 +47,9 @@ export const ICONS = {
     '<path d="M6 5a2 2 0 0 1 2-2h5.5L18 7.5V19a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z"/><path d="M13.5 3v4.5H18"/><path d="M12 11v5M9.5 13.5h5"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
   minus: '<path d="M5.5 12h13"/>',
+  /* More: the controls a narrow bar cannot hold, as three points on the grid. */
+  more:
+    '<circle cx="6" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.3" fill="currentColor" stroke="none"/>',
   chevron: '<path d="M6.5 9.5 12 15l5.5-5.5"/>',
   'chevron-left': '<path d="M14.5 6.5 9 12l5.5 5.5"/>',
   'chevron-right': '<path d="M9.5 6.5 15 12l-5.5 5.5"/>',

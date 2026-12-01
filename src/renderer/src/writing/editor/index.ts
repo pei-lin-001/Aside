@@ -50,6 +50,7 @@ import {
   isMarkActive,
   pendingSuggestions,
   resolveSuggestion,
+  resolveSuggestions,
   setHeading,
   suggestReplacement,
   tableCommands,
@@ -59,6 +60,7 @@ import {
   type PendingSuggestion,
   type SuggestionOptions
 } from './commands.ts'
+import { suggestionHistoryPlugin } from './history.ts'
 import { base, manuscriptInputRules, manuscriptKeymap } from './keymap.ts'
 import {
   decorationsKey,
@@ -113,11 +115,12 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       view.focus()
     },
     resolveAll: (decision) => {
-      // Newest first: each resolve renumbers the document, so an id that has
-      // already been settled is simply not found again.
-      for (const item of pendingSuggestions(view.state.doc).reverse()) {
-        view.dispatch(resolveSuggestion(view.state, item.id, decision))
-      }
+      // Settling all of them is one decision, so it is one undo step: the ids
+      // are read once and resolved by a single transaction, instead of one
+      // dispatch per suggestion.
+      const ids = pendingSuggestions(view.state.doc).map((item) => item.id)
+      if (!ids.length) return
+      apply(resolveSuggestions(view.state, ids, decision))
       view.focus()
       refresh()
     },
@@ -139,6 +142,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       gapCursor(),
       tableEditing(),
       history(),
+      // Seals a suggestion decision against the edit that follows it, so ⌘Z
+      // returns to the pending state instead of taking both away together.
+      suggestionHistoryPlugin(),
       numberingPlugin(),
       decorationsPlugin(() => references),
       headingIdsPlugin(),
@@ -519,6 +525,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       // The node's own on-screen box, re-read on every placement: the panel has
       // to follow the formula when the page scrolls under it.
       anchor: () => nodeRect(target),
+      // The line the caret is on: when the author types in the paragraph under
+      // the formula, the panel goes above instead of covering it.
+      caret: caretLine,
       scroller,
       topLimit: () => bar.element.getBoundingClientRect().bottom
     })
@@ -540,6 +549,20 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       }
     }
     const coords = view.coordsAtPos(position)
+    return coords
+      ? { ...coords, width: coords.right - coords.left, height: coords.bottom - coords.top }
+      : null
+  }
+
+  /**
+   * The line the caret is on, in viewport coordinates.
+   *
+   * Not the selection's anchor node but the box the line occupies: a panel is
+   * allowed to sit beside a formula, never on the line whose words are being
+   * typed.
+   */
+  function caretLine(): Rect | null {
+    const coords = view.coordsAtPos(view.state.selection.head)
     return coords
       ? { ...coords, width: coords.right - coords.left, height: coords.bottom - coords.top }
       : null

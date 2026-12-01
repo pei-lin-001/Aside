@@ -193,8 +193,15 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
       timeout: 5000
     })
 
-    // 文献浮层
-    await page.locator('.we-bar-button[aria-label="引用文献"]').click()
+    // 文献浮层, whose button folds into 更多 when the bar is narrow.
+    const cite = page.locator('.we-bar-button[aria-label="引用文献"]')
+    if (await cite.isVisible()) {
+      await cite.click()
+    } else {
+      await page.locator('.we-bar-more button').click()
+      await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+      await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click()
+    }
     await page.waitForSelector('.reference-sheet', { timeout: 5000 })
     reports.push(await scan(page, '文献浮层'))
     await page.locator('.reference-close').click()

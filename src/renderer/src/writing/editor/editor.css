@@ -38,7 +38,9 @@
   z-index: 3;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  /* One row, always: the groups that do not fit are folded into `更多` rather
+     than wrapped onto a second line above the paper. */
+  flex-wrap: nowrap;
   gap: 4px;
   width: min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm));
   margin: 0 auto;
@@ -61,6 +63,24 @@
 .we-bar-group {
   display: flex;
   align-items: center;
+  /* Natural width: a squeezed group would report a width it does not need, and
+     the fold would stop too early. */
+  flex: 0 0 auto;
+}
+
+/* A folded group keeps its buttons in the DOM — the 更多 menu clicks the real
+   ones — and gives its place to the button that holds them. */
+.we-bar-group.is-folded {
+  display: none;
+}
+
+/* A separator belongs to the group after it; with that group gone, the next
+   one starts the run instead of leading with a hairline. */
+.we-bar-group.is-folded + .we-bar-group,
+.we-bar-group.is-folded + .we-table-bar {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
 }
 
 /* Groups are separated by a hairline and one grid step on each side. Buttons
@@ -377,6 +397,32 @@
   display: flex;
 }
 
+/* Folded because the row is too narrow: its buttons live in the More menu. */
+.we-table-bar.is-visible.is-folded {
+  display: none;
+}
+
+.we-bar-more {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  margin-left: 4px;
+}
+
+.we-bar-more[hidden] {
+  display: none;
+}
+
+.we-menu-more .we-menu-item .we-icon {
+  color: var(--ink-3);
+}
+
+.we-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hair);
+}
+
 /* --- the sheet ---------------------------------------------------------- */
 
 .we-scroll {
@@ -395,16 +441,17 @@
   padding: 32px var(--page-pad) 96px;
 }
 
-/* A4's ratio, and the same 2.5cm margin the exported page uses, so a line
+/* A4's ratio, and the printed margin while the pane can hold it, so a line
    breaks where it will break on paper. Both come from `pageLayout.ts` (mirrored
-   from the exporters and tested); the sheet is capped by the pane, and its
-   height keeps the page's ratio instead of collapsing to the text. */
+   from the exporters and tested). On a narrow pane the side margin gives way
+   first — `--sheet-pad` keeps the 16cm measure until it reaches 24px — so the
+   page keeps its reading column instead of just getting smaller. */
 .we-page {
   --paper-w: min(100cqw, var(--sheet-w, 21cm));
   position: relative;
   width: var(--paper-w);
   min-height: calc(var(--paper-w) * var(--sheet-ratio, 1.4142857));
-  padding: var(--sheet-margin, 2.5cm);
+  padding: var(--sheet-margin, 2.5cm) var(--sheet-pad, var(--sheet-margin, 2.5cm));
   border-radius: var(--r-xs);
   background: var(--paper-raise);
   box-shadow: var(--shadow-sheet);

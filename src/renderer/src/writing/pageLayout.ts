@@ -19,11 +19,53 @@ export const SHEET = {
   lineSpacing: 1.5
 } as const
 
+/** The text column: A4's width less its two printed margins, in centimetres. */
+export const TEXT_WIDTH_CM = SHEET.widthMm / 10 - SHEET.marginCm * 2
+
+/**
+ * The narrowest side margin.
+ *
+ * A pane narrower than A4 first eats the margins, keeping the printed measure
+ * for as long as it can; only when the margin has come down to this floor does
+ * the text column itself narrow.
+ */
+export const MIN_SIDE_MARGIN_PX = 24
+
+/**
+ * The page's side margin at the current sheet width, as CSS.
+ *
+ * On a full A4 sheet this is the printed 2.5cm. As the pane narrows the margin
+ * is what gives way: the middle term is the space left over when the 16cm text
+ * column is kept, so the measure stays put until the margin reaches 24px — and
+ * only then does the column shrink. `100%` resolves against the box the margin
+ * is used in (the sheet's inner width, which is the paper's and the head's), so
+ * one expression serves both.
+ */
+export function sheetSideMargin(): string {
+  return `clamp(${MIN_SIDE_MARGIN_PX}px, calc((min(100%, var(--sheet-w)) - var(--sheet-text)) / 2), var(--sheet-margin))`
+}
+
+const PX_PER_CM = 96 / 2.54
+
+/**
+ * The side margin the sheet uses at a given paper width, in CSS pixels.
+ *
+ * The CSS expression in `sheetSideMargin` is the one that styles the page; this
+ * is the same arithmetic in numbers, so the floor and the full-width case can
+ * be asserted without a browser.
+ */
+export function sideMarginPx(paperWidth: number): number {
+  const wanted = (paperWidth - TEXT_WIDTH_CM * PX_PER_CM) / 2
+  return Math.max(MIN_SIDE_MARGIN_PX, Math.min(SHEET.marginCm * PX_PER_CM, wanted))
+}
+
 /** The custom properties both the editor root and the manuscript head set. */
 export function sheetStyle(): Record<string, string> {
   return {
     '--sheet-w': `${SHEET.widthMm}mm`,
     '--sheet-margin': `${SHEET.marginCm}cm`,
+    '--sheet-text': `${TEXT_WIDTH_CM}cm`,
+    '--sheet-pad': sheetSideMargin(),
     '--sheet-ratio': String(SHEET.heightMm / SHEET.widthMm),
     '--sheet-body': `${SHEET.bodySizePt}pt`,
     '--sheet-leading': String(SHEET.lineSpacing)

@@ -164,6 +164,12 @@ function group(...children: HTMLElement[]): HTMLElement {
   return wrap
 }
 
+/** '加粗 ⌘B' → ['加粗', '⌘B']; a name without a shortcut stays whole. */
+function splitLabel(label: string): [string, string] {
+  const match = /^(.*\S)\s+([⌘⌥⇧⌃][^\s]*)$/.exec(label)
+  return match ? [match[1], match[2]] : [label, '']
+}
+
 export function createFormatBar(options: BarOptions): FormatBar {
   const root = document.createElement('div')
   root.className = 'we-bar'
@@ -274,7 +280,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
   reviewSurface.append(options.review.element)
   reviewSurface.hidden = true
   document.body.append(reviewSurface)
-  const reviewPanel = attachPanel(reviewSurface, () => reviewButton.getBoundingClientRect(), () => ({
+  const reviewPanel = attachPanel(reviewSurface, () => anchorFor(reviewButton).getBoundingClientRect(), () => ({
     bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
     // Aligned to the left edge of its own button, like the other two menus: a
     // row of controls above a page reads best when each menu starts where its
@@ -300,13 +306,11 @@ export function createFormatBar(options: BarOptions): FormatBar {
     reviewButton.setAttribute('aria-expanded', 'false')
   }
 
-  root.append(
-    group(styleWrap),
-    group(...Object.values(markButtons)),
-    group(...blockButtons),
-    group(...objectButtons),
-    group(citeButton, crossRefButton, suggestButton, reviewButton)
-  )
+  const styleGroup = group(styleWrap)
+  const markGroup = group(...Object.values(markButtons))
+  const blockGroup = group(...blockButtons)
+  const objectGroup = group(...objectButtons)
+  const insertGroup = group(citeButton, crossRefButton, suggestButton, reviewButton)
 
   // --- table strip ---------------------------------------------------------
   const strip = document.createElement('div')
@@ -318,7 +322,113 @@ export function createFormatBar(options: BarOptions): FormatBar {
     if (action === 'delete') element.classList.add('is-danger')
     strip.append(element)
   }
-  root.append(strip)
+
+  // --- more ---------------------------------------------------------------
+  // One row, always. The groups that do not fit fold from the right into this
+  // button; the menu lists them with the same glyph and name the bar shows, so
+  // a control does not change identity by moving. The table strip is the bar's
+  // context rather than one of its actions, so it is the last thing to fold.
+  const moreMenu = document.createElement('div')
+  moreMenu.className = 'we-menu we-menu-more'
+  moreMenu.setAttribute('role', 'menu')
+  moreMenu.hidden = true
+  document.body.append(moreMenu)
+  const moreButton = button('more', '更多', () => (moreMenu.hidden ? openMore() : closeMore()))
+  moreButton.setAttribute('aria-haspopup', 'menu')
+  moreButton.setAttribute('aria-expanded', 'false')
+  const moreWrap = document.createElement('div')
+  moreWrap.className = 'we-bar-more'
+  moreWrap.hidden = true
+  moreWrap.append(moreButton)
+
+  root.append(styleGroup, markGroup, blockGroup, objectGroup, insertGroup, strip, moreWrap)
+
+  const morePanel = attachPanel(moreMenu, () => moreButton.getBoundingClientRect(), () => ({
+    bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
+    // Aligned by its right edge: the button is the row's last, so the menu
+    // grows left and stays inside the paper.
+    align: 'end',
+    maxHeight: 360
+  }))
+
+  function menuItem(
+    glyph: Node | null,
+    label: string,
+    hint: string,
+    run: () => void
+  ): HTMLButtonElement {
+    const item = document.createElement('button')
+    item.type = 'button'
+    item.className = 'we-menu-item'
+    item.setAttribute('role', 'menuitem')
+    if (glyph) item.append(glyph)
+    const text = document.createElement('span')
+    text.className = 'we-menu-text'
+    text.textContent = label
+    item.append(text)
+    if (hint) {
+      const shortcut = document.createElement('span')
+      shortcut.className = 'we-menu-hint'
+      shortcut.textContent = hint
+      item.append(shortcut)
+    }
+    item.addEventListener('mousedown', (event) => event.preventDefault())
+    item.addEventListener('click', run)
+    return item
+  }
+
+  function fillMoreMenu(): void {
+    moreMenu.replaceChildren()
+    const folded = [styleGroup, markGroup, blockGroup, objectGroup, insertGroup, strip].filter((group) =>
+      group.classList.contains('is-folded')
+    )
+    for (const [index, group] of folded.entries()) {
+      if (index) {
+        const separator = document.createElement('div')
+        separator.className = 'we-menu-sep'
+        moreMenu.append(separator)
+      }
+      if (group === styleGroup) {
+        for (const style of STYLES) {
+          const checked = style.level === currentLevel
+          const item = menuItem(icon('text-heading'), style.label, style.shortcut, () => {
+            closeMore()
+            options.onHeading(style.level)
+          })
+          item.setAttribute('role', 'menuitemradio')
+          item.setAttribute('aria-checked', String(checked))
+          item.classList.toggle('is-checked', checked)
+          moreMenu.append(item)
+        }
+        continue
+      }
+      for (const source of group.querySelectorAll<HTMLButtonElement>('button.we-bar-button')) {
+        const [label, hint] = splitLabel(source.dataset.name ?? '')
+        const glyph = source.querySelector('svg')?.cloneNode(true) ?? null
+        const item = menuItem(glyph, label, hint, () => {
+          closeMore()
+          // The real button runs the action: one implementation, two places to
+          // reach it.
+          source.click()
+        })
+        item.disabled = source.disabled
+        if (source.classList.contains('is-danger')) item.classList.add('is-danger')
+        moreMenu.append(item)
+      }
+    }
+  }
+
+  function openMore(): void {
+    fillMoreMenu()
+    morePanel.show()
+    moreButton.setAttribute('aria-expanded', 'true')
+  }
+
+  function closeMore(): void {
+    if (moreMenu.hidden) return
+    morePanel.hide()
+    moreButton.setAttribute('aria-expanded', 'false')
+  }
 
   // --- cross-reference list ------------------------------------------------
   // A surface of its own, on `body`, placed by the same function as the two
@@ -328,7 +438,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
   popover.setAttribute('role', 'dialog')
   popover.hidden = true
   document.body.append(popover)
-  const popoverPanel = attachPanel(popover, () => crossRefButton.getBoundingClientRect(), () => ({
+  const popoverPanel = attachPanel(popover, () => anchorFor(crossRefButton).getBoundingClientRect(), () => ({
     bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
     align: 'start',
     maxHeight: 320
@@ -342,6 +452,14 @@ export function createFormatBar(options: BarOptions): FormatBar {
   }
 
   let currentLevel = 0
+  let lastPending = -1
+
+  // A menu opened from the More button anchors under it; a button still on the
+  // row anchors under itself. A folded button has no offset parent, which is
+  // also true in the test DOM, where the menu is never really placed.
+  function anchorFor(source: HTMLElement): HTMLElement {
+    return source.offsetParent === null ? moreButton : source
+  }
 
   const bar: FormatBar = {
     element: root,
@@ -363,6 +481,11 @@ export function createFormatBar(options: BarOptions): FormatBar {
       reviewBadge.textContent = state.pendingSuggestions ? String(state.pendingSuggestions) : ''
       reviewButton.classList.toggle('has-count', state.pendingSuggestions > 0)
       reviewButton.classList.toggle('is-active', state.pendingSuggestions > 0 && !reviewSurface.hidden)
+      if (state.pendingSuggestions !== lastPending) {
+        lastPending = state.pendingSuggestions
+        // The badge widens the last group, so the row has one more width to fit.
+        fit()
+      }
     },
     openCrossRefs(entries, onPick) {
       close()
@@ -389,22 +512,29 @@ export function createFormatBar(options: BarOptions): FormatBar {
     },
     closePopover() {
       close()
+      closeMore()
       stylePanel.hide()
       styleButton.setAttribute('aria-expanded', 'false')
       closeReview()
     },
     setTableVisible(visible) {
       strip.classList.toggle('is-visible', visible)
+      // The strip takes room in the same row; the fold re-decides.
+      fit()
     },
     destroy() {
+      observer?.disconnect()
+      if (typeof window !== 'undefined') window.removeEventListener('resize', onWindowResize)
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
       popoverPanel.destroy()
       stylePanel.destroy()
       reviewPanel.destroy()
+      morePanel.destroy()
       popover.remove()
       styleMenu.remove()
       reviewSurface.remove()
+      moreMenu.remove()
     }
   }
 
@@ -418,6 +548,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
     }
     if (!popover.hidden && !popover.contains(target) && !crossRefButton.contains(target)) close()
     if (!reviewSurface.hidden && !reviewSurface.contains(target) && !reviewButton.contains(target)) closeReview()
+    if (!moreMenu.hidden && !moreMenu.contains(target) && !moreButton.contains(target)) closeMore()
   }
   function onKeyDown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
@@ -435,18 +566,80 @@ export function createFormatBar(options: BarOptions): FormatBar {
       if (!reviewSurface.hidden) {
         event.stopPropagation()
         closeReview()
+        return
+      }
+      if (!moreMenu.hidden) {
+        event.stopPropagation()
+        closeMore()
       }
       return
     }
     // The menus close on any click, so a keyboard walk through them has to be
     // able to leave as well.
-    if (event.key === 'Tab' && !styleMenu.hidden) {
+    if (event.key === 'Tab' && (!styleMenu.hidden || !moreMenu.hidden)) {
       stylePanel.hide()
       styleButton.setAttribute('aria-expanded', 'false')
+      closeMore()
     }
   }
   document.addEventListener('mousedown', onPointerDown)
   document.addEventListener('keydown', onKeyDown)
+
+  // --- one row -------------------------------------------------------------
+  const rowGroups = [styleGroup, markGroup, blockGroup, objectGroup, insertGroup]
+  let fitting = false
+
+  const marginOf = (element: HTMLElement): number => parseFloat(getComputedStyle(element).marginLeft || '0') || 0
+
+  /**
+   * Folds whole groups from the right until the row fits, and measures with
+   * every fold lifted first so a hidden group's width is never read as zero.
+   * It runs inside the ResizeObserver callback — after layout, before paint —
+   * so a width change never shows an intermediate row.
+   */
+  function fit(): void {
+    if (fitting || !root.isConnected || !root.clientWidth) return
+    fitting = true
+    try {
+      for (const group of [...rowGroups, strip]) group.classList.remove('is-folded')
+      moreWrap.hidden = true
+      const barStyle = getComputedStyle(root)
+      // The fractional width: `clientWidth` rounds down, and half a pixel of
+      // rounding is what decides whether the last group still fits.
+      const available =
+        root.getBoundingClientRect().width - parseFloat(barStyle.paddingLeft) - parseFloat(barStyle.paddingRight)
+      // `gap` is one more 4px between items, on top of each group's separator
+      // margin: measuring the boxes alone leaves the row 16px short.
+      const gap = parseFloat(barStyle.columnGap || '0') || 0
+      const widths = rowGroups.map(
+        (group, index) => group.getBoundingClientRect().width + marginOf(group) + (index ? gap : 0)
+      )
+      const stripWidth = strip.classList.contains('is-visible')
+        ? strip.getBoundingClientRect().width + marginOf(strip)
+        : 0
+      let total = widths.reduce((sum, width) => sum + width, 0) + stripWidth
+      if (total <= available) return
+      moreWrap.hidden = false
+      const budget = available - (moreWrap.getBoundingClientRect().width + marginOf(moreWrap) + gap)
+      let keep = rowGroups.length
+      while (keep > 0 && total > budget) {
+        keep -= 1
+        total -= widths[keep]
+      }
+      rowGroups.forEach((group, index) => group.classList.toggle('is-folded', index >= keep))
+      // The strip is context, not an action: it leaves only after every general
+      // group has, and only if what remains still overflows.
+      strip.classList.toggle('is-folded', stripWidth > 0 && total > budget)
+    } finally {
+      fitting = false
+    }
+  }
+
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fit()) : null
+  observer?.observe(root)
+  const onWindowResize = (): void => fit()
+  if (typeof window !== 'undefined') window.addEventListener('resize', onWindowResize)
+  fit()
 
   // The editor reports what an item does, not how it is drawn: a chosen style
   // is an `onHeading`, whether it came from the menu or a shortcut.

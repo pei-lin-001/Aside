@@ -53,6 +53,14 @@ export interface PlacementOptions {
   margin?: number
   /** A height the panel may not exceed whatever room there is. */
   maxHeight?: number
+  /**
+   * A box the panel must not cover — the line being edited.
+   *
+   * A formula panel placed below its formula is right until the author is
+   * typing in the paragraph underneath: then below hides the line the words
+   * arrive on, and the other side is the only correct one.
+   */
+  avoid?: Rect
 }
 
 export interface Placement {
@@ -109,13 +117,29 @@ export function computePlacement(anchor: Rect, size: Size, options: PlacementOpt
   // as there is room for those 400; treating it as "does not fit" would flip a
   // scrolling list above its anchor for no reason.
   const targetHeight = Math.min(size.height, cap)
-  let side: 'below' | 'above' = prefer
+  // A side "fits" when the panel's full height (or its cap) has room *and* the
+  // panel would not sit over the line being edited.
+  const coversAvoid = (candidate: 'below' | 'above'): boolean => {
+    const avoid = options.avoid
+    if (!avoid) return false
+    const top = candidate === 'below' ? anchor.bottom + gap : anchor.top - gap - targetHeight
+    return top < avoid.bottom && top + targetHeight > avoid.top
+  }
   const fitsOn = (candidate: 'below' | 'above'): boolean =>
-    targetHeight <= (candidate === 'below' ? belowRoom : aboveRoom)
-  if (!fitsOn(prefer) && fitsOn(prefer === 'below' ? 'above' : 'below')) {
-    side = prefer === 'below' ? 'above' : 'below'
-  } else if (!fitsOn(prefer)) {
-    side = belowRoom >= aboveRoom ? 'below' : 'above'
+    targetHeight <= (candidate === 'below' ? belowRoom : aboveRoom) && !coversAvoid(candidate)
+
+  let side: 'below' | 'above' = prefer
+  if (!fitsOn(prefer)) {
+    const other = prefer === 'below' ? 'above' : 'below'
+    if (fitsOn(other)) {
+      side = other
+    } else if (coversAvoid(prefer) !== coversAvoid(other)) {
+      // Neither side has room for the whole panel, but one of them leaves the
+      // caret's line readable: that side wins, and the panel scrolls there.
+      side = coversAvoid(prefer) ? other : prefer
+    } else {
+      side = belowRoom >= aboveRoom ? 'below' : 'above'
+    }
   }
 
   const room = side === 'below' ? belowRoom : aboveRoom

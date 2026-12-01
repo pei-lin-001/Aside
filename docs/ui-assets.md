@@ -140,6 +140,8 @@
 | `writing/exportMenu.ts` | 导出菜单的四项（Word / PDF / LaTeX / Markdown）与扩展名，一处定义 |
 | `manuscriptList.ts` | 文稿列表的列文字：`1 234 字`、`项目 · 字数 · 时间` 一行 |
 | `shared/writing/manuscripts.ts`、`writing/autosave.ts` | 文稿的纯逻辑：命名去重、标题、字数、排序筛选（`tests/manuscripts.test.mjs`），以及 800ms 去抖的保存（`tests/autosave.test.mjs`） |
+| `settings/Instruction.tsx` | 指令页的四个提示词槽位（主对话、文风、分支、图示）：一行标题（名字 + 一颗状态标签 + token 数 + 一颗按钮）加一个与文字同高的 `textarea`；标签是 `内置` / `已修改` / `有新的内置版本`，按钮随之是 `恢复内置` / `改用内置` |
+| `shared/prompts.ts` 的 `hasNewerBuiltin()`、`settledOverrides()` | 槽位状态的纯逻辑：保存时给每个覆盖值记下当时内置文本的短哈希（`Preferences.promptBasis`），之后内置换版也能判准；`tests/prompts.test.mjs` 守着新写的、旧设置没有字段的、内置换版三种情况 |
 
 ## 七之二、左栏与论文库（2026-12-01）
 
@@ -153,11 +155,11 @@
 
 左栏第三行是 `文稿`，和 `论文库` 同样的入口行（图标 + 名字 + 篇数）。中栏的文稿列表沿用论文库那张纸的说法：抬头一行标题、篇数、`新建文稿`，同一行项目筛选，下面一行一篇。一行说清一份文稿是什么：题名（`title` 节点的文字，空则文件夹名），第二行是 `项目 · N 字 · 相对时间`；纸的高度跟着行数走，一篇不留一张空纸，底部给笔记小圆钮留出的空间放在滚动容器上而不是纸上。行的元信息在不悬停时贴齐纸的右边；悬停时它向左让出「更多」的位置（位移 32px，是 transform，不改行宽），菜单里是 `在访达中显示` 和 `删除`。
 
-一份文稿的视图：页眉只有一行——回列表的箭头、标题、保存状态、`导出`；页眉、工具条和纸面共用同一条左右边，在中栏里居中（`writing/pageLayout.ts` 的 A4 宽度和 2.5cm 页边距，测试守着它与导出版 `layout.ts` 一致）。保存状态是三种字（`已保存`、`保存中` 带转圈、`保存失败` + 红色 `重试`），不是一个浮出的提示。`导出` 点开是四项菜单，菜单以右边缘对齐导出按钮，右边界不超出页眉；导出进行中按钮变成 `导出中`，不可重复按。正文和它的工具条属于编辑器（`writing/editor/editor.css` 的 `.we-*`），这一层不给纸面加样式：工具条是纸面宽的一条纸色带（比纸低一级，和文件页眉同一种语言），在编辑器滚动区里吸顶，按钮间距 4px、分组用细线分隔，悬停半秒出现名字和快捷键（`data-name`，走 `HoverNames`）。纸面按 A4 的比例和页边距排（行宽 16cm），打开文稿即聚焦，光标停在正文开头。
+一份文稿的视图：页眉只有一行——回列表的箭头、标题、保存状态、`导出`；页眉、工具条和纸面共用同一条左右边，在中栏里居中（`writing/pageLayout.ts` 的 A4 宽度、2.5cm 页边距和 16cm 行宽，测试守着它与导出版 `layout.ts` 一致）。窄栏时先缩页边距：纸面宽度是「A4 宽，或栏宽减两倍留白」里的较小者，页边距从 2.5cm 按剩余空间收到 24px，之后行宽才跟着变窄，页眉的文字内边距用同一个 `--sheet-pad`，所以头和纸上仍是同一条边。保存状态是三种字（`已保存`、`保存中` 带转圈、`保存失败` + 红色 `重试`），不是一个浮出的提示。`导出` 点开是四项菜单，菜单以右边缘对齐导出按钮，右边界不超出页眉；导出进行中按钮变成 `导出中`，不可重复按。正文和它的工具条属于编辑器（`writing/editor/editor.css` 的 `.we-*`），这一层不给纸面加样式：工具条是纸面宽的一条纸色带（比纸低一级，和文件页眉同一种语言），在编辑器滚动区里吸顶，按钮间距 4px、分组用细线分隔，悬停半秒出现名字和快捷键（`data-name`，走 `HoverNames`）。工具条始终只有一行：放不下的分组从右往左整组收进最右边三点图标的「更多」，菜单是 `--shadow-pop` 的纸面，每项是图标加名字（带快捷键的再带快捷键）；`ResizeObserver` 在绘制前量好，宽度变化不闪。表格工具条是上下文，不是一组动作：它排在最后才被收起。纸面按 A4 的比例排，打开文稿即聚焦，光标停在正文开头。编辑器里的公式面板优先放在公式下方，下方不够就翻到上方，并且不盖住光标所在的那一行（`floating.ts` 的 `avoid`）。
 
 `引用文献` 浮层是 `--shadow-pop` 的纸面，上面一个搜索框，下面论文库的行（题名 + 作者年份），底部是 `从 .bib / .ris 导入`；导入的行带着 CSL id 附在同一个列表下面。
 
-新增的界面资源：`aside://manuscript` 自定义协议（读文稿 `assets/`），`ManuscriptsView.tsx`、`ManuscriptView.tsx`、`writing/ReferencePicker.tsx`、`writing/exportMenu.ts`、`manuscriptList.ts`，样式在 `styles.css` 的「文稿」一节（`.manuscript-*`、`.reference-*`）。没有新增图标：文稿入口用 `book`，新建用 `plus`，导出菜单的 `export`，引用用 `cite`，删除用 `trash`，更多用 `chevron`。
+新增的界面资源：`aside://manuscript` 自定义协议（读文稿 `assets/`），`ManuscriptsView.tsx`、`ManuscriptView.tsx`、`writing/ReferencePicker.tsx`、`writing/exportMenu.ts`、`manuscriptList.ts`，样式在 `styles.css` 的「文稿」一节（`.manuscript-*`、`.reference-*`）。新增一个图标：工具条溢出的「更多」用 `more`（三点，`icons.ts`）。其余沿用：文稿入口用 `book`，新建用 `plus`，导出菜单的 `export`，引用用 `cite`，删除用 `trash`，列表行的更多用 `chevron`。
 
 截图（浅 / 深）：`/tmp/aside-e2e/shots/writing/` 下的 `manuscripts-*.png`、`manuscript-*.png`、`export-menu-*.png`、`reference-picker-*.png`，由 `e2e/writingShots.mjs` 生成。
 
