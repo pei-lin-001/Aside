@@ -227,6 +227,7 @@ export function suggestReplacement(state: EditorState, request: SuggestionReques
   if (!request.text) {
     // A deletion only: the text stays where it is, struck through.
     if (to > from) tr = tr.addMark(from, to, suggestionMark(state.schema, 'delete', options, id))
+    tr = tr.setMeta('suggestionSynthetic', true)
     return tr.scrollIntoView()
   }
   // A replacement inserts the new text *before* the old and strikes the old, so
@@ -238,6 +239,11 @@ export function suggestReplacement(state: EditorState, request: SuggestionReques
   tr = tr.insertText(request.text, from)
   tr = tr.addMark(from, from + request.text.length, insertMark)
   if (to > from) tr = tr.addMark(from + request.text.length, to + request.text.length, suggestionMark(state.schema, 'delete', options, id))
+  // This transaction already decided which suggestion the new text belongs to.
+  // Without the flag the recording plugin sees a ReplaceStep and tags the
+  // inserted half with a *fresh* id, which turns one replacement into two
+  // independent suggestions — one that inserts, one that deletes.
+  tr = tr.setMeta('suggestionSynthetic', true)
   return tr.scrollIntoView()
 }
 
@@ -301,6 +307,10 @@ export function setHeading(state: EditorState, level: number | 0, options: { id?
   const block = currentBlock(state)
   if (!block) return null
   const { node, pos } = block
+  // The manuscript's title is its own kind of block — an h1 with no number, no
+  // level and no section around it. Turning it into a paragraph (or a heading)
+  // would lose the thing that makes it a title, so the style menu leaves it be.
+  if (node.type.name === 'title') return null
   const tr = state.tr
   if (level === 0) {
     if (node.type.name !== 'heading') return null

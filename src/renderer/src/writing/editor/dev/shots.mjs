@@ -21,19 +21,30 @@ const out = join(repo, 'out-dev-editor', 'shots')
 const electron = join(repo, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
 const port = Number(process.env.EDITOR_CDP_PORT ?? 9340)
 
+/**
+ * One line per picture, and every one of them is looked at.
+ *
+ * `action` names what to do to the page before the shot; the pairs marked
+ * `theme: 'dark'` are the same moment in the dark palette, because a floating
+ * surface is exactly where a colour that only works on paper shows up.
+ */
 const shots = [
-  { name: 'zh-proposal', query: 'doc=zh-proposal', action: null },
-  {
-    name: 'zh-proposal-dark',
-    query: 'doc=zh-proposal&theme=dark',
-    action: null,
-    dark: true
-  },
-  { name: 'stress', query: 'doc=stress', action: null },
+  { name: 'zh-proposal', query: 'doc=zh-proposal' },
+  { name: 'zh-proposal-dark', query: 'doc=zh-proposal&theme=dark' },
+  { name: 'stress', query: 'doc=stress' },
   { name: 'stress-table', query: 'doc=stress', action: 'table' },
+  { name: 'stress-table-dark', query: 'doc=stress&theme=dark', action: 'table' },
   { name: 'suggestions', query: 'doc=zh-proposal', action: 'suggest' },
+  { name: 'suggestions-dark', query: 'doc=zh-proposal&theme=dark', action: 'suggest' },
+  { name: 'review', query: 'doc=zh-proposal', action: 'review' },
+  { name: 'review-dark', query: 'doc=zh-proposal&theme=dark', action: 'review' },
+  { name: 'bubble', query: 'doc=zh-proposal', action: 'bubble' },
+  { name: 'bubble-dark', query: 'doc=zh-proposal&theme=dark', action: 'bubble' },
   { name: 'formula', query: 'doc=zh-proposal', action: 'formula' },
-  { name: 'long', query: 'doc=long', action: null }
+  { name: 'formula-dark', query: 'doc=zh-proposal&theme=dark', action: 'formula' },
+  { name: 'styles', query: 'doc=zh-proposal', action: 'styles' },
+  { name: 'styles-dark', query: 'doc=zh-proposal&theme=dark', action: 'styles' },
+  { name: 'long', query: 'doc=long' }
 ]
 
 const child = spawn(electron, [join(here, '.harness', 'main.cjs'), '--no-sandbox', `--remote-debugging-port=${port}`], {
@@ -70,7 +81,7 @@ async function main() {
       await page.waitForFunction(() => Boolean(window.writingEditor), null, { timeout: 30000 })
       await page.waitForTimeout(400)
 
-      if (shot.action === 'suggest') {
+      if (shot.action === 'suggest' || shot.action === 'review' || shot.action === 'bubble') {
         await page.evaluate(() => {
           const api = window.writingEditor
           api.setRecording(true)
@@ -78,14 +89,31 @@ async function main() {
         })
         await page.waitForTimeout(300)
       }
+      if (shot.action === 'review') {
+        // The list, dropped from its own button.
+        await page.evaluate(() => window.writingEditor.openReview())
+        await page.waitForTimeout(350)
+      }
+      if (shot.action === 'bubble') {
+        // The caret inside the suggestion: that is what brings the pair up.
+        // The suggestion sits on the first line of the paragraph, so the pair
+        // goes above it — and there the page is still blank, which is the whole
+        // reason it is drawn above rather than over the line itself.
+        await page.locator('.suggestion-insert').first().click()
+        await page.waitForTimeout(350)
+      }
+      if (shot.action === 'styles') {
+        await page.evaluate(() => window.writingEditor.openStyles())
+        await page.waitForTimeout(300)
+      }
       if (shot.action === 'formula') {
+        // An inline formula already in the text: the panel must sit under it.
         await page.evaluate(() => {
           const api = window.writingEditor
           api.selectText('国内')
         })
-        // Open the formula panel through its own button, as a reader would.
-        await page.evaluate(() => window.writingEditor.pressButton('公式'))
-        await page.waitForTimeout(900)
+        await page.locator('.math-atom.is-inline').first().click()
+        await page.waitForTimeout(1100)
       }
       if (shot.action === 'table') {
         // A caret inside a merged table, so the shot shows both the fixture's

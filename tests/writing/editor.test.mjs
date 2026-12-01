@@ -428,6 +428,46 @@ test('suggest() records both halves of a replacement as one decision', () => {
   assert.equal(accepted.doc.child(0).textContent, '这一段要润色。')
 })
 
+test('one replacement stays one suggestion even while recording is on', () => {
+  // This is the bug the count exposed: `suggestReplacement` marks both halves
+  // with one id, then the recording plugin saw the inserted text arrive as a
+  // ReplaceStep and tagged it again with a fresh id. The list counted two
+  // decisions, and accepting one left half the rewrite behind.
+  const state = at(recordingState([para('这句话需要润色。')], true), 2)
+  const next = apply(state, suggestReplacement(state, { from: 1, to: 5, text: '这一段', author: '模型', time: 't' }))
+  const pending = pendingSuggestions(next.doc)
+  assert.equal(pending.length, 1, 'one id, one suggestion')
+  assert.equal(pending[0].deleted, '这句话需')
+  assert.equal(pending[0].inserted, '这一段')
+
+  // And the ids really are one: accepting the single id settles both halves.
+  const accepted = apply(next, resolveSuggestion(next, pending[0].id, 'accept'))
+  assert.equal(accepted.doc.child(0).textContent, '这一段要润色。')
+  assert.equal(pendingSuggestions(accepted.doc).length, 0, 'nothing is left pending')
+})
+
+test('a deletion-only suggestion stays one suggestion while recording is on', () => {
+  const state = at(recordingState([para('甲乙丙')], true), 2)
+  const next = apply(state, suggestReplacement(state, { from: 1, to: 3, text: '', author: '模型', time: 't' }))
+  assert.equal(pendingSuggestions(next.doc).length, 1)
+  assert.equal(pendingSuggestions(next.doc)[0].deleted, '甲乙')
+})
+
+test('accepting one of several suggestions leaves the others alone', () => {
+  let state = at(recordingState([para('甲乙丙丁')], false), 2)
+  state = apply(state, markDeleted(state, 1, 2, { author: '模型', time: 't' }))
+  state = apply(state, markDeleted(state, 3, 4, { author: '模型', time: 't' }))
+  const pending = pendingSuggestions(state.doc)
+  assert.equal(pending.length, 2, 'two separate decisions')
+
+  // 甲 and 丙 were struck; accepting the first drops 甲 and clears only its own
+  // mark, so the second decision is exactly as it was.
+  const first = apply(state, resolveSuggestion(state, pending[0].id, 'accept'))
+  assert.equal(first.doc.child(0).textContent, '乙丙丁')
+  assert.equal(pendingSuggestions(first.doc).length, 1, 'the second is untouched')
+  assert.equal(pendingSuggestions(first.doc)[0].deleted, '丙')
+})
+
 test('suggest() refuses a range that crosses a paragraph boundary', () => {
   const state = at(recordingState([para('甲'), para('乙')], false), 2)
   // From inside the first paragraph to inside the second: applying this would

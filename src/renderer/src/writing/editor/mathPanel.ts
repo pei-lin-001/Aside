@@ -10,8 +10,15 @@
  *
  * One instance at a time, created on open and removed on close: MathLive's
  * custom element is heavy enough that a per-formula instance would be wasteful.
+ *
+ * The panel is anchored to the formula it edits — not parked in a corner of the
+ * window. A formula in the middle of the page is exactly the one whose LaTeX you
+ * cannot remember, and a panel a screen away makes the author lose the line.
+ * `floating.ts` puts it below the node, flips it above when the page bottom is
+ * close, and clamps it to the sheet's width.
  */
 import katex from 'katex'
+import { attachPanel, paneBounds, type AttachedPanel, type Rect } from './floating.ts'
 
 export interface MathPanelOptions {
   latex: string
@@ -20,6 +27,12 @@ export interface MathPanelOptions {
   /** Called on every keystroke, so the document follows the panel. */
   onChange(latex: string): void
   onClose(): void
+  /** Where the formula is on screen; re-read on scroll, since the page moves. */
+  anchor(): Rect | null
+  /** The pane the panel is clamped to. */
+  scroller: HTMLElement
+  /** The bottom of the bar, which the panel must not slide under. */
+  topLimit(): number
 }
 
 interface MathFieldElement extends HTMLElement {
@@ -29,6 +42,7 @@ interface MathFieldElement extends HTMLElement {
 }
 
 let active: HTMLElement | null = null
+let activePlacement: AttachedPanel | null = null
 let stylesLoaded = false
 
 export async function openMathPanel(options: MathPanelOptions): Promise<void> {
@@ -133,10 +147,36 @@ export async function openMathPanel(options: MathPanelOptions): Promise<void> {
 
   document.body.append(panel)
   active = panel
-  requestAnimationFrame(() => field.focus())
+
+  // Below the formula, clamped to the pane; `attachPanel` also keeps it there
+  // while the sheet scrolls, which is what makes it feel attached to the node
+  // rather than to the viewport.
+  const placement = attachPanel(panel, options.anchor, () => ({
+    bounds: paneBounds(options.scroller, options.topLimit()),
+    prefer: 'below',
+    align: 'start',
+    maxHeight: Math.round(window.innerHeight * 0.55)
+  }))
+  activePlacement = placement
+  placement.show()
+
+  // The preview and the MathLive field both change height as the formula does,
+  // so the panel is re-placed once the browser has laid it out.
+  const observer = new ResizeObserver(() => placement.reposition())
+  observer.observe(panel)
+  const stopObserving = (): void => observer.disconnect()
+  panel.addEventListener('we-math-closed', stopObserving)
+
+  requestAnimationFrame(() => {
+    field.focus()
+    placement.reposition()
+  })
 }
 
 export function closeMathPanel(): void {
+  if (active) active.dispatchEvent(new Event('we-math-closed'))
+  activePlacement?.destroy()
+  activePlacement = null
   active?.remove()
   active = null
 }

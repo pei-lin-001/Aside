@@ -1,30 +1,32 @@
 /**
- * The review surface: one card per pending suggestion, with accept and reject.
+ * The review list's contents: one card per suggestion.
  *
- * It floats over the sheet's lower right rather than taking a column of its own,
- * because the writing view already lives in a narrow middle pane — a permanent
- * second column would squeeze the page for the 90% of the time there is nothing
- * to review. It appears only while something is pending.
+ * The surface it sits in — the dropdown under the bar's 审阅 button — belongs to
+ * `formatBar.ts`, which places it; this module only decides what a suggestion
+ * looks like and what its two buttons do.
  *
- * Cards show the two halves of a suggestion as text, not as an explanation:
- * struck-through what would go, marked what would come. The header carries the
- * count and the two bulk actions.
+ * One card per *suggestion*, not per mark: a replacement carries an insertion
+ * and a deletion that share an id, and showing them as two entries would count
+ * one decision twice. The struck text comes first, the new text after it, which
+ * is the order the rewrite reads in on the page.
  */
 import type { PendingSuggestion } from './commands.ts'
 
 export interface ReviewHandlers {
   resolve(id: string, decision: 'accept' | 'reject'): void
   resolveAll(decision: 'accept' | 'reject'): void
-  /** Scrolls the document to the suggestion. */
+  /** Scrolls the document to the suggestion and selects it. */
   reveal(id: string): void
 }
 
-export interface ReviewPanel {
+export interface ReviewList {
   element: HTMLElement
   render(suggestions: PendingSuggestion[]): void
+  /** How many are pending, for the button's badge. */
+  count(): number
 }
 
-export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
+export function createReviewList(handlers: ReviewHandlers): ReviewList {
   const root = document.createElement('div')
   root.className = 'we-review'
 
@@ -32,9 +34,11 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
   head.className = 'we-review-head'
   const count = document.createElement('span')
   count.className = 'we-review-count'
-  const allAccept = action('接受全部')
-  const allReject = action('拒绝全部')
+  const allAccept = action('全部接受')
+  allAccept.classList.add('is-accept')
   allAccept.addEventListener('click', () => handlers.resolveAll('accept'))
+  const allReject = action('全部拒绝')
+  allReject.classList.add('is-reject')
   allReject.addEventListener('click', () => handlers.resolveAll('reject'))
   head.append(count, allAccept, allReject)
 
@@ -42,6 +46,8 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
   list.className = 'we-review-list'
 
   root.append(head, list)
+
+  let pending = 0
 
   function action(label: string): HTMLButtonElement {
     const element = document.createElement('button')
@@ -51,26 +57,28 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
     return element
   }
 
-  const panel: ReviewPanel = {
+  const review: ReviewList = {
     element: root,
+    count: () => pending,
     render(suggestions) {
-      root.classList.toggle('is-visible', suggestions.length > 0)
-      count.textContent = `${suggestions.length} 条建议`
+      pending = suggestions.length
+      root.classList.toggle('is-empty', pending === 0)
+      count.textContent = `${pending} 条建议`
       list.replaceChildren()
-      for (const suggestion of suggestions) {
-        list.append(card(suggestion))
-      }
+      for (const suggestion of suggestions) list.append(card(suggestion))
     }
   }
 
   function card(suggestion: PendingSuggestion): HTMLElement {
     const element = document.createElement('div')
     element.className = 'we-review-card'
+    element.dataset.id = suggestion.id
 
     const body = document.createElement('button')
     body.type = 'button'
     body.className = 'we-review-text'
     body.title = '定位'
+    // Deleted first: the reader sees what goes, then what replaces it.
     if (suggestion.deleted) {
       const removed = document.createElement('span')
       removed.className = 'we-review-removed'
@@ -85,6 +93,8 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
     }
     body.addEventListener('click', () => handlers.reveal(suggestion.id))
 
+    // The same two words the small popover over the text uses; a card is wider,
+    // so it can carry them instead of the two glyphs.
     const accept = action('接受')
     accept.classList.add('is-accept')
     accept.addEventListener('click', () => handlers.resolve(suggestion.id, 'accept'))
@@ -100,5 +110,5 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
     return element
   }
 
-  return panel
+  return review
 }

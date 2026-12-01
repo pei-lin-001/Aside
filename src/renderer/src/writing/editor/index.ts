@@ -55,6 +55,7 @@ import {
   toggleBlockquote,
   toggleList,
   toggleMark,
+  type PendingSuggestion,
   type SuggestionOptions
 } from './commands.ts'
 import { base, manuscriptInputRules, manuscriptKeymap } from './keymap.ts'
@@ -71,9 +72,11 @@ import {
 import { recordingKey, recordingPlugin } from './recording.ts'
 import { beginComposition, compositionPlugin, finishComposition as finishCompositionTransaction } from './composition.ts'
 import { createFormatBar, type BarAction, type TableAction } from './formatBar.ts'
-import { createReviewPanel } from './review.ts'
+import { createReviewList } from './review.ts'
+import { createSuggestionBubble } from './suggestionBubble.ts'
 import { buildBibliography, renderBibliography } from './bibliography.ts'
 import { closeMathPanel, openMathPanel } from './mathPanel.ts'
+import type { Rect } from './floating.ts'
 import { measureImage } from './measureImage.ts'
 
 export const createWritingEditor: CreateWritingEditor = (options: WritingEditorOptions): WritingEditor => {
@@ -85,15 +88,6 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   // --- the sheet -----------------------------------------------------------
   const root = document.createElement('div')
   root.className = 'we'
-
-  const bar = createFormatBar({
-    onAction: (action) => runAction(action),
-    onHeading: (level) => {
-      apply(setHeading(view.state, level as 0 | 1 | 2 | 3))
-      view.focus()
-    },
-    onTable: (action) => runTable(action)
-  })
 
   const scroller = document.createElement('div')
   scroller.className = 'we-scroll'
@@ -109,7 +103,7 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   sheet.append(page)
   scroller.append(sheet)
 
-  const review = createReviewPanel({
+  const review = createReviewList({
     resolve: (id, decision) => {
       apply(resolveSuggestion(view.state, id, decision))
       view.focus()
@@ -126,7 +120,7 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     reveal: (id) => reveal(id)
   })
 
-  root.append(bar.element, scroller, review.element)
+  root.append(scroller)
   options.mount.replaceChildren(root)
 
   const state = EditorState.create({
@@ -157,6 +151,19 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       refresh()
     },
     attributes: { class: 'we-prose', spellcheck: 'false', role: 'textbox', 'aria-multiline': 'true' },
+    // A property, not a DOM listener the view owns: the bubble is the editor's
+    // own surface and its lifetime is the editor's.
+    handleClick: (currentView, _position, event) => {
+      const target = event.target as HTMLElement | null
+      const marked = target?.closest?.('.suggestion-insert, .suggestion-delete')
+      if (!marked) return false
+      const position = currentView.posAtDOM(marked, 0)
+      const hit = pendingSuggestions(currentView.state.doc).find(
+        (item) => position >= item.from && position <= item.to
+      )
+      if (hit) bubble.show(hit.id, { from: hit.from, to: hit.to })
+      return false
+    },
     handlePaste: (currentView, event) => pasteImages(currentView, event),
     handleDrop: (currentView, event) => dropImage(currentView, event),
     handleDOMEvents: {
@@ -187,6 +194,40 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     }
   })
 
+  const bar = createFormatBar({
+    onAction: (action) => runAction(action),
+    onHeading: (level) => {
+      apply(setHeading(view.state, level as 0 | 1 | 2 | 3))
+      view.focus()
+    },
+    onTable: (action) => runTable(action),
+    scroller,
+    review
+  })
+  root.insertBefore(bar.element, scroller)
+
+  // The pair of buttons that sits over the suggestion the caret is in. It is a
+  // sibling of the bar, not a child: it floats over the page and must not be
+  // clipped by the bar's row.
+  const bubble = createSuggestionBubble(
+    scroller,
+    () => bar.element.getBoundingClientRect().bottom,
+    () => ({
+      coordsAtPos: (pos: number) => {
+        try {
+          return view.coordsAtPos(pos)
+        } catch {
+          return null
+        }
+      }
+    }),
+    // The sheet's right edge: the buttons sit in the margin past it, level with
+    // the line they belong to.
+    () => page.getBoundingClientRect().right,
+    { resolve: (id, decision) => apply(resolveSuggestion(view.state, id, decision)) }
+  )
+  root.append(bubble.element)
+
   // A composition can end without a DOM event (a window losing focus mid-typing,
   // some platforms' behaviour with hardware IMEs). Leaving the flag on would
   // silently stop suggestion recording, so it is cleared on blur too.
@@ -208,6 +249,7 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   // --- chrome --------------------------------------------------------------
   function refresh(): void {
     if (destroyed) return
+    const pending = pendingSuggestions(view.state.doc)
     bar.setState({
       marks: {
         bold: isMarkActive(view.state, 'strong'),
@@ -218,11 +260,35 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       },
       heading: headingLevel(view.state),
       recording,
-      canCite: Boolean(options.pickReference)
+      canCite: Boolean(options.pickReference),
+      pendingSuggestions: pending.length
     })
     bar.setTableVisible(inTable(view.state))
-    review.render(pendingSuggestions(view.state.doc))
+    review.render(pending)
+    updateBubble(pending)
     renderBib()
+  }
+
+  /**
+   * Shows the accept/reject pair over the suggestion the caret is in.
+   *
+   * Only a caret *inside* one: a selection that merely touches a suggestion is
+   * about to be replaced by typing, and putting two buttons in the way of that
+   * is the opposite of helpful. This is why the check is on the position, not
+   * on the selection's range.
+   */
+  function updateBubble(pending: PendingSuggestion[]): void {
+    if (!pending.length) {
+      bubble.hide()
+      return
+    }
+    const { from } = view.state.selection
+    const hit = pending.find((item) => from >= item.from && from <= item.to)
+    if (!hit) {
+      bubble.hide()
+      return
+    }
+    bubble.show(hit.id, { from: hit.from, to: hit.to })
   }
 
   function apply(transaction: Transaction | null): void {
@@ -431,19 +497,46 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       }
     }
     if (editing === null) return
+    const target = editing
     void openMathPanel({
       latex,
       display,
       onChange: (next) => {
-        const node = view.state.doc.nodeAt(editing as number)
+        const node = view.state.doc.nodeAt(target)
         if (!node) return
-        view.dispatch(view.state.tr.setNodeMarkup(editing as number, undefined, { ...node.attrs, latex: next }))
+        view.dispatch(view.state.tr.setNodeMarkup(target, undefined, { ...node.attrs, latex: next }))
       },
       onClose: () => {
-        endMathEditing(editing as number)
+        endMathEditing(target)
         view.focus()
-      }
+      },
+      // The node's own on-screen box, re-read on every placement: the panel has
+      // to follow the formula when the page scrolls under it.
+      anchor: () => nodeRect(target),
+      scroller,
+      topLimit: () => bar.element.getBoundingClientRect().bottom
     })
+  }
+
+  /**
+   * The rectangle of the formula node at `position`.
+   *
+   * The document position is mapped to its DOM node first, because a formula
+   * taller than its line (a matrix, an integral) has a box of its own and the
+   * caret's line box would put the panel over the equation.
+   */
+  function nodeRect(position: number): Rect | null {
+    const dom = view.nodeDOM(position)
+    if (dom instanceof HTMLElement) {
+      const rect = dom.getBoundingClientRect()
+      if (rect.height > 0) {
+        return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height }
+      }
+    }
+    const coords = view.coordsAtPos(position)
+    return coords
+      ? { ...coords, width: coords.right - coords.left, height: coords.bottom - coords.top }
+      : null
   }
 
   /** A formula left empty is a mistake, not an empty atom: take the node out. */

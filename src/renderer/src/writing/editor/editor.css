@@ -100,44 +100,246 @@
   display: block;
 }
 
-/* The heading control looks like the buttons beside it, but is a native select
-   so the level can be reached and changed from the keyboard. */
-.we-bar-select {
+/* The paragraph style control: a button that reads the current style, plus a
+   chevron. A fixed width, because a bar whose controls move as the caret moves
+   makes the author chase the button they want. */
+.we-bar-style {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 26px;
-  border-radius: var(--r-sm);
-  color: var(--ink-2);
-  cursor: pointer;
 }
 
-.we-bar-select:hover,
-.we-bar-select.is-active {
+.we-bar-style-button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 84px;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  transition: background var(--motion-instant) linear, color var(--motion-instant) linear;
+}
+
+.we-bar-style-button:hover {
   background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--ink);
 }
 
-.we-bar-select.is-active {
+.we-bar-style.is-heading .we-bar-style-button {
+  color: var(--ink);
+}
+
+.we-bar-style-label {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The chevron is the same glyph the rest of the app uses, at the size a menu
+   hint is rather than a button's own icon. */
+.we-bar-style-button .we-icon {
+  flex: 0 0 auto;
+  width: var(--icon-sm, 14px);
+  height: var(--icon-sm, 14px);
+  color: var(--ink-3);
+}
+
+.we-bar-style-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The count on the review button: how many suggestions wait, on the control
+   that opens them. A number, not a sentence. */
+.we-bar-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: var(--r-xl);
+  background: var(--accent);
+  color: var(--paper-raise);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.we-bar-badge:empty {
+  display: none;
+}
+
+.we-bar-button {
+  position: relative;
+}
+
+/* --- a menu: the app's one floating surface ----------------------------- */
+
+/* Every surface the editor opens from the bar — the style list, the
+   cross-reference list, the review list — is this box, the same one the library
+   menu and the export menu use: --paper-raise on --shadow-pop, --r-md inside
+   the bar's --r-lg, a 4px inset for its rows. */
+.we-menu {
+  position: fixed;
+  z-index: 30;
+  min-width: 150px;
+  max-width: 300px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+  font-family: var(--ui);
+}
+
+.we-menu[hidden] {
+  display: none;
+}
+
+.we-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--ctl-sm);
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+
+.we-menu-item:hover,
+.we-menu-item:focus-visible {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+/* A list of plain labels has no mark column; it is inset to match. */
+.we-menu-list .we-menu-item,
+.we-menu-review .we-menu-item {
+  padding-left: 8px;
+}
+
+.we-menu-item.is-checked {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.we-menu-item.is-checked::before {
+  /* The mark takes a slot of its own at the start of the row, so the labels stay
+     on one line whether or not they are chosen — and it never lands on the text,
+     which is what a negative margin does once the row is narrow. */
+  content: '';
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 26%, 86% 12%, 38% 72%);
+}
+
+.we-menu-text {
+  flex: 1;
+}
+
+.we-menu-hint {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.we-menu-empty {
+  padding: 7px 8px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+/* The review list is the one menu that is a dialog: it is wider, its rows are
+   the suggestions themselves, and it scrolls inside itself. */
+.we-menu-review {
+  width: min(320px, calc(100vw - 32px));
+  padding: 0;
+}
+
+.we-menu-list {
+  min-width: 190px;
+  max-width: 320px;
+}
+
+/* --- the suggestion bubble ---------------------------------------------- */
+
+/* Two glyphs over the words they are about. The same box as a menu, one row
+   tall: a button's height, because that is what its contents are. */
+.we-bubble {
+  position: fixed;
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop), 0 0 0 1px var(--hair);
+}
+
+.we-bubble[hidden] {
+  display: none;
+}
+
+.we-bubble-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.we-bubble-button:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.we-bubble-button.is-accept:hover {
   background: var(--accent-wash);
   color: var(--accent-ink);
 }
 
-.we-bar-select select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  border: 0;
-  cursor: pointer;
-  font: inherit;
+.we-bubble-button.is-reject:hover {
+  background: var(--danger-wash);
+  color: var(--danger);
 }
 
-.we-bar-select:focus-within {
+.we-bubble-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.we-bubble .we-icon {
+  width: var(--icon-sm, 14px);
+  height: var(--icon-sm, 14px);
 }
 
 /* --- the table strip ---------------------------------------------------- */
@@ -153,53 +355,6 @@
 
 .we-table-bar.is-visible {
   display: flex;
-}
-
-/* --- the popover -------------------------------------------------------- */
-
-.we-popover {
-  display: none;
-  position: absolute;
-  z-index: 3;
-  min-width: 190px;
-  max-width: 320px;
-  max-height: 320px;
-  overflow: auto;
-  padding: 4px;
-  border-radius: var(--r-md);
-  background: var(--paper-raise);
-  box-shadow: var(--shadow-pop), 0 0 0 1px var(--hair);
-}
-
-.we-popover.is-open {
-  display: block;
-}
-
-.we-popover-item {
-  display: block;
-  width: 100%;
-  padding: 6px 9px;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: var(--fs-xs);
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.we-popover-item:hover {
-  background: var(--accent-wash);
-}
-
-.we-popover-empty {
-  padding: 8px 9px;
-  color: var(--ink-3);
-  font-size: var(--fs-xs);
 }
 
 /* --- the sheet ---------------------------------------------------------- */
@@ -403,11 +558,25 @@
   font-size: 11pt;
 }
 
+/* An academic table is dense: the row height is the body's own leading plus a
+   few pixels, not a comfortable control's padding. A table that needs 60px a row
+   pushes the paragraph it belongs to off the page. */
 .we-prose th,
 .we-prose td {
-  padding: 4px 8px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--rule);
+  line-height: 1.45;
   vertical-align: top;
+}
+
+.we-prose th p,
+.we-prose td p {
+  margin: 0;
+}
+
+.we-prose th p + p,
+.we-prose td p + p {
+  margin-top: 0.35em;
 }
 
 .we-prose th {
@@ -632,30 +801,20 @@
 
 /* --- the review surface -------------------------------------------------- */
 
+/* The review list, inside the menu the bar drops from its 审阅 button. The menu
+   owns the surface; this owns the rows. */
 .we-review {
-  display: none;
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  z-index: 2;
-  width: min(300px, calc(100% - 32px));
-  max-height: 46%;
-  overflow: auto;
-  padding: 8px;
-  border-radius: var(--r-lg);
-  background: var(--paper-raise);
-  box-shadow: var(--shadow-pop), 0 0 0 1px var(--hair);
-}
-
-.we-review.is-visible {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .we-review-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 2px 7px;
+  padding: 7px 8px 8px;
+  border-bottom: 1px solid var(--rule);
 }
 
 .we-review-count {
@@ -665,18 +824,21 @@
 }
 
 .we-review-action {
-  padding: 3px 8px;
+  height: var(--ctl-sm);
+  padding: 0 8px;
   border: 0;
   border-radius: var(--r-xs);
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  background: transparent;
   color: var(--ink-2);
   font: inherit;
   font-size: var(--fs-2xs);
   cursor: pointer;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
 }
 
 .we-review-action:hover {
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  background: var(--fill-hover);
   color: var(--ink);
 }
 
@@ -690,14 +852,22 @@
   color: var(--danger);
 }
 
+.we-review-list {
+  min-height: 0;
+  padding: 4px;
+}
+
 .we-review-card {
   padding: 7px 8px;
   border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--ink) 3%, transparent);
 }
 
 .we-review-card + .we-review-card {
-  margin-top: 6px;
+  margin-top: 2px;
+}
+
+.we-review-card:hover {
+  background: var(--fill-hover);
 }
 
 .we-review-text {
@@ -709,7 +879,7 @@
   color: var(--ink);
   font: inherit;
   font-size: var(--fs-2xs);
-  line-height: 1.5;
+  line-height: 1.55;
   text-align: left;
   cursor: pointer;
 }
@@ -717,30 +887,33 @@
 .we-review-removed {
   color: var(--ink-3);
   text-decoration: line-through;
+  text-decoration-thickness: 1px;
 }
 
 .we-review-added {
   color: var(--accent-ink);
 }
 
+/* The two decisions sit on one line, the same height as the menu's own rows. */
 .we-review-actions {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   margin-top: 5px;
 }
 
 /* --- the formula panel --------------------------------------------------- */
 
+/* Placed by `floating.ts` (top/left set inline, above or below the formula it
+   edits), so this rule only gives it its size and its surface. */
 .we-math {
   position: fixed;
   z-index: 40;
-  right: 24px;
-  bottom: 24px;
-  width: min(420px, calc(100vw - 48px));
+  width: min(400px, calc(100vw - 32px));
   padding: 10px;
-  border-radius: var(--r-lg);
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
   background: var(--paper-raise);
-  box-shadow: var(--shadow-pop), 0 0 0 1px var(--hair);
+  box-shadow: var(--shadow-pop);
   color: var(--ink);
   font-family: var(--ui);
 }

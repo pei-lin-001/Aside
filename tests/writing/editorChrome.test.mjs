@@ -1,16 +1,17 @@
 /**
- * The editor's format bar, review surface and math panel — the parts that are
- * not the document.
+ * The editor's format bar, its menus and the review list.
  *
- * These are checked as behaviour, not as appearance: which buttons exist, what
- * a click asks the editor to do, what the labels say. Appearance lives in
- * `editor.css` and is judged from the screenshots.
+ * Checked as behaviour, not as appearance: which controls exist, what a click
+ * asks the editor to do, what the labels say, and where a surface ends up. The
+ * placement arithmetic itself is tested in `editorFloating.test.mjs`; what is
+ * checked here is that every surface goes through it rather than being parked in
+ * a corner of the window.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { createFormatBar } from '../../src/renderer/src/writing/editor/formatBar.ts'
-import { createReviewPanel } from '../../src/renderer/src/writing/editor/review.ts'
+import { createReviewList } from '../../src/renderer/src/writing/editor/review.ts'
 import { buildBibliography } from '../../src/renderer/src/writing/editor/bibliography.ts'
 import { ICONS } from '../../src/renderer/src/icons/icons.ts'
 
@@ -18,8 +19,8 @@ import { ICONS } from '../../src/renderer/src/icons/icons.ts'
  * A stand-in for `document`, enough for these modules.
  *
  * They create elements, set classes and text, attach listeners and append. That
- * is all a format bar does, and testing it headless is what keeps the bar's
- * behaviour from being verified only by looking at a screenshot.
+ * is all a bar does, and testing it headless is what keeps its behaviour from
+ * being verified only by looking at a screenshot.
  */
 class FakeElement {
   constructor(tagName) {
@@ -28,14 +29,18 @@ class FakeElement {
     this.parentNode = null
     this.attributes = new Map()
     this.listeners = new Map()
+    this.dataset = {}
     this.className = ''
     this.textContent = ''
     this.title = ''
     this.type = ''
     this.disabled = false
+    this.hidden = false
     this.value = ''
     this.innerHTML = ''
     this.style = {}
+    this.offsetWidth = 120
+    this.offsetHeight = 30
     this.classList = {
       add: (...names) => {
         const set = new Set(this.className.split(' ').filter(Boolean))
@@ -76,13 +81,25 @@ class FakeElement {
     for (const node of nodes) {
       this.children.push(node)
       if (node && typeof node === 'object') node.parentNode = this
-      if (node instanceof FakeElement && node.tagName === 'OPTION') this.value = node.value
     }
   }
 
   replaceChildren(...nodes) {
     this.children = []
     this.append(...nodes)
+  }
+
+  insertBefore(node, before) {
+    const index = this.children.indexOf(before)
+    this.children.splice(index < 0 ? this.children.length : index, 0, node)
+    if (node && typeof node === 'object') node.parentNode = this
+  }
+
+  remove() {
+    if (this.parentNode) {
+      this.parentNode.children = this.parentNode.children.filter((child) => child !== this)
+      this.parentNode = null
+    }
   }
 
   addEventListener(type, listener) {
@@ -125,8 +142,39 @@ class FakeElement {
     return found
   }
 
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null
+  }
+
+  querySelectorAll(selector) {
+    // Only the one selector shape the bar uses: `[data-x="value"]`.
+    const match = /^\[([\w-]+)=(?:"([^"]*)"|'([^']*)')\]$/.exec(selector)
+    if (!match) return []
+    const [, attribute, double, single] = match
+    const wanted = double ?? single ?? ''
+    return this.walkAll().filter((element) => {
+      const value = element.dataset?.[attribute.replace(/^data-/, '')] ?? element.getAttribute(attribute)
+      return String(value ?? '') === wanted
+    })
+  }
+
+  walkAll() {
+    const found = []
+    const walk = (element) => {
+      for (const child of element.children) {
+        if (!(child instanceof FakeElement)) continue
+        found.push(child)
+        walk(child)
+      }
+    }
+    walk(this)
+    return found
+  }
+
   getBoundingClientRect() {
-    return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }
+    // A bar at the top of the window, a scroller under it: the numbers matter to
+    // `floating.ts`, which clamps against them.
+    return { top: 0, left: 0, right: 900, bottom: 38, width: 900, height: 38, x: 0, y: 0 }
   }
 
   focus() {}
@@ -152,7 +200,17 @@ function installDom() {
       )
     }
   }
-  globalThis.window = { innerWidth: 1200, innerHeight: 800 }
+  globalThis.window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    addEventListener() {},
+    removeEventListener() {}
+  }
+  globalThis.requestAnimationFrame = (callback) => {
+    callback(0)
+    return 1
+  }
+  globalThis.cancelAnimationFrame = () => {}
   return {
     document: globalThis.document,
     fireDocument(type, event) {
@@ -166,45 +224,35 @@ function installDom() {
   }
 }
 
+function scroller() {
+  const element = new FakeElement('div')
+  element.getBoundingClientRect = () => ({ top: 38, left: 0, right: 900, bottom: 800, width: 900, height: 762, x: 0, y: 38 })
+  return element
+}
+
+function barWith(overrides = {}) {
+  const review = overrides.review ?? createReviewList({ resolve: () => {}, resolveAll: () => {}, reveal: () => {} })
+  const calls = { actions: [], headings: [], tables: [], picks: [] }
+  const bar = createFormatBar({
+    onAction: (action) => calls.actions.push(action),
+    onHeading: (level) => calls.headings.push(level),
+    onTable: (action) => calls.tables.push(action),
+    scroller: scroller(),
+    review
+  })
+  return { bar, calls, review }
+}
+
+const stripTitles = new Set(['加一行', '删一行', '加一列', '删一列', '合并单元格', '拆分单元格', '删除表格'])
+const barButtons = (bar) => bar.element.all('we-bar-button').filter((button) => !stripTitles.has(button.title))
+
 // ---------------------------------------------------------------------------
 
 test('the bar offers every action the editor implements, and nothing else', () => {
   const dom = installDom()
-  const actions = []
-  const bar = createFormatBar({
-    onAction: (action) => actions.push(action),
-    onHeading: () => {},
-    onTable: () => {}
-  })
-  const stripTitles = new Set(['加一行', '删一行', '加一列', '删一列', '合并单元格', '拆分单元格', '删除表格'])
-  const labels = bar.element
-    .all('we-bar-button')
-    .map((button) => button.title)
-    .filter((title) => !stripTitles.has(title))
+  const { bar } = barWith()
+  const labels = barButtons(bar).map((button) => button.title)
 
-  // Names come from the task's format-bar list; each is a label plus, where one
-  // exists, the shortcut — never a sentence.
-  for (const expected of [
-    '加粗 ⌘B',
-    '斜体 ⌘I',
-    '上标',
-    '下标',
-    '代码 ⌘`',
-    '无序列表 ⇧⌘8',
-    '有序列表 ⇧⌘7',
-    '引文块 ⇧⌘.',
-    '表格',
-    '图片',
-    '公式',
-    '脚注',
-    '引用文献',
-    '交叉引用',
-    '建议模式'
-  ]) {
-    assert.ok(labels.includes(expected), `the bar has ${expected}`)
-  }
-  // The table strip's buttons are in the same tree but hidden until the caret is
-  // in a table; they are counted in the strip test below.
   // Exactly these, no more: the list below is the whole bar.
   assert.deepEqual(labels.slice().sort(), [
     '上标',
@@ -213,6 +261,7 @@ test('the bar offers every action the editor implements, and nothing else', () =
     '公式',
     '加粗 ⌘B',
     '图片',
+    '审阅',
     '引用文献',
     '建议模式',
     '引文块 ⇧⌘.',
@@ -224,23 +273,62 @@ test('the bar offers every action the editor implements, and nothing else', () =
     '脚注'
   ].sort())
 
-  for (const button of bar.element.all('we-bar-button')) {
+  for (const button of barButtons(bar)) {
     assert.ok(button.getAttribute('aria-label'), `${button.title} has an aria-label`)
     assert.ok(button.children.length, `${button.title} has an icon`)
   }
   bar.destroy()
-  dom.listenerCount('mousedown')
+  void dom
+})
+
+test('the paragraph style control reads the current style and offers no more than four', () => {
+  const dom = installDom()
+  const { bar, calls } = barWith()
+  bar.setState({ marks: {}, heading: 2, recording: false, canCite: true, pendingSuggestions: 0 })
+
+  const button = bar.element.all('we-bar-style-button')[0]
+  assert.equal(button.children[0].textContent, '标题 2', 'the button names the block it is in')
+  assert.equal(button.getAttribute('aria-haspopup'), 'menu')
+
+  // The menu is a sibling on `body`, not a child of the bar.
+  const menu = globalThis.document.body.all('we-menu')[0]
+  assert.ok(menu, 'the style menu exists')
+  const items = menu.all('we-menu-item')
+  assert.deepEqual(items.map((item) => item.all('we-menu-text')[0].textContent), ['正文', '标题 1', '标题 2', '标题 3'])
+  assert.deepEqual(items.map((item) => item.all('we-menu-hint')[0].textContent), ['⌥⌘0', '⌥⌘1', '⌥⌘2', '⌥⌘3'])
+  // The chosen one is marked, and only it.
+  assert.deepEqual(items.map((item) => item.classList.contains('is-checked')), [false, false, true, false])
+
+  items[0].fire('click')
+  assert.deepEqual(calls.headings, [0])
+  items[3].fire('click')
+  assert.deepEqual(calls.headings, [0, 3])
+  bar.destroy()
+  void dom
+})
+
+test('the style button opens its menu and Esc closes it', () => {
+  const dom = installDom()
+  const { bar } = barWith()
+  bar.setState({ marks: {}, heading: 0, recording: false, canCite: true, pendingSuggestions: 0 })
+  const button = bar.element.all('we-bar-style-button')[0]
+  const menu = globalThis.document.body.all('we-menu')[0]
+
+  assert.equal(menu.hidden, true, 'closed until asked')
+  button.fire('click')
+  assert.equal(menu.hidden, false)
+  assert.equal(button.getAttribute('aria-expanded'), 'true')
+  dom.fireDocument('keydown', { key: 'Escape' })
+  assert.equal(menu.hidden, true)
+  assert.equal(button.getAttribute('aria-expanded'), 'false')
+  bar.destroy()
+  void dom
 })
 
 test('a bar click reports the action and keeps the selection', () => {
   const dom = installDom()
-  const actions = []
-  const bar = createFormatBar({
-    onAction: (action) => actions.push(action),
-    onHeading: () => {},
-    onTable: () => {}
-  })
-  const bold = bar.element.all('we-bar-button').find((button) => button.title === '加粗 ⌘B')
+  const { bar, calls } = barWith()
+  const bold = barButtons(bar).find((button) => button.title === '加粗 ⌘B')
   // A word processor keeps focus in the document: mousedown must not move it.
   let prevented = false
   bold.fire('mousedown', {
@@ -250,73 +338,53 @@ test('a bar click reports the action and keeps the selection', () => {
   })
   assert.equal(prevented, true)
   bold.fire('click')
-  assert.deepEqual(actions, ['bold'])
+  assert.deepEqual(calls.actions, ['bold'])
   bar.destroy()
   void dom
 })
 
-test('the heading control is a real select, so a level can be picked from the keyboard', () => {
+test('the bar shows the state it is given: marks, style, recording, review count', () => {
   const dom = installDom()
-  const levels = []
-  const bar = createFormatBar({
-    onAction: () => {},
-    onHeading: (level) => levels.push(level),
-    onTable: () => {}
-  })
-  const select = bar.element.all('we-bar-select')[0].children.find((child) => child.tagName === 'SELECT')
-  assert.ok(select, 'the bar has a native select')
-  assert.deepEqual(
-    select.children.map((option) => option.value),
-    ['0', '1', '2', '3']
-  )
-  assert.equal(select.children[0].textContent, '正文')
-  select.value = '2'
-  select.fire('change')
-  assert.deepEqual(levels, [2])
-  bar.destroy()
-  void dom
-})
-
-test('the bar shows the state it is given: marks, heading level, recording', () => {
-  const dom = installDom()
-  const bar = createFormatBar({ onAction: () => {}, onHeading: () => {}, onTable: () => {} })
+  const { bar } = barWith()
   bar.setState({
     marks: { bold: true, italic: false, sup: false, sub: false, code: false },
     heading: 2,
     recording: true,
-    canCite: false
+    canCite: false,
+    pendingSuggestions: 3
   })
-  const byTitle = (title) => bar.element.all('we-bar-button').find((button) => button.title === title)
+  const byTitle = (title) => barButtons(bar).find((button) => button.title === title)
   assert.equal(byTitle('加粗 ⌘B').classList.contains('is-active'), true)
   assert.equal(byTitle('斜体 ⌘I').classList.contains('is-active'), false)
   assert.equal(byTitle('建议模式').classList.contains('is-active'), true)
   assert.equal(byTitle('引用文献').disabled, true, 'no picker, no citation button')
 
-  const select = bar.element.all('we-bar-select')[0].children.find((child) => child.tagName === 'SELECT')
-  assert.equal(select.value, '2')
-  assert.equal(bar.element.all('we-bar-select')[0].classList.contains('is-active'), true)
+  // The review control carries the count as a number, and is only usable when
+  // there is something to review.
+  const reviewButton = byTitle('审阅')
+  assert.equal(reviewButton.disabled, false)
+  assert.equal(reviewButton.all('we-bar-badge')[0].textContent, '3')
+  assert.equal(bar.element.all('we-bar-style')[0].classList.contains('is-heading'), true)
 
   bar.setState({
     marks: { bold: false, italic: false, sup: false, sub: false, code: false },
     heading: 0,
     recording: false,
-    canCite: true
+    canCite: true,
+    pendingSuggestions: 0
   })
   assert.equal(byTitle('建议模式').classList.contains('is-active'), false)
   assert.equal(byTitle('引用文献').disabled, false)
-  assert.equal(bar.element.all('we-bar-select')[0].classList.contains('is-active'), false)
+  assert.equal(reviewButton.disabled, true, 'nothing to review')
+  assert.equal(reviewButton.all('we-bar-badge')[0].textContent, '')
+  assert.equal(bar.element.all('we-bar-style')[0].classList.contains('is-heading'), false)
   bar.destroy()
   void dom
 })
 
 test('the table strip only appears in a table, and reports table actions', () => {
   const dom = installDom()
-  const actions = []
-  const bar = createFormatBar({
-    onAction: () => {},
-    onHeading: () => {},
-    onTable: (action) => actions.push(action)
-  })
+  const { bar, calls } = barWith()
   const strip = bar.element.all('we-table-bar')[0]
   assert.equal(strip.classList.contains('is-visible'), false)
   bar.setTableVisible(true)
@@ -325,15 +393,15 @@ test('the table strip only appears in a table, and reports table actions', () =>
   const labels = strip.all('we-bar-button').map((button) => button.title)
   assert.deepEqual(labels, ['加一行', '删一行', '加一列', '删一列', '合并单元格', '拆分单元格', '删除表格'])
   strip.all('we-bar-button').find((button) => button.title === '合并单元格').fire('click')
-  assert.deepEqual(actions, ['cell-merge'])
+  assert.deepEqual(calls.tables, ['cell-merge'])
   assert.equal(strip.all('we-bar-button').at(-1).classList.contains('is-danger'), true)
   bar.destroy()
   void dom
 })
 
-test('the cross-reference list opens under its button and closes on pick, Esc or a click outside', () => {
+test('the cross-reference list opens under its button, inside the pane, and closes on pick or Esc', () => {
   const dom = installDom()
-  const bar = createFormatBar({ onAction: () => {}, onHeading: () => {}, onTable: () => {} })
+  const { bar } = barWith()
   const picked = []
   bar.openCrossRefs(
     [
@@ -342,73 +410,119 @@ test('the cross-reference list opens under its button and closes on pick, Esc or
     ],
     (id) => picked.push(id)
   )
-  const popover = bar.element.all('we-popover')[0]
-  assert.equal(popover.classList.contains('is-open'), true)
+  const popover = globalThis.document.body.all('we-menu-list')[0]
+  assert.equal(popover.hidden, false)
   assert.deepEqual(
-    popover.all('we-popover-item').map((item) => item.textContent),
+    popover.all('we-menu-item').map((item) => item.textContent),
     ['图 1　管线', '表 2']
   )
-  popover.all('we-popover-item')[0].fire('click')
-  assert.deepEqual(picked, ['f1'])
-  assert.equal(popover.classList.contains('is-open'), false)
+  // Placed by the shared function: below the bar, clamped into the pane.
+  const top = Number(popover.style.top.replace('px', ''))
+  assert.ok(top >= 38, `the list starts below the bar (${top})`)
+  assert.ok(Number(popover.style.maxHeight.replace('px', '')) > 0, 'it is given a height that fits')
 
-  // Esc closes a list that is open, and only then.
+  popover.all('we-menu-item')[0].fire('click')
+  assert.deepEqual(picked, ['f1'])
+  assert.equal(popover.hidden, true)
+
   bar.openCrossRefs([{ id: 'f1', label: '图 1' }], () => {})
   dom.fireDocument('keydown', { key: 'Escape' })
-  assert.equal(popover.classList.contains('is-open'), false)
-  dom.fireDocument('keydown', { key: 'Escape' })
+  assert.equal(popover.hidden, true)
 
   // A click anywhere else closes it too.
   bar.openCrossRefs([{ id: 'f1', label: '图 1' }], () => {})
   dom.fireDocument('mousedown', { target: new FakeElement('div') })
-  assert.equal(popover.classList.contains('is-open'), false)
+  assert.equal(popover.hidden, true)
   bar.destroy()
   void dom
 })
 
 test('an empty cross-reference list says so instead of opening blank', () => {
   const dom = installDom()
-  const bar = createFormatBar({ onAction: () => {}, onHeading: () => {}, onTable: () => {} })
+  const { bar } = barWith()
   bar.openCrossRefs([], () => {})
-  const popover = bar.element.all('we-popover')[0]
-  assert.equal(popover.classList.contains('is-open'), true)
-  assert.deepEqual(popover.all('we-popover-empty').map((item) => item.textContent), ['无可引用对象'])
+  const popover = globalThis.document.body.all('we-menu-list')[0]
+  assert.equal(popover.hidden, false)
+  assert.deepEqual(popover.all('we-menu-empty').map((item) => item.textContent), ['无可引用对象'])
   bar.destroy()
   void dom
 })
 
-test('destroy() takes the bar\u2019s document listeners with it', () => {
+test('the review button drops the list from the bar, and nothing else opens it', () => {
   const dom = installDom()
-  const bar = createFormatBar({ onAction: () => {}, onHeading: () => {}, onTable: () => {} })
+  const suggested = [
+    { id: 'a', author: '模型', time: 't', deleted: '旧的措辞', inserted: '新的措辞', from: 1, to: 2 },
+    { id: 'b', author: '模型', time: 't', deleted: '', inserted: '插入的整句。', from: 5, to: 5 }
+  ]
+  const { bar, review } = barWith()
+  review.render(suggested)
+  bar.setState({ marks: {}, heading: 0, recording: false, canCite: true, pendingSuggestions: 2 })
+
+  const surface = globalThis.document.body.all('we-menu-review')[0]
+  const button = barButtons(bar).find((candidate) => candidate.title === '审阅')
+  assert.equal(surface.hidden, true, 'nothing is open until the button is pressed')
+  button.fire('click')
+  assert.equal(surface.hidden, false)
+  assert.equal(button.getAttribute('aria-expanded'), 'true')
+
+  button.fire('click')
+  assert.equal(surface.hidden, true, 'a second press closes it again')
+
+  button.fire('click')
+  dom.fireDocument('keydown', { key: 'Escape' })
+  assert.equal(surface.hidden, true)
+
+  button.fire('click')
+  dom.fireDocument('mousedown', { target: new FakeElement('div') })
+  assert.equal(surface.hidden, true)
+  bar.destroy()
+  void dom
+})
+
+test('with nothing pending, the review button opens nothing', () => {
+  const dom = installDom()
+  const { bar, review } = barWith()
+  review.render([])
+  bar.setState({ marks: {}, heading: 0, recording: false, canCite: true, pendingSuggestions: 0 })
+  const surface = globalThis.document.body.all('we-menu-review')[0]
+  barButtons(bar).find((candidate) => candidate.title === '审阅').fire('click')
+  assert.equal(surface.hidden, true)
+  bar.destroy()
+  void dom
+})
+
+test('destroy() takes the bar\u2019s listeners and surfaces with it', () => {
+  const dom = installDom()
+  const { bar } = barWith()
   assert.equal(dom.listenerCount('mousedown'), 1)
   assert.equal(dom.listenerCount('keydown'), 1)
+  const surfaces = globalThis.document.body.children.length
+  assert.ok(surfaces >= 3, 'the bar put its surfaces on the body')
   bar.destroy()
   assert.equal(dom.listenerCount('mousedown'), 0)
   assert.equal(dom.listenerCount('keydown'), 0)
+  assert.equal(globalThis.document.body.children.length, 0, 'its surfaces are gone, not orphaned')
 })
 
-test('the review surface lists one card per suggestion with accept and reject', () => {
+test('the review list is one card per suggestion, deleted text first', () => {
   const dom = installDom()
   const settled = []
   const bulk = []
   const revealed = []
-  const panel = createReviewPanel({
+  const review = createReviewList({
     resolve: (id, decision) => settled.push([id, decision]),
     resolveAll: (decision) => bulk.push(decision),
     reveal: (id) => revealed.push(id)
   })
 
-  panel.render([])
-  assert.equal(panel.element.classList.contains('is-visible'), false, 'nothing to review, nothing shown')
-
-  panel.render([
+  review.render([
     { id: 'a', author: '模型', time: 't', deleted: '旧的措辞', inserted: '新的措辞', from: 1, to: 2 },
     { id: 'b', author: '模型', time: 't', deleted: '', inserted: '插入的整句。', from: 5, to: 5 }
   ])
-  assert.equal(panel.element.classList.contains('is-visible'), true)
-  assert.deepEqual(panel.element.all('we-review-count').map((span) => span.textContent), ['2 条建议'])
-  const cards = panel.element.all('we-review-card')
+  assert.deepEqual(review.element.all('we-review-count').map((span) => span.textContent), ['2 条建议'])
+  const cards = review.element.all('we-review-card')
   assert.equal(cards.length, 2)
+  // One replacement is one card, with the struck half before the new half.
   assert.equal(cards[0].all('we-review-removed')[0].textContent, '旧的措辞')
   assert.equal(cards[0].all('we-review-added')[0].textContent, '新的措辞')
   assert.equal(cards[1].all('we-review-removed').length, 0, 'an insertion has nothing struck')
@@ -422,13 +536,14 @@ test('the review surface lists one card per suggestion with accept and reject', 
     ['b', 'accept']
   ])
 
-  panel.element.all('we-review-text')[1].fire('click')
+  review.element.all('we-review-text')[1].fire('click')
   assert.deepEqual(revealed, ['b'])
 
-  const head = panel.element.all('we-review-head')[0]
-  head.all('we-review-action').find((button) => button.textContent === '接受全部').fire('click')
-  head.all('we-review-action').find((button) => button.textContent === '拒绝全部').fire('click')
+  const head = review.element.all('we-review-head')[0]
+  head.all('we-review-action').find((button) => button.textContent === '全部接受').fire('click')
+  head.all('we-review-action').find((button) => button.textContent === '全部拒绝').fire('click')
   assert.deepEqual(bulk, ['accept', 'reject'])
+  assert.equal(review.count(), 2)
   void dom
 })
 
@@ -456,11 +571,11 @@ test('the bibliography is what the citation pass produced, and nothing when noth
 
 test('every icon the bar uses is in the icon set, drawn on the shared grid', () => {
   const dom = installDom()
-  const bar = createFormatBar({ onAction: () => {}, onHeading: () => {}, onTable: () => {} })
+  const { bar } = barWith()
   const used = bar.element.all('we-icon').length
   assert.ok(used >= 23, `the bar draws its icons (${used})`)
   // The bar takes its shapes from `ICONS`, so a missing name is an empty glyph.
-  for (const name of ['bold', 'italic', 'superscript', 'subscript', 'code', 'list-bullet', 'list-ordered', 'table', 'image', 'formula', 'footnote', 'cite', 'cross-ref', 'suggest', 'text-heading', 'row-add', 'row-remove', 'column-add', 'column-remove', 'cell-merge', 'cell-split', 'quote']) {
+  for (const name of ['bold', 'italic', 'superscript', 'subscript', 'code', 'list-bullet', 'list-ordered', 'table', 'image', 'formula', 'footnote', 'cite', 'cross-ref', 'suggest', 'review', 'chevron', 'row-add', 'row-remove', 'column-add', 'column-remove', 'cell-merge', 'cell-split', 'quote']) {
     assert.ok(ICONS[name], `icons.ts has ${name}`)
     assert.ok(ICONS[name].includes('<'), `${name} has mark-up`)
   }

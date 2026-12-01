@@ -77,6 +77,20 @@ async function start(): Promise<void> {
       if (found) editor.suggest(found.from, found.to, '这一段由模型改写。')
       return found
     },
+    /** Opens the paragraph style menu, for the shot of it being open. */
+    openStyles() {
+      const button = document.querySelector<HTMLButtonElement>('.we-bar-style-button')
+      button?.click()
+      return Boolean(button)
+    },
+    /** Opens the review dropdown by pressing its own button. */
+    openReview() {
+      const target = [...document.querySelectorAll<HTMLButtonElement>('.we-bar-button')].find(
+        (element) => element.title === '审阅'
+      )
+      target?.click()
+      return Boolean(target)
+    },
     pressButton(title: string) {
       const target = [...document.querySelectorAll<HTMLButtonElement>('.we-bar-button')].find(
         (element) => element.title === title

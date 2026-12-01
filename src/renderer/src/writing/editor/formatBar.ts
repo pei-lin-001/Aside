@@ -5,16 +5,21 @@
  * chrome is updated from that view's dispatch loop, which is the case where a
  * hand-written element is simpler than a second reconciler.
  *
- * Two rules shape it:
+ * Three rules shape it:
  *
  * - every control is a real `<button>` (or `<select>`), so keyboard, focus and
  *   screen readers work without extra code;
  * - `mousedown` is cancelled on the buttons, because taking focus away from the
  *   document would collapse the selection the command is about to act on. The
  *   select is the exception — it needs focus to open — so the editor restores
- *   the selection after a heading level is chosen.
+ *   the selection after a heading level is chosen;
+ * - every surface that opens from the bar is placed by `floating.ts`, on `body`,
+ *   so it is never clipped by the bar, never scrolls with the sheet and never
+ *   covers the passage it describes.
  */
 import { ICONS, type IconName } from '../../icons/icons.ts'
+import { attachPanel, paneBounds } from './floating.ts'
+import type { ReviewList } from './review.ts'
 
 export type BarAction =
   | 'bold'
@@ -44,9 +49,12 @@ export type TableAction =
 
 export interface BarState {
   marks: Record<'bold' | 'italic' | 'sup' | 'sub' | 'code', boolean>
+  /** The block style at the caret: 0 is body text, 1–3 are heading levels. */
   heading: number
   recording: boolean
   canCite: boolean
+  /** How many suggestions are pending, for the 审阅 button's badge. */
+  pendingSuggestions: number
 }
 
 export interface FormatBar {
@@ -58,7 +66,7 @@ export interface FormatBar {
   /** The table strip is only shown while the caret is in a table. */
   setTableVisible(visible: boolean): void
   /**
-   * Removes the document-level listeners the bar owns.
+   * Removes the listeners and surfaces the bar owns.
    *
    * The bar lives as long as the editor, so its outside-click and Esc handlers
    * have exactly one thing to do on teardown: stop being attached. Without this
@@ -71,6 +79,10 @@ interface BarOptions {
   onAction(action: BarAction): void
   onHeading(level: number): void
   onTable(action: TableAction): void
+  /** The pane the bar's surfaces are clamped to. */
+  scroller: HTMLElement
+  /** The review list, which the bar's 审阅 button opens. */
+  review: ReviewList
 }
 
 /**
@@ -78,8 +90,7 @@ interface BarOptions {
  * The same string is the `title`, the `aria-label` and — through CSS — nothing
  * else, so there is one place to keep true.
  */
-const LABELS: Record<BarAction | 'heading', string> = {
-  heading: '标题级别',
+const LABELS: Record<BarAction, string> = {
   bold: '加粗 ⌘B',
   italic: '斜体 ⌘I',
   sup: '上标',
@@ -96,6 +107,14 @@ const LABELS: Record<BarAction | 'heading', string> = {
   'cross-ref': '交叉引用',
   suggest: '建议模式'
 }
+
+/** The paragraph styles, by the names the document itself uses. */
+const STYLES: Array<{ level: number; label: string; shortcut: string }> = [
+  { level: 0, label: '正文', shortcut: '⌥⌘0' },
+  { level: 1, label: '标题 1', shortcut: '⌥⌘1' },
+  { level: 2, label: '标题 2', shortcut: '⌥⌘2' },
+  { level: 3, label: '标题 3', shortcut: '⌥⌘3' }
+]
 
 const TABLE_LABELS: Record<TableAction, { icon: IconName; label: string }> = {
   'row-add': { icon: 'row-add', label: '加一行' },
@@ -147,26 +166,71 @@ export function createFormatBar(options: BarOptions): FormatBar {
   const root = document.createElement('div')
   root.className = 'we-bar'
 
-  // --- heading level -------------------------------------------------------
-  const headingWrap = document.createElement('label')
-  headingWrap.className = 'we-bar-select'
-  headingWrap.title = LABELS.heading
-  headingWrap.append(icon('text-heading'))
-  const heading = document.createElement('select')
-  heading.setAttribute('aria-label', LABELS.heading)
-  for (const [value, text] of [
-    ['0', '正文'],
-    ['1', '标题 1'],
-    ['2', '标题 2'],
-    ['3', '标题 3']
-  ] as const) {
-    const option = document.createElement('option')
-    option.value = value
-    option.textContent = text
-    heading.append(option)
+  // --- paragraph style -----------------------------------------------------
+  // A menu, not a bare "H1" glyph: the button reads the block's current style,
+  // which is the thing the author is choosing. Fixed width so switching between
+  // 正文 and 标题 3 never shifts the buttons beside it.
+  const styleWrap = document.createElement('div')
+  styleWrap.className = 'we-bar-style'
+  const styleButton = document.createElement('button')
+  styleButton.type = 'button'
+  styleButton.className = 'we-bar-style-button'
+  styleButton.setAttribute('aria-haspopup', 'menu')
+  styleButton.setAttribute('aria-expanded', 'false')
+  const styleLabel = document.createElement('span')
+  styleLabel.className = 'we-bar-style-label'
+  styleLabel.textContent = STYLES[0].label
+  styleButton.append(styleLabel, icon('chevron'))
+  styleButton.addEventListener('mousedown', (event) => event.preventDefault())
+  styleWrap.append(styleButton)
+
+  const styleMenu = document.createElement('div')
+  styleMenu.className = 'we-menu'
+  styleMenu.setAttribute('role', 'menu')
+  styleMenu.hidden = true
+  // The items are kept, not re-queried: `setState` runs on every transaction,
+  // and a document-wide query per keystroke to tick four rows is waste.
+  const styleItems: HTMLButtonElement[] = []
+  for (const style of STYLES) {
+    const item = document.createElement('button')
+    item.type = 'button'
+    item.className = 'we-menu-item'
+    item.setAttribute('role', 'menuitemradio')
+    item.dataset.level = String(style.level)
+    const text = document.createElement('span')
+    text.className = 'we-menu-text'
+    text.textContent = style.label
+    const hint = document.createElement('span')
+    hint.className = 'we-menu-hint'
+    hint.textContent = style.shortcut
+    item.append(text, hint)
+    item.addEventListener('mousedown', (event) => event.preventDefault())
+    item.addEventListener('click', () => {
+      styleMenu.hidden = true
+      styleButton.setAttribute('aria-expanded', 'false')
+      options.onHeading(style.level)
+    })
+    styleItems.push(item)
+    styleMenu.append(item)
   }
-  heading.addEventListener('change', () => options.onHeading(Number(heading.value)))
-  headingWrap.append(heading)
+  document.body.append(styleMenu)
+  const stylePanel = attachPanel(styleMenu, () => styleButton.getBoundingClientRect(), () => ({
+    bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
+    align: 'start',
+    maxHeight: 320
+  }))
+  styleMenu.hidden = true
+  styleButton.addEventListener('click', () => {
+    const open = styleMenu.hidden
+    if (open) {
+      stylePanel.show()
+      styleButton.setAttribute('aria-expanded', 'true')
+      styleItems.find((item) => Number(item.dataset.level) === currentLevel)?.focus()
+    } else {
+      stylePanel.hide()
+      styleButton.setAttribute('aria-expanded', 'false')
+    }
+  })
 
   const markButtons = {
     bold: button('bold', LABELS.bold, () => options.onAction('bold')),
@@ -194,12 +258,52 @@ export function createFormatBar(options: BarOptions): FormatBar {
   const suggestButton = button('suggest', LABELS['suggest'], () => options.onAction('suggest'))
   suggestButton.classList.add('is-toggle')
 
+  // --- review --------------------------------------------------------------
+  const reviewButton = button('review', '审阅', () => openReview())
+  reviewButton.classList.add('is-toggle')
+  const reviewBadge = document.createElement('span')
+  reviewBadge.className = 'we-bar-badge'
+  reviewButton.append(reviewBadge)
+  reviewButton.setAttribute('aria-haspopup', 'dialog')
+
+  const reviewSurface = document.createElement('div')
+  reviewSurface.className = 'we-menu we-menu-review'
+  reviewSurface.setAttribute('role', 'dialog')
+  reviewSurface.append(options.review.element)
+  reviewSurface.hidden = true
+  document.body.append(reviewSurface)
+  const reviewPanel = attachPanel(reviewSurface, () => reviewButton.getBoundingClientRect(), () => ({
+    bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
+    // Aligned to the left edge of its own button, like the other two menus: a
+    // row of controls above a page reads best when each menu starts where its
+    // button does. The placement then pulls it back inside the pane, which is
+    // what keeps a right-hand button's menu from overhanging the edge.
+    align: 'start',
+    maxHeight: Math.round(window.innerHeight * 0.6)
+  }))
+  reviewSurface.hidden = true
+
+  function openReview(): void {
+    if (reviewSurface.hidden) {
+      if (!options.review.count()) return
+      reviewPanel.show()
+      reviewButton.setAttribute('aria-expanded', 'true')
+    } else {
+      closeReview()
+    }
+  }
+  function closeReview(): void {
+    if (reviewSurface.hidden) return
+    reviewPanel.hide()
+    reviewButton.setAttribute('aria-expanded', 'false')
+  }
+
   root.append(
-    group(headingWrap),
+    group(styleWrap),
     group(...Object.values(markButtons)),
     group(...blockButtons),
     group(...objectButtons),
-    group(citeButton, crossRefButton, suggestButton)
+    group(citeButton, crossRefButton, suggestButton, reviewButton)
   )
 
   // --- table strip ---------------------------------------------------------
@@ -214,28 +318,28 @@ export function createFormatBar(options: BarOptions): FormatBar {
   }
   root.append(strip)
 
-  // --- popover ------------------------------------------------------------
-  // The list is a child of the bar, positioned against it: the bar is the
-  // element that already knows where it is, and a popover appended to `body`
-  // would have to re-derive that on every scroll.
+  // --- cross-reference list ------------------------------------------------
+  // A surface of its own, on `body`, placed by the same function as the two
+  // above: the bar is a flex row, and a child of it would be clipped by it.
   const popover = document.createElement('div')
-  popover.className = 'we-popover'
+  popover.className = 'we-menu we-menu-list'
   popover.setAttribute('role', 'dialog')
-  root.append(popover)
+  popover.hidden = true
+  document.body.append(popover)
+  const popoverPanel = attachPanel(popover, () => crossRefButton.getBoundingClientRect(), () => ({
+    bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
+    align: 'start',
+    maxHeight: 320
+  }))
+  popover.hidden = true
 
   function close(): void {
-    if (!popover.classList.contains('is-open')) return
-    popover.classList.remove('is-open')
+    if (popover.hidden) return
+    popoverPanel.hide()
     popover.replaceChildren()
   }
 
-  /** Under the button that opened it, inside the bar's own positioning box. */
-  function place(): void {
-    const barRect = root.getBoundingClientRect()
-    const rect = crossRefButton.getBoundingClientRect()
-    popover.style.left = `${Math.round(rect.left - barRect.left)}px`
-    popover.style.top = `${Math.round(rect.bottom - barRect.top + 6)}px`
-  }
+  let currentLevel = 0
 
   const bar: FormatBar = {
     element: root,
@@ -243,25 +347,35 @@ export function createFormatBar(options: BarOptions): FormatBar {
       for (const [name, element] of Object.entries(markButtons)) {
         element.classList.toggle('is-active', state.marks[name as keyof typeof state.marks])
       }
-      heading.value = String(state.heading)
-      headingWrap.classList.toggle('is-active', state.heading > 0)
+      currentLevel = state.heading
+      styleLabel.textContent = STYLES[state.heading]?.label ?? STYLES[0].label
+      styleWrap.classList.toggle('is-heading', state.heading > 0)
+      for (const item of styleItems) {
+        const checked = Number(item.dataset.level) === state.heading
+        item.setAttribute('aria-checked', String(checked))
+        item.classList.toggle('is-checked', checked)
+      }
       suggestButton.classList.toggle('is-active', state.recording)
       citeButton.disabled = !state.canCite
+      reviewButton.disabled = state.pendingSuggestions === 0
+      reviewBadge.textContent = state.pendingSuggestions ? String(state.pendingSuggestions) : ''
+      reviewButton.classList.toggle('has-count', state.pendingSuggestions > 0)
+      reviewButton.classList.toggle('is-active', state.pendingSuggestions > 0 && !reviewSurface.hidden)
     },
     openCrossRefs(entries, onPick) {
       close()
       if (!entries.length) {
         const empty = document.createElement('div')
-        empty.className = 'we-popover-empty'
+        empty.className = 'we-menu-empty'
         // An empty state, not an explanation: it says what is absent, the same
-        // kind of statement as the count line above the list.
+        // kind of statement as the count line above a list.
         empty.textContent = '无可引用对象'
         popover.append(empty)
       }
       for (const entry of entries) {
         const item = document.createElement('button')
         item.type = 'button'
-        item.className = 'we-popover-item'
+        item.className = 'we-menu-item'
         item.textContent = entry.label
         item.addEventListener('click', () => {
           close()
@@ -269,34 +383,70 @@ export function createFormatBar(options: BarOptions): FormatBar {
         })
         popover.append(item)
       }
-      place()
-      popover.classList.add('is-open')
+      popoverPanel.show()
     },
-    closePopover: close,
+    closePopover() {
+      close()
+      stylePanel.hide()
+      styleButton.setAttribute('aria-expanded', 'false')
+      closeReview()
+    },
     setTableVisible(visible) {
       strip.classList.toggle('is-visible', visible)
     },
     destroy() {
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
+      popoverPanel.destroy()
+      stylePanel.destroy()
+      reviewPanel.destroy()
+      popover.remove()
+      styleMenu.remove()
+      reviewSurface.remove()
     }
   }
 
-  // Clicking elsewhere, or Esc, closes the list — the same rule the rest of the
-  // app follows for a floating surface.
+  // Clicking elsewhere, or Esc, closes whatever the bar opened — the same rule
+  // the rest of the app follows for a floating surface.
   function onPointerDown(event: MouseEvent): void {
-    if (!popover.classList.contains('is-open')) return
     const target = event.target as Node
-    if (popover.contains(target) || crossRefButton.contains(target)) return
-    close()
+    if (!styleMenu.hidden && !styleMenu.contains(target) && !styleWrap.contains(target)) {
+      stylePanel.hide()
+      styleButton.setAttribute('aria-expanded', 'false')
+    }
+    if (!popover.hidden && !popover.contains(target) && !crossRefButton.contains(target)) close()
+    if (!reviewSurface.hidden && !reviewSurface.contains(target) && !reviewButton.contains(target)) closeReview()
   }
   function onKeyDown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || !popover.classList.contains('is-open')) return
-    event.stopPropagation()
-    close()
+    if (event.key === 'Escape') {
+      if (!styleMenu.hidden) {
+        event.stopPropagation()
+        stylePanel.hide()
+        styleButton.setAttribute('aria-expanded', 'false')
+        return
+      }
+      if (!popover.hidden) {
+        event.stopPropagation()
+        close()
+        return
+      }
+      if (!reviewSurface.hidden) {
+        event.stopPropagation()
+        closeReview()
+      }
+      return
+    }
+    // The menus close on any click, so a keyboard walk through them has to be
+    // able to leave as well.
+    if (event.key === 'Tab' && !styleMenu.hidden) {
+      stylePanel.hide()
+      styleButton.setAttribute('aria-expanded', 'false')
+    }
   }
   document.addEventListener('mousedown', onPointerDown)
   document.addEventListener('keydown', onKeyDown)
 
+  // The editor reports what an item does, not how it is drawn: a chosen style
+  // is an `onHeading`, whether it came from the menu or a shortcut.
   return bar
 }
