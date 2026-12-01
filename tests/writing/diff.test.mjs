@@ -5,6 +5,7 @@ import test from 'node:test'
 
 import { diffManuscripts, diffText } from '../../src/shared/writing/diff/index.ts'
 import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
+import { minDuration } from '../helpers/timing.mjs'
 
 const FIXTURES = join(import.meta.dirname, '..', 'fixtures', 'writing')
 
@@ -123,7 +124,7 @@ test('a heading changing to a different sentence is a block change too', () => {
   assert.equal(changes[0].kind, 'changed')
 })
 
-test('the 46 000-character fixture with 20 edits diffs in under 200 ms', () => {
+test('the 46 000-character fixture with 20 edits diffs in under 200 ms', async () => {
   const file = JSON.parse(readFileSync(join(FIXTURES, 'long.json'), 'utf8'))
   const before = parseManuscript(file, [])
   const edited = structuredClone(file)
@@ -139,12 +140,10 @@ test('the 46 000-character fixture with 20 edits diffs in under 200 ms', () => {
   assert.equal(touched, 20)
   const after = parseManuscript(edited, [])
 
-  const start = performance.now()
-  const changes = diffManuscripts(before, after)
-  const elapsed = performance.now() - start
+  const { ms, result: changes } = await minDuration(() => diffManuscripts(before, after))
 
   assert.equal(changes.filter((change) => change.kind === 'changed').length, 20)
-  assert.ok(elapsed < 200, `diffManuscripts took ${elapsed.toFixed(1)} ms`)
+  assert.ok(ms < 200, `diffManuscripts took ${ms.toFixed(1)} ms`)
 })
 
 // ---------------------------------------------------------------------------
@@ -220,13 +219,11 @@ test('a completely rewritten long text still rebuilds both sides through the fal
   assert.equal(apply(ops, 'ins'), after)
 })
 
-test('the text diff of a long paragraph with one edit stays fast and exact', () => {
+test('the text diff of a long paragraph with one edit stays fast and exact', async () => {
   const before = '中文句子反复出现，用于测试性能。'.repeat(1000)
   const after = before.replace('反复', '不断')
-  const start = performance.now()
-  const ops = diffText(before, after)
-  const elapsed = performance.now() - start
+  const { ms, result: ops } = await minDuration(() => diffText(before, after))
   assert.equal(apply(ops, 'del'), before)
   assert.equal(apply(ops, 'ins'), after)
-  assert.ok(elapsed < 200, `diffText took ${elapsed.toFixed(1)} ms`)
+  assert.ok(ms < 200, `diffText took ${ms.toFixed(1)} ms`)
 })

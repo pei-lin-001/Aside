@@ -10,6 +10,7 @@ import {
   numberDocument,
   plainText
 } from '../../src/shared/writing/schema/numbering.ts'
+import { minDuration } from '../helpers/timing.mjs'
 import { manuscriptSchema as schema } from '../../src/shared/writing/schema/schema.ts'
 
 const node = (type, attrs = null, content = undefined) => schema.nodes[type].create(attrs, content)
@@ -152,7 +153,7 @@ test('plainText flattens atoms the way the exporters print them', () => {
   assert.equal(plainText(figure), '题')
 })
 
-test('numbering a 1 700-node document stays linear', () => {
+test('numbering a 1 700-node document stays linear', async () => {
   const children = []
   for (let i = 0; i < 600; i += 1) {
     children.push(node('heading', { level: 2, id: `h${i}` }, [text(`节 ${i}`)]))
@@ -160,9 +161,7 @@ test('numbering a 1 700-node document stays linear', () => {
     if (i % 20 === 0) children.push(node('figure', { id: `f${i}` }, [node('image', { src: 'a.png' })]))
   }
   const doc = docOf(children)
-  const start = performance.now()
-  const numbering = numberDocument(doc)
-  const ms = performance.now() - start
+  const { ms, result: numbering } = await minDuration(() => numberDocument(doc))
   assert.equal(numbering.objects.size, 630)
   // A single walk; 200 ms would already be too slow to run on each keystroke.
   assert.ok(ms < 100, `numberDocument took ${ms.toFixed(1)} ms`)

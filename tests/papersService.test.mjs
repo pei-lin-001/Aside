@@ -192,13 +192,14 @@ async function settle(service, id, statuses, timeout = 20000) {
 
 /**
  * Waits for something a status alone cannot say: a batch id on disk, or one
- * block turning green. Waits on the state, never on a fixed delay.
+ * block turning green. Waits on the state, never on a fixed delay; the test may
+ * be async, because the state it needs can be the store's own.
  */
 async function waitFor(service, id, test, what, timeout = 20000) {
   const deadline = Date.now() + timeout
   for (;;) {
     const record = await service.get(id)
-    if (record && test(record)) return record
+    if (record && (await test(record))) return record
     if (Date.now() > deadline)
       throw new Error(`没有等到 ${what}：${record?.meta.status ?? '不存在'}`)
     await new Promise((resolve) => setTimeout(resolve, 20))
@@ -297,9 +298,16 @@ test('服务：重启时只继续解析中/翻译中的论文，失败的要等�
   // A batch that never finishes: the paper stays parsing when its service stops.
   mineru.setPolls(Number.MAX_SAFE_INTEGER)
   const [result] = await first.service.import([pdf])
-  // The upload has to have happened before the quit: the batch id is what the
-  // next launch resumes from, and it is on disk the moment it exists.
-  await waitFor(first.service, result.paperId, () => mineru.state.uploads === 1, '上传')
+  // The upload has to have happened before the quit, and so does the batch id:
+  // the id is what the next launch resumes from, and it is written one step
+  // after the upload. Waiting for the upload alone left that step in flight, and
+  // a quit landing in it lost the id — the next launch uploaded the PDF again.
+  await waitFor(
+    first.service,
+    result.paperId,
+    async () => Boolean((await first.service.store.readMeta(result.paperId))?.job?.batchId),
+    '批号落盘'
+  )
   await waitFor(
     first.service,
     result.paperId,

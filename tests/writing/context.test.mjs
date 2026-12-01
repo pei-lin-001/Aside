@@ -6,6 +6,7 @@ import test from 'node:test'
 import { CLOSE_MARK, manuscriptContext, OPEN_MARK } from '../../src/shared/writing/context/index.ts'
 import { ATOM } from '../../src/shared/writing/anchor/index.ts'
 import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
+import { minDuration } from '../helpers/timing.mjs'
 
 const FIXTURES = join(import.meta.dirname, '..', 'fixtures', 'writing')
 
@@ -220,15 +221,13 @@ test('a small budget never produces an empty context', () => {
   }
 })
 
-test('the long fixture renders inside the budget in well under 50 ms', () => {
+test('the long fixture renders inside the budget in well under 50 ms', async () => {
   const { doc } = load('long')
   const range = rangeOf(doc, '结构化文档模型的优势')
-  const start = performance.now()
-  const context = manuscriptContext(doc, [], range)
-  const elapsed = performance.now() - start
+  const { ms, result: context } = await minDuration(() => manuscriptContext(doc, [], range))
   assert.ok(context.markdown.length <= 14000, `rendered ${context.markdown.length} chars`)
   assert.equal(context.truncated, true)
-  assert.ok(elapsed < 50, `manuscriptContext took ${elapsed.toFixed(1)} ms`)
+  assert.ok(ms < 50, `manuscriptContext took ${ms.toFixed(1)} ms`)
   assert.deepEqual(marks(context.markdown), { open: 1, close: 1 })
 })
 

@@ -8,6 +8,7 @@ import { importDocx } from '../../src/main/writing/import/docx/index.ts'
 import { buildDocx } from '../../src/main/writing/export/word/index.ts'
 import { manuscriptSchema } from '../../src/shared/writing/schema/schema.ts'
 import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
+import { minDuration } from '../helpers/timing.mjs'
 
 const FIXTURES = join(import.meta.dirname, '..', 'fixtures', 'writing')
 const ASSETS = join(FIXTURES, 'assets')
@@ -430,12 +431,11 @@ test('a table nested in a cell survives', async () => {
 
 test('long.json roundtrips within a sensible time', async () => {
   const { doc, references } = load('long')
-  const exportStart = performance.now()
-  const built = await buildDocx({ doc, references, assetsDir: ASSETS, baseName: 'long' })
-  const exportMs = performance.now() - exportStart
-  const importStart = performance.now()
-  const result = await importDocx(built.data)
-  const importMs = performance.now() - importStart
+  const { ms: exportMs, result: built } = await minDuration(
+    () => buildDocx({ doc, references, assetsDir: ASSETS, baseName: 'long' }),
+    3
+  )
+  const { ms: importMs, result } = await minDuration(() => importDocx(built.data), 3)
 
   const source = doc.toJSON()
   const imported = result.manuscript.doc.toJSON()

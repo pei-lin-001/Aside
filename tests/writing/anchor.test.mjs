@@ -6,6 +6,7 @@ import test from 'node:test'
 import { createAnchor, resolveAnchor, ATOM } from '../../src/shared/writing/anchor/index.ts'
 import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
 import { manuscriptSchema as schema } from '../../src/shared/writing/schema/schema.ts'
+import { minDuration } from '../helpers/timing.mjs'
 
 const FIXTURES = join(import.meta.dirname, '..', 'fixtures', 'writing')
 
@@ -315,14 +316,14 @@ test('a formula-only selection still anchors', () => {
   assert.deepEqual(resolveAnchor(doc, anchor), { from: equation, to: equation + 1, exact: true })
 })
 
-test('resolving a long document is fast enough to run on a click', () => {
+test('resolving a long document is fast enough to run on a click', async () => {
   const { doc } = load('long')
   const { from, to } = rangeOf(doc, '结构化文档模型的优势', 0)
   const anchor = createAnchor(doc, from, to)
-  const start = performance.now()
-  for (let i = 0; i < 20; i += 1) assert.ok(resolveAnchor(doc, anchor))
-  const elapsed = performance.now() - start
-  assert.ok(elapsed < 500, `20 resolutions took ${elapsed.toFixed(1)} ms`)
+  const { ms } = await minDuration(() => {
+    for (let i = 0; i < 20; i += 1) assert.ok(resolveAnchor(doc, anchor))
+  })
+  assert.ok(ms < 500, `20 resolutions took ${ms.toFixed(1)} ms`)
 })
 
 test('the schema the debug helpers build is the real manuscript schema', () => {

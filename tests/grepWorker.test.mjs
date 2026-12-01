@@ -15,6 +15,7 @@ import {
   workerFile
 } from '../src/main/grepRunner.ts'
 import { runTool } from '../src/main/tools.ts'
+import { minDuration } from './helpers/timing.mjs'
 
 async function workspace(t) {
   const base = await mkdtemp(join(tmpdir(), 'study-chat-grep-'))
@@ -50,14 +51,14 @@ test('grep 在 worker 里跑完整流程，命中按行走', async (t) => {
 test('灾难性正则在期限内终止，进程和部分结果都还在', async (t) => {
   const root = await workspace(t)
   await writeFile(join(root, 'slow.txt'), `${'a'.repeat(40)}b\n`)
-  const started = Date.now()
-  const outcome = await runGrep(job(root, '(a+)+$'), { timeoutMs: 300 })
-  const elapsed = Date.now() - started
+  const { ms, result: outcome } = await minDuration(() =>
+    runGrep(job(root, '(a+)+$'), { timeoutMs: 300 })
+  )
 
   assert.equal(outcome.timedOut, true)
   assert.equal(outcome.aborted, false)
   // Still responsive: the deadline, not the regex, ended it.
-  assert.ok(elapsed < 5000, `took ${elapsed}ms`)
+  assert.ok(ms < 5000, `took ${ms}ms`)
   assert.deepEqual(outcome.hits, [])
 })
 
@@ -65,17 +66,39 @@ test('停止信号会杀掉正在跑的正则，并保留之前的命中', async
   const root = await workspace(t)
   await writeFile(join(root, 'first.txt'), 'needle\n')
   await writeFile(join(root, 'slow.txt'), `${'a'.repeat(40)}b needle\n`)
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 150)
-  t.after(() => clearTimeout(timer))
 
-  const started = Date.now()
-  const outcome = await runGrep(job(root, 'needle|(a+)+$'), { signal: controller.signal })
-  const elapsed = Date.now() - started
+  // The stop fires on the first hit arriving, not after a fixed delay. A busy
+  // machine can spend longer than any delay just starting the thread, and the
+  // stop would then land before there was a hit to keep — the case this test
+  // exists to check would be gone, and it would fail on an empty list.
+  let stop = null
+  const spawn = () => {
+    const worker = new Worker(new URL('../src/main/grepWorker.ts', import.meta.url))
+    worker.on('message', (message) => {
+      // One macrotask after the hit: the runner's own listener has recorded it
+      // by then, so the list asserted on already holds it when the stop lands.
+      if (message?.type === 'hit') setImmediate(() => stop?.abort())
+    })
+    return worker
+  }
+  t.after(() => stopIdleGrep(spawn))
+
+  const controller = new AbortController()
+  stop = controller
+  const started = performance.now()
+  const outcome = await runGrep(job(root, 'needle|(a+)+$'), {
+    spawn,
+    signal: controller.signal
+  })
+  const elapsed = performance.now() - started
 
   assert.equal(outcome.aborted, true)
   assert.equal(outcome.timedOut, false)
-  assert.ok(elapsed < 5000, `took ${elapsed}ms`)
+  // A single run, so the bound only says the stop ended the search instead of
+  // the pathological regex running to completion: 5 s is far above the cost of
+  // one thread start even on a loaded machine, and the case cannot be repeated
+  // because each repetition would need its own stop.
+  assert.ok(elapsed < 5000, `took ${elapsed.toFixed(0)}ms`)
   // Work finished before the stop is kept, not thrown away.
   assert.deepEqual(outcome.hits, ['first.txt:1:needle'])
 })
