@@ -191,6 +191,139 @@ test('maths that TeX writes but Typst does not still translate', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Chinese punctuation
+// ---------------------------------------------------------------------------
+
+/**
+ * Compiles one document with the bundled fonts, the way an export does.
+ *
+ * The prelude of the fixture export is reused rather than a hand-written one:
+ * the question these tests ask is what the *export's* settings do to a comma.
+ */
+async function compileTypst(document) {
+  const { NodeCompiler } = await import('@myriaddreamin/typst-ts-node-compiler')
+  const compiler = NodeCompiler.create({
+    workspace: WORKSPACE,
+    fontArgs: [{ fontPaths: [join(WORKSPACE, 'resources', 'fonts')] }]
+  })
+  const compiled = compiler.compile({ mainFileContent: document })
+  if (compiled.hasError()) compiled.printErrors()
+  assert.equal(compiled.hasError(), false, 'the document compiles')
+  return { compiler, compiled }
+}
+
+/** The `#set` rules of a fixture export, without the manuscript. */
+function preludeOf(name) {
+  const { source } = generateTypst(inputOf(name))
+  return source.slice(0, source.indexOf('#align(center)'))
+}
+
+/**
+ * The advance of every `，` in a document, in pt, in source order.
+ *
+ * `pdftotext -bbox` reports word boxes and a Chinese sentence is one word, so
+ * the two glyph origins are read from Typst itself: the comma and the character
+ * after it are each put in a `#[…]` block carrying a label, a trailing `context`
+ * block reports both positions through `metadata`, and `query` hands them back.
+ * Wrapping a character in `#[…]` leaves the layout alone — measured: the same
+ * advances with and without it — so this is the comma the reader gets.
+ *
+ * A comma that ends a line has no advance to measure and is reported as null.
+ */
+async function commaAdvances(text, prelude) {
+  const fields = []
+  let labelled = ''
+  let count = 0
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    const next = text[i + 1]
+    if (char === '，' && next && /[\u4e00-\u9fff]/.test(next)) {
+      count += 1
+      labelled += `#[，]#label("c${count}")#[${next}]#label("n${count}")`
+      fields.push(`c${count}: locate(<c${count}>).position(), n${count}: locate(<n${count}>).position()`)
+      i += 1
+    } else {
+      labelled += char
+    }
+  }
+  assert.ok(count > 0, 'the paragraph has commas to measure')
+  const { compiler, compiled } = await compileTypst(
+    `${prelude}\n${labelled}\n#context [\n  #metadata((\n    ${fields.join(',\n    ')}\n  )) <commas>\n]\n`
+  )
+  const [positions] = compiler.query(compiled.result, { selector: '<commas>', field: 'value' })
+  const advances = []
+  for (let i = 1; i <= count; i++) {
+    const comma = positions[`c${i}`]
+    const next = positions[`n${i}`]
+    // `x` is a length: "38.17pt". Positions on different lines are not an advance.
+    const sameLine = comma.page === next.page && comma.y === next.y
+    advances.push(sameLine ? Number.parseFloat(next.x) - Number.parseFloat(comma.x) : null)
+  }
+  return advances
+}
+
+// A paragraph of the kind the PDF used to break badly: about four lines in the
+// 16 cm column, commas in the middle of sentences and none of them next to
+// another mark, so every one of them must keep a whole character of width.
+const PUNCTUATION_PARAGRAPH =
+  '基于结构化文档模型的方法把结构与外观分离，源文件只记录这一段是二级标题的文本，导出时再由各目标格式的渲染器决定外观，' +
+  '这种分离让同一份内容可以在不同的输出格式之间迁移，而不会出现格式错乱，本文的实验也验证了这一点，存储与导出的边界保持清晰。'
+
+test('a full-width comma keeps its 1em advance in a justified line (zh)', async () => {
+  // Typst's default (Knuth-Plass) breaker fills a Chinese line by squeezing the
+  // blank after a full-width comma: a 12pt comma advanced 6.62pt, which prints
+  // it like a Latin comma followed by a space. The prelude therefore asks for
+  // the greedy breaker, which fills to the natural width and justifies by letter
+  // spacing alone, as Word does; this test measures the comma itself.
+  const prelude = preludeOf('zh-proposal')
+
+  const advances = await commaAdvances(PUNCTUATION_PARAGRAPH, prelude)
+  const measured = advances.filter((advance) => advance !== null)
+  assert.ok(measured.length >= 4, `measured ${measured.length} commas mid-line`)
+  for (const advance of measured) {
+    // 12pt body text: a full-width comma is one em. A justified line adds up to
+    // ~0.3pt of letter spacing per character (measured 12.26–12.28), while a
+    // squeezed comma is at least 1.3pt short (measured 9.54 as the kindest),
+    // so half a point separates the two.
+    assert.ok(Math.abs(advance - 12) < 0.6, `comma advance ${advance.toFixed(2)}pt is one em`)
+  }
+  assert.match(prelude, /linebreaks: "simple"/, 'Chinese lines are broken greedily')
+})
+
+test('the greedy breaker is what keeps the comma wide, not a narrower column', async () => {
+  // The same paragraph under the optimiser, to pin *why* the prelude asks for
+  // `linebreaks: "simple"`: if a Typst upgrade stops squeezing the punctuation,
+  // this test is the reminder that the workaround can go.
+  const prelude = preludeOf('zh-proposal').replace('  linebreaks: "simple",', '  linebreaks: "optimized",')
+  const advances = (await commaAdvances(PUNCTUATION_PARAGRAPH, prelude)).filter((a) => a !== null)
+  assert.ok(
+    advances.some((advance) => advance < 11),
+    `the optimiser squeezes at least one comma (${advances.map((a) => a.toFixed(1)).join(', ')})`
+  )
+})
+
+test('English keeps Typst’s optimiser, which has no full-width punctuation', () => {
+  assert.doesNotMatch(preludeOf('en-paper'), /linebreaks: "simple"/)
+})
+
+test('consecutive punctuation still closes up by half an em', async () => {
+  // GB/T 15834 and every Chinese word processor set 」「 with one of the two
+  // blanks removed, and that rule is Typst's own — it is not the justification
+  // squeeze this file turned off, so it has to survive. Two characters either
+  // side of the pair are labelled (wrapping the pair itself would split it into
+  // separate runs, and then Typst has nothing to close up): 甲 + 」 + 「 spans
+  // 2.5 em instead of 3.
+  const prelude = preludeOf('zh-proposal')
+  const { compiler, compiled } = await compileTypst(
+    `${prelude}\n短句#[甲]#label("before")」「#[乙]#label("after")短句\n` +
+      '#context [\n  #metadata((before: locate(<before>).position(), after: locate(<after>).position())) <pair>\n]\n'
+  )
+  const [positions] = compiler.query(compiled.result, { selector: '<pair>', field: 'value' })
+  const span = Number.parseFloat(positions.after.x) - Number.parseFloat(positions.before.x)
+  assert.ok(Math.abs(span - 30) < 0.6, `」「 spans ${span.toFixed(2)}pt`)
+})
+
+// ---------------------------------------------------------------------------
 // Compiling
 // ---------------------------------------------------------------------------
 

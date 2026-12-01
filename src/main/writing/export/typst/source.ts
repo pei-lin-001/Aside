@@ -164,6 +164,19 @@ class TypstWriter {
       `)`,
       `#set par(`,
       `  justify: true,`,
+      // Typst's default (Knuth-Plass) breaker will "compress" a Chinese line to
+      // fit one more character: it takes the blank out of full-width punctuation,
+      // and a comma then advances 6.62pt instead of 12pt, which prints it like a
+      // Latin comma with a space after it. Word never does that — it breaks the
+      // line earlier, where Chinese allows, and justifies the result by letter
+      // spacing alone. `justification-limits` does not reach this (measured:
+      // `spacing: (min: 100%)`, `tracking: (min: 0pt, max: 0pt)` and both together
+      // leave the squeeze intact, as do `text.spacing`, `cjk-latin-spacing` and
+      // `costs`); the greedy breaker is the one setting that removes it, and it
+      // still breaks only where Chinese allows a break. English keeps the
+      // optimiser: it has no full-width punctuation to squeeze and its rag is the
+      // better for it.
+      zh ? `  linebreaks: "simple",` : '',
       `  leading: ${leading.toFixed(3)}em,`,
       // Word's Normal style is 1.5 lines with zero space before/after, so two
       // paragraphs sit exactly one line apart. Typst adds `spacing` on top of
