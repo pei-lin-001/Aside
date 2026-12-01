@@ -15,7 +15,7 @@ description: 检查旁问导出的 Word（.docx）和 PDF 是否真的能打开�
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-const REPO = '/Users/shelterpl/Dev/Study-Chat'
+const REPO = process.cwd() // run from the repo root
 const { parseManuscript } = await import(`${REPO}/src/shared/writing/schema/json.ts`)
 const { exportDocx } = await import(`${REPO}/src/main/writing/export/word/index.ts`)
 const { exportPdf } = await import(`${REPO}/src/main/writing/export/typst/index.ts`)
