@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { DEFAULT_PROMPTS, builtinStamp } from '../src/shared/prompts.ts'
+import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
+import { gone, launchApp } from './harness.mjs'
+
+/**
+ * 设置 → 指令 is where the reader's four prompt slots live, and the only place
+ * the app shows whether a built-in moved on under an override. The page's whole
+ * job is the state each slot is in, so the scenario reads the tags and presses
+ * the buttons rather than comparing pixels: an override must survive a version
+ * bump until the reader says otherwise, and pressing 改用内置 must clear it.
+ */
+
+const SLOTS = ['主对话', '文风', '分支', '图示']
+
+/** The reader's own text, distinguishable from every built-in. */
+const MINE = '只说一句话。'
+const MY_STYLE = '只说要点。'
+
+async function boot(t, preferences) {
+  const app = await launchApp({
+    label: 'instruction',
+    seed: async ({ userData, fake }) => {
+      const settings = settingsFor({ baseURL: fake.baseURL })
+      await writeSettings(
+        userData,
+        preferences ? { ...settings, preferences } : settings
+      )
+      await writeSession(userData, makeSession({ id: 'conv-i', title: '指令' }))
+    }
+  })
+  t.after(() => app.close())
+  const page = app.page
+  await page.waitForSelector('.rail-mark', { timeout: 20000 })
+  await openInstruction(page)
+  return { app, page }
+}
+
+async function openInstruction(page) {
+  await page.keyboard.press('Meta+Comma')
+  await page.waitForSelector('.sheet', { timeout: 5000 })
+  await page.locator('.sheet-nav-item', { hasText: '指令' }).click()
+  await page.waitForSelector('.prompt-slot', { timeout: 5000 })
+}
+
+/** Polls the settings file until `done` accepts its preferences; returns them. */
+async function waitForSettings(read, done, timeout = 10_000) {
+  const until = Date.now() + timeout
+  for (;;) {
+    try {
+      const prefs = JSON.parse(await read())?.preferences
+      if (done(prefs)) return prefs
+    } catch {
+      // A save in flight can be caught mid-write; read again.
+    }
+    if (Date.now() > until) throw new Error('settings.json 没有等到期望的内容')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+/** One row's label, tag, button text and box text, in page order. */
+function rows(page) {
+  return page.$$eval('.prompt-slot', (sections) =>
+    sections.map((section) => ({
+      label: section.querySelector('h3')?.textContent?.trim() ?? '',
+      tag: section.querySelector('.slot-tag')?.textContent?.trim() ?? '',
+      button: section.querySelector('.slot-head .btn')?.textContent?.trim() ?? '',
+      box: section.querySelector('textarea')?.value ?? ''
+    }))
+  )
+}
+
+test('指令页四栏：文风在第二栏，默认显示内置、按钮是恢复内置', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t)
+  try {
+    const listed = await rows(page)
+    assert.deepEqual(listed.map((row) => row.label), SLOTS)
+    for (const row of listed) {
+      assert.equal(row.tag, '内置', `${row.label} 没有覆盖值`)
+      assert.equal(row.button, '恢复内置')
+      assert.ok(row.box.length > 0, `${row.label} 的框显示此刻发给模型的文本`)
+    }
+    // The style box is the shared layer itself, not a copy of the main task.
+    assert.equal(listed[1].box, DEFAULT_PROMPTS.style)
+    assert.equal(listed[0].box, DEFAULT_PROMPTS.main)
+  } catch (error) {
+    console.log(await app.screenshot('instruction-defaults-fail'))
+    throw error
+  }
+})
+
+test('旧设置：没有 promptBasis 的覆盖值显示「有新的内置版本」，按钮是「改用内置」', { timeout: 60_000 }, async (t) => {
+  // Written before the field existed — exactly the reader's own settings file.
+  const { app, page } = await boot(t, { prompt: { main: MINE, style: MY_STYLE } })
+  try {
+    const [main, style, branch] = await rows(page)
+    for (const row of [main, style]) {
+      assert.equal(row.tag, '有新的内置版本')
+      assert.equal(row.button, '改用内置')
+    }
+    // The override is still what the prompt sends: nothing was rewritten.
+    assert.equal(main.box, MINE)
+    assert.equal(style.box, MY_STYLE)
+    // Slots without an override are untouched by the others' state.
+    assert.equal(branch.tag, '内置')
+
+    // 改用内置 clears the override and the row goes back to the built-in text.
+    await page.locator('.prompt-slot').nth(0).locator('.slot-head .btn').click()
+    await page.waitForFunction(
+      (text) => document.querySelectorAll('.prompt-slot textarea')[0]?.value === text,
+      DEFAULT_PROMPTS.main,
+      { timeout: 5000 }
+    )
+    const [after] = await rows(page)
+    assert.equal(after.tag, '内置')
+    assert.equal(after.button, '恢复内置')
+    // The neighbouring override kept its own state.
+    assert.equal((await rows(page))[1].tag, '有新的内置版本')
+  } catch (error) {
+    console.log(await app.screenshot('instruction-legacy-fail'))
+    throw error
+  }
+})
+
+test('今天写的覆盖值先显示「已修改」；改一行后提示消失，只剩被改的那一行', { timeout: 60_000 }, async (t) => {
+  // A save from this release stamped today's built-in, so it asks nothing. The
+  // style slot is left over from an older build, so it does.
+  const saved = {
+    prompt: { main: MINE, style: MY_STYLE },
+    promptBasis: { main: builtinStamp(DEFAULT_PROMPTS.main) }
+  }
+  const { app, page } = await boot(t, saved)
+  try {
+    const [main, style] = await rows(page)
+    assert.equal(main.tag, '已修改')
+    assert.equal(main.button, '恢复内置')
+    assert.equal(style.tag, '有新的内置版本')
+    assert.equal(style.button, '改用内置')
+
+    // Typing in the style box settles it: the write re-stamps that slot.
+    const box = page.locator('.prompt-slot').nth(1).locator('textarea')
+    await box.click()
+    await box.fill(MY_STYLE + '再短一点。')
+    await page.waitForFunction(
+      () => document.querySelectorAll('.prompt-slot')[1]?.querySelector('.slot-tag')?.textContent === '已修改',
+      undefined,
+      { timeout: 5000 }
+    )
+    // The box keeps focus (no blur), so the store — not the blur handler — is
+    // what settled it. The main row's state is unchanged.
+    assert.equal((await rows(page))[0].tag, '已修改')
+  } catch (error) {
+    console.log(await app.screenshot('instruction-settled-fail'))
+    throw error
+  }
+})
+
+test('写进设置文件：覆盖值与当时内置的哈希一起落盘，重开还在', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, { prompt: { main: MINE } })
+  try {
+    // Recover: adopt the built-in, write a style override of our own.
+    await page.locator('.prompt-slot').nth(0).locator('.slot-head .btn').click()
+    const box = page.locator('.prompt-slot').nth(1).locator('textarea')
+    await box.click()
+    await box.fill(MY_STYLE)
+    // Only the store notices a fill: the page settles a slot on change, not on
+    // blur. Pressing elsewhere is the reader's own way to leave the box.
+    await page.locator('.prompt-slot').nth(2).locator('h3').click()
+
+    // Settings saves are debounced, so the file is polled from here rather than
+    // with `waitForFunction`: an async predicate resolves to a truthy Promise
+    // and the wait returns before the read it was meant to wait for.
+    const settingsPath = `${app.userData}/settings.json`
+    const read = () => page.evaluate((path) => window.api.e2e.readFile(path), settingsPath)
+    const stored = await waitForSettings(read, (prefs) => prefs?.prompt?.style === MY_STYLE)
+    assert.equal(stored.prompt.style, MY_STYLE)
+    assert.equal(stored.prompt.main, undefined, '恢复内置把键删掉了')
+    assert.equal(
+      stored.promptBasis.style,
+      builtinStamp(DEFAULT_PROMPTS.style),
+      '保存时记下当时内置文本的哈希'
+    )
+    assert.equal(stored.promptBasis.main, undefined)
+
+    // Reopening the page shows the state the file describes.
+    await page.keyboard.press('Escape')
+    await gone(page, '.sheet')
+    await openInstruction(page)
+    const [main, style] = await rows(page)
+    assert.equal(main.tag, '内置')
+    assert.equal(style.tag, '已修改')
+    assert.equal(style.box, MY_STYLE)
+  } catch (error) {
+    console.log(await app.screenshot('instruction-persist-fail'))
+    throw error
+  }
+})
