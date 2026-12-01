@@ -68,6 +68,9 @@ export const bootSlice: SliceCreator<BootSlice> = (set, get) => ({
       return
     }
     set({ settings, keyStatus, sessions, projects, ready: true, bootError: null })
+    // The library is the rail's count and the list's rows; it loads beside the
+    // first paint rather than gating it.
+    void get().loadPapers()
 
     window.api.onChatEvent((event) => {
       const state = get()

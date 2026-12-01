@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { ConfirmHost } from './Confirm'
 import { ConversationView } from './ConversationView'
 import { FileView } from './FileView'
+import { LibraryView } from './LibraryView'
 import { Margin } from './Margin'
 import { Notebook } from './Notebook'
 import { HoverNames } from './HoverNames'
@@ -17,6 +18,7 @@ import { sessionProjectId } from '../../shared/docRef'
 import { normalizeReading } from '../../shared/reading'
 import { normalizeTheme } from '../../shared/theme'
 import { useTheme } from './theme'
+import { useBranchBarKeys } from './useBranchBarKeys'
 import { useChat } from './store'
 import { loadWenkai } from './webfonts'
 
@@ -44,9 +46,29 @@ export function App() {
   // The rail folds away; the choice survives a restart.
   const toggleRail = () => setRailOpen(!rail)
 
+  // ⌘⇧B opens or closes the branch bar; Escape closes it from inside.
+  useBranchBarKeys()
+
   useEffect(() => {
     void boot()
   }, [boot])
+
+  // ⌘, is what the sheet's own key says in the rail. There is no native menu
+  // item for it, so the page holds it: a shortcut the footer advertises and
+  // nothing answers would be a lie.
+  const setSettingsOpen = useChat((s) => s.setSettingsOpen)
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      if (event.key !== ',' || event.repeat || event.isComposing) return
+      const state = useChat.getState()
+      if (state.settingsOpen || document.querySelector('.scrim-confirm')) return
+      event.preventDefault()
+      void setSettingsOpen(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [setSettingsOpen])
 
   // Reading preferences are four CSS variables, so a change shows up in both
   // panes at once and needs no re-render of the prose. The font is a stack name:
@@ -88,7 +110,9 @@ export function App() {
       <Rail onFold={toggleRail} folded={!rail} />
       <ProjectPathsContext.Provider value={paths}>
         <main className="page">
-          {view.kind === 'file' ? (
+          {view.kind === 'library' ? (
+            <LibraryView rail={rail} onToggleRail={toggleRail} />
+          ) : view.kind === 'file' ? (
             <FileView doc={view.doc} rail={rail} onToggleRail={toggleRail} />
           ) : (
             <ConversationView

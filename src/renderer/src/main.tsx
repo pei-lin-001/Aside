@@ -1,6 +1,6 @@
-// Type first: fonts.css carries the Noto and Inter faces (woff2 only). WenKai's
+// Type first: fonts.css carries the Noto faces (woff2 only). WenKai's
 // hundred-odd @font-face rules load only once it is picked (webfonts.ts); the
-// default reading face is the system's own.
+// default reading face is the system's own, and so is the interface face.
 import './fonts.css'
 import 'katex/dist/katex.min.css'
 import { createRoot } from 'react-dom/client'

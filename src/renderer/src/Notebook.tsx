@@ -59,6 +59,7 @@ import {
 } from './noteGeometry'
 import { selectedPassage } from './selection'
 import { uid } from './session'
+import { notePanelChanged, registerNotePanel, setNoteCount } from './notePanel'
 import { registerNoteTarget } from './noteTarget'
 import { useChat } from './store'
 
@@ -639,6 +640,37 @@ export function Notebook() {
   toggleRef.current = toggle
   const foldRef = useRef(fold)
   foldRef.current = fold
+  const unfoldRef = useRef(unfold)
+  unfoldRef.current = unfold
+
+  /**
+   * The rail's 笔记 entry, as a place: unfold on that page, and leave whatever
+   * note was open for its list. A sheet already on screen only switches page —
+   * it is not moved, and a second press is the rail's to fold.
+   */
+  const showPage = (next: NoteScope) => {
+    setScope(next)
+    const current = draftRef.current?.id === openId ? draftRef.current : null
+    if (current) {
+      void flush()
+      discardIfEmpty(current)
+      setOpenId(null)
+    }
+    setError(null)
+    setFocusAt(null)
+    if (!open) {
+      unfold()
+      return
+    }
+    requestAnimationFrame(() => panelRef.current?.focus())
+  }
+  // The rail reads this through `notePanel`, registered once below.
+  const showPageRef = useRef(showPage)
+  showPageRef.current = showPage
+  const openRef = useRef(open)
+  openRef.current = open
+  const scopeRef = useRef(scope)
+  scopeRef.current = scope
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -671,6 +703,17 @@ export function Notebook() {
     // The pen moves the sheet around the window; that is not it being dismissed.
     closeOnBlur: false
   })
+
+  // The rail's entry is a toggle, so it has to see the sheet's own changes:
+  // unfolded, folded, another page, a note opened from the list.
+  useEffect(() => {
+    notePanelChanged()
+  }, [open, scope, openId])
+
+  // The rail prints how many notes the notebook holds, whatever page it shows.
+  useEffect(() => {
+    setNoteCount(summaries.length)
+  }, [summaries])
 
   // A reload mid-sentence still leaves the words on disk.
   useEffect(() => () => void flush(), [flush])
@@ -758,6 +801,20 @@ export function Notebook() {
   const highlightSelection = useCallback(() => {
     markSelection('highlight', marks.highlight)
   }, [markSelection, marks.highlight])
+
+  // The rail's 笔记 entry opens this sheet: it is a floating surface, so only
+  // the sheet itself can say whether it is unfolded and what page it shows.
+  // The functions read refs, not this render's closures, so the effect does not
+  // need to re-register on every keystroke.
+  useEffect(() => {
+    registerNotePanel({
+      open: () => openRef.current,
+      scope: () => scopeRef.current,
+      show: (next) => showPageRef.current(next),
+      fold: () => foldRef.current()
+    })
+    return () => registerNotePanel(null)
+  }, [])
 
   // noteAppend：worker main — 「存入笔记」 writes from outside this sheet. It
   // lands the reader's pending words first, then adopts the note as the disk

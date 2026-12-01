@@ -73,7 +73,7 @@ import {
   updateProjects,
   usageHistory
 } from './store'
-import { createPapers, paperAssetPath, resolveTranslationModel } from './papers/ipc'
+import { createPapers, paperAssetPath, paperSource, resolveTranslationModel } from './papers/ipc'
 import { ImportRejected } from './papers/library'
 
 // Without this, dev runs write to Application Support/Electron while a packaged
@@ -420,16 +420,18 @@ async function handleAside(request: Request): Promise<Response> {
   if (url.hostname === 'doc')
     return serveDoc(request.method, url, request.headers.get('range'))
   if (url.hostname === 'pdfjs') return servePdfjs(request.method, url)
-  if (url.hostname === 'paper') return servePaper(request.method, url)
+  if (url.hostname === 'paper') return servePaper(request.method, url, request.headers.get('range'))
   return asideNotFound()
 }
 
 /**
- * A figure inside one paper's folder. The structure step stores the path
- * relative to that folder, so the renderer only ever names a file the paper
- * itself carries; `paperAssetPath` refuses anything that resolves outside it.
+ * A file inside one paper's folder: a figure the structure step stored, or the
+ * paper's own `source.pdf` for the file view. `paperAssetPath` refuses anything
+ * that resolves outside the paper, so the renderer only names what the paper
+ * carries. Ranges are honoured because a source PDF is up to 200 MB and pdf.js
+ * fetches it in pieces.
  */
-async function servePaper(method: string, url: URL): Promise<Response> {
+async function servePaper(method: string, url: URL, rangeHeader: string | null): Promise<Response> {
   const target = paperAssetPath(join(app.getPath('userData'), 'library'), url)
   if (!target) return asideNotFound()
   let size: number
@@ -440,16 +442,29 @@ async function servePaper(method: string, url: URL): Promise<Response> {
   } catch {
     return asideNotFound()
   }
+  const range = parseRange(rangeHeader, size)
+  if (range === 'invalid') {
+    return new Response(null, {
+      status: 416,
+      headers: { ...ASIDE_HEADERS, 'Content-Range': `bytes */${size}` }
+    })
+  }
+  const start = range ? range.start : 0
+  const end = range ? range.end : size - 1
+  const length = size === 0 ? 0 : end - start + 1
   const headers: Record<string, string> = {
     ...ASIDE_HEADERS,
     'Content-Type': target.mime,
-    'Content-Length': String(size)
+    'Accept-Ranges': 'bytes',
+    'Content-Length': String(length),
+    ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {})
   }
-  if (method === 'HEAD' || size === 0) return new Response(null, { status: 200, headers })
-  return new Response(Readable.toWeb(createReadStream(target.path)) as unknown as BodyInit, {
-    status: 200,
-    headers
-  })
+  const status = range ? 206 : 200
+  if (method === 'HEAD' || length === 0) return new Response(null, { status, headers })
+  return new Response(
+    Readable.toWeb(createReadStream(target.path, { start, end })) as unknown as BodyInit,
+    { status, headers }
+  )
 }
 
 // --- document watchers ------------------------------------------------------
@@ -679,6 +694,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('paper:projects', (_e, id: string, projectIds: string[]) =>
     library.service.setProjects(id, projectIds)
   )
+  // The paper's own PDF, for the file view. The bytes go over `aside://paper`,
+  // so only the metadata and the URL cross IPC.
+  ipcMain.handle('paper:source', (_e, id: string) => paperSource(app.getPath('userData'), id))
   ipcMain.handle('paper:mineru-status', () => mineruKeyStatus())
   ipcMain.handle('paper:mineru-key', (_e, key: string) => setMineruKey(String(key ?? '')))
   ipcMain.handle('model:catalog', (_e, provider: Provider) => modelCatalog(provider))

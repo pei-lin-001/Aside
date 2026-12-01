@@ -127,12 +127,19 @@ test('解析中退出：重启后接着同一个 MinerU 批次跑完', async (t)
     paperId = result.paperId
     await waitForStatus(page, paperId, ['parsing'], 10000)
 
-    // The batch id is on disk before the app goes away: that is what makes the
-    // next launch continue this upload instead of starting another.
-    const meta = JSON.parse(
-      await readFile(join(first.userData, 'library', paperId, 'meta.json'), 'utf8')
-    )
-    assert.ok(meta.job?.batchId, '解析中的论文没有把 MinerU 批次 id 写进 meta')
+    // `parsing` is the state the row is written in, so it is on disk before the
+    // upload even starts: what this scenario needs is the batch, not the status.
+    // Waiting for the batch id itself is waiting for the write that makes the
+    // restart continue this upload instead of starting another.
+    const metaPath = join(first.userData, 'library', paperId, 'meta.json')
+    const deadline = Date.now() + 10000
+    let meta = {}
+    while (!meta.job?.batchId) {
+      meta = JSON.parse(await readFile(metaPath, 'utf8'))
+      if (meta.job?.batchId) break
+      assert.ok(Date.now() < deadline, '解析中的论文没有把 MinerU 批次 id 写进 meta')
+      await page.waitForTimeout(50)
+    }
     const batchId = meta.job.batchId
 
     // Only the app goes away; its fake services stay up so the next run still

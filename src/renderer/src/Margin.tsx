@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/shallow'
 import { docKey, docLabel, normalizeDocPath, sessionProjectId } from '../../shared/docRef'
 import type { MessageNode, Thread } from '../../shared/types'
 import { resolveAnchor } from './anchor'
+import { BranchBar } from './BranchBar'
 import { Conversation } from './Conversation'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
@@ -73,6 +74,8 @@ export function Margin() {
   const focusId = useChat((s) => s.focusThreadId)
   const known = useChat((s) => Boolean(s.focusThreadId && s.session?.threads[s.focusThreadId]))
   const focus = useChat((s) => s.focus)
+  const marginOpen = useChat((s) => s.marginOpen)
+  const setMarginOpen = useChat((s) => s.setMarginOpen)
   const setConvoOpen = useChat((s) => s.setConvoOpen)
   const openFile = useChat((s) => s.openFile)
   const openDoc = useChat((s) => s.openDoc)
@@ -87,9 +90,15 @@ export function Margin() {
   // A focus that outlives its thread is no focus: the column falls back to the
   // layer this view asks for instead of showing a thread that is not there.
   const pane = mainThreadId
-    ? rightPane({ view, focusThreadId: known ? focusId : null, mainThreadId, convoOpen })
+    ? rightPane({
+        view,
+        focusThreadId: known ? focusId : null,
+        mainThreadId,
+        convoOpen,
+        marginOpen
+      })
     : null
-  const asideId = pane?.layer === 'aside' ? pane.threadId : null
+  const asideId = pane?.layer === 'aside' ? (pane.threadId ?? null) : null
 
   // The aside is chrome around a live pane, so it selects what it shows instead
   // of the session: a streamed delta makes a new session object every frame.
@@ -211,13 +220,26 @@ export function Margin() {
   // departure is animated), so every read below tolerates `pane` being absent.
   const crumbs = !pane
     ? []
-    : pane.layer === 'aside' && pane.threadId !== mainThreadId
-      ? chain.map((thread, index) => ({
-          id: thread.id,
-          label: index === 0 ? '主对话' : labels[index],
-          current: index === chain.length - 1
-        }))
-      : [{ id: pane.threadId, label: '主对话', current: true }]
+    : pane.layer === 'branches'
+      ? []
+      : pane.layer === 'aside' && pane.threadId !== mainThreadId
+        ? chain.map((thread, index) => ({
+            id: thread.id,
+            label: index === 0 ? '主对话' : labels[index],
+            current: index === chain.length - 1
+          }))
+        : [{ id: pane.threadId ?? mainThreadId ?? '', label: '主对话', current: true }]
+
+  // A branch read inside the bar can go back to the bar's list; the file's own
+  // conversation layer cannot (its list is the rail, not this column).
+  const canList = Boolean(pane && pane.layer === 'aside' && marginOpen)
+  // ✕ closes the column; ← is the step back to the list. Two different moves,
+  // so a reader inside a branch always has one clear way out of each.
+  const closePane = () => {
+    if (!pane) return
+    if (pane.layer === 'conversation') setConvoOpen(false)
+    else setMarginOpen(false)
+  }
 
   // A project's file can be opened only from a conversation in that project.
   // An old or hand-edited aside whose anchor is elsewhere still says where it
@@ -287,12 +309,40 @@ export function Margin() {
         <ThreadTree panelRef={treeNode} focusId={asideId} onFocus={focus} onClose={closeTree} />
       )}
 
+      {pane.layer === 'branches' ? (
+        <>
+          <header className="margin-head">
+            <h2 className="branch-bar-title">分支</h2>
+            <button
+              type="button"
+              className="close"
+              onClick={() => setMarginOpen(false)}
+              aria-label="关闭分支栏"
+              data-name="关闭分支栏"
+            >
+              <Icon name="close" />
+            </button>
+          </header>
+          <BranchBar threadId={pane.threadId ?? mainThreadId ?? ''} />
+        </>
+      ) : (
       <Conversation
-        threadId={pane.threadId}
+        threadId={pane.threadId ?? mainThreadId ?? ''}
         voice="margin"
         placeholder={pane.layer === 'conversation' ? '问点什么…' : '追问…'}
         head={
           <header className="margin-head">
+            {canList && (
+              <button
+                type="button"
+                className="branch-back"
+                onClick={() => focus(null)}
+                aria-label="回到分支列表"
+                data-name="分支列表"
+              >
+                <Icon name="arrow-left" size="sm" />
+              </button>
+            )}
             <nav className="crumbs" aria-label="分支层级">
               {crumbs.map((crumb, index) =>
                 crumb.current ? (
@@ -348,9 +398,9 @@ export function Margin() {
             <button
               type="button"
               className="close"
-              onClick={() => (pane.layer === 'aside' ? focus(null) : setConvoOpen(false))}
-              aria-label={pane.layer === 'aside' ? '关闭分支面板' : '关闭对话'}
-              data-name={pane.layer === 'aside' ? '关闭分支' : '收起对话'}
+              onClick={closePane}
+              aria-label={pane.layer === 'conversation' ? '关闭对话' : '关闭分支栏'}
+              data-name={pane.layer === 'conversation' ? '收起对话' : '关闭分支栏'}
             >
               <Icon name="close" />
             </button>
@@ -400,6 +450,7 @@ export function Margin() {
           ) : undefined
         }
       />
+      )}
         </>
       )}
     </Presence>

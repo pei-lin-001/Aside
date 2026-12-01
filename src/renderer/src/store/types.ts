@@ -5,6 +5,8 @@ import type { TrailMap } from '../fileTrail'
 import type { PermissionMode } from '../../../shared/permissions'
 import type { ForkExtras } from '../session'
 import type { StreamRun } from '../streamRuns'
+import type { PaperEvent, PaperImportResult, PaperMeta, PaperId } from '../../../shared/paper'
+import type { PaperFilter } from '../papersList'
 import type {
   AttachmentRef,
   CloudAccount,
@@ -27,7 +29,11 @@ import type {
  * opened over it. A file is not a session of its own, so this never follows
  * the session and is never persisted.
  */
-type View = { kind: 'conversation' } | { kind: 'file'; doc: DocRef }
+type View =
+  | { kind: 'conversation' }
+  | { kind: 'file'; doc: DocRef }
+  /** The library list: a document of the middle column, like a file. */
+  | { kind: 'library' }
 
 /** The file the file view is showing; null outside that view. */
 interface OpenDoc {
@@ -93,6 +99,12 @@ interface Store {
   /** With a file open and nothing focused: the right column shows the conversation. */
   convoOpen: boolean
   /**
+   * The reader opened the branch bar. With a branch focused the bar shows it;
+   * with nothing focused it shows the conversation's list of branches. Kept per
+   * window (localStorage), not in the session file.
+   */
+  marginOpen: boolean
+  /**
    * Every request in flight, by requestId. A run belongs to its own
    * conversation and aside, whether or not that conversation is on screen.
    */
@@ -121,6 +133,14 @@ interface Store {
   cacheVersion: number
   /** Set when startup itself failed, so the splash cannot hang forever. */
   bootError: string | null
+  /** Every paper in the library, newest import first. */
+  papers: PaperMeta[]
+  /** The first read of the library has answered (successfully or not). */
+  papersReady: boolean
+  /** Which project's papers the list shows. */
+  paperFilter: PaperFilter
+  /** The row the reader clicked; the library's own selection, not a document. */
+  selectedPaper: PaperId | null
 
   boot(): Promise<void>
   newSession(projectId?: string): Promise<void>
@@ -216,6 +236,10 @@ interface Store {
   clearDocJump(jump?: DocJump | null): void
   /** Shows or hides the conversation layer beside an open file. */
   setConvoOpen(open: boolean): void
+  /** Opens or closes the branch bar; closing it drops the focused branch too. */
+  setMarginOpen(open: boolean): void
+  /** ⌘⇧B: the branch bar, open or closed, whatever is focused. */
+  toggleMargin(): void
   setPreset(threadId: string, presetId: string): void
   setThinking(threadId: string, thinking: string): void
   /** The conversation's permission mode; a branch follows it. */
@@ -241,6 +265,28 @@ interface Store {
   /** Follows a notice's action, then closes it. */
   runNoticeAction(action: ErrorAction): void
   dismissNotice(): void
+  /** Reads the library and subscribes to the pipeline's row changes. */
+  loadPapers(): Promise<void>
+  /** Applies one pipeline event to the rows the list shows. */
+  applyPaperEvent(event: PaperEvent): void
+  setPaperFilter(filter: PaperFilter): void
+  /** Shows the library in the middle column; the conversation keeps its place. */
+  showLibrary(): void
+  /** Puts the conversation back in the middle column. */
+  closeLibrary(): void
+  /** Selects a row without opening it (the PDF could not be read). */
+  selectPaper(id: PaperId | null): void
+  /** Opens the paper's own PDF in the middle column, as a file would. */
+  openPaper(id: PaperId): Promise<void>
+  /** Imports what a drop handed over; resolves with one result per paper. */
+  importPapers(paths: string[]): Promise<PaperImportResult[]>
+  /** The 导入 button: the native picker, then the same import. */
+  pickAndImport(): Promise<PaperImportResult[]>
+  retryPaper(id: PaperId): Promise<void>
+  /** Deletes the paper and its folder; a two-step question is the caller's. */
+  deletePaper(id: PaperId): Promise<void>
+  /** Replaces the paper's project list. */
+  setPaperProjects(id: PaperId, projectIds: string[]): Promise<void>
 }
 
 export type { Browser, OpenDir, OpenDoc, Store, View }
@@ -306,6 +352,8 @@ export type BrowseSlice = Pick<
   | 'openQuickOpen'
   | 'closeQuickOpen'
   | 'setRailOpen'
+  | 'setMarginOpen'
+  | 'toggleMargin'
 >
 
 export type SettingsSlice = Pick<
@@ -324,3 +372,19 @@ export type ModelsSlice = Pick<
 >
 
 export type ProjectsSlice = Pick<Store, 'addProject' | 'removeProject'>
+
+export type PapersSlice = Pick<
+  Store,
+  | 'loadPapers'
+  | 'applyPaperEvent'
+  | 'setPaperFilter'
+  | 'showLibrary'
+  | 'closeLibrary'
+  | 'selectPaper'
+  | 'openPaper'
+  | 'importPapers'
+  | 'pickAndImport'
+  | 'retryPaper'
+  | 'deletePaper'
+  | 'setPaperProjects'
+>

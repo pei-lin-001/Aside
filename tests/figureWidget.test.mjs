@@ -69,16 +69,16 @@ function makeFrame({ computed = {} } = {}) {
 }
 
 test('主题消息换掉变量，并只在真的变了时通知 widget', () => {
-  const frame = makeFrame({ computed: { '--ink': '#1d211e', '--paper': '#f3f0e8' } })
-  const dark = { '--ink': '#e7e3d8', '--paper': '#1d1c19' }
+  const frame = makeFrame({ computed: { '--ink': '#1a1d1c', '--paper': '#fcfbfa' } })
+  const dark = { '--ink': '#eaeeed', '--paper': '#1c1c1b' }
 
   frame.send(widgetThemeMessage(dark, 'dark'), { role: 'other' })
   assert.equal(frame.root.dataset.theme, 'light', '别的窗口不能改这个 frame 的调色板')
   assert.deepEqual(frame.events, [])
 
   frame.send(widgetThemeMessage(dark, 'dark'))
-  assert.equal(frame.root.style.getPropertyValue('--ink'), '#e7e3d8')
-  assert.equal(frame.root.style.getPropertyValue('--paper'), '#1d1c19')
+  assert.equal(frame.root.style.getPropertyValue('--ink'), '#eaeeed')
+  assert.equal(frame.root.style.getPropertyValue('--paper'), '#1c1c1b')
   assert.equal(frame.root.dataset.theme, 'dark')
   assert.equal(frame.root.style.colorScheme, 'dark')
   assert.deepEqual(frame.events, ['themechange'])
@@ -88,7 +88,7 @@ test('主题消息换掉变量，并只在真的变了时通知 widget', () => {
   frame.send(widgetThemeMessage(dark, 'dark'))
   assert.deepEqual(frame.events, ['themechange'])
 
-  frame.send(widgetThemeMessage({ '--ink': '#1d211e', '--paper': '#f3f0e8' }, 'light'))
+  frame.send(widgetThemeMessage({ '--ink': '#1a1d1c', '--paper': '#fcfbfa' }, 'light'))
   assert.deepEqual(frame.events, ['themechange', 'themechange'])
   assert.equal(frame.root.dataset.theme, 'light')
 })
@@ -165,17 +165,17 @@ test('从 iframe 的计算样式读出调色板和主题，空值不进消息', 
   const style = {
     colorScheme: 'dark',
     getPropertyValue: (name) =>
-      ({ '--ink': ' #e7e3d8 ', '--accent': '', '--tone-1': '#c9a189' })[name] ?? ''
+      ({ '--ink': ' #eaeeed ', '--accent': '', '--tone-1': '#c9a189' })[name] ?? ''
   }
   assert.deepEqual(readPalette(style), {
-    tokens: { '--ink': '#e7e3d8', '--tone-1': '#c9a189' },
+    tokens: { '--ink': '#eaeeed', '--tone-1': '#c9a189' },
     theme: 'dark'
   })
   assert.equal(readPalette({ ...style, colorScheme: 'light' }).theme, 'light')
 })
 
 test('widget 文档一次写进调色板和监听脚本，脚本在 widget 之前装好', () => {
-  const tokens = { '--ink': '#e7e3d8', '--accent': '#7db8a1' }
+  const tokens = { '--ink': '#eaeeed', '--accent': '#a8c5bc' }
   const html = '<div id="w">x</div><script>1</script>'
   const doc = widgetDocument({
     html,
@@ -185,7 +185,7 @@ test('widget 文档一次写进调色板和监听脚本，脚本在 widget 之�
 
   assert.match(doc, /^<!doctype html><html data-theme="dark">/)
   assert.ok(doc.includes(`content="${WIDGET_CSP}"`))
-  assert.match(doc, /:root \{ --ink: #e7e3d8; --accent: #7db8a1; color-scheme: dark; \}/)
+  assert.match(doc, /:root \{ --ink: #eaeeed; --accent: #a8c5bc; color-scheme: dark; \}/)
   assert.ok(doc.indexOf(WIDGET_THEME_SCRIPT) < doc.indexOf('<div id="w">'), '主题监听晚于 widget')
   assert.ok(doc.includes(WIDGET_REPORTER_CODE), '高度上报脚本在文档里')
 

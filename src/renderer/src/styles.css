@@ -11,78 +11,87 @@
      the palette, so a dark page never draws a light picker. */
   color-scheme: light;
 
-  /* Paper is warm cream, the surface above it a shade lighter, the panes beside
-     the page a shade deeper. Depth comes from these four tones, never a frame. */
-  --paper: #f3f0e8;
-  --paper-raise: #fbf9f4;
-  --margin: #ece8de;
-  --margin-raise: #e4dfd2;
+  /* 松烟 · 米白淡 (docs/plan/design-system.md, 2026-11-30 定稿). Three surfaces in
+     order of brightness: the sheet the reader reads on (--paper), the raised
+     things that float over it (--paper-raise), and the chrome beside the page
+     (--margin), which sits a step deeper so the sheet reads as paper lying on
+     the desk. Depth comes from those tones and the shadow, never a frame. */
+  --paper: #fcfbfa;
+  --paper-raise: #ffffff;
+  --margin: #f4f2ef;
+  --margin-raise: #ebe9e6;
 
   /* A PDF page and an image sheet are the document's own paper, not a surface
      of the theme: their photographs, charts and colours are what the reader is
      reading, so this one value is kept in the dark theme too. */
-  --pdf-paper: #fffdf8;
+  --pdf-paper: #ffffff;
 
-  /* Ink: a near-black carrying the green of the brand, then three quieter ranks. */
-  --ink: #1d211e;
-  --ink-2: #454c46;
-  --ink-3: #5f695e;
-  --ink-think: #5b655c;
+  /* Ink: a near-black carrying a whisper of the pine green, then three quieter
+     ranks. */
+  --ink: #1a1d1c;
+  --ink-2: #4c504f;
+  --ink-3: #5e6261;
+  --ink-think: #5e6261;
 
-  /* Lines are warm and nearly invisible. --hair is the one a raised surface
-     needs to keep its edge (the composer); everything else fades instead. */
-  --rule: #d9d2c2;
-  --rule-2: #c7bfac;
+  /* Lines are neutral and nearly invisible, a step of the same ink as the
+     surfaces. --hair is the one a raised surface needs to keep its edge (the
+     composer); everything else fades instead. */
+  --rule: #dfdedb;
+  --rule-2: #cac9c6;
   --hair: color-mix(in srgb, var(--ink) 6%, transparent);
 
-  /* Ink green: the brand, and every primary action — send, selection, links,
-     code, focus. */
-  --accent: #1d5e4d;
-  --accent-ink: #16493c;
-  --accent-wash: #d7ddd4;
+  /* 松烟 pine: the brand, and every primary action — send, selection, links,
+     code, focus. A deep pine green, quiet next to the ink it sits in. */
+  --accent: #304f46;
+  --accent-ink: #25443c;
+  --accent-wash: #e1e8e6;
   --code-wash: color-mix(in srgb, var(--accent) 9%, transparent);
   /* The brief wash on a passage a quote just jumped to: a light tint of the
-     accent, never the vermilion, which belongs to asides alone. */
+     accent, never the aside's grey-blue, which belongs to asides alone. */
   --jump-wash: color-mix(in srgb, var(--accent) 16%, transparent);
 
-  /* Vermilion is a mark, not a scheme: it appears only where the reader forks
-     from a passage (docs/design.md §三). --aside-ink carries it as text (5.6:1
-     on paper); --aside itself is for bars, strokes and dots, which need 3:1. */
-  --aside: #d95a3a;
-  --aside-ink: #a2411f;
-  --aside-wash: #efdace;
+  /* A fork is a mark, not a scheme: it appears only where the reader asks
+     aside from a passage (docs/design.md §三). 松烟 marks it in grey-blue
+     rather than a warm mark, so the page's neutral surfaces stay quiet around it.
+     --aside-ink carries it as text (7.0:1 on paper); --aside itself is for
+     bars, strokes and dots, which need 3:1. */
+  --aside: #4d667f;
+  --aside-ink: #415972;
+  --aside-wash: #e8edf1;
 
-  /* Danger is a deep maroon, deeper and cooler than the vermilion, so an error
-     can never be mistaken for a branch mark. */
-  --danger: #7e332e;
+  /* Danger is a brick red, warmer and deeper than anything else on the page,
+     so an error can never be mistaken for a branch mark. */
+  --danger: #8a3b34;
   --danger-wash: color-mix(in srgb, var(--danger) 8%, transparent);
 
   /* Five category tones for figures and for sentences that point at them.
      Muted, one hue apart each, and every one reads as text on --paper at
-     >= 4.5:1. Tone-1 is a dull umber on purpose: a tone must never come close
-     enough to the vermilion to be read as an aside mark. The wash is the tone
-     at 12% over --paper. */
+     >= 4.5:1. Tone-4 is indigo, not slate: the aside is a grey-blue, so a
+     slate-blue figure ink sat too close to the branch mark's own hue to be told
+     apart at a glance. The wash is the tone at 12% over --paper. */
   --tone-1: #6b4a38; /* umber */
-  --tone-1-wash: #e3dcd3;
+  --tone-1-wash: #ebe4de;
   --tone-2: #7d600f; /* ochre */
-  --tone-2-wash: #e5dfce;
+  --tone-2-wash: #ece6d8;
   --tone-3: #4f6a1f; /* moss */
-  --tone-3-wash: #dfe0d0;
-  --tone-4: #3a6190; /* slate blue */
-  --tone-4-wash: #dddfdd;
+  --tone-3-wash: #e5e6dd;
+  --tone-4: #3f4f9e; /* indigo */
+  --tone-4-wash: #e5e6ef;
   --tone-5: #7d4a78; /* plum */
-  --tone-5-wash: #e5dcdb;
+  --tone-5-wash: #ece3ea;
 
   /* The note's highlighter and text inks: the reader's own marks, kept apart
      from the tones because a tone means "this is the same thing as in the
      figure". The highlighter is a real felt-tip wash — the text stays --ink on
      it, so every preset keeps body contrast; the ink is a text colour and
-     clears 4.5:1 on --paper and --paper-raise. */
-  --mark-yellow: #f3e08c;
-  --mark-green: #bee2a8;
-  --mark-blue: #b9d8f2;
-  --mark-pink: #f5c3cf;
-  --mark-purple: #dccbec;
+     clears 4.5:1 on --paper and --paper-raise. Retuned for the cooler 米白
+     sheet: the same five hues, a touch less bright, so they read as felt-tip on
+     paper rather than as neon. */
+  --mark-yellow: #eee0a0;
+  --mark-green: #c8e2b4;
+  --mark-blue: #c2d9ea;
+  --mark-pink: #eccbd2;
+  --mark-purple: #ddd0e8;
   --fg-red: #a8332b;
   --fg-orange: #96581a;
   --fg-green: #35682c;
@@ -91,11 +100,11 @@
   --fg-gray: #646a64;
 
   /* Chart series, kept apart from --tone-*: the tones are tuned as text inks for
-     figures, and the slate one is too gray to tell a stacked segment by. These
-     three are their own validated set (chroma, CVD, normal vision) and, like
-     every other colour here, stay out of the vermilion's hue. */
-  --series-cached: #6a7f1e;
-  --series-write: #355a9e;
+     figures, and the indigo one is too gray to tell a stacked segment by. These
+     three are their own validated set (chroma, CVD, normal vision) and all stay
+     clear of the aside's grey-blue hue, which no chart may borrow. */
+  --series-cached: #6d7d24;
+  --series-write: #3f4f9e;
   --series-fresh: #8a3a5e;
 
   /* Interaction fills and the focus ring, derived from the ink and the accent so
@@ -116,9 +125,9 @@
   --r-lg: 14px;
   --r-xl: 22px; /* the composer: a surface, not a field */
 
-  /* elevation — a warm dark, not a green-black, so a shadow reads as a lamp
-     held over paper rather than as ink. */
-  --shade: #2b2119;
+  /* elevation — the desk's own dark under the paper, so a shadow reads as a
+     lamp held over a sheet rather than as ink. */
+  --shade: #0f1816;
   --shadow-1: 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent);
   --shadow-pop: 0 10px 30px -12px color-mix(in srgb, var(--shade) 28%, transparent);
   --shadow-sheet: 0 30px 70px -30px color-mix(in srgb, var(--shade) 42%, transparent),
@@ -182,8 +191,13 @@
   /* Type has three roles. --ui is the interface and never changes; --read is the
      page proper and follows the reader's font choice (App sets it from the
      settings); --mono is code and data. */
-  --ui: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text',
-    'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  /* The platform's own interface face: SF on macOS, Segoe UI Variable on
+     Windows, whatever the desktop ships on Linux. Nothing is bundled, so the
+     interface has no webfont to load and no second Latin face beside the
+     reader's Chinese. */
+  --ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text',
+    'Segoe UI', system-ui, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI',
+    'Microsoft YaHei', sans-serif;
   --mono: 'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace;
 
   /* One reading stack per choice in 阅读. Each falls back to a system CJK face,
@@ -225,67 +239,70 @@
 }
 
 /* ---------------------------------------------------------------------------
-   Dark is the same page under a lamp, not another theme: warm charcoal paper,
-   cream ink, the same ink green and the same vermilion doing the same two jobs.
-   Only colour tokens change here; every component rule above reads them, so
-   there is no second stylesheet to keep in step. Values are tuned so each ink
-   rank keeps its WCAG contrast on all three surfaces (tests/themeContrast).
+   Dark is the same page under a lamp, not another theme: the same 松烟 palette
+   with its three surfaces turned down around the reader, and the same ink doing
+   the same jobs. Only colour tokens change here; every component rule above
+   reads them, so there is no second stylesheet to keep in step. Values are tuned
+   so each ink rank keeps its WCAG contrast on all three surfaces
+   (tests/themeContrast).
 --------------------------------------------------------------------------- */
 
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  /* The panes beside the page sit a shade deeper, raised surfaces a shade
-     lighter: depth is still tone, never a line. */
-  --paper: #1d1c19;
-  --paper-raise: #272622;
-  --margin: #181715;
-  --margin-raise: #211f1c;
+  /* The desk sits deepest, the chrome above it, the sheet — the plane the reader
+     reads on — the lightest of the three. Depth is still tone, never a line. */
+  --paper: #1c1c1b;
+  --paper-raise: #262524;
+  --margin: #141413;
+  --margin-raise: #21201f;
 
-  /* Cream ink, never pure white, with the three ranks in the same order. */
-  --ink: #e7e3d8;
-  --ink-2: #bdb7aa;
-  --ink-3: #969084;
-  --ink-think: #a39d90;
+  /* Off-white ink, never pure white, with the three ranks in the same order. */
+  --ink: #eaeeed;
+  --ink-2: #b4b8b7;
+  --ink-3: #959897;
+  --ink-think: #959897;
 
   /* A light hairline, so a raised surface keeps its edge without a dark rule. */
-  --rule: #3a3832;
-  --rule-2: #4a4740;
+  --rule: #2f2e2c;
+  --rule-2: #474643;
   --hair: color-mix(in srgb, var(--ink) 8%, transparent);
 
-  /* Jade lifted for a dark page; the washes darken the surface instead of
+  /* The pine lifted for a dark page; the washes darken the surface instead of
      tinting a light one, and the ink rank stays readable on them. */
-  --accent: #7db8a1;
-  --accent-ink: #9ccbb8;
-  --accent-wash: #25332d;
+  --accent: #a8c5bc;
+  --accent-ink: #bad1ca;
+  --accent-wash: #1d2825;
   --code-wash: color-mix(in srgb, var(--accent) 11%, transparent);
   /* The same green tint, lifted enough to read on the dark paper. */
   --jump-wash: color-mix(in srgb, var(--accent) 26%, transparent);
 
-  /* Vermilion keeps its meaning and its exclusive usage list (design.md §三). */
-  --aside: #e8714f;
-  --aside-ink: #f1916f;
-  --aside-wash: #3b2720;
+  /* The aside's grey-blue keeps its meaning and its exclusive usage list
+     (design.md §三); on dark ground it lifts until a bar reads at a glance. */
+  --aside: #bacfe4;
+  --aside-ink: #c9d8e7;
+  --aside-wash: #262f38;
 
-  /* Danger stays pinker and cooler than the vermilion. */
+  /* Danger stays warmer and heavier than the aside's grey-blue. */
   --danger: #e48b80;
   --danger-wash: color-mix(in srgb, var(--danger) 14%, transparent);
 
-  /* The five category tones, lightened for dark paper; the wash is the tone at
-     14% over the page, as the light washes are the tone at 12% over paper. */
+  /* The five category tones, retuned for the cooler dark paper; the wash is the
+     tone at 14% over the page, as the light washes are the tone at 12% over
+     paper. */
   --tone-1: #c9a189; /* umber */
   --tone-1-wash: color-mix(in srgb, var(--tone-1) 14%, var(--paper));
   --tone-2: #d2b25e; /* ochre */
   --tone-2-wash: color-mix(in srgb, var(--tone-2) 14%, var(--paper));
   --tone-3: #a2bb6c; /* moss */
   --tone-3-wash: color-mix(in srgb, var(--tone-3) 14%, var(--paper));
-  --tone-4: #92b2de; /* slate blue */
+  --tone-4: #a0b0e8; /* indigo */
   --tone-4-wash: color-mix(in srgb, var(--tone-4) 14%, var(--paper));
   --tone-5: #cb9cc6; /* plum */
   --tone-5-wash: color-mix(in srgb, var(--tone-5) 14%, var(--paper));
 
-  /* A felt-tip on dark paper: the wash drops to a mark that the cream ink still
-     reads over, and the inks lift to the same AA contrast they have in the
+  /* A felt-tip on dark paper: the wash drops to a mark that the off-white ink
+     still reads over, and the inks lift to the same AA contrast they have in the
      light theme. Nothing here paints over the reader's text colour. */
   --mark-yellow: color-mix(in srgb, #e8c65a 40%, var(--paper));
   --mark-green: color-mix(in srgb, #7fb95e 38%, var(--paper));
@@ -302,12 +319,12 @@
   /* The same three chart hues lifted out of the dark ground; validated on this
      surface for lightness band, chroma, CVD separation and 3:1 contrast. */
   --series-cached: #90a13c;
-  --series-write: #6892d6;
+  --series-write: #7f9ae0;
   --series-fresh: #c46f92;
 
   /* On dark paper a shadow needs a deeper shade and more of it, or a floating
      surface loses the edge that tone alone gives it. */
-  --shade: #050403;
+  --shade: #000000;
   --shadow-1: 0 1px 2px color-mix(in srgb, var(--shade) 26%, transparent);
   --shadow-pop: 0 10px 30px -12px color-mix(in srgb, var(--shade) 60%, transparent);
   --shadow-sheet: 0 30px 70px -30px color-mix(in srgb, var(--shade) 72%, transparent),
@@ -632,6 +649,91 @@
 }
 .rail-new:active {
   background: var(--fill-active);
+}
+
+/* The two type entries above the lists: 论文库 and 笔记 are places, so a row is
+   a button that says where the reader is, not a section head. Height and inset
+   follow the sample rail; the count on the right is data, so it is the quietest
+   ink in the row and tabular, to stay still as the number changes. */
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 8px 0;
+}
+
+.rail-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  min-height: var(--ctl);
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.rail-entry:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.rail-entry:active {
+  background: var(--fill-active);
+}
+.rail-entry:focus-visible {
+  color: var(--ink);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.rail-entry > .icon {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  transition: color var(--motion-instant) var(--ease-out);
+}
+.rail-entry:hover > .icon {
+  color: var(--ink-2);
+}
+
+/* The place the reader is in: the same raised tone a conversation's own row
+   uses, so "here" reads the same way at both levels. */
+.rail-entry.is-active {
+  background: var(--margin-raise);
+  color: var(--ink);
+  font-weight: 500;
+}
+.rail-entry.is-active > .icon {
+  color: var(--ink-2);
+}
+
+.rail-entry-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rail-entry-count {
+  flex: 0 0 auto;
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+/* A key in the rail is a reminder of the shortcut, not a control. */
+.rail-kbd {
+  flex: 0 0 auto;
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+}
+
+.rail-settings-label {
+  flex: 1;
 }
 
 .rail-label {
@@ -975,6 +1077,10 @@
 .page-title {
   max-width: var(--col);
   margin: 0 auto;
+  /* The branch bar's toggle sits in the head's right corner; reserving the same
+     band on both sides keeps the title on the page's centre line while its last
+     characters still stop short of the button. */
+  padding-inline: calc(var(--ctl-sm) + 4px);
   font-family: var(--read);
   font-size: var(--fs-display);
   font-weight: 500;
@@ -1590,7 +1696,7 @@
 }
 
 /* The fork button that appears under a selected passage: the one moment the
-   page offers a single action, so it is the one solid vermilion mark. It takes
+   page offers a single action, so it is the one solid aside mark. It takes
    --aside-ink rather than --aside because its 11px label has to stay legible. */
 .fork-pick {
   position: fixed;
@@ -1615,7 +1721,7 @@
 }
 
 /* Two actions over one passage, side by side. The row places them; each keeps
-   its own surface, so 分支 is still the one solid vermilion mark and 存入笔记 is
+   its own surface, so 分支 is still the one solid aside mark and 存入笔记 is
    the quiet paper chip next to it. */
 .pick-acts {
   position: fixed;
@@ -1628,7 +1734,7 @@
   position: static;
 }
 /* The note action sits beside 分支 as a paper chip: it is not asking aside, so
-   it must not wear the vermilion that means 旁问. */
+   it must not wear the grey-blue that means 旁问. */
 .note-pick {
   display: inline-flex;
   align-items: center;
@@ -1653,7 +1759,7 @@
 }
 
 /* A file selection is quoted into the conversation, not forked: the chip takes
-   the action green, never the vermilion that means 旁问. */
+   the action green, never the aside's grey-blue that means 旁问. */
 .fork-pick.quote-pick {
   background: var(--accent-ink);
 }
@@ -1664,7 +1770,7 @@
 .branch-quote {
   margin: 8px 16px 14px;
   padding-left: 10px;
-  /* The quote is the passage the branch came from: the bar is vermilion. */
+  /* The quote is the passage the branch came from: the bar is the aside mark. */
   border-left: 2px solid var(--aside);
   font-family: var(--read);
   color: var(--ink-2);
@@ -1925,7 +2031,7 @@ button.branch-doc:hover {
 
 .fork-glyph {
   /* Size and box come from .msg-act; only the mark's colour and quietness are
-     its own. Vermilion, dimmed until wanted. */
+     its own. The aside's grey-blue, dimmed until wanted. */
   color: var(--aside);
   opacity: 0.45;
   transition: opacity var(--motion-instant) var(--ease-out),
@@ -1959,7 +2065,7 @@ button.branch-doc:hover {
   max-width: 100%;
   height: var(--ctl-sm);
   padding: 0 9px;
-  /* A branch that exists is a vermilion mark too, but only its hairline and
+  /* A branch that exists is an aside mark too, but only its hairline and
      its label: a chip is a quiet thing until it is hovered. */
   border: 1px solid color-mix(in srgb, var(--aside) 40%, var(--rule));
   border-radius: var(--r-sm);
@@ -4683,6 +4789,218 @@ button.crumb:hover {
    the whole of a new conversation.
 ------------------------------------------------------------------------- */
 
+/* --- the branch bar's list ------------------------------------------------
+   What the right column shows when the reader opens it and has not picked a
+   branch: the conversation's branches, grouped by the answer each was asked
+   beside. The column is the same margin tint as an aside; the list is rows of
+   data (a label, its rounds, when it was asked) rather than prose, so it is set
+   in the interface face and reads like the rail's list.
+------------------------------------------------------------------------- */
+
+.branch-bar-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+/* The way back from a branch to the list: one glyph, at the head's edge. */
+.branch-back {
+  flex: 0 0 var(--ctl-sm);
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.branch-back:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.branch-back:active {
+  background: var(--fill-active);
+}
+
+.branch-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* The list arrives as new content when the bar opens on it, or when a
+     branch is deleted and the column steps back here: a swap of content, so it
+     fades the way a conversation does (motion.md, E). */
+  animation: content-in var(--motion-content) var(--ease-out);
+}
+
+.branch-list-head {
+  flex: 0 0 auto;
+  display: flex;
+  /* The panel's own head already says 分支 and holds the close mark; this row
+     is only the one action, on the same right edge as the ✕ above it. */
+  justify-content: flex-end;
+  padding: 2px 12px 10px 16px;
+}
+
+.branch-new {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  height: var(--ctl-sm);
+  padding: 0 10px 0 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-1);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.branch-new:hover:not(:disabled) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper-raise));
+}
+.branch-new:active:not(:disabled) {
+  background: var(--fill-active);
+}
+.branch-new:disabled {
+  opacity: 0.4;
+  cursor: default;
+  box-shadow: none;
+}
+
+.branch-list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 10px 20px;
+}
+
+.branch-empty {
+  margin: 0;
+  padding: 2px 8px;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
+/* A group is one answer and the branches asked beside it. The heading is the
+   question that answer answered, quiet: the branches are what the reader is
+   choosing between, and there can be several groups on screen. */
+.branch-group {
+  margin-top: 14px;
+}
+.branch-group:first-child {
+  margin-top: 2px;
+}
+
+.branch-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  margin: 0 0 4px;
+  padding: 0 8px;
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.branch-group-head svg {
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+.branch-group-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.branch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  width: 100%;
+  min-height: var(--ctl);
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  color: var(--ink-2);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.branch-row:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.branch-row:active {
+  background: var(--fill-active);
+}
+.branch-row > svg {
+  flex: 0 0 auto;
+  color: var(--aside);
+  opacity: 0.7;
+}
+.branch-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+}
+.branch-row-data {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The page header's new neighbour: the branch bar's one fixed door. It sits
+   where the title's column ends, and takes the aside's own mark only while the
+   bar is open — the colour means "an aside is open beside you". */
+.branch-bar-toggle {
+  position: absolute;
+  top: 38px;
+  right: var(--page-pad);
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.branch-bar-toggle:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.branch-bar-toggle:active:not(:disabled) {
+  background: var(--fill-active);
+}
+.branch-bar-toggle.is-open {
+  color: var(--aside);
+}
+.branch-bar-toggle.is-open:hover {
+  color: var(--aside-ink);
+}
+.branch-bar-toggle:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.branch-bar-toggle:focus-visible {
+  color: var(--ink);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* --- branch tree ----------------------------------------------------------
    Breadcrumbs walk up a chain; they cannot reach a sibling. This lists every
    thread as an outline once the panel holds more than a couple of branches.
@@ -4713,7 +5031,7 @@ button.crumb:hover {
 }
 .tree-count {
   font-variant-numeric: tabular-nums;
-  /* The badge counting branches: the one vermilion thing in the head. */
+  /* The badge counting branches: the one aside mark in the head. */
   color: var(--aside-ink);
 }
 
@@ -6220,7 +6538,7 @@ button.crumb:hover {
 /* --- notes ----------------------------------------------------------------
    The reader's own notebook: a pen at the bottom of the page and the sheet it
    unfolds. Paper lifted by tone and a wide shadow, never a frame, and no
-   vermilion — that belongs to asking aside. The sheet is the reader's to move:
+   aside's grey-blue — that belongs to asking aside. The sheet is the reader's to move:
    drag the header, pull the edges, and it stays where it was put.
 ------------------------------------------------------------------------- */
 
@@ -7827,6 +8145,313 @@ button.crumb:hover {
   height: auto;
   max-width: 100%;
   margin-inline: auto;
+}
+
+/* ---------------------------------------------------------------------------
+   论文库：中栏的一张纸，一行一篇。
+
+   The head is the page band's own paper: the title, the count, the way in, and
+   the project filter. The rows sit on one sheet — the same raised paper a file
+   is drawn on — with a hairline between rows rather than a card each: a library
+   is a list on a page, not a wall of tiles.
+--------------------------------------------------------------------------- */
+
+.library-head {
+  padding-bottom: 4px;
+}
+
+.library-head-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  max-width: calc(var(--col) + 64px);
+  padding-inline: 32px;
+  margin-inline: auto;
+  -webkit-app-region: no-drag;
+}
+
+.library-title {
+  flex: 0 0 auto;
+  margin: 0;
+  font-family: var(--read);
+  font-size: var(--fs-title);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.library-count {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 3px;
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+.library-import {
+  flex: 0 0 auto;
+}
+
+/* The filter is a row of words, not a select: a handful of places, each one
+   press away, is faster to scan than a menu. The chosen one is the raised tone
+   the rail uses for "here". */
+.library-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: calc(var(--col) + 64px);
+  margin: 10px auto 0;
+  padding-inline: 28px;
+}
+
+.library-filter button {
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.library-filter button:hover {
+  color: var(--ink-2);
+}
+.library-filter button.is-on {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.library-scroll {
+  padding-top: 16px;
+}
+
+.library-sheet {
+  max-width: calc(var(--col) + 64px);
+  min-height: calc(100% + var(--note-dock-clear));
+  margin-inline: auto;
+  padding: 8px 0;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+  transition: background var(--motion-instant) var(--ease-out);
+}
+
+/* A drop takes the sheet's tone one step deeper, the same way the composer's
+   box answers a dragged file: no dashed frame, no copy. */
+.library-scroll.is-dropping .library-sheet {
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper-raise));
+}
+
+/* An empty library: one control on the sheet, the same 导入 the head carries,
+   large enough to be the obvious thing to press. */
+.library-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 220px;
+  padding: 24px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.library-drop:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.library-drop > .icon {
+  color: var(--ink-3);
+  transition: color var(--motion-instant) var(--ease-out);
+}
+.library-drop:hover > .icon {
+  color: var(--ink-2);
+}
+
+/* One paper: title and byline on the left, where it is filed and how far its
+   work has got on the right, the row's actions on hover. */
+.library-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: calc(var(--ctl) + 14px);
+  padding: 8px 16px;
+  cursor: default;
+  transition: background var(--motion-instant) var(--ease-out);
+}
+.library-row:hover {
+  background: var(--fill-hover);
+}
+/* One paper's title and byline, together, are the row's door. */
+.library-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 2px 0;
+  text-align: left;
+}
+.library-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--r-xs);
+}
+
+.library-paper-title {
+  max-width: 100%;
+  font-family: var(--read);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.library-byline {
+  max-width: 100%;
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.library-projects {
+  flex: 0 0 auto;
+  max-width: 120px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.library-projects:empty {
+  display: none;
+}
+
+/* A stage in progress is data with its count; a failure is the reason, in the
+   danger ink the retry beside it belongs to. */
+.library-status {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 72px;
+  justify-content: flex-end;
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  text-align: right;
+}
+.library-status[data-state='failed'] {
+  max-width: 220px;
+  color: var(--danger);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The row's actions are quiet until the row is looked at, the same grammar as
+   a conversation's delete button. */
+.library-row-acts {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--motion-instant) var(--ease-out);
+}
+.library-row:hover .library-row-acts,
+.library-row:focus-within .library-row-acts {
+  opacity: 1;
+}
+
+.library-act {
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.library-act:hover {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+.library-act[aria-label='删除论文']:hover {
+  color: var(--danger);
+}
+
+/* 所属项目: a small checked list, an overlay rather than a sheet. */
+.library-menu {
+  position: fixed;
+  z-index: 60;
+  width: max-content;
+  min-width: 160px;
+  max-width: 260px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+}
+
+.library-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--ctl-sm);
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.library-menu-row:hover,
+.library-menu-row:focus-visible {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.library-menu-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.library-menu-check {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  visibility: hidden;
+}
+.library-menu-check[data-on='true'] {
+  visibility: visible;
+}
+
+.library-menu-empty {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
 }
 
 /* --- calm ----------------------------------------------------------------

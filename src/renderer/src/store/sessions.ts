@@ -169,6 +169,9 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     const before = get()
     // Already there: reloading the file would drop the frames still in memory.
     if (before.session?.id === id) {
+      // The library is a column opened beside this conversation, not another
+      // conversation: asking for this one again is the way back to it.
+      if (before.view.kind === 'library') set({ view: { kind: 'conversation' } })
       get().updateSettings({ activeSessionId: id })
       return true
     }

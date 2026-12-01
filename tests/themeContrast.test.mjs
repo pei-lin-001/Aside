@@ -107,7 +107,7 @@ test('笔记的字色在两套主题的纸面上都达到 WCAG AA', () => {
   }
 })
 
-test('朱色与墨绿作为图形标记在纸上都够清楚', () => {
+test('旁问灰蓝与松烟墨绿作为图形标记在纸上都够清楚', () => {
   for (const [name, theme] of Object.entries(THEMES)) {
     for (const token of ['aside', 'accent']) {
       const ratio = contrast(theme.tokens[token], theme.tokens.paper)

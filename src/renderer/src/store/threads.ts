@@ -80,7 +80,7 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
       .find((thread) => thread.parentThreadId === parentThreadId && thread.nodeIds.length === 0)
     if (existing && !quote) {
       rememberFork(get(), existing.id)
-      set({ focusThreadId: existing.id })
+      set({ focusThreadId: existing.id, marginOpen: true })
       return
     }
     const { session: next, threadId } = tree.forkThread(
@@ -91,7 +91,10 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
       quote
     )
     rememberFork({ ...get(), session: next }, threadId)
-    set({ session: next, focusThreadId: threadId })
+    // The branch is opened to be typed in, so the bar opens with it: the
+    // reader sees where the branch goes and the list it came from is one
+    // click away (`←`), instead of the column appearing out of nowhere.
+    set({ session: next, focusThreadId: threadId, marginOpen: true })
     persist(next)
   },
 
@@ -115,8 +118,11 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
    */
   focus(threadId) {
     const { session, focusThreadId } = get()
+    // Entering a branch is an act on the bar: it opens for it, so the reader
+    // can see where the branch sits and step back out to the list.
+    const opened = threadId ? { marginOpen: true } : {}
     if (!session) {
-      set({ focusThreadId: threadId })
+      set({ focusThreadId: threadId, ...opened })
       return
     }
     // Switching away from a branch nobody asked anything in drops that box:
@@ -128,7 +134,7 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
       // Recorded before the return: the branch the reader is entering is where
       // the answer's own fork action goes next.
       rememberFork({ session: next, focusThreadId: null }, threadId ?? '')
-      set({ session: next, focusThreadId: threadId })
+      set({ session: next, focusThreadId: threadId, ...opened })
       void persist(next)
       return
     }
@@ -137,12 +143,12 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
       // Its empty box was dropped when the reader left it; a branch named by an
       // older screen has nothing to show.
       if (!target) {
-        set({ focusThreadId: null })
+        set({ focusThreadId: null, ...opened })
         return
       }
     }
     rememberFork({ session, focusThreadId }, threadId ?? '')
-    set({ focusThreadId: threadId })
+    set({ focusThreadId: threadId, ...opened })
   },
 
   /**

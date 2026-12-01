@@ -1,7 +1,10 @@
+import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { PaperEvent } from '../../shared/paper.ts'
-import type { Provider, Settings } from '../../shared/types.ts'
+import type { DocBinaryFile, Provider, Settings } from '../../shared/types.ts'
+import { PDF_MIME } from '../docKind.ts'
 import { contentType, inside } from '../docProtocol.ts'
+import { sha256File } from '../hashing.ts'
 import { PaperService, translationTarget, type PaperServiceOptions } from './service.ts'
 import { safeId } from './library.ts'
 
@@ -52,10 +55,32 @@ export function createPapers(host: PapersHostOptions): {
       'paper:retry': (id: string) => service.retry(id),
       'paper:retry-block': (id: string, blockId: string) => service.retryBlock(id, blockId),
       'paper:delete': (id: string) => service.delete(id),
-      'paper:projects': (id: string, projectIds: string[]) => service.setProjects(id, projectIds)
+      'paper:projects': (id: string, projectIds: string[]) => service.setProjects(id, projectIds),
+      'paper:source': (id: string) => paperSource(host.userData, id)
     },
     resume: () => service.resume(),
     dispose: () => service.dispose()
+  }
+}
+
+/**
+ * A paper's own PDF, handed to the file view the way a project file is: the
+ * bytes stay behind an `aside://paper` URL, and the hash in it makes a replaced
+ * source miss Chromium's cache. It lives in the main layer's half of `ipc.ts`
+ * only because it needs the data folder; the route itself is `servePaper`.
+ */
+export async function paperSource(userData: string, id: unknown): Promise<DocBinaryFile> {
+  const paperId = safeId(id)
+  const path = join(userData, 'library', paperId, 'source.pdf')
+  const info = await stat(path).catch(() => null)
+  if (!info?.isFile()) throw new Error('这篇论文的原 PDF 不在了')
+  const hash = await sha256File(path)
+  return {
+    kind: 'pdf',
+    mime: PDF_MIME,
+    hash,
+    bytes: info.size,
+    url: `aside://paper/${paperId}/source.pdf?v=${encodeURIComponent(hash)}`
   }
 }
 

@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type {
   PaperDoc,
   PaperEvent,
@@ -141,6 +141,9 @@ export class PaperService {
       const meta: StoredMeta = {
         id: inspection.paperId,
         title: '',
+        // Kept for the row's first minutes: MinerU is slow, and an id is not a
+        // name. `afterParse` sets the real title over it.
+        fileName: basename(path),
         authors: [],
         year: null,
         status: 'parsing',

@@ -11,6 +11,7 @@ import { Icon } from './icons/Icon'
 import { ImageView, type ImageSize } from './ImageView'
 import { clearJumpWash, flashSourceJump } from './jumpWash'
 import { codeLang, markdownFile } from './projectFiles'
+import { paperTitle } from './papersList'
 import { PdfView, type PdfJumpTarget, type PdfPageState } from './PdfView'
 import { MOTION } from './motion'
 import { PickChip } from './PickChip'
@@ -22,14 +23,9 @@ import { SourceCode } from './SourceCode'
 import { useChat } from './store'
 import { canGoBack, canGoForward, trailOf, trailOwner } from './fileTrail'
 import { escapeTaken } from './transient'
+import { isTypingElsewhere as isTypingThere } from './typing'
 import { zoomPercent, type ZoomControl } from './zoom'
 
-/** A field the reader is typing into: Escape there belongs to the field. */
-function isTypingThere(active: HTMLElement): boolean {
-  if (active.isContentEditable) return true
-  const tag = active.tagName
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
-}
 
 /** No snapshot to resolve against: every aside reads as moved away from its text. */
 const NO_TEXT = { text: '', hash: '' }
@@ -90,6 +86,15 @@ export function FileView({
   const projectName = useChat(
     (s) => s.projects.find((item) => doc.kind === 'file' && item.id === doc.projectId)?.name
   )
+  // A paper's ref carries its id, and nothing else in the window knows its
+  // name: the head would print sixteen hex characters where a title belongs.
+  const paperName = useChat((s) => {
+    if (doc.kind !== 'paper') return ''
+    const meta = s.papers.find((item) => item.id === doc.paperId)
+    // The bytes are on screen before the list has caught up; the id is what a
+    // row without a title is called, and the head follows the row.
+    return meta ? paperTitle(meta) : doc.paperId
+  })
   const ensureDoc = useChat((s) => s.ensureDoc)
   const reloadDoc = useChat((s) => s.reloadDoc)
   const closeFile = useChat((s) => s.closeFile)
@@ -421,8 +426,8 @@ export function FileView({
     setPageJump(null)
   }
 
-  const name = fileName(doc)
-  const folder = folderName(doc, projectName)
+  const name = paperName || fileName(doc)
+  const folder = doc.kind === 'paper' ? '' : folderName(doc, projectName)
   // The trail belongs to this file's project, so the arrows answer for the
   // place the reader is in rather than for the whole window.
   const owner = trailOwner(doc, session?.id)

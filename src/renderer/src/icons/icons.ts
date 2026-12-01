@@ -70,6 +70,10 @@ export const ICONS = {
     '<rect x="4.5" y="4.5" width="15" height="6" rx="2"/><rect x="4.5" y="13.5" width="15" height="6" rx="2"/><circle cx="8" cy="7.5" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16.5" r="1" fill="currentColor" stroke="none"/>',
   book:
     '<path d="M12 6.5C10.5 5 8.5 4.5 5.5 4.5H4v13h1.5c3 0 5 .5 6.5 2 1.5-1.5 3.5-2 6.5-2H20v-13h-1.5c-3 0-5 .5-6.5 2z"/><path d="M12 6.5v13"/>',
+  /* The library: a bound volume seen from the front, its spine on the left.
+     The open `book` is a page being read; this is the shelf the papers are on. */
+  library:
+    '<path d="M5 6.5A2.5 2.5 0 0 1 7.5 4H19v16H7.5A2.5 2.5 0 0 1 5 17.5z"/><path d="M9 4v16"/>',
   chart: '<path d="M4.5 19.5h15"/><path d="M7.5 16v-4M12 16V6.5M16.5 16v-7"/>',
   sliders:
     '<path d="M7 4.5v15M17 4.5v15"/><path d="M4.5 9h5M14.5 15h5"/>',
@@ -100,6 +104,9 @@ export const ICONS = {
     '<path d="M15 15c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5a6 6 0 0 0-12 0c0 1.3.5 2.6 1.5 3.5.8.8 1.3 1.5 1.5 2.5"/><path d="M9 18h6M10 21h4"/>',
   'move-main':
     '<rect x="15" y="8" width="6.5" height="8" rx="1.75"/><path d="M15 12H3.5"/><path d="M6.5 9 3.5 12 6.5 15"/>',
+  /* The branch bar: the page on the left, the column of cards beside it. */
+  'aside-column':
+    '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M13.5 4.5v15"/><path d="M16 8.5h2.5M16 12h2.5M16 15.5h2.5"/>',
   quote:
     '<path d="M5.5 5v14"/><path d="M10 6.5h10M10 12h7.5M10 17.5h10"/>'
 } as const

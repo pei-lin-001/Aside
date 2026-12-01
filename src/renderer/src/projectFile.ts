@@ -64,7 +64,7 @@ export function forgetLastFile(store: KeyValue, projectId: string): void {
 
 export interface FileSwitchInput {
   /** What the middle column shows before the switch. */
-  view: { kind: 'conversation' } | { kind: 'file'; doc: DocRef }
+  view: { kind: 'conversation' } | { kind: 'file'; doc: DocRef } | { kind: 'library' }
   /** The project the conversation being opened belongs to; undefined for a plain one. */
   projectId: string | undefined
   /** The file that project last had open, if one is remembered. */

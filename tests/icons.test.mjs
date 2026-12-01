@@ -45,6 +45,7 @@ const UNIVERSAL = [
   'chat',
   'server',
   'book',
+  'library',
   'chart',
   'sliders',
   'gauge',

@@ -164,18 +164,34 @@ test('切换对话：位置还原好，淡入发生过且全程不动', async (t
   // whether or not a sampler caught a frame: the animation exists, runs for
   // `--motion-content`, and animates opacity only. That is a stronger statement
   // than a lucky screenshot, and it cannot be lost to a busy commit.
+  // Watched from inside the frame it starts in: the fade is 0.16 s and the
+  // switch's own settle is 0.15 s, so asking afterwards is a coin toss against
+  // the test's own waiting, not against the app. The observer records the
+  // animation the moment `.thread-in` is mounted; the assertions below are the
+  // same ones, just read from the first frame instead of a lucky one.
+  await page.evaluate(() => {
+    window.__fade = null
+    const record = () => {
+      if (window.__fade) return
+      for (const node of document.querySelectorAll('.thread-in')) {
+        const animation = node.getAnimations().find((item) => item.animationName === 'content-in')
+        if (!animation) continue
+        window.__fade = {
+          duration: animation.effect?.getTiming().duration,
+          properties: animation.effect?.getKeyframes().flatMap((frame) => Object.keys(frame))
+        }
+        return
+      }
+    }
+    const observer = new MutationObserver(record)
+    observer.observe(document.body, { childList: true, subtree: true })
+    window.__fadeStop = () => observer.disconnect()
+    record()
+  })
   await switchTo(page, 'conv-m')
   const fade = await page.evaluate(() => {
-    const faded = document.querySelector('.thread-in')
-    if (!faded) return null
-    const animations = faded.getAnimations()
-    const animation = animations.find((item) => item.animationName === 'content-in')
-    if (!animation) return { found: false, names: animations.map((item) => item.animationName) }
-    return {
-      found: true,
-      duration: animation.effect?.getTiming().duration,
-      properties: animation.effect?.getKeyframes().flatMap((frame) => Object.keys(frame))
-    }
+    window.__fadeStop?.()
+    return window.__fade ? { found: true, ...window.__fade } : null
   })
   assert.ok(fade?.found, `切换时 .thread-in 上跑着淡入（${JSON.stringify(fade)}）`)
   assert.equal(fade.duration, 160, '淡入是 --motion-content')
@@ -210,16 +226,17 @@ test('切换对话：位置还原好，淡入发生过且全程不动', async (t
   )
 })
 
-test('删除分支：确认后那一列退场，分支 chip 跟着收起', async (t) => {
+test('删除分支：右栏留在列表里，列表是淡入上来的', async (t) => {
   const { page } = await boot(t)
   await openBranch(page)
   await page.waitForTimeout(900)
   assert.equal(await page.locator('.fork-chip').count(), 1, '回答下面有一个分支 chip')
 
   // The branch list closes on its own when the confirm takes the transient
-  // slot (dismiss.ts, one surface at a time) and the column leaves when the
-  // branch it was showing is gone. What is left to watch is the column's exit
-  // and the chip's — both are list changes in this column's neighbourhood.
+  // slot (dismiss.ts, one surface at a time). Deleting the branch the column
+  // was showing does not close the column — the bar was opened by the reader,
+  // and what is left of it is the list — so the column stays and its content
+  // is replaced, which is a content swap (motion.md, E).
   await page.locator('.tree-btn').click({ timeout: 5000 })
   await page.waitForSelector('.thread-tree', { timeout: 5000 })
   const victim = page
@@ -227,8 +244,6 @@ test('删除分支：确认后那一列退场，分支 chip 跟着收起', async
     .filter({ has: page.locator('.thread-tree-row:not(.is-root)') })
     .last()
   await victim.locator('.thread-tree-del').click({ timeout: 5000 })
-  // The question has to exist before the frame recorder is armed: arming it
-  // first means it looks for a button that is not there yet and never fires.
   await page.waitForSelector('.confirm', { timeout: 5000 })
   assert.equal(
     await page.$$eval('.confirm button', (nodes) => nodes.map((n) => n.textContent?.trim()).join('|')),
@@ -236,9 +251,8 @@ test('删除分支：确认后那一列退场，分支 chip 跟着收起', async
     '确认框问的是这一条删除'
   )
 
-  // Every frame from the confirming click. The branch is removed from the
-  // store first and the UI catches up a frame later, so the chip is already
-  // gone in the first frame — what is left to prove here is the column's exit.
+  // Armed before the click: the list is mounted in the same commit that drops
+  // the branch, so a sampler that starts afterwards finds only a finished fade.
   const trace = page.evaluate(
     () =>
       new Promise((resolve) => {
@@ -249,13 +263,19 @@ test('删除分支：确认后那一列退场，分支 chip 跟着收起', async
         btn?.addEventListener(
           'click',
           () => {
+            const t0 = performance.now()
             const tick = () => {
-              const column = document.querySelector('.margin')
+              const list = document.querySelector('.branch-list')
+              const animation = list
+                ?.getAnimations()
+                .find((item) => item.animationName === 'content-in')
               out.push({
-                opacity: column ? Number(getComputedStyle(column).opacity) : -1,
-                width: column ? Math.round(column.getBoundingClientRect().width) : -1,
-                marginRight: column ? Math.round(parseFloat(getComputedStyle(column).marginRight)) : 0,
-                chips: document.querySelectorAll('.fork-chip').length
+                at: Math.round(performance.now() - t0),
+                list: Boolean(list),
+                opacity: list ? Number(getComputedStyle(list).opacity) : -1,
+                running: Boolean(animation),
+                rows: document.querySelectorAll('.branch-list .branch-row').length,
+                column: Boolean(document.querySelector('.margin'))
               })
               if (out.length < 30) requestAnimationFrame(tick)
               else resolve(out)
@@ -268,27 +288,30 @@ test('删除分支：确认后那一列退场，分支 chip 跟着收起', async
         setTimeout(() => resolve(out), 4000)
       })
   )
-  const before = await page.evaluate(() => ({
-    chips: document.querySelectorAll('.fork-chip').length
-  }))
-  assert.equal(before.chips, 1, '删除前回答下面有一个分支 chip')
   await page.locator('.confirm .btn-danger').click({ timeout: 5000 })
-  const frames = (await trace).filter((frame) => frame.opacity >= 0)
-  assert.ok(frames.length > 0, '采到了删除之后的帧')
-
-  // The column leaves rather than vanishing: frames below full opacity, and its
-  // width handed back through the margin while it goes.
-  const fading = frames.filter((frame) => frame.opacity > 0 && frame.opacity < 1)
-  assert.ok(fading.length > 0, `右栏是渐隐的（${frames.map((f) => f.opacity.toFixed(2)).join(' ')}）`)
+  const frames = await trace
+  const shown = frames.filter((frame) => frame.list)
+  assert.ok(shown.length > 0, '删掉之后列表在')
   assert.ok(
-    fading.some((frame) => frame.marginRight < 0),
-    `退场中宽度是逐步让出的（${fading.map((f) => f.marginRight).join(' ')}）`
+    frames.every((frame) => frame.column),
+    '右栏没有跟着关掉：它一直在'
+  )
+  assert.ok(
+    shown.some((frame) => frame.running),
+    `列表跑着淡入（${JSON.stringify(shown.slice(0, 3))}）`
+  )
+  assert.ok(
+    shown.some((frame) => frame.opacity < 1),
+    `淡入是从透明的某一帧开始的（${shown.map((f) => f.opacity.toFixed(2)).join(' ')}）`
   )
 
-  // And the chip goes with the branch.
+  // The branch is gone from the list and from under the answer; the column is
+  // still the list.
   await page.waitForFunction(() => document.querySelectorAll('.fork-chip').length === 0, undefined, {
     timeout: 5000
   })
+  assert.equal(await page.locator('.margin').count(), 1, '右栏没有跟着关掉')
+  assert.equal(await page.locator('.branch-list .branch-row').count(), 0, '列表里没有它了')
 })
 
 test('减少动态效果：面板、列表、消息都不再有位移，只有不透明度在变', async (t) => {

@@ -18,6 +18,22 @@ export function initialRailOpen(): boolean {
 }
 
 /**
+ * The branch bar's own key. The reader opens it, so the window remembers: a
+ * reader who works beside the page every day should not open it every launch.
+ * Closed is the default — a new reader gets the page, not a split view.
+ */
+const MARGIN_KEY = 'study-margin'
+
+/** Whether the branch bar was open when this window last closed. */
+export function initialMarginOpen(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(MARGIN_KEY) === 'open'
+  } catch {
+    return false
+  }
+}
+
+/**
  * The two overlays over the rail and the page, and the rail's own fold.
  *
  * They live in the store rather than in a component because a path click can
@@ -66,5 +82,31 @@ export const browseSlice: SliceCreator<BrowseSlice> = (set, get) => ({
     } catch {
       // The fold still works for this window; only the memory is lost.
     }
+  },
+
+  /**
+   * Opens or closes the branch bar.
+   *
+   * Opening it with nothing focused is the point: the bar then shows the
+   * conversation's branches instead of hiding until one is picked. Closing it
+   * also drops the focus, so opening it again starts from the list rather than
+   * from whatever branch happened to be open hours ago.
+   */
+  setMarginOpen(open) {
+    // Closing the bar is leaving whatever it showed: a branch nobody asked
+    // anything in is dropped on the way out, exactly as switching branches
+    // drops it. `focus(null)` is that one path, reused here so the two exits
+    // cannot disagree about an empty box.
+    if (!open && get().focusThreadId) get().focus(null)
+    set({ marginOpen: open, ...(open ? {} : { focusThreadId: null }) })
+    try {
+      globalThis.localStorage?.setItem(MARGIN_KEY, open ? 'open' : 'closed')
+    } catch {
+      // Still works for this window; only the memory is lost.
+    }
+  },
+
+  toggleMargin() {
+    get().setMarginOpen(!get().marginOpen)
   }
 })

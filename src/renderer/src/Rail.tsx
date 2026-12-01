@@ -12,6 +12,8 @@ import { isEmptyConversation } from './session'
 import { Spinner } from './Spinner'
 import { generatingSessionIds } from './streamRuns'
 import { useChat } from './store'
+import { paperCount } from './papersList'
+import { useNoteCount, useNotesShown, toggleNotes } from './notePanel'
 import { PresenceList } from './PresenceList'
 import { Row } from './Row'
 
@@ -74,6 +76,11 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const addProject = useChat((s) => s.addProject)
   const removeProject = useChat((s) => s.removeProject)
   const setSettingsOpen = useChat((s) => s.setSettingsOpen)
+  const papers = useChat((s) => s.papers)
+  const viewKind = useChat((s) => s.view.kind)
+  const showLibrary = useChat((s) => s.showLibrary)
+  const notes = useNoteCount()
+  const notesOpen = useNotesShown('all')
   const mac = window.api.platform === 'darwin'
   const [foldedProjects, setFoldedProjects] = useState<string[]>([])
   const [chatsOpen, setChatsOpen] = useState(() => localStorage.getItem(CHATS_KEY) !== 'closed')
@@ -164,6 +171,17 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
     localStorage.setItem(CHATS_KEY, next ? 'open' : 'closed')
   }
 
+  /**
+   * 论文库: the library is a place in the middle column, so the entry is
+   * always a door — pressing it while it is open keeps the reader there rather
+   * than folding to nothing. A conversation opened from the lists below leaves
+   * it, which is what makes those rows the way back.
+   */
+  const openLibrary = () => {
+    if (viewKind === 'library') return
+    showLibrary()
+  }
+
   // Starting a conversation should reveal it, even if the list was folded.
   const startChat = () => {
     if (!chatsOpen) {
@@ -218,34 +236,31 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           </button>
         </div>
       </div>
+      <nav className="rail-nav" aria-label="入口">
+        <button
+          type="button"
+          className={`rail-entry${viewKind === 'library' ? ' is-active' : ''}`}
+          aria-label="论文库"
+          aria-current={viewKind === 'library' ? 'page' : undefined}
+          onClick={openLibrary}
+        >
+          <Icon name="library" size="sm" />
+          <span className="rail-entry-label">论文库</span>
+          <span className="rail-entry-count">{paperCount(papers)}</span>
+        </button>
+        <button
+          type="button"
+          className={`rail-entry${notesOpen ? ' is-active' : ''}`}
+          aria-label="笔记"
+          aria-pressed={notesOpen}
+          onClick={() => toggleNotes('all')}
+        >
+          <Icon name="note" size="sm" />
+          <span className="rail-entry-label">笔记</span>
+          <span className="rail-entry-count">{notes}</span>
+        </button>
+      </nav>
       <div className="rail-list">
-        {loose.length > 0 && (
-          <>
-            <button
-              type="button"
-              className="rail-label rail-label-toggle"
-              aria-expanded={chatsOpen}
-              onClick={toggleChats}
-            >
-              <Icon name="chat" size="sm" />
-              <span className="rail-label-text">对话</span>
-              <Icon
-                name="chevron"
-                size="sm"
-                className="rail-chevron"
-              />
-            </button>
-            {/* A group folds by its own height, with the rows still mounted:
-                folding a section is not deleting its conversations, and the
-                rows must come back to where they were without rebuilding. */}
-            <div className={`disclose${chatsOpen ? ' is-open' : ''}`}>
-              <div>
-                <PresenceList>{loose.map((session) => row(session, false))}</PresenceList>
-              </div>
-            </div>
-          </>
-        )}
-
         <div className="rail-section">
           <button
             type="button"
@@ -352,11 +367,43 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           </div>
         </div>
 
+        {loose.length > 0 && (
+          <>
+            <button
+              type="button"
+              className="rail-label rail-label-toggle"
+              aria-expanded={chatsOpen}
+              onClick={toggleChats}
+            >
+              <Icon name="chat" size="sm" />
+              <span className="rail-label-text">对话</span>
+              <Icon
+                name="chevron"
+                size="sm"
+                className="rail-chevron"
+              />
+            </button>
+            {/* A group folds by its own height, with the rows still mounted:
+                folding a section is not deleting its conversations, and the
+                rows must come back to where they were without rebuilding. */}
+            <div className={`disclose${chatsOpen ? ' is-open' : ''}`}>
+              <div>
+                <PresenceList>{loose.map((session) => row(session, false))}</PresenceList>
+              </div>
+            </div>
+          </>
+        )}
+
       </div>
       <div className="rail-foot">
-        <button className="ghost ghost-icon" onClick={() => setSettingsOpen(true)}>
+        <button
+          className="ghost ghost-icon rail-settings"
+          onClick={() => setSettingsOpen(true)}
+          aria-keyshortcuts="Meta+, Control+,"
+        >
           <Icon name="settings" size="sm" />
-          设置
+          <span className="rail-settings-label">设置</span>
+          <kbd className="rail-kbd">⌘,</kbd>
         </button>
       </div>
     </aside>

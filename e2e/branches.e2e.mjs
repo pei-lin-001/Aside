@@ -209,8 +209,10 @@ test('全部分支里可以删除一条分支：二次确认，删掉后回到�
     await page.locator('.confirm button', { hasText: '删除' }).click()
     await page.waitForSelector('.confirm', { state: 'detached', timeout: 3000 })
 
-    // The branch was the one on screen: the column goes back to the conversation.
-    await page.waitForFunction(() => !document.querySelector('.margin'), undefined, { timeout: 5000 })
+    // The branch was the one on screen: the column steps back to the list it
+    // came from, which now has no rows left.
+    await page.waitForSelector('.margin .branch-list', { timeout: 5000 })
+    assert.equal(await page.locator('.branch-list .branch-row').count(), 0, '删掉的是最后一条')
     const saved = await savedBranches(page)
     assert.equal(saved, 0, '对话里没有留下这条分支')
   } catch (error) {

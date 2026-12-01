@@ -21,22 +21,47 @@
 | 项 | 状态 | 说明 |
 |---|---|---|
 | 方向 | 已定：**C** | 中性外框、浮起的纸面、宋体正文。2026-11-30 定 |
-| 配色 | 已定：**松烟 · 米白淡** | 2026-11-30 定。米白底（C=0.004），强调色深墨绿，分支标记灰蓝；立体感靠三层表面（桌面、外框、纸面）的明度和阴影。色值见样张页 `palettes.css` 的 `pine` / `cream=1`。尚未换进产品 |
-| 现行颜色 | 在用（旧） | `src/renderer/src/styles.css` 里 `:root` 和深色块的颜色变量还是方向 A 的暖纸配色：`--paper`、`--ink*`、`--accent*`（墨绿）、`--aside*`（朱色）、`--rule*`、`--tone-1..5`、`--series-*`。配色定下后整体替换 |
-| 笔记标记色 | 在用 | 马克笔 `--mark-yellow/green/blue/pink/purple`；字色 `--fg-red/orange/green/blue/purple/gray`。浅色和深色各一套，对比度测试守着 |
+| 配色 | 已定：**松烟 · 米白淡**，已换进产品 | 2026-11-30 定，同日换进 `styles.css`。米白底（C=0.004），强调色深墨绿，分支标记灰蓝；立体感靠三层表面（桌面 `--paper` 之外的 `--margin` 外框与浮起的纸面）的明度和阴影。色值取自样张页 `palettes.css` 的 `pine` / `cream=1` |
+| 现行颜色 | 在用：松烟 | `src/renderer/src/styles.css` 的 `:root` 和深色块。浅色：纸 `#fcfbfa`、浮起 `#ffffff`、外框 `#f4f2ef`、墨 `#1a1d1c`、松烟墨绿 `#304f46`、旁问灰蓝 `#4d667f`、阴影底色 `#0f1816`；深色：纸 `#1c1c1b`、浮起 `#262524`、外框 `#141413`、墨 `#eaeeed`、松烟 `#a8c5bc`、旁问 `#bacfe4`、阴影 `#000000`。与样张角色的对应见下表 |
+| 笔记标记色 | 在用 | 马克笔 `--mark-yellow/green/blue/pink/purple`；字色 `--fg-red/orange/green/blue/purple/gray`。浅色和深色各一套，对比度测试守着；马克笔按新纸面重新校准过 |
 | 对比度 | 在用 | `tests/themeContrast.test.mjs`；样张页的 `check.mjs` 做全组合审查 |
+
+**产品变量 ← 松烟样张角色**（`palettes.css` 的 `pine` / `cream=1`）：
+
+| 产品变量 | 样张角色 | 浅色 | 深色 |
+|---|---|---|---|
+| `--paper` | `--sheet` | `#fcfbfa` | `#1c1c1b` |
+| `--paper-raise` | `--rail-raise` 再亮一档（浮起的面板、输入框） | `#ffffff` | `#262524` |
+| `--margin` | `--rail` / `--aside-bg`（侧栏、分支栏） | `#f4f2ef` | `#141413` |
+| `--margin-raise` | `--bubble`（选中行、提问气泡） | `#ebe9e6` | `#21201f` |
+| `--ink` / `--ink-2` / `--ink-3` / `--ink-think` | `--ink` / `--ink-2` / `--ink-3` | `#1a1d1c` / `#4c504f` / `#5e6261` / `#5e6261` | `#eaeeed` / `#b4b8b7` / `#959897` / `#959897` |
+| `--accent` / `--accent-ink` / `--accent-wash` | `--accent` / `--accent-ink` / `--accent-wash` | `#304f46` / `#25443c` / `#e1e8e6` | `#a8c5bc` / `#bad1ca` / `#1d2825` |
+| `--aside` / `--aside-ink` / `--aside-wash` | `--aside` / `--aside-ink` / `--aside-wash` | `#4d667f` / `#415972` / `#e8edf1` | `#bacfe4` / `#c9d8e7` / `#262f38` |
+| `--rule` / `--rule-2` | `--rule` 及再深一档 | `#dfdedb` / `#cac9c6` | `#2f2e2c` / `#474643` |
+| `--shade` | `--shade` | `#0f1816` | `#000000` |
+| `--tone-1..5` | 样张只给一张纸，五色按同一纸面重新定 | 赭褐 `#6b4a38`、赭黄 `#7d600f`、苔绿 `#4f6a1f`、靛蓝 `#3f4f9e`、梅紫 `#7d4a78` | 各自提亮 |
+| `--series-cached/write/fresh` | 同上 | `#6d7d24` / `#3f4f9e` / `#8a3a5e` | `#90a13c` / `#7f9ae0` / `#c46f92` |
+| `--pdf-paper` | 文档自己的白纸（两主题同值） | `#ffffff` | `#ffffff` |
+| `--desk-1/2/3` | 样张的桌面渐变 | 未进产品 | 未进产品 |
+
+三层立体感：样张把米白的深浅做成 `--canvas`（桌面）、`--rail`（外框）、`--sheet`（纸面）三级。产品里不需要窗口外面那层桌面渐变（窗口本身就是整屏），所以保留两级明度：外框（`--margin`）比纸面（`--paper`）深，浮起的东西（`--paper-raise`）比纸面亮，纸面在中间浮着。
+
+分区说明：
+
+- **外框**：侧栏、分支栏、页面头部、页脚——`--margin`。实底，不用半透明材质。
+- **纸面**：对话正文所在的面、文件纸面、PDF 页——`--paper` / `--paper-raise`。
 
 ## 三、字体
 
 | 用途 | 字体 | 来源与许可 | 状态 |
 |---|---|---|---|
-| 界面 | Inter Variable（中文落到系统字体） | `@fontsource-variable/inter`，OFL | 在用；2026-11-30 定为改用**系统字体**（SF），换进产品时撤掉 |
+| 界面 | 系统字体（macOS 上是 SF，中文落苹方） | 系统自带，不打包 | 在用；2026-11-30 定为系统字体，Inter 已从 `package.json`、`fonts.css` 和锁文件里撤掉 |
 | 正文（宋体） | 思源宋体 Noto Serif SC | `@fontsource/noto-serif-sc`，OFL | 在用；方向 C 的正文字体 |
 | 正文（黑体） | 思源黑体 Noto Sans SC | `@fontsource/noto-sans-sc`，OFL | 在用（阅读设置可选） |
 | 正文（楷体） | 霞鹜文楷 屏幕版 | `lxgw-wenkai-screen-webfont`，OFL，按需加载（`webfonts.ts`） | 在用（阅读设置可选） |
 | 等宽 | SF Mono，回退到 JetBrains Mono、Menlo | 系统自带 | 在用 |
 
-声明在 `src/renderer/src/fonts.css`（只用 woff2），字体栈变量是 `--ui`、`--read`、`--stack-*`、`--mono`。
+声明在 `src/renderer/src/fonts.css`（只用 woff2），字体栈变量是 `--ui`、`--read`、`--stack-*`、`--mono`。`--ui` 是 `-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', system-ui, 'PingFang SC', …`：界面用读者机器上已有的那套字，不下载。
 
 ## 四、图标
 
@@ -106,6 +131,17 @@
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
 | `PickChip` | 选区旁的操作浮层 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |
+| `Row` 的左栏入口行（`.rail-entry`） | 论文库、笔记两个去处：图标 + 名字 + 右侧计数（`--fs-2xs`，`tabular-nums`）；当前所在的一处用 `--margin-raise` 抬起，和对话行同一种说法 |
+| `LibraryView`（`LibraryView.tsx`） | 中栏的论文库：标题 + 篇数 + 导入，项目筛选行，一张浮起的纸上一行一篇；行内是题名 / `作者 · 年份` / 所属项目 / 状态；失败行带重试，删除走 `Confirm` |
+| `papersList.ts` | 论文库的纯逻辑：排序、筛选、状态文字、按事件更新列表；`tests/papersList.test.mjs` 守着 |
+
+## 七之二、左栏与论文库（2026-12-01）
+
+左栏顶层从「栏分组」变成「去处」：`论文库`、`笔记` 两行在 `旁问` 之下，名字右侧是篇数 / 条数；项目、对话两个分组仍在下面，折叠、重命名、删除、拖出文件等原有行为不变。设置仍在底部，键位 `⌘,` 写在行尾，页面里也真的接了这颗键。
+
+论文库占据中栏，和打开一个文件同一个位置：选一个对话就回到对话，再点 `论文库` 回到列表，列表的筛选和滚动都还在。行的状态是流水线自己给的：解析 / 整理 / 翻译带阶段和计数，完成不显示状态，失败显示原因并可重试；已完成但有段落欠账的显示 `N 段未译 · N 段待译`。点一行打开原 PDF（`aside://paper/<id>/source.pdf`，支持 Range），文件头显示论文题目而不是 id。题名这一栏在 MinerU 给出标题之前用导入时的文件名（`meta.fileName`，导入那一刻存下的 `basename`）：排在解析中的行显示 `开题报告.pdf`，不是内容哈希。
+
+截图（浅 / 深）：`/tmp/aside-e2e/shots/rail/` 下的 `rail-*.png`、`library-*.png`、`library-empty-*.png`、`library-filter-*.png`、`rail-notes-*.png`，由 `e2e/railShots.mjs` 生成。
 
 ## 八、样张与截图
 
@@ -119,4 +155,4 @@
 
 1. 自绘图标加立体感的具体做法（样张页比较后定）。
 
-已定（2026-11-30）：配色松烟 · 米白淡；界面字体用系统字体；侧栏不用半透明材质；图标继续用自绘。
+已定并已换进产品（2026-11-30）：配色松烟 · 米白淡；界面字体用系统字体（Inter 撤掉）；侧栏和工具栏实底，不用半透明材质。图标选择的结论继续用自绘，立体感做法待定。

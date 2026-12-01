@@ -13,7 +13,7 @@
  * Pure: no Electron, no file system, no model.
  */
 
-import type { KeyStatus } from './types'
+import type { DocBinaryFile, KeyStatus } from './types'
 
 /** `library/<paperId>/`; the first 16 hex digits of the PDF's SHA-256. */
 export type PaperId = string
@@ -45,6 +45,12 @@ export interface PaperMeta {
   id: PaperId
   /** The parsed title; empty until MinerU has answered. */
   title: string
+  /**
+   * The PDF's own file name at import, extension included. The row shows it
+   * while `title` is still empty: an id says nothing to a reader, and this is
+   * the one thing about the paper the import already knew.
+   */
+  fileName?: string
   /** Author lines as MinerU extracted them, one string per line. */
   authors: string[]
   year: number | null
@@ -359,6 +365,12 @@ export interface PaperApi {
   delete(id: PaperId): Promise<void>
   /** Replaces the paper's project list. */
   setProjects(id: PaperId, projectIds: string[]): Promise<void>
+  /**
+   * A read of the paper's own `source.pdf`, for the existing PDF view. The
+   * bytes travel over `aside://paper/<id>/source.pdf`, not IPC, exactly as a
+   * project file's do; a paper whose PDF is gone rejects with a reason.
+   */
+  source(id: PaperId): Promise<DocBinaryFile>
   /** `aside://paper/<paperId>/<relative path>` for a figure. */
   assetUrl(id: PaperId, src: string): string
   /** One subscriber, ever: a re-created store must not apply events twice. */

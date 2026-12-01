@@ -14,7 +14,7 @@ import {
 } from '../fileTrail'
 import { fileAfterSwitch, forgetLastFile, lastFileOf, rememberLastFile } from '../projectFile'
 import { rememberFile } from '../recentFiles'
-import { rightPane } from '../rightPane'
+import { paneParent, rightPane } from '../rightPane'
 import * as tree from '../session'
 import { persist } from './persist'
 import type { FileSlice, SliceCreator, Store } from './types'
@@ -285,6 +285,30 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
     },
 
     async ensureDoc(doc) {
+      // A paper is read from the library's own folder, not from a project: the
+      // bytes are the same PDF the pipeline parsed, served over `aside://paper`.
+      if (doc.kind === 'paper') {
+        const key = docKey(doc)
+        const open = get().openDoc
+        if (open?.key === key && (open.status === 'ready' || open.status === 'error')) return
+        const token = ++readSeq
+        try {
+          const file = await window.api.papers.source(doc.paperId)
+          if (token !== readSeq || get().openDoc?.key !== key) return
+          set({ openDoc: { doc, key, status: 'ready', file } })
+        } catch (error) {
+          if (token !== readSeq || get().openDoc?.key !== key) return
+          set({
+            openDoc: {
+              doc,
+              key,
+              status: 'error',
+              error: describeError(error, { what: '打开论文' }).text
+            }
+          })
+        }
+        return
+      }
       if (doc.kind !== 'file') return
       const target: FileRef = { ...doc, path: normalizeDocPath(doc.path) }
       const open = get().openDoc
@@ -371,13 +395,16 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // conversation layer or the focused aside. Same rule as the column
       // itself, so the parent cannot be one thing on screen and another in the
       // request. Nothing shown falls back to the main conversation (已定 Q2).
-      const shown =
+      const shown = paneParent(
         rightPane({
           view,
           focusThreadId,
           mainThreadId: session.mainThreadId,
-          convoOpen
-        })?.threadId ?? session.mainThreadId
+          convoOpen,
+          marginOpen: get().marginOpen
+        }),
+        session.mainThreadId
+      )
       const parent = session.threads[shown]
       const { session: next, threadId } = tree.forkDocThread(
         session,

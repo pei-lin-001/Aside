@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { PaperApi, PaperEvent } from '../shared/paper'
 import type {
   Api,
@@ -29,6 +29,7 @@ const papers: PaperApi = {
   delete: (id: string) => ipcRenderer.invoke('paper:delete', id),
   setProjects: (id: string, projectIds: string[]) =>
     ipcRenderer.invoke('paper:projects', id, projectIds),
+  source: (id: string) => ipcRenderer.invoke('paper:source', id),
   // A URL, not a read: the bytes go over `aside://paper`, so a figure is not
   // copied through IPC into a string first.
   assetUrl: (id: string, src: string) =>
@@ -48,6 +49,8 @@ const papers: PaperApi = {
 
 const api: Api = {
   platform: process.platform,
+  // A dropped File is backed by a path on disk; only the preload may ask for it.
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings: Settings) => ipcRenderer.invoke('settings:save', settings),
   keyStatus: (providers: Provider[]) => ipcRenderer.invoke('key:status', providers),

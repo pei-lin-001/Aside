@@ -690,6 +690,11 @@ export type ChatEvent =
 
 export interface Api {
   platform: string
+  /**
+   * The path a dropped or picked `File` points at, for the paper import. Empty
+   * for a file the renderer made up; the preload is the only side that can ask.
+   */
+  pathForFile(file: File): string
   getSettings(): Promise<Settings>
   saveSettings(settings: Settings): Promise<void>
   keyStatus(providers: Provider[]): Promise<Record<string, KeyStatus>>

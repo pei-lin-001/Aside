@@ -67,6 +67,8 @@ export function parseRange(
 /** The MIME pdf.js's own files are served with; the ones it fetches matter. */
 const CONTENT_TYPE: Record<string, string> = {
   wasm: 'application/wasm',
+  // A paper's own source.pdf is served by `aside://paper`, beside its figures.
+  pdf: 'application/pdf',
   // pdf.js reads these as bytes, not as text or a plugin document.
   bcmap: 'application/octet-stream',
   pfb: 'application/octet-stream',

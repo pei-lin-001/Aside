@@ -38,8 +38,10 @@ src/renderer/src/  React 界面
   attachmentView.tsx  附件托盘与查看层：缩略图、文件小条、整图查看
   StatsLine.tsx 输入框下面的统计行
   Message.tsx   一条消息、工具行、复制 / 重试 / 开分支
-  Margin.tsx    右栏：rightPane 决定显示主对话还是某条旁问；面包屑、文件行、分支树、拖拽宽度
+  Margin.tsx    右栏：rightPane 决定显示主对话、某条旁问还是分支列表；面包屑、文件行、分支树、拖拽宽度
   rightPane.ts  右栏显示哪一层（纯函数）
+  BranchBar.tsx 分支栏的列表层（分组、行、新分支）
+  branchList.ts 分支列表的分组与排序（纯函数）
   JumpRail.tsx  右侧跳转栏
   Notebook.tsx  笔记面板
   NoteEditor.tsx  笔记的 CodeMirror 正文（实时 Markdown）
@@ -242,7 +244,10 @@ export interface DocumentExcerpt {
 |---|---|
 | 有焦点（任意视图） | 那条旁问（`layer: 'aside'`）——今天的行为 |
 | 没焦点，中栏是文件，`convoOpen` | 主对话（`layer: 'conversation'`） |
+| 没焦点，`marginOpen` | 这场对话的分支列表（`layer: 'branches'`，无 `threadId`） |
 | 没焦点，其余 | 收起——今天的行为 |
+
+`marginOpen` 是 store 的状态（localStorage 的 `study-margin`，按窗口记住），页眉的 `分支栏` 钮和 `⌘⇧B` 开关它，`✕` 与栏内 Esc 也走它；关掉它会清 `focusThreadId`，所以再打开从列表开始。`branchGroups()`（`branchList.ts`）按分叉的回答分组、最近的在前，`newestAnswer()` 给「新分支」找最新的回答。
 
 `convoOpen` 是 store 的状态，`openFile()` 按窗口宽度（≥ 1040）设默认值；文件页眉的 `对话`（只在右栏真的不在时出现）把它叫回来，`✕` 在对话层把它关掉。焦点只由读者自己的动作改变：面包屑、`⑂` 树、正文里的标记、`旁问`。输入框跟着层走：对话层是 `问点什么…`、主预设、`send(mainThreadId, …)`；旁问层是 `追问…`、那条线程自己的预设。`⑂ n` 在两层都有（树根行写 `主对话`）。`✕` 关掉当前这一层：旁问层退回对话层，对话层把右栏收起来；中栏是对话时没有对话层，右栏只有焦点旁问。
 

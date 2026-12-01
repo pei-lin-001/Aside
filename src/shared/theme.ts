@@ -36,6 +36,6 @@ export const resolveTheme = (preference: ThemePreference, systemDark: boolean): 
 
 /** Mirrors --paper in both theme blocks; also used as the window's backgroundColor. */
 export const LAUNCH_BACKGROUND: Record<ResolvedTheme, string> = {
-  light: '#f3f0e8',
-  dark: '#1d1c19'
+  light: '#fcfbfa',
+  dark: '#1c1c1b'
 }

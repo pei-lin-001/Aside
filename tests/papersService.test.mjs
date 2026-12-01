@@ -226,6 +226,35 @@ test('服务：导入 → 解析 → 翻译 → 可读，meta 与译文都落在
   assert.ok(events.some((event) => event.type === 'translation'))
 })
 
+test('服务：导入那一刻就记住文件名，解析出标题后标题盖过它', async (t) => {
+  const root = await workspace(t)
+  const mineru = await startMineru()
+  t.after(() => mineru.close())
+  const { mkdir, writeFile } = await import('node:fs/promises')
+  const pdf = join(root, 'in', '开题报告.pdf')
+  await mkdir(join(root, 'in'), { recursive: true })
+  await writeFile(pdf, tinyPdf())
+
+  const { service } = serviceFor({ root, mineru, translator: fakeTranslator() })
+  t.after(() => service.dispose())
+  // Never finishing: this is the row the library shows while the parse runs.
+  mineru.setPolls(Number.MAX_SAFE_INTEGER)
+  const [result] = await service.import([pdf])
+  const parsing = await service.get(result.paperId)
+  assert.equal(parsing.meta.status, 'parsing')
+  assert.equal(parsing.meta.title, '', '还没有标题')
+  assert.equal(parsing.meta.fileName, '开题报告.pdf', '导入时存下了文件名')
+
+  // The same paper once the pipeline has named it.
+  const second = serviceFor({ root, mineru, translator: fakeTranslator() })
+  t.after(() => second.service.dispose())
+  mineru.setPolls(0)
+  await second.service.resume()
+  const ready = await settle(second.service, result.paperId, ['ready'])
+  assert.equal(ready.meta.title, 'A Fixture Paper')
+  assert.equal(ready.meta.fileName, '开题报告.pdf', '文件名留着，不因标题而丢')
+})
+
 test('服务：没有 MinerU key 时失败，原因固定', async (t) => {
   const root = await workspace(t)
   const mineru = await startMineru()
