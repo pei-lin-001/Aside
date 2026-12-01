@@ -11,3 +11,9 @@ experiments/*/data/
 experiments/*/out/
 experiments/*/.cache/
 .pnpm-store/
+
+# lead-only staging copy of the pi-worker mod
+.mod-staging/
+
+# Prompt experiments: downloaded prompt repos, local conversation copies, raw outputs, the local gateway key
+.prompt-lab/
