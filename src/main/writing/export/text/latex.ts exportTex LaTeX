@@ -1,6 +1,0 @@
-import type { Exporter } from '../types.ts'
-
-/**  exporter. Placeholder until its worker ports it from experiments/editor-spike. */
-export const : Exporter = async () => {
-  throw new Error(' export is not implemented yet')
-}
