@@ -32,15 +32,14 @@ const isMath = (node) => node.type === 'math_inline' || node.type === 'math_disp
 
 /**
  * LaTeX the two sides agree on when layout differences are ignored: braces,
- * whitespace, `\left`/`\right`, explicit spacing and upright text commands are
- * presentation, not content. Word cannot keep the rest of TeX's spelling.
+ * whitespace, `\left`/`\right` and explicit spacing are presentation, not
+ * content. Upright text (`\mathrm`) is content and has to survive exactly.
  */
 function normalizeTex(latex) {
   return latex
     .replace(/\\left|\\right/g, '')
     .replace(/\\[,;:!]/g, '')
     .replace(/\\ /g, '')
-    .replace(/\\(?:mathrm|operatorname|text)(?![A-Za-z])/g, '')
     .replace(/\\mid(?![A-Za-z])/g, '|')
     .replace(/[{}\s]/g, '')
 }
@@ -149,9 +148,19 @@ for (const name of ['zh-proposal', 'en-paper', 'stress']) {
     // No formula of these fixtures is left behind.
     assert.ok(!result.warnings.some((warning) => warning.includes('公式')), result.warnings.join('; '))
     assert.ok(result.warnings.some((warning) => /处交叉引用已转为文字/.test(warning)), 'cross references are reported')
-    assert.ok(result.warnings.some((warning) => /条参考文献条目已丢弃/.test(warning)), 'bibliography is reported')
+    assert.ok(result.warnings.some((warning) => /恢复了 \d+ 条参考文献、\d+ 处引用/.test(warning)), 'bibliography is recovered')
+    assert.ok(result.manuscript.references.length > 0, 'references are filled in')
   })
 }
+
+test('upright \\mathrm text survives the Word roundtrip unchanged', async () => {
+  const { doc, references } = load('zh-proposal')
+  const built = await buildDocx({ doc, references, assetsDir: ASSETS, baseName: 'zh-proposal' })
+  const result = await importDocx(built.data)
+  const latex = collect(result.manuscript.doc.toJSON(), isMath).map((node) => node.attrs.latex)
+  assert.ok(latex.some((formula) => formula.includes('\\mathrm{pre}')), latex.join(' | '))
+  assert.ok(!latex.some((formula) => formula.includes('\\mathrm{sin}')))
+})
 
 test('inline marks survive: bold, italic, sup, sub, code and links', async () => {
   const { doc, references } = load('stress')

@@ -51,7 +51,7 @@ export async function importDocx(data: Uint8Array): Promise<DocxImport> {
   }
 
   return {
-    manuscript: { doc, references: [] },
+    manuscript: { doc, references: built.references },
     assets: built.assets,
     warnings: built.warnings
   }

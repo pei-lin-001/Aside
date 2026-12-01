@@ -516,7 +516,9 @@ function runLatex(run: El): string {
   const normal = mOn(kid(rPr, NS.m, 'nor'))
   const style = mVal(kid(rPr, NS.m, 'sty'))
   const trimmed = text.trim()
-  if (!normal && !style && FUNCTIONS.has(trimmed) && trimmed === text) return `\\${trimmed} `
+  // A function name stays a command whether the file marks it normal or not:
+  // Word's own `sin` is upright, and `\mathrm{sin}` is the same glyphs.
+  if ((!style || style === 'p') && FUNCTIONS.has(trimmed) && trimmed === text) return `\\${trimmed} `
   let body = escapeMathText(text)
   if (normal) body = `\\mathrm{${body}}`
   if (style === 'b') body = `\\mathbf{${body}}`

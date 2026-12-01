@@ -22,6 +22,7 @@
  * read as ordinary paragraphs. Each of those that loses something is counted
  * into `warnings`.
  */
+import type { Reference } from '../../../../shared/writing/schema/json.ts'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
 import { imageKind, imageSize } from '../../export/word/assets.ts'
 import {
@@ -36,6 +37,7 @@ import {
   wVal,
   type El
 } from './dom.ts'
+import { locateBibliography, parseReference, scanCitations } from './bibliography.ts'
 import { readNumPr, type NumberingTable } from './numbering.ts'
 import { formulaLatex } from './omml.ts'
 import { partXml, readMedia, sha256Hex, type Package, type Relationship } from './package.ts'
@@ -134,6 +136,8 @@ const MESSAGE: Record<string, (count: number) => string> = {
 /** Counts of things the import had to drop or flatten, in the order met. */
 export class Warnings {
   private readonly counts = new Map<string, number>()
+  /** Free-form sentences that do not aggregate, appended after the counts. */
+  private readonly notes: string[] = []
 
   has(key: string): boolean {
     return (this.counts.get(key) ?? 0) > 0
@@ -144,8 +148,15 @@ export class Warnings {
     this.counts.set(key, (this.counts.get(key) ?? 0) + amount)
   }
 
+  note(text: string): void {
+    this.notes.push(text)
+  }
+
   toArray(): string[] {
-    return [...this.counts.entries()].map(([key, count]) => (MESSAGE[key] ?? (() => key))(count))
+    return [
+      ...[...this.counts.entries()].map(([key, count]) => (MESSAGE[key] ?? (() => key))(count)),
+      ...this.notes
+    ]
   }
 }
 
@@ -238,6 +249,10 @@ export interface ImportState {
   /** Per-level heading counters, for recognising and stripping "1.1" prefixes. */
   headingCounters: number[]
   footnoteDepth: number
+  /** CSL items recovered from the bibliography section. */
+  references: Reference[]
+  /** The number printed in the document (`[3]` → 3) mapped to the item's id. */
+  referenceByNumber: Map<number, string>
 }
 
 class AssetStore {
@@ -274,7 +289,9 @@ export function createState(input: {
     listCounters: new Map(),
     strippedHeading: false,
     headingCounters: [0, 0, 0, 0, 0, 0, 0, 0, 0],
-    footnoteDepth: 0
+    footnoteDepth: 0,
+    references: [],
+    referenceByNumber: new Map()
   }
 }
 
@@ -1204,16 +1221,99 @@ function emptyParagraph(): BlockJson {
   return { type: 'paragraph' }
 }
 
+// ---------------------------------------------------------------------------
+// Bibliography and citations
+// ---------------------------------------------------------------------------
+
+/** Pull the reference list out of the body and remember what each number means. */
+function recoverBibliography(entries: RawBlock[], state: ImportState): number {
+  const paragraphs = entries.filter((entry): entry is RawParagraph => entry.type === 'paragraph' && !entry.consumed)
+  if (!paragraphs.length) return 0
+  const indexes = locateBibliography(paragraphs.map((entry) => ({ text: entry.text, kind: entry.style.kind })))
+  let partial = 0
+  for (const index of indexes) {
+    const entry = paragraphs[index]
+    const parsed = parseReference(entry.text, state.references.length + 1)
+    let id = parsed.reference.id
+    if (state.references.some((reference) => reference.id === id)) {
+      id = `${id}-${state.references.length + 1}`
+    }
+    parsed.reference.id = id
+    entry.consumed = true
+    state.references.push(parsed.reference)
+    if (parsed.label !== null && !state.referenceByNumber.has(parsed.label)) {
+      state.referenceByNumber.set(parsed.label, id)
+    }
+    if (parsed.partial) partial += 1
+  }
+  return partial
+}
+
+/** Node types whose `content` is inline, not a list of blocks. */
+const INLINE_BLOCKS = new Set(['paragraph', 'heading', 'title', 'figure_caption', 'table_caption'])
+
+/**
+ * Turn bracketed marker text into citation nodes, everywhere the document can
+ * carry prose: body, captions, table cells and footnotes.
+ */
+function restoreCitations(blocks: BlockJson[], state: ImportState): { converted: number; missed: number } {
+  let converted = 0
+  let missed = 0
+
+  const visitInline = (inline: unknown[]): void => {
+    for (let index = 0; index < inline.length; index += 1) {
+      const node = inline[index] as { type?: string; text?: string; marks?: MarkJson[]; content?: unknown[] }
+      if (!node || typeof node !== 'object') continue
+      if (node.type === 'text' && typeof node.text === 'string') {
+        const scan = scanCitations(node.text, (number) => state.referenceByNumber.get(number))
+        converted += scan.converted
+        missed += scan.missed
+        if (!scan.converted) continue
+        const parts = scan.parts
+          .filter((part) => part.kind !== 'text' || part.text.length > 0)
+          .map((part) =>
+            part.kind === 'text'
+              ? node.marks?.length
+                ? { type: 'text', text: part.text, marks: node.marks }
+                : { type: 'text', text: part.text }
+              : { type: 'citation', attrs: { ids: part.ids, locator: part.locator } }
+          )
+        inline.splice(index, 1, ...parts)
+        index += parts.length - 1
+        continue
+      }
+      if (node.type === 'footnote' && Array.isArray(node.content)) visitBlocks(node.content)
+    }
+  }
+
+  const visitBlocks = (list: unknown[]): void => {
+    for (const raw of list) {
+      const block = raw as { type?: string; content?: unknown[] }
+      if (!block || typeof block !== 'object' || block.type === 'code_block') continue
+      if (!Array.isArray(block.content)) continue
+      if (INLINE_BLOCKS.has(String(block.type))) visitInline(block.content)
+      else visitBlocks(block.content)
+    }
+  }
+
+  visitBlocks(blocks)
+  return { converted, missed }
+}
+
 export interface BuiltDocument {
   doc: Record<string, unknown>
   warnings: string[]
   assets: ImportedAsset[]
+  references: Reference[]
 }
 
 /** Body DOM → the manuscript JSON object (not yet a PMNode). */
 export function buildManuscript(body: El, state: ImportState): BuiltDocument {
   countAncillary(body, state)
   const entries = readBlocks(body, state)
+  // Before captions and blocks: the entries leave the body, and the numbers
+  // they carry are what the in-text markers will resolve against.
+  const partialReferences = recoverBibliography(entries, state)
   const titleEntry = entries.findIndex((entry) => entry.type === 'paragraph' && entry.style.kind === 'title')
   let title: InlineJson[] | null = null
   if (titleEntry >= 0) {
@@ -1233,6 +1333,16 @@ export function buildManuscript(body: El, state: ImportState): BuiltDocument {
     if (at >= 0) entries.splice(at, 1)
   }
   const blocks = buildBlocks(entries, state)
+  const citations = restoreCitations(blocks, state)
+  if (state.references.length) {
+    state.warnings.note(`恢复了 ${state.references.length} 条参考文献、${citations.converted} 处引用`)
+    if (partialReferences) {
+      state.warnings.note(`${partialReferences} 条参考文献未能完整解析，原文保存在备注里`)
+    }
+    if (citations.missed) {
+      state.warnings.note(`${citations.missed} 处引用编号未能对应到参考文献，已保留原文字`)
+    }
+  }
   if (!blocks.length) blocks.push(emptyParagraph())
 
   const lang = languageOf([title ?? [], ...blocks])
@@ -1241,7 +1351,7 @@ export function buildManuscript(body: El, state: ImportState): BuiltDocument {
     attrs: { lang, headingNumbering: state.strippedHeading },
     content: [...(title ? [{ type: 'title', content: title }] : []), ...blocks]
   }
-  return { doc, warnings: state.warnings.toArray(), assets: state.assets.list() }
+  return { doc, warnings: state.warnings.toArray(), assets: state.assets.list(), references: state.references }
 }
 
 /** Revisions and comments are counted before the walk, which drops them. */

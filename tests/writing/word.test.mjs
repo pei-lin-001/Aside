@@ -5,7 +5,7 @@ import test from 'node:test'
 import { unzipSync, strFromU8 } from 'fflate'
 
 import { buildDocx, exportDocx } from '../../src/main/writing/export/word/index.ts'
-import { fixOmml, latexToOmml, stripMpadded } from '../../src/main/writing/export/word/omml.ts'
+import { fixOmml, latexToOmml, markUpright, stripMpadded } from '../../src/main/writing/export/word/omml.ts'
 import { fitImage, imageSize, loadImage } from '../../src/main/writing/export/word/assets.ts'
 import { paragraphStyles, STYLE_PRESETS, textWidthPx } from '../../src/main/writing/export/word/styles.ts'
 import { anchorName } from '../../src/shared/writing/citations/index.ts'
@@ -241,6 +241,30 @@ test('fixOmml moves a big operator operand in and leaves correct OMML alone', ()
   assert.ok(nested)
   assert.equal((nested.match(/<m:nary>/g) ?? []).length, 2)
   assert.ok(!nested.includes('<m:e/>'), 'every big operator has its operand')
+})
+
+test('multi-letter identifiers are marked upright, function names are not', () => {
+  // MathML already renders a multi-letter `<mi>` upright; mathml2omml only
+  // sees it with `mathvariant="normal"`. `\mathrm{pre}` is exactly that case.
+  assert.equal(markUpright('<mi>pre</mi>'), '<mi mathvariant="normal">pre</mi>')
+  assert.equal(markUpright('<mi>x</mi>'), '<mi>x</mi>', 'single letters stay italic variables')
+  assert.equal(markUpright('<mi mathvariant="bold">v</mi>'), '<mi mathvariant="bold">v</mi>', 'an explicit variant wins')
+  // A function name is followed by U+2061 and has to stay bare, or the import
+  // side would read `\sin` back as `\mathrm{sin}`.
+  assert.equal(markUpright('<mi>sin</mi><mo>⁡</mo>'), '<mi>sin</mi><mo>⁡</mo>')
+  // Bold text arrives as math-alphanumeric code points; those keep their glyph.
+  assert.equal(markUpright('<mi>𝐚𝐛</mi>'), '<mi>𝐚𝐛</mi>')
+})
+
+test('the exported OMML says "upright" with m:nor and no bogus style', () => {
+  const omml = latexToOmml('\\mathrm{pre}(\\cdot)')
+  assert.ok(omml, 'conversion succeeds')
+  assert.match(omml, /<m:nor\/>/)
+  assert.doesNotMatch(omml, /undefined/)
+  assert.doesNotMatch(omml, /<m:sty /)
+
+  const stray = '<m:r><m:rPr><m:nor/><m:sty m:val="undefined"/></m:rPr><m:t>d</m:t></m:r>'
+  assert.equal(fixOmml(stray), '<m:r><m:rPr><m:nor/></m:rPr><m:t>d</m:t></m:r>')
 })
 
 test('temml’s mpadded is rewritten to mrow, so mathml2omml no longer warns', () => {

@@ -144,11 +144,33 @@ export function fillOperands(root: XmlNode): number {
   return filled
 }
 
+/**
+ * mathml2omml writes `<m:sty m:val="undefined"/>` next to `<m:nor/>` for a
+ * `mathvariant="normal"` identifier. `undefined` is not a style name; `m:nor`
+ * already says "upright", so the stray node is removed rather than left for
+ * Word to interpret.
+ */
+export function dropUndefinedStyle(root: XmlNode): number {
+  let removed = 0
+  root.children = root.children.filter((child) => {
+    if (typeof child === 'string') return true
+    if (child.tag === 'm:sty' && /\bm:val="undefined"/.test(child.attrs)) {
+      removed += 1
+      return false
+    }
+    return true
+  })
+  for (const child of root.children) {
+    if (typeof child !== 'string') removed += dropUndefinedStyle(child)
+  }
+  return removed
+}
+
 /** `<m:oMath>…</m:oMath>` with every big operator's operand put back inside. */
 export function fixOmml(omml: string): string {
   const tree = parseXml(omml)
-  const filled = fillOperands(tree)
-  return filled ? serializeXml(tree) : omml
+  const changes = fillOperands(tree) + dropUndefinedStyle(tree)
+  return changes ? serializeXml(tree) : omml
 }
 
 /**
@@ -166,6 +188,28 @@ export function stripMpadded(mathml: string): string {
 }
 
 /**
+ * A multi-letter `<mi>` is upright by MathML's own rule, but mathml2omml only
+ * learns that from `mathvariant="normal"`; temml leaves the attribute off, so
+ * `\mathrm{pre}` would reach Word as italic letters. Function names are the
+ * exception: they are followed by U+2061 (invisible function application) and
+ * must stay bare, or the importer would read them back as `\mathrm{sin}`
+ * instead of `\sin`.
+ */
+export function markUpright(mathml: string): string {
+  return mathml.replace(
+    /<mi(\s[^>]*)?>([^<]*)<\/mi>(?!\s*<mo[^>]*>\u2061<\/mo>)/g,
+    (whole, attrs: string | undefined, text: string) => {
+      if (attrs && /\bmathvariant=/.test(attrs)) return whole
+      if (text.trim().length < 2) return whole
+      // Mathematical alphanumerics (𝐚, 𝔸) already carry their style in the
+      // code point; marking them normal would fight the glyph.
+      if (/[\u{1D400}-\u{1D7FF}]/u.test(text)) return whole
+      return `<mi${attrs ?? ''} mathvariant="normal">${text}</mi>`
+    }
+  )
+}
+
+/**
  * LaTeX → OMML, or null when the source is not something temml can parse.
  *
  * Returning null rather than throwing is what lets the writer keep the LaTeX
@@ -174,7 +218,7 @@ export function stripMpadded(mathml: string): string {
  */
 export function latexToOmml(latex: string): string | null {
   try {
-    const mathml = stripMpadded(temml.renderToString(latex, { throwOnError: true, displayMode: false }))
+    const mathml = markUpright(stripMpadded(temml.renderToString(latex, { throwOnError: true, displayMode: false })))
     return fixOmml(mml2omml(mathml))
   } catch {
     return null
