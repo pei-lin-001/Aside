@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "electron-vite dev --watch",
     "build": "electron-vite build",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"tests/**/*.test.mjs\"",
     "e2e": "pnpm -s e2e:build && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-concurrency=1 e2e/*.e2e.mjs",
     "e2e:build": "electron-vite build --outDir out-e2e",
     "typecheck": "tsc --noEmit",
