@@ -152,6 +152,20 @@ export function fixOmml(omml: string): string {
 }
 
 /**
+ * `mpadded` is a MathML layout hint mathml2omml 0.5.0 does not know: it warns
+ * ("Type not supported: mpadded") for every temml `\mathrm{…}` or stretchy
+ * delimiter. The element only carries spacing, and its children are kept by
+ * the converter anyway, so it is replaced with an equivalent `mrow` before the
+ * conversion. Done on the tag only: attributes such as `lspace` have no OMML
+ * counterpart.
+ */
+export function stripMpadded(mathml: string): string {
+  // Rename the tag only: attributes and the self-closing slash stay, so the
+  // result is still well-formed MathML.
+  return mathml.replace(/<(\/?)(mpadded)(?=[\s/>])/g, '<$1mrow')
+}
+
+/**
  * LaTeX → OMML, or null when the source is not something temml can parse.
  *
  * Returning null rather than throwing is what lets the writer keep the LaTeX
@@ -160,7 +174,7 @@ export function fixOmml(omml: string): string {
  */
 export function latexToOmml(latex: string): string | null {
   try {
-    const mathml = temml.renderToString(latex, { throwOnError: true, displayMode: false })
+    const mathml = stripMpadded(temml.renderToString(latex, { throwOnError: true, displayMode: false }))
     return fixOmml(mml2omml(mathml))
   } catch {
     return null

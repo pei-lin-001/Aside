@@ -1,0 +1,1297 @@
+/**
+ * document.xml → the manuscript schema.
+ *
+ * The export direction is lossless by construction (styles, fields, OMML); this
+ * direction is lossy on purpose: appearance is dropped, and only the structure
+ * the schema can express survives. The mapping, in one place:
+ *
+ * | Word                                     | Manuscript                         |
+ * |------------------------------------------|------------------------------------|
+ * | Title / Heading 1–3 / outlineLvl          | title / heading(level 1–3)         |
+ * | w:p                                       | paragraph                          |
+ * | w:numPr + numbering.xml                   | bullet_list / ordered_list         |
+ * | w:tbl + gridSpan / vMerge                 | table_block with merges            |
+ * | w:drawing / a:blip                        | figure + image (assets/)           |
+ * | m:oMathPara / display equation paragraph  | math_display                       |
+ * | m:oMath in a sentence                     | math_inline                        |
+ * | w:footnoteReference + footnotes.xml       | footnote                           |
+ *
+ * Things that cannot be represented are resolved, not thrown on:
+ * tracked insertions are accepted, deletions dropped, fields replaced by their
+ * shown text (SEQ dropped, REF shown flat), text boxes and content controls
+ * read as ordinary paragraphs. Each of those that loses something is counted
+ * into `warnings`.
+ */
+import { newId } from '../../../../shared/writing/schema/schema.ts'
+import { imageKind, imageSize } from '../../export/word/assets.ts'
+import {
+  NS,
+  attr,
+  descendants,
+  elementChildren,
+  kid,
+  kids,
+  onOff,
+  wAttr,
+  wVal,
+  type El
+} from './dom.ts'
+import { readNumPr, type NumberingTable } from './numbering.ts'
+import { formulaLatex } from './omml.ts'
+import { partXml, readMedia, sha256Hex, type Package, type Relationship } from './package.ts'
+import { classifyParagraph, resolveStyle, type ParagraphStyle, type StyleInfo } from './styles.ts'
+import type { ImportedAsset } from './types.ts'
+
+// ---------------------------------------------------------------------------
+// Shapes written into the manuscript JSON
+// ---------------------------------------------------------------------------
+
+export type MarkJson = { type: string; attrs?: Record<string, unknown> }
+
+export type InlineJson =
+  | { type: 'text'; text: string; marks?: MarkJson[] }
+  | { type: 'math_inline'; attrs: { latex: string } }
+  | { type: 'footnote'; attrs: { id: string }; content: BlockJson[] }
+
+export type BlockJson = Record<string, unknown> & { type: string; content?: unknown[] }
+
+export type CellJson = {
+  type: 'table_header' | 'table_cell'
+  attrs: { colspan: number; rowspan: number; colwidth: null }
+  content: BlockJson[]
+}
+
+interface ImageJson {
+  src: string
+  alt: string
+  width: number
+  height: number
+}
+
+type InlinePiece = { kind: 'inline'; node: InlineJson } | { kind: 'image'; image: ImageJson }
+
+interface ListInfo {
+  kind: 'bullet' | 'ordered'
+  /** Raw nesting depth from `w:ilvl`. */
+  level: number
+  numId: string
+  /** First number of this list, for ordered lists. */
+  order: number
+}
+
+interface RawParagraph {
+  type: 'paragraph'
+  style: ParagraphStyle
+  inline: InlineJson[]
+  /** Text only, for captions and heading-number stripping. */
+  text: string
+  list: ListInfo | null
+  /** A paragraph consumed as another block's caption. */
+  consumed?: boolean
+}
+
+interface Caption {
+  inline: InlineJson[]
+  text: string
+}
+
+interface RawFigure {
+  type: 'figure'
+  image: ImageJson
+  caption: Caption | null
+}
+
+interface RawTable {
+  type: 'table'
+  grid: number[]
+  rows: CellJson[][]
+  caption: Caption | null
+}
+
+interface RawMath {
+  type: 'mathDisplay'
+  latex: string
+}
+
+type RawBlock = RawParagraph | RawFigure | RawTable | RawMath
+
+// ---------------------------------------------------------------------------
+// Warnings
+// ---------------------------------------------------------------------------
+
+const MESSAGE: Record<string, (count: number) => string> = {
+  revisions: (count) => `${count} 条修订已按接受处理`,
+  comments: (count) => `${count} 条批注已丢弃`,
+  crossrefs: (count) => `${count} 处交叉引用已转为文字`,
+  toc: (count) => `${count} 处目录已丢弃`,
+  headings: (count) => `${count} 个标题级别超过 3 级，已按 3 级处理`,
+  math: (count) => `${count} 条公式未能转换，已保留原文字`,
+  endnotes: (count) => `${count} 个尾注已丢弃`,
+  bibliography: (count) => `${count} 条参考文献条目已丢弃`,
+  media: (count) => `${count} 张图片未能读取`
+}
+
+/** Counts of things the import had to drop or flatten, in the order met. */
+export class Warnings {
+  private readonly counts = new Map<string, number>()
+
+  has(key: string): boolean {
+    return (this.counts.get(key) ?? 0) > 0
+  }
+
+  count(key: keyof typeof MESSAGE | string, amount = 1): void {
+    if (amount <= 0) return
+    this.counts.set(key, (this.counts.get(key) ?? 0) + amount)
+  }
+
+  toArray(): string[] {
+    return [...this.counts.entries()].map(([key, count]) => (MESSAGE[key] ?? (() => key))(count))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+/** Fields can span paragraphs (a TOC does), so their state is document-wide. */
+class FieldState {
+  private readonly stack: Array<{ instruction: string; phase: 'instruction' | 'result'; keep: boolean }> = []
+  /** Something in the paragraph being read was an instruction or a dropped result. */
+  private dropped = false
+
+  private readonly warnings: Warnings
+
+  constructor(warnings: Warnings) {
+    this.warnings = warnings
+  }
+
+  char(type: string | null): void {
+    if (type === 'begin') this.stack.push({ instruction: '', phase: 'instruction', keep: true })
+    else if (type === 'separate') {
+      const frame = this.stack[this.stack.length - 1]
+      if (frame) {
+        frame.phase = 'result'
+        frame.keep = this.decide(frame.instruction)
+      }
+    } else if (type === 'end') this.stack.pop()
+  }
+
+  instruction(text: string): void {
+    const frame = this.stack[this.stack.length - 1]
+    if (frame && frame.phase === 'instruction') frame.instruction += text
+  }
+
+  /** True while the text is instruction, or inside a field whose result is dropped. */
+  get dropping(): boolean {
+    return this.stack.some((frame) => frame.phase === 'instruction' || !frame.keep)
+  }
+
+  beginParagraph(): void {
+    this.dropped = false
+  }
+
+  /** Whether this paragraph lost text to a field, so an empty one is not content. */
+  endParagraph(): boolean {
+    const dropped = this.dropped
+    this.dropped = false
+    return dropped
+  }
+
+  /** For `w:fldSimple`, which has its instruction on the element and its result as children. */
+  keepSimple(instruction: string): boolean {
+    return this.decide(instruction)
+  }
+
+  private decide(instruction: string): boolean {
+    const code = instruction.trim().toUpperCase()
+    if (/^SEQ\b/.test(code)) {
+      this.dropped = true
+      return false
+    }
+    if (/^TOC\b/.test(code)) {
+      this.dropped = true
+      this.warnings.count('toc')
+      return false
+    }
+    if (/^(REF|PAGEREF|NOTEREF)\b/.test(code)) {
+      // The number is kept as text; the bookmark it pointed at is gone.
+      this.warnings.count('crossrefs')
+      return true
+    }
+    return true
+  }
+}
+
+export interface ImportState {
+  pkg: Package
+  styles: Map<string, StyleInfo>
+  numbering: NumberingTable
+  rels: Map<string, Relationship>
+  warnings: Warnings
+  assets: AssetStore
+  footnotes: Map<number, El>
+  fields: FieldState
+  /** Word numbering counters, keyed by numId:ilvl, so a restarted list keeps its start. */
+  listCounters: Map<string, number>
+  /** True when at least one heading carried the number the plan would print. */
+  strippedHeading: boolean
+  /** Per-level heading counters, for recognising and stripping "1.1" prefixes. */
+  headingCounters: number[]
+  footnoteDepth: number
+}
+
+class AssetStore {
+  private readonly byHash = new Map<string, ImportedAsset>()
+
+  add(bytes: Uint8Array, ext: string): string {
+    const hash = sha256Hex(bytes)
+    const existing = this.byHash.get(hash)
+    if (existing) return existing.src
+    const clean = ext && /^[a-z0-9]{1,5}$/i.test(ext) ? ext.toLowerCase() : (imageKind(bytes) ?? 'img')
+    const src = `assets/${hash.slice(0, 16)}.${clean}`
+    this.byHash.set(hash, { src, data: bytes })
+    return src
+  }
+
+  list(): ImportedAsset[] {
+    return [...this.byHash.values()]
+  }
+}
+
+export function createState(input: {
+  pkg: Package
+  styles: Map<string, StyleInfo>
+  numbering: NumberingTable
+  rels: Map<string, Relationship>
+  footnotes: Map<number, El>
+}): ImportState {
+  const warnings = new Warnings()
+  return {
+    ...input,
+    warnings,
+    assets: new AssetStore(),
+    fields: new FieldState(warnings),
+    listCounters: new Map(),
+    strippedHeading: false,
+    headingCounters: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+    footnoteDepth: 0
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Blocks
+// ---------------------------------------------------------------------------
+
+/** All block-level entries of a container (`w:body`, a cell, a footnote). */
+export function readBlocks(container: El, state: ImportState): RawBlock[] {
+  const out: RawBlock[] = []
+  for (const child of elementChildren(container)) {
+    const ns = child.namespaceURI
+    // `mc:Choice` and `mc:Fallback` describe the same content twice; read the
+    // first available one or a text box would be imported twice.
+    if (ns === NS.mc) {
+      if (child.localName === 'Choice' || child.localName === 'Fallback') out.push(...readBlocks(child, state))
+      else if (child.localName === 'AlternateContent') {
+        const picked =
+          elementChildren(child).find((grand) => grand.localName === 'Choice') ??
+          elementChildren(child).find((grand) => grand.localName === 'Fallback')
+        if (picked) out.push(...readBlocks(picked, state))
+      }
+      continue
+    }
+    if (ns && ns !== NS.w) continue
+    switch (child.localName) {
+      case 'p':
+        out.push(...readParagraph(child, state))
+        break
+      case 'tbl':
+        out.push(readTable(child, state))
+        break
+      case 'sdt': {
+        const content = kid(child, NS.w, 'sdtContent')
+        if (content) out.push(...readBlocks(content, state))
+        break
+      }
+      case 'customXml':
+      case 'smartTag':
+      case 'ins':
+      case 'moveTo':
+        out.push(...readBlocks(child, state))
+        break
+      case 'del':
+      case 'moveFrom':
+        // Deleted paragraphs and runs are dropped; counted before the walk.
+        break
+      case 'sectPr':
+      case 'altChunk':
+      case 'bookmarkStart':
+      case 'bookmarkEnd':
+        break
+      default:
+        if (elementChildren(child).some((grand) => grand.localName === 'p' || grand.localName === 'tbl')) {
+          out.push(...readBlocks(child, state))
+        }
+        break
+    }
+  }
+  return out
+}
+
+function isTocHeading(entry: RawParagraph): boolean {
+  return /^(?:toc heading|contents|目录)$/i.test(entry.style.name) || /^(?:目录|contents)$/i.test(entry.text.trim())
+}
+
+function readParagraph(p: El, state: ImportState): RawBlock[] {
+  state.fields.beginParagraph()
+  const droppingAtStart = state.fields.dropping
+  const pPr = kid(p, NS.w, 'pPr')
+  const styleId = wVal(kid(pPr, NS.w, 'pStyle'))
+  const outlineText = wVal(kid(pPr, NS.w, 'outlineLvl'))
+  const directOutline = outlineText === null || outlineText === '' ? null : Number(outlineText)
+  const style = classifyParagraph(state.styles, styleId, directOutline)
+  const styleInfo = resolveStyle(state.styles, styleId)
+  const numPr = readNumPr(pPr, styleInfo.numId)
+  const list = numPr ? listInfo(numPr, state) : null
+
+  const textboxes: El[] = []
+
+  // Display equations: Word marks them with `m:oMathPara`, and our own export
+  // writes them as a paragraph of the EquationBlock style (or a paragraph that
+  // holds nothing but the formula and its number).
+  const math = mathOutsideTextboxes(p)
+  const mathParas = math.filter((el) => el.localName === 'oMathPara')
+  const inlineMath = math.filter((el) => el.localName === 'oMath')
+  const isDisplay = mathParas.length > 0 || style.kind === 'equation' || (inlineMath.length > 0 && mathOnly(p))
+  if (isDisplay) {
+    const formulas = mathParas.length
+      ? mathParas.flatMap((para) => kids(para, NS.m, 'oMath'))
+      : inlineMath
+    const out: RawBlock[] = formulas.map((formula) => ({ type: 'mathDisplay', latex: mathLatex(formula, state) }))
+    collectTextboxes(p, textboxes)
+    for (const box of textboxes) out.push(...readBlocks(box, state))
+    state.fields.endParagraph()
+    return out
+  }
+
+  // A paragraph can hold text before and after a picture; the picture has to
+  // become its own figure block in between.
+  const pieces = readInline(p, state, [], textboxes)
+  const out: RawBlock[] = splitPieces(pieces, style, list)
+  for (const box of textboxes) out.push(...readBlocks(box, state))
+
+  // A paragraph that existed only to carry a field (a table-of-contents entry,
+  // a field instruction) would otherwise become an empty line.
+  const dropped = state.fields.endParagraph() || droppingAtStart || state.fields.dropping
+  if (!out.length && dropped) return []
+  if (out.length === 1 && out[0].type === 'paragraph' && out[0].inline.length === 0 && dropped) return []
+  return out.length ? out : [paragraphEntry([], style, list, '')]
+}
+
+function listInfo(numPr: { numId: string; ilvl: number }, state: ImportState): ListInfo | null {
+  const kind = state.numbering.kind(numPr.numId, numPr.ilvl)
+  if (!kind) return null
+  const level = state.numbering.level(numPr.numId, numPr.ilvl)
+  const start = level?.start ?? 1
+  let order = 0
+  if (kind === 'ordered') {
+    const key = `${numPr.numId}:${numPr.ilvl}`
+    const current = state.listCounters.get(key) ?? start - 1
+    order = current + 1
+    state.listCounters.set(key, order)
+    // A new item at a level restarts every level below it.
+    for (const existing of [...state.listCounters.keys()]) {
+      const [id, levelText] = existing.split(':')
+      if (id === numPr.numId && Number(levelText) > numPr.ilvl) state.listCounters.delete(existing)
+    }
+  }
+  return { kind, level: numPr.ilvl, numId: numPr.numId, order }
+}
+
+function paragraphEntry(
+  inline: InlineJson[],
+  style: ParagraphStyle,
+  list: ListInfo | null,
+  text: string
+): RawParagraph {
+  return { type: 'paragraph', style, inline, text, list }
+}
+
+function splitPieces(pieces: InlinePiece[], style: ParagraphStyle, list: ListInfo | null): RawBlock[] {
+  const out: RawBlock[] = []
+  let inline: InlineJson[] = []
+  const flush = (): void => {
+    if (!inline.length) return
+    out.push(paragraphEntry(inline, style, list, inlineText(inline)))
+    inline = []
+  }
+  for (const piece of pieces) {
+    if (piece.kind === 'image') {
+      flush()
+      out.push({ type: 'figure', image: piece.image, caption: null })
+      continue
+    }
+    inline.push(piece.node)
+  }
+  flush()
+  return out
+}
+
+
+/**
+ * Every `w:t` outside math and outside fields: the test for "this paragraph is
+ * just an equation". Parentheses, digits (the number) and spaces do not count.
+ */
+function mathOnly(p: El): boolean {
+  const parts: string[] = []
+  const walk = (el: El, inField: boolean): void => {
+    for (const child of elementChildren(el)) {
+      if (child.namespaceURI === NS.m) continue
+      const field = inField || child.localName === 'fldSimple' || child.localName === 'instrText'
+      if (child.localName === 't' && !field) parts.push(child.textContent ?? '')
+      else walk(child, field)
+    }
+  }
+  walk(p, false)
+  return parts.join('').replace(/[\s　\t()（）\[\]{}\d.,，、]/g, '') === ''
+}
+
+/** `m:oMath`/`m:oMathPara` in this paragraph, but not those inside a text box,
+ *  whose content is read as its own blocks afterwards. */
+function mathOutsideTextboxes(p: El): El[] {
+  const out: El[] = []
+  const walk = (el: El): void => {
+    for (const child of elementChildren(el)) {
+      if (child.localName === 'txbxContent') continue
+      if (child.namespaceURI === NS.m && (child.localName === 'oMath' || child.localName === 'oMathPara')) {
+        out.push(child)
+        continue
+      }
+      walk(child)
+    }
+  }
+  walk(p)
+  return out
+}
+
+function collectTextboxes(p: El, into: El[]): void {
+  for (const box of descendants(p, NS.w, 'txbxContent')) into.push(box)
+}
+
+// ---------------------------------------------------------------------------
+// Tables
+// ---------------------------------------------------------------------------
+
+function readTable(table: El, state: ImportState): RawTable {
+  const grid = kids(kid(table, NS.w, 'tblGrid'), NS.w, 'gridCol').map((col) => Number(wAttr(col, 'w') ?? 0))
+  const rows: CellJson[][] = []
+  /** The vertical merge covering each column, while it is open. */
+  const open: Array<{ cell: CellJson; lastRow: number; span: number } | null> = []
+
+  for (const rowElement of kids(table, NS.w, 'tr')) {
+    const rowIndex = rows.length
+    const header = onOff(kid(kid(rowElement, NS.w, 'trPr'), NS.w, 'tblHeader'))
+    const cells: CellJson[] = []
+    let column = 0
+    for (const cellElement of kids(rowElement, NS.w, 'tc')) {
+      const tcPr = kid(cellElement, NS.w, 'tcPr')
+      const span = Math.max(1, Number(wVal(kid(tcPr, NS.w, 'gridSpan')) ?? 1))
+      const vMergeElement = kid(tcPr, NS.w, 'vMerge')
+      const vMerge = vMergeElement ? (wVal(vMergeElement) ?? 'continue') : null
+
+      if (vMerge === 'continue') {
+        const merge = open[column]
+        if (merge) {
+          if (merge.lastRow < rowIndex) {
+            merge.cell.attrs.rowspan += 1
+            merge.lastRow = rowIndex
+          }
+        } else {
+          // A continuation without a start: keep the grid rectangular with an
+          // empty cell instead of shifting every column after it.
+          cells.push(cellJson(header, span, []))
+        }
+        column += span
+        continue
+      }
+
+      const cellEntries = readBlocks(cellElement, state)
+      pairCaptions(cellEntries)
+      const content = buildBlocks(cellEntries, state)
+      const cell = cellJson(header, span, asCellContent(content))
+      cells.push(cell)
+      if (vMerge === 'restart') {
+        for (let offset = 0; offset < span; offset += 1) open[column + offset] = { cell, lastRow: rowIndex, span }
+      }
+      column += span
+    }
+    rows.push(cells)
+    while (grid.length < column) grid.push(100)
+  }
+
+  if (!grid.length) grid.push(...Array.from({ length: Math.max(1, rows[0]?.length ?? 1) }, () => 100))
+  return { type: 'table', grid, rows, caption: null }
+}
+
+function cellJson(header: boolean, colspan: number, content: BlockJson[]): CellJson {
+  return {
+    type: header ? 'table_header' : 'table_cell',
+    attrs: { colspan, rowspan: 1, colwidth: null },
+    content
+  }
+}
+
+/** A cell's content must start with a paragraph (`paragraph block*`). */
+function asCellContent(blocks: BlockJson[]): BlockJson[] {
+  if (!blocks.length) return [{ type: 'paragraph' }]
+  if (blocks[0].type === 'paragraph') return blocks
+  return [{ type: 'paragraph' }, ...blocks]
+}
+
+// ---------------------------------------------------------------------------
+// Figures and captions
+// ---------------------------------------------------------------------------
+
+function readImage(drawing: El, embed: string, state: ImportState): ImageJson | null {
+  const media = readMedia(state.pkg, state.rels, embed, 'word/document.xml')
+  if (!media) {
+    state.warnings.count('media')
+    return null
+  }
+  const src = state.assets.add(media.bytes, media.ext)
+  return { src, alt: altText(drawing), ...imageDimensions(drawing, media.bytes) }
+}
+
+function imageDimensions(el: El, bytes: Uint8Array): { width: number; height: number } {
+  // 914400 EMU per inch, 96 CSS pixels per inch.
+  const extent = descendants(el, NS.wp, 'extent')[0]
+  if (extent) {
+    const cx = Number(extent.getAttribute('cx') ?? 0)
+    const cy = Number(extent.getAttribute('cy') ?? 0)
+    if (cx > 0 && cy > 0) return { width: Math.round(cx / 9525), height: Math.round(cy / 9525) }
+  }
+  const natural = imageSize(bytes)
+  return natural ? { width: natural.width, height: natural.height } : { width: 0, height: 0 }
+}
+
+function altText(drawing: El): string {
+  const docPr = descendants(drawing, NS.wp, 'docPr')[0]
+  const name = descendants(drawing, NS.pic, 'cNvPr')[0]
+  return docPr?.getAttribute('descr') || docPr?.getAttribute('name') || name?.getAttribute('descr') || ''
+}
+
+// ---------------------------------------------------------------------------
+// Inline
+// ---------------------------------------------------------------------------
+
+function readInline(
+  container: El,
+  state: ImportState,
+  baseMarks: MarkJson[],
+  textboxes: El[]
+): InlinePiece[] {
+  const pieces: InlinePiece[] = []
+  walkInline(container, state, baseMarks, textboxes, pieces)
+  return pieces
+}
+
+function walkInline(
+  container: El,
+  state: ImportState,
+  marks: MarkJson[],
+  textboxes: El[],
+  pieces: InlinePiece[]
+): void {
+  for (const child of elementChildren(container)) {
+    const ns = child.namespaceURI
+    if (ns === NS.m) {
+      if (state.fields.dropping) continue
+      if (child.localName === 'oMath') addMath(child, pieces, state)
+      // `m:oMathPara` is handled as a display block by readParagraph.
+      continue
+    }
+    if (ns === NS.mc) {
+      if (child.localName === 'Choice' || child.localName === 'Fallback') {
+        walkInline(child, state, marks, textboxes, pieces)
+      } else if (child.localName === 'AlternateContent') {
+        const picked =
+          elementChildren(child).find((grand) => grand.localName === 'Choice') ??
+          elementChildren(child).find((grand) => grand.localName === 'Fallback')
+        if (picked) walkInline(picked, state, marks, textboxes, pieces)
+      }
+      continue
+    }
+    if (ns && ns !== NS.w) continue
+    switch (child.localName) {
+      case 'r':
+        readRun(child, state, marks, textboxes, pieces)
+        break
+      case 'fldSimple': {
+        const instruction = wAttr(child, 'instr') ?? ''
+        if (!state.fields.keepSimple(instruction)) break
+        walkInline(child, state, marks, textboxes, pieces)
+        break
+      }
+      case 'del':
+      case 'moveFrom':
+        break
+      case 'ins':
+      case 'moveTo':
+      case 'smartTag':
+      case 'customXml':
+      case 'dir':
+      case 'bdo':
+        walkInline(child, state, marks, textboxes, pieces)
+        break
+      case 'hyperlink': {
+        const id = attr(child, NS.docRel, 'id', 'r')
+        const rel = id ? state.rels.get(id) : undefined
+        const href = rel && rel.external ? rel.target : null
+        const linkMarks = href ? withMark(marks, { type: 'link', attrs: { href } }) : marks
+        walkInline(child, state, linkMarks, textboxes, pieces)
+        break
+      }
+      case 'sdt': {
+        const content = kid(child, NS.w, 'sdtContent')
+        if (content) walkInline(content, state, marks, textboxes, pieces)
+        break
+      }
+      case 'drawing':
+      case 'pict':
+        addDrawing(child, state, textboxes, pieces)
+        break
+      case 't':
+        if (!state.fields.dropping) appendText(pieces, child.textContent ?? '', marks)
+        break
+      case 'txbxContent':
+        // Handled through the drawing that owns it, so its paragraphs stay
+        // outside this one.
+        break
+      case 'bookmarkStart':
+      case 'bookmarkEnd':
+      case 'commentRangeStart':
+      case 'commentRangeEnd':
+      case 'commentReference':
+      case 'proofErr':
+      case 'permStart':
+      case 'permEnd':
+      case 'lastRenderedPageBreak':
+      case 'noProof':
+        break
+      default:
+        if (elementChildren(child).length) walkInline(child, state, marks, textboxes, pieces)
+        break
+    }
+  }
+}
+
+function readRun(
+  run: El,
+  state: ImportState,
+  baseMarks: MarkJson[],
+  textboxes: El[],
+  pieces: InlinePiece[]
+): void {
+  const marks = runMarks(state, kid(run, NS.w, 'rPr'), baseMarks)
+  for (const child of elementChildren(run)) {
+    switch (child.localName) {
+      case 't':
+        if (!state.fields.dropping) appendText(pieces, child.textContent ?? '', marks)
+        break
+      case 'tab':
+      case 'cr':
+        if (!state.fields.dropping) appendText(pieces, ' ', marks)
+        break
+      case 'br': {
+        // A page or column break is layout, not content: no character for it.
+        const kind = wAttr(child, 'type')
+        if (kind === 'page' || kind === 'column') break
+        if (!state.fields.dropping) appendText(pieces, ' ', marks)
+        break
+      }
+      case 'noBreakHyphen':
+        if (!state.fields.dropping) appendText(pieces, '-', marks)
+        break
+      case 'sym': {
+        if (state.fields.dropping) break
+        const code = Number.parseInt(wAttr(child, 'char') ?? '', 16)
+        if (Number.isFinite(code)) appendText(pieces, String.fromCodePoint(code), marks)
+        break
+      }
+      case 'footnoteReference': {
+        if (state.fields.dropping) break
+        const note = footnoteNode(Number(wAttr(child, 'id') ?? 0), state)
+        if (note) pieces.push({ kind: 'inline', node: note })
+        break
+      }
+      case 'endnoteReference':
+        if (!state.fields.dropping) state.warnings.count('endnotes')
+        break
+      case 'drawing':
+      case 'pict':
+        addDrawing(child, state, textboxes, pieces)
+        break
+      case 'fldChar':
+        state.fields.char(wAttr(child, 'fldCharType'))
+        break
+      case 'instrText':
+        state.fields.instruction(child.textContent ?? '')
+        break
+      case 'fldSimple': {
+        const instruction = wAttr(child, 'instr') ?? ''
+        if (state.fields.keepSimple(instruction)) walkInline(child, state, marks, textboxes, pieces)
+        break
+      }
+      case 'object':
+      case 'rPr':
+      case 'footnoteRef':
+      case 'endnoteRef':
+      case 'separator':
+      case 'continuationSeparator':
+      case 'instr':
+        break
+      default:
+        if (elementChildren(child).length) walkInline(child, state, marks, textboxes, pieces)
+        break
+    }
+  }
+}
+
+function addMath(math: El, pieces: InlinePiece[], state: ImportState): void {
+  pieces.push({ kind: 'inline', node: { type: 'math_inline', attrs: { latex: mathLatex(math, state) } } })
+}
+
+function mathLatex(math: El, state: ImportState): string {
+  const { latex, failed } = formulaLatex(math)
+  if (failed) state.warnings.count('math')
+  return latex
+}
+
+function addDrawing(drawing: El, state: ImportState, textboxes: El[], pieces: InlinePiece[]): void {
+  for (const box of descendants(drawing, NS.w, 'txbxContent')) textboxes.push(box)
+  if (state.fields.dropping) return
+  const blip = descendants(drawing, NS.a, 'blip')[0]
+  const vmlImage = descendants(drawing, NS.v, 'imagedata')[0]
+  const embed = blip
+    ? attr(blip, NS.docRel, 'embed', 'r')
+    : vmlImage
+      ? attr(vmlImage, NS.docRel, 'id', 'r')
+      : null
+  const image = embed ? readImage(drawing, embed, state) : null
+  if (!image) return
+  // VML shapes carry their size in the style attribute instead of wp:extent.
+  if (!image.width || !image.height) {
+    const shape = descendants(drawing, NS.v, 'shape')[0]
+    const size = shape ? vmlSize(shape) : null
+    if (size) {
+      image.width = size.width
+      image.height = size.height
+    }
+  }
+  pieces.push({ kind: 'image', image })
+}
+
+function vmlSize(shape: El): { width: number; height: number } | null {
+  const style = shape.getAttribute('style') ?? ''
+  const width = /(?:^|;)\s*width\s*:\s*([\d.]+)\s*pt/i.exec(style)
+  const height = /(?:^|;)\s*height\s*:\s*([\d.]+)\s*pt/i.exec(style)
+  if (!width || !height) return null
+  // 1 pt = 4/3 CSS pixels.
+  return { width: Math.round((Number(width[1]) * 4) / 3), height: Math.round((Number(height[1]) * 4) / 3) }
+}
+
+function appendText(pieces: InlinePiece[], text: string, marks: MarkJson[]): void {
+  if (!text) return
+  const last = pieces[pieces.length - 1]
+  if (last && last.kind === 'inline' && last.node.type === 'text' && sameMarks(last.node.marks, marks)) {
+    last.node.text += text
+    return
+  }
+  pieces.push({ kind: 'inline', node: marks.length ? { type: 'text', text, marks } : { type: 'text', text } })
+}
+
+function sameMarks(a: MarkJson[] | undefined, b: MarkJson[]): boolean {
+  const left = a ?? []
+  if (left.length !== b.length) return false
+  return JSON.stringify(left) === JSON.stringify(b)
+}
+
+function withMark(marks: MarkJson[], mark: MarkJson): MarkJson[] {
+  return marks.some((existing) => existing.type === mark.type) ? marks : [...marks, mark]
+}
+
+const MONOSPACE = new Set([
+  'consolas',
+  'courier',
+  'courier new',
+  'menlo',
+  'monaco',
+  'sf mono',
+  'source code pro',
+  'fira code',
+  'jetbrains mono',
+  'cascadia code',
+  'cascadia mono',
+  'lucida console',
+  'roboto mono',
+  'inconsolata',
+  'ubuntu mono',
+  'dejavu sans mono',
+  'pt mono'
+])
+
+function runMarks(state: ImportState, rPr: El | null, base: MarkJson[]): MarkJson[] {
+  if (!rPr) return base
+  let marks = base
+  if (onOff(kid(rPr, NS.w, 'b'))) marks = withMark(marks, { type: 'strong' })
+  if (onOff(kid(rPr, NS.w, 'i'))) marks = withMark(marks, { type: 'em' })
+  const align = wVal(kid(rPr, NS.w, 'vertAlign'))
+  if (align === 'superscript') marks = withMark(marks, { type: 'sup' })
+  if (align === 'subscript') marks = withMark(marks, { type: 'sub' })
+
+  const styleId = wVal(kid(rPr, NS.w, 'rStyle'))
+  const styleName = styleId ? (state.styles.get(styleId)?.name ?? '') : ''
+  if (/^(strong|加粗|粗体)$/i.test(styleName) || /^strong$/i.test(styleId ?? '')) {
+    marks = withMark(marks, { type: 'strong' })
+  }
+  if (/^(emphasis|强调)$/i.test(styleName) || /^emphasis$/i.test(styleId ?? '')) {
+    marks = withMark(marks, { type: 'em' })
+  }
+  const codeStyle = /^(code|code char|html code|inline code)$/i.test(styleName) || /^code$/i.test(styleId ?? '')
+  const fonts = kid(rPr, NS.w, 'rFonts')
+  const font = (wAttr(fonts, 'ascii') ?? wAttr(fonts, 'hAnsi') ?? '').toLowerCase()
+  if (codeStyle || MONOSPACE.has(font)) marks = withMark(marks, { type: 'code' })
+  return marks
+}
+
+// ---------------------------------------------------------------------------
+// Footnotes
+// ---------------------------------------------------------------------------
+
+function footnoteNode(noteId: number, state: ImportState): InlineJson | null {
+  const note = state.footnotes.get(noteId)
+  if (!note || state.footnoteDepth > 2) return null
+  state.footnoteDepth += 1
+  let blocks: BlockJson[] = []
+  try {
+    const entries = readBlocks(note, state)
+    pairCaptions(entries)
+    blocks = buildBlocks(entries, state)
+  } finally {
+    state.footnoteDepth -= 1
+  }
+  const content = toParagraphs(blocks)
+  return {
+    type: 'footnote',
+    attrs: { id: newId('fn') },
+    content: content.length ? content : [emptyParagraph()]
+  }
+}
+
+/** Footnote content is `paragraph+`: flatten anything else the note held. */
+function toParagraphs(blocks: BlockJson[]): BlockJson[] {
+  const out: BlockJson[] = []
+  for (const block of blocks) {
+    if (block.type === 'paragraph') out.push(block)
+    else if (block.type === 'bullet_list' || block.type === 'ordered_list') {
+      for (const item of (block.content ?? []) as BlockJson[]) {
+        if (item.type === 'list_item') out.push(...toParagraphs((item.content ?? []) as BlockJson[]))
+      }
+    } else if (block.type === 'blockquote') out.push(...((block.content ?? []) as BlockJson[]))
+    else if (block.type === 'code_block') {
+      const text = ((block.content ?? []) as Array<{ text?: string }>).map((node) => node.text ?? '').join('')
+      out.push({ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] })
+    } else if (block.type === 'math_display') {
+      const attrs = block.attrs as { latex?: string }
+      out.push({ type: 'paragraph', content: [{ type: 'math_inline', attrs: { latex: attrs.latex ?? '' } }] })
+    }
+    // Tables and figures cannot live in a footnote; their text is dropped with
+    // the block, which is the honest outcome for `paragraph+` content.
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// Building blocks
+// ---------------------------------------------------------------------------
+
+export function buildBlocks(entries: RawBlock[], state: ImportState): BlockJson[] {
+  const blocks: BlockJson[] = []
+  let index = 0
+  while (index < entries.length) {
+    const entry = entries[index]
+    switch (entry.type) {
+      case 'paragraph': {
+        if (entry.consumed) {
+          index += 1
+          break
+        }
+        // Word gives auto-numbered headings a `w:numPr`; they are headings, not
+        // list items, so the style has to win over the numbering here. A list
+        // item that happens to use a heading style is rare and reads worse.
+        if (entry.style.kind === 'heading') {
+          blocks.push(headingNode(entry, state))
+          index += 1
+          break
+        }
+        if (entry.list) {
+          const run = collectList(entries, index)
+          blocks.push(...buildList(run.items))
+          index = run.next
+          break
+        }
+        if (entry.style.kind === 'code') {
+          const run = collectParagraphs(entries, index, (candidate) => candidate.style.kind === 'code')
+          const text = run.items.map((item) => item.text).join('\n')
+          blocks.push({
+            type: 'code_block',
+            attrs: { lang: '' },
+            content: text ? [{ type: 'text', text }] : []
+          })
+          index = run.next
+          break
+        }
+        if (entry.style.kind === 'quote') {
+          const run = collectParagraphs(entries, index, (candidate) => candidate.style.kind === 'quote')
+          blocks.push({
+            type: 'blockquote',
+            content: run.items.map((item) => ({ type: 'paragraph', content: item.inline }))
+          })
+          index = run.next
+          break
+        }
+        if (entry.style.kind === 'bibliography') {
+          // The reference list is derived from citations on export; importing
+          // it as body text would duplicate it.
+          state.warnings.count('bibliography')
+          index += 1
+          break
+        }
+        blocks.push({ type: 'paragraph', content: entry.inline })
+        index += 1
+        break
+      }
+      case 'mathDisplay':
+        blocks.push({ type: 'math_display', attrs: { id: newId('eq'), latex: entry.latex } })
+        index += 1
+        break
+      case 'figure':
+        blocks.push(figureNode(entry))
+        index += 1
+        break
+      case 'table': {
+        // A table without rows or cells cannot satisfy `table_row+`; Word never
+        // writes one, but a damaged package should not fail the whole import.
+        const rows = entry.rows.filter((cells) => cells.length > 0)
+        blocks.push(rows.length ? tableNode({ ...entry, rows }) : emptyParagraph())
+        index += 1
+        break
+      }
+      default:
+        index += 1
+        break
+    }
+  }
+  return blocks
+}
+
+function collectParagraphs(
+  entries: RawBlock[],
+  start: number,
+  match: (entry: RawParagraph) => boolean
+): { items: RawParagraph[]; next: number } {
+  const items: RawParagraph[] = []
+  let index = start
+  while (index < entries.length) {
+    const entry = entries[index]
+    if (entry.type !== 'paragraph' || entry.consumed || !match(entry)) break
+    items.push(entry)
+    index += 1
+  }
+  return { items, next: index }
+}
+
+function collectList(entries: RawBlock[], start: number): { items: RawParagraph[]; next: number } {
+  return collectParagraphs(entries, start, (entry) => entry.list !== null)
+}
+
+function buildList(items: RawParagraph[]): BlockJson[] {
+  // Word's `w:ilvl` may jump (a level-2 item directly under a level-0 one);
+  // the schema nests one level at a time.
+  let previous = 0
+  const clamped = items.map((item, index) => {
+    const level = index === 0 ? 0 : Math.min(item.list!.level, previous + 1)
+    previous = level
+    return { item, level }
+  })
+  return listNodesAt(clamped, 0)
+}
+
+/** A list item, plus the items nested under it, as `list_item` content. */
+function listNodesAt(items: Array<{ item: RawParagraph; level: number }>, level: number): BlockJson[] {
+  const nodes: BlockJson[] = []
+  let index = 0
+  while (index < items.length) {
+    const current = items[index]
+    if (current.level !== level) {
+      index += 1
+      continue
+    }
+    const list = current.item.list!
+    const node: BlockJson = {
+      type: list.kind === 'ordered' ? 'ordered_list' : 'bullet_list',
+      content: []
+    }
+    if (list.kind === 'ordered') node.attrs = { order: list.order }
+    // The same list continues until its kind or its numbering id changes; a
+    // second numbered list restarts with its own `w:num`.
+    while (index < items.length && items[index].level === level && sameList(items[index].item.list!, list)) {
+      const item = items[index]
+      index += 1
+      const content: BlockJson[] = [{ type: 'paragraph', content: item.item.inline }]
+      const deeperStart = index
+      while (index < items.length && items[index].level > level) index += 1
+      if (index > deeperStart) {
+        content.push(...listNodesAt(items.slice(deeperStart, index), level + 1))
+      }
+      node.content!.push({ type: 'list_item', content })
+    }
+    nodes.push(node)
+  }
+  return nodes
+}
+
+function sameList(a: ListInfo, b: ListInfo): boolean {
+  return a.kind === b.kind && a.numId === b.numId
+}
+
+function headingNode(entry: RawParagraph, state: ImportState): BlockJson {
+  const level = Math.max(1, Math.min(entry.style.level, 9))
+  const counters = state.headingCounters
+  counters[level - 1] += 1
+  for (let deeper = level; deeper < counters.length; deeper += 1) counters[deeper] = 0
+  const expected = counters.slice(0, level).join('.')
+  let inline = entry.inline
+  let text = entry.text
+  if (text.startsWith(expected)) {
+    const separator = /^[\s　]+/.exec(text.slice(expected.length))
+    if (separator) {
+      const strip = expected.length + separator[0].length
+      inline = stripInlinePrefix(inline, strip)
+      text = text.slice(strip)
+      state.strippedHeading = true
+    }
+  }
+  if (entry.style.level > 3) state.warnings.count('headings')
+  // A heading carrying Word numbering has no number in its text: the document
+  // is numbered, and the manuscript should keep numbering its headings.
+  if (entry.list && entry.list.kind === 'ordered') state.strippedHeading = true
+  return {
+    type: 'heading',
+    attrs: { level: Math.min(level, 3), id: newId('h') },
+    content: inline
+  }
+}
+
+function stripInlinePrefix(inline: InlineJson[], count: number): InlineJson[] {
+  let remaining = count
+  const out: InlineJson[] = []
+  for (const node of inline) {
+    if (remaining <= 0) {
+      out.push(node)
+      continue
+    }
+    if (node.type !== 'text') {
+      out.push(node)
+      continue
+    }
+    if (node.text.length <= remaining) {
+      remaining -= node.text.length
+      continue
+    }
+    out.push({ ...node, text: node.text.slice(remaining) })
+    remaining = 0
+  }
+  return out
+}
+
+function figureNode(entry: RawFigure): BlockJson {
+  const content: BlockJson[] = [{ type: 'image', attrs: entry.image }]
+  // Word writes a caption paragraph for every numbered figure, even when the
+  // author left the caption empty; an empty caption node would only add noise.
+  if (entry.caption && entry.caption.text.trim()) {
+    content.push({ type: 'figure_caption', content: entry.caption.inline })
+  }
+  return { type: 'figure', attrs: { id: newId('fig') }, content }
+}
+
+function tableNode(entry: RawTable): BlockJson {
+  return {
+    type: 'table_block',
+    attrs: { id: newId('tbl') },
+    content: [
+      { type: 'table_caption', content: entry.caption?.inline ?? [] },
+      {
+        type: 'table',
+        attrs: { grid: entry.grid },
+        content: entry.rows.map((cells) => ({ type: 'table_row', content: cells }))
+      }
+    ]
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Captions
+// ---------------------------------------------------------------------------
+
+const CAPTION_LABEL = /^(图|表|figure|table)(\s*[0-9]+(?:\.[0-9]+)*)?\s*[.．、:：]?\s*/i
+
+function captionKind(entry: RawParagraph, kind: 'figure' | 'table'): boolean {
+  if (entry.style.kind === 'caption') return true
+  const text = entry.text.trim()
+  if (!text) return false
+  if (kind === 'figure') return /^(图|figure)(\s|$)/i.test(text)
+  return /^(表|table)(\s|$)/i.test(text)
+}
+
+/** Attach the neighbouring caption paragraph to each figure and table. */
+export function pairCaptions(entries: RawBlock[]): void {
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]
+    if (entry.type !== 'figure' && entry.type !== 'table') continue
+    const before = index - 1
+    const after = index + 1
+    // Our export writes the table caption above its table and the figure
+    // caption below its picture; the other side is tried as a fallback.
+    const order = entry.type === 'table' ? [before, after] : [after, before]
+    for (const at of order) {
+      const candidate = entries[at]
+      if (!candidate || candidate.type !== 'paragraph' || candidate.consumed) continue
+      if (!captionKind(candidate, entry.type)) continue
+      entry.caption = cleanCaption(candidate)
+      candidate.consumed = true
+      break
+    }
+  }
+}
+
+function cleanCaption(entry: RawParagraph): Caption {
+  const text = entry.text
+  const match = CAPTION_LABEL.exec(text.trimStart())
+  const prefix = match ? match[0].length + (text.length - text.trimStart().length) : 0
+  const inline = prefix ? stripInlinePrefix(entry.inline, prefix) : entry.inline
+  const rest = text.slice(prefix).replace(/^\s+/, '')
+  return { inline: prefix ? trimLeadingSpace(inline) : inline, text: rest }
+}
+
+function trimLeadingSpace(inline: InlineJson[]): InlineJson[] {
+  return inline.map((node, index) => {
+    if (index !== 0 || node.type !== 'text') return node
+    return { ...node, text: node.text.replace(/^[\s　]+/, '') }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Text helpers and the document itself
+// ---------------------------------------------------------------------------
+
+function inlineText(inline: InlineJson[]): string {
+  return inline
+    .map((node) => (node.type === 'text' ? node.text : ''))
+    .join('')
+}
+
+function emptyParagraph(): BlockJson {
+  return { type: 'paragraph' }
+}
+
+export interface BuiltDocument {
+  doc: Record<string, unknown>
+  warnings: string[]
+  assets: ImportedAsset[]
+}
+
+/** Body DOM → the manuscript JSON object (not yet a PMNode). */
+export function buildManuscript(body: El, state: ImportState): BuiltDocument {
+  countAncillary(body, state)
+  const entries = readBlocks(body, state)
+  const titleEntry = entries.findIndex((entry) => entry.type === 'paragraph' && entry.style.kind === 'title')
+  let title: InlineJson[] | null = null
+  if (titleEntry >= 0) {
+    const entry = entries[titleEntry]
+    if (entry.type === 'paragraph' && inlineText(entry.inline).trim()) {
+      title = entry.inline
+      entries.splice(titleEntry, 1)
+    } else if (entry.type === 'paragraph') {
+      entry.consumed = true
+    }
+  }
+  pairCaptions(entries)
+  if (state.warnings.has('toc')) {
+    // The front-matter heading ("目录" / "Contents") belongs to the dropped
+    // list; keeping it would leave a heading over nothing.
+    const at = entries.findIndex((entry) => entry.type === 'paragraph' && isTocHeading(entry))
+    if (at >= 0) entries.splice(at, 1)
+  }
+  const blocks = buildBlocks(entries, state)
+  if (!blocks.length) blocks.push(emptyParagraph())
+
+  const lang = languageOf([title ?? [], ...blocks])
+  const doc: Record<string, unknown> = {
+    type: 'doc',
+    attrs: { lang, headingNumbering: state.strippedHeading },
+    content: [...(title ? [{ type: 'title', content: title }] : []), ...blocks]
+  }
+  return { doc, warnings: state.warnings.toArray(), assets: state.assets.list() }
+}
+
+/** Revisions and comments are counted before the walk, which drops them. */
+function countAncillary(body: El, state: ImportState): void {
+  const revisions = ['ins', 'del', 'moveTo', 'moveFrom'].reduce(
+    (sum, name) => sum + descendants(body, NS.w, name).length,
+    0
+  )
+  if (revisions) state.warnings.count('revisions', revisions)
+  const commentIds = new Set(
+    descendants(body, NS.w, 'commentRangeStart')
+      .map((el) => wAttr(el, 'id'))
+      .filter((id): id is string => Boolean(id))
+  )
+  if (!commentIds.size) {
+    for (const reference of descendants(body, NS.w, 'commentReference')) {
+      const id = wAttr(reference, 'id')
+      if (id) commentIds.add(id)
+    }
+  }
+  if (commentIds.size) state.warnings.count('comments', commentIds.size)
+}
+
+function languageOf(content: unknown[]): 'zh' | 'en' {
+  // Only prose counts: formulas, asset names and ids are ASCII in every
+  // document and would tilt a Chinese manuscript towards "en".
+  let cjk = 0
+  let latin = 0
+  const walk = (node: { type?: string; text?: unknown; content?: unknown[] } | null): void => {
+    if (!node) return
+    if (node.type === 'text' && typeof node.text === 'string') {
+      cjk += (node.text.match(/[\u3400-\u9fff]/g) ?? []).length
+      latin += (node.text.match(/[A-Za-z]/g) ?? []).length
+    }
+    for (const child of node.content ?? []) walk(child as { type?: string; text?: unknown; content?: unknown[] })
+  }
+  for (const node of content) walk(node as { type?: string; text?: unknown; content?: unknown[] })
+  return cjk >= latin ? 'zh' : 'en'
+}
+
+export function readFootnoteElements(pkg: Package): Map<number, El> {
+  const map = new Map<number, El>()
+  const xml = partXml(pkg, 'word/footnotes.xml')
+  const root = xml?.documentElement
+  if (!root) return map
+  for (const note of descendants(root, NS.w, 'footnote')) {
+    const id = Number(wAttr(note, 'id') ?? NaN)
+    // -1 and 0 are the separator paragraphs Word requires, not notes.
+    if (Number.isFinite(id) && id > 0) map.set(id, note)
+  }
+  return map
+}
+

@@ -5,7 +5,7 @@ import test from 'node:test'
 import { unzipSync, strFromU8 } from 'fflate'
 
 import { buildDocx, exportDocx } from '../../src/main/writing/export/word/index.ts'
-import { fixOmml, latexToOmml } from '../../src/main/writing/export/word/omml.ts'
+import { fixOmml, latexToOmml, stripMpadded } from '../../src/main/writing/export/word/omml.ts'
 import { fitImage, imageSize, loadImage } from '../../src/main/writing/export/word/assets.ts'
 import { paragraphStyles, STYLE_PRESETS, textWidthPx } from '../../src/main/writing/export/word/styles.ts'
 import { anchorName } from '../../src/shared/writing/citations/index.ts'
@@ -241,6 +241,28 @@ test('fixOmml moves a big operator operand in and leaves correct OMML alone', ()
   assert.ok(nested)
   assert.equal((nested.match(/<m:nary>/g) ?? []).length, 2)
   assert.ok(!nested.includes('<m:e/>'), 'every big operator has its operand')
+})
+
+test('temml’s mpadded is rewritten to mrow, so mathml2omml no longer warns', () => {
+  assert.equal(stripMpadded('<mpadded lspace="0"><mi>x</mi></mpadded>'), '<mrow lspace="0"><mi>x</mi></mrow>')
+  assert.equal(stripMpadded('<mpadded/>'), '<mrow/>')
+  assert.equal(stripMpadded('<mroot><mi>x</mi></mroot>'), '<mroot><mi>x</mi></mroot>', 'other elements untouched')
+
+  // These are the two fixture formulas that used to print
+  // "Type not supported: mpadded" from the converter on export.
+  const warn = console.warn
+  const seen = []
+  console.warn = (...args) => seen.push(args.join(' '))
+  try {
+    for (const latex of ['\\mathrm{pre}(\\cdot)', '\\left|\\{u\\in V\\}\\right|', '\\sqrt{\\pi}']) {
+      const omml = latexToOmml(latex)
+      assert.ok(omml, latex)
+      assert.ok(omml.includes('m:oMath'), latex)
+    }
+  } finally {
+    console.warn = warn
+  }
+  assert.deepEqual(seen, [], 'no converter warnings on stderr')
 })
 
 test('a formula that cannot convert keeps its LaTeX and adds one Chinese warning', async () => {
