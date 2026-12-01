@@ -1,0 +1,279 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import { generateTypst } from '../../src/main/writing/export/typst/source.ts'
+import { exportPdf, exportPdfWith, fontWarnings, pdfEnvironment } from '../../src/main/writing/export/typst/index.ts'
+import { translateMath } from '../../src/main/writing/export/typst/latexMath.ts'
+import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
+
+const FIXTURES = join(import.meta.dirname, '..', 'fixtures', 'writing')
+const ASSETS = join(FIXTURES, 'assets')
+const WORKSPACE = join(import.meta.dirname, '..', '..')
+
+function load(name) {
+  const file = JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8'))
+  const references = JSON.parse(
+    readFileSync(join(FIXTURES, `references-${name === 'en-paper' ? 'en' : 'zh'}.json`), 'utf8')
+  )
+  return { ...parseManuscript(file, references), references }
+}
+
+const inputOf = (name) => ({ ...load(name), assetsDir: ASSETS, baseName: name })
+
+function pageCount(pdf) {
+  // Typst writes the page tree count; `pdfinfo` would do the same, but tests
+  // should not depend on poppler being installed.
+  const text = Buffer.from(pdf).toString('latin1')
+  const counts = [...text.matchAll(/\/Count\s+(\d+)/g)].map((m) => Number(m[1]))
+  assert.ok(counts.length, 'the PDF has a page tree')
+  return Math.max(...counts)
+}
+
+// ---------------------------------------------------------------------------
+// Source generation
+// ---------------------------------------------------------------------------
+
+test('the prelude sets Word’s page: A4, 2.5 cm, centred page numbers', () => {
+  const { source } = generateTypst(inputOf('zh-proposal'))
+  assert.match(source, /paper: "a4"/)
+  assert.match(source, /margin: 2\.5cm/)
+  assert.match(source, /number-align: center/)
+  // Bundled faces only: no system font may be named anywhere in the source.
+  assert.match(source, /font: \("Libertinus Serif", "Noto Serif SC"\)/)
+  assert.match(source, /font: \("Libertinus Serif", "Noto Sans SC"\)/)
+  assert.doesNotMatch(source, /SimSun|SimHei|Songti|Times New Roman/)
+})
+
+test('headings are numbered from Typst counters, not from the plan', () => {
+  const { source, plan } = generateTypst(inputOf('zh-proposal'))
+  assert.match(source, /numbering: "1\.1\.1"/)
+  // A heading is written as `= text <label>`; the level of the `=` signs is the
+  // only thing that decides 1 / 1.1 / 1.1.1.
+  const first = plan.blocks.find((block) => block.kind === 'heading')
+  assert.match(source, new RegExp(`^= ${first.runs[0].text}`, 'm'))
+  // The number itself must not be in the source: two sources of numbering is
+  // exactly how a PDF and a .docx drift apart.
+  assert.doesNotMatch(source, new RegExp(`^= ${first.number}\\s`, 'm'))
+})
+
+test('a long table repeats its header row on every page', () => {
+  const { source } = generateTypst(inputOf('stress'))
+  assert.match(source, /kind: table/)
+  assert.match(source, /table\.header\(/)
+  // The header block has to come before the body rows, or Typst repeats nothing.
+  const header = source.indexOf('table.header(')
+  const caption = source.indexOf('caption:', header)
+  assert.ok(header > 0 && caption > header)
+})
+
+test('a long table continues across pages with its header, instead of being cut off', async () => {
+  // `#show figure: set block(breakable: false)` keeps a caption with its figure,
+  // but applied to a table it silently *drops* every row past the first page —
+  // measured on a 180-row table: 25 rows printed. The prelude therefore makes
+  // tables breakable again, which is what `table.header` is for.
+  const { source } = generateTypst(inputOf('zh-proposal'))
+  assert.match(source, /#show figure\.where\(kind: table\): set block\(breakable: true\)/)
+  assert.match(source, /table\.header\(/)
+
+  // And the rule really does keep the rows: the same document, one table of
+  // 180 rows, compiles to several pages with the header repeated on each.
+  const { NodeCompiler } = await import('@myriaddreamin/typst-ts-node-compiler')
+  const rows = Array.from({ length: 180 }, (_, index) => `    [行 ${index + 1}], [${index * 7}], [${index * 13}],`)
+  const prelude = source.slice(0, source.indexOf('#align(center)'))
+  const document = `${prelude}
+#figure(kind: table, table(
+  columns: (1fr, 1fr, 1fr),
+  table.header([名称], [数量], [合计]),
+${rows.join('\n')}
+), caption: [一张很长的表])
+`
+  const compiler = NodeCompiler.create({
+    workspace: WORKSPACE,
+    fontArgs: [{ fontPaths: [join(WORKSPACE, 'resources', 'fonts')] }]
+  })
+  const result = compiler.compile({ mainFileContent: document })
+  if (result.hasError()) result.printErrors()
+  assert.equal(result.hasError(), false)
+  const pdf = compiler.pdf({ mainFileContent: document })
+  const pages = pageCount(Buffer.from(pdf))
+  assert.ok(pages > 1, `a 180-row table spans pages (got ${pages})`)
+})
+
+test('figures are images from the assets folder, shadowed under a neutral name', () => {
+  const { source, shadows } = generateTypst(inputOf('zh-proposal'))
+  assert.match(source, /image\("\/__image1\.png"/)
+  assert.equal(shadows.size, 1)
+  assert.ok(shadows.get('__image1.png').length > 1000)
+  // The manuscript's own path never reaches the generated source.
+  assert.doesNotMatch(source, /assets\/pipeline\.png/)
+})
+
+test('a missing image becomes a labelled placeholder, not a crash', () => {
+  const input = { ...inputOf('zh-proposal'), assetsDir: join(FIXTURES, 'nowhere') }
+  const { source, shadows } = generateTypst(input)
+  assert.equal(shadows.size, 0)
+  assert.match(source, /block\(fill: luma\(244\)/)
+})
+
+test('the bibliography is inline text in the citation module’s order', () => {
+  const { source, plan } = generateTypst(inputOf('zh-proposal'))
+  assert.match(source, /#grid\(/)
+  for (const entry of plan.blocks.find((block) => block.kind === 'bibliography').entries) {
+    assert.ok(source.includes(entry.label), `label ${entry.label} printed`)
+    assert.ok(source.includes(entry.text.slice(0, 40)), `entry ${entry.id} printed`)
+  }
+})
+
+test('the .bib is written beside the PDF, in the same order', () => {
+  const { bib, plan } = generateTypst(inputOf('zh-proposal'))
+  const entries = plan.blocks.find((block) => block.kind === 'bibliography').entries
+  for (const entry of entries) assert.match(bib, new RegExp(`@\\w+\\{${entry.id},`))
+})
+
+// ---------------------------------------------------------------------------
+// Maths
+// ---------------------------------------------------------------------------
+
+test('the fixtures translate with no lost formula', () => {
+  for (const name of ['zh-proposal', 'en-paper', 'stress']) {
+    const { failedMath } = generateTypst(inputOf(name))
+    assert.deepEqual(failedMath, [], `${name} has no untranslatable formula`)
+  }
+})
+
+test('a formula with no Typst equivalent keeps its LaTeX and is counted', async () => {
+  // `\foobar` is not a Typst command; the translator must say so rather than
+  // emitting something that fails the whole compile.
+  const translated = translateMath('\\foobar{x}')
+  assert.ok(translated.problem, 'the translator reports a problem')
+  assert.match(translated.source, /foobar/)
+
+  // And the exporter turns that count into the reader-facing warning. The
+  // fixture file is edited as JSON: `doc.toJSON()` is the document node only,
+  // and `parseManuscript` wants the envelope around it.
+  const file = JSON.parse(readFileSync(join(FIXTURES, 'zh-proposal.json'), 'utf8'))
+  const references = JSON.parse(readFileSync(join(FIXTURES, 'references-zh.json'), 'utf8'))
+  // Exactly one formula, so the count in the warning is this one and not "all
+  // of them": a bug that drops every formula would still pass a loose test.
+  let replaced = 0
+  const broken = JSON.parse(JSON.stringify(file), (key, value) => {
+    if (key !== 'latex' || typeof value !== 'string' || replaced > 0) return value
+    replaced += 1
+    return '\\foobar{x}'
+  })
+  assert.equal(replaced, 1)
+  const input = { ...parseManuscript(broken, references), references, assetsDir: ASSETS, baseName: 'broken' }
+  const output = await exportPdfWith(input, { env: { packaged: false, appPath: WORKSPACE } })
+  assert.equal(output.warnings.length, 1)
+  assert.match(output.warnings[0], /^1 条公式未能转换/)
+  assert.ok(output.files[0].data.length > 10_000, 'the PDF still compiles')
+})
+
+test('maths that TeX writes but Typst does not still translate', () => {
+  const cases = [
+    ['\\tau(v)', 'tau (v)'],
+    ['N(v)=\\left|\\{u\\in V \\mid \\tau(u)=\\tau(v)\\}\\right|', null],
+    ['C(n)=O(n\\log n)', null],
+    ['\\begin{pmatrix}a & b \\\\ c & d\\end{pmatrix}', null],
+    ['\\int_0^\\infty e^{-x^2}\\,\\mathrm{d}x', null]
+  ]
+  for (const [latex, expected] of cases) {
+    const { source, problem } = translateMath(latex)
+    assert.equal(problem, null, `${latex} translates`)
+    if (expected) assert.equal(source, expected)
+    // Never the original LaTeX: a `\` in Typst maths is an escape, and would
+    // compile into something that is not the formula.
+    assert.doesNotMatch(source, /\\[a-zA-Z]+/)
+  }
+})
+
+// ---------------------------------------------------------------------------
+// Compiling
+// ---------------------------------------------------------------------------
+
+test('every fixture compiles to an A4 PDF with the bundled fonts', async () => {
+  for (const name of ['zh-proposal', 'en-paper', 'stress']) {
+    const started = performance.now()
+    const output = await exportPdfWith(inputOf(name), { env: { packaged: false, appPath: WORKSPACE } })
+    const elapsed = performance.now() - started
+    const pdf = output.files[0]
+    assert.equal(pdf.path, `${name}.pdf`)
+    assert.ok(pdf.data.length > 10_000, `${name} has a real PDF`)
+    const pages = pageCount(pdf.data)
+    assert.ok(pages >= 1 && pages <= 6, `${name} is ${pages} pages`)
+    assert.deepEqual(output.warnings, [], `${name} has nothing to warn about`)
+    // The companion .bib is what a reader submits with the .tex.
+    assert.equal(output.files[1].path, `${name}.bib`)
+    assert.match(Buffer.from(output.files[1].data).toString('utf8'), /@\w+\{/)
+    assert.ok(elapsed < 10_000, `${name} compiled in ${Math.round(elapsed)}ms`)
+  }
+})
+
+test('the PDF page size is A4, from the paper setting', async () => {
+  const output = await exportPdfWith(inputOf('en-paper'), { env: { packaged: false, appPath: WORKSPACE } })
+  const text = Buffer.from(output.files[0].data).toString('latin1')
+  // 595.28 × 841.89 pt, the A4 MediaBox Typst writes.
+  const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(text)
+  assert.ok(box, 'the PDF declares a MediaBox')
+  assert.ok(Math.abs(Number(box[1]) - 595.28) < 1, `width ${box[1]}`)
+  assert.ok(Math.abs(Number(box[2]) - 841.89) < 1, `height ${box[2]}`)
+})
+
+test('the fonts embedded are the bundled ones, not the machine’s', async () => {
+  const output = await exportPdfWith(inputOf('zh-proposal'), { env: { packaged: false, appPath: WORKSPACE } })
+  const text = Buffer.from(output.files[0].data).toString('latin1')
+  for (const family of ['NotoSerifSC', 'NotoSansSC', 'LibertinusSerif']) {
+    assert.ok(text.includes(family), `${family} is embedded`)
+  }
+  for (const system of ['SimSun', 'SimHei', 'Songti', 'PingFang', 'Helvetica']) {
+    assert.ok(!text.includes(system), `${system} is not used`)
+  }
+})
+
+test('the exporter finds fonts without being configured (dev and packaged)', async () => {
+  // What `exportPdf` does when the main process never called `configurePdf`:
+  // still the bundled copy, never a system fallback.
+  const env = pdfEnvironment()
+  assert.ok(env.packaged === false || env.packaged === true)
+  const output = await exportPdf(inputOf('en-paper'))
+  assert.equal(output.files[0].path, 'en-paper.pdf')
+})
+
+test('a packaged layout (fonts only beside app.asar) compiles too', async () => {
+  // The one difference a packaged app has: the faces are at
+  // `process.resourcesPath/fonts` and `appPath` is the archive. A symlink stands
+  // in for the extraResources copy so the test does not duplicate 13 MB.
+  const resources = mkdtempSync(join(tmpdir(), 'aside-packaged-'))
+  try {
+    symlinkSync(join(WORKSPACE, 'resources', 'fonts'), join(resources, 'fonts'))
+    const output = await exportPdfWith(inputOf('en-paper'), {
+      env: { packaged: true, appPath: join(resources, 'app.asar'), resourcesPath: resources }
+    })
+    assert.ok(output.files[0].data.length > 10_000)
+    assert.deepEqual(output.warnings, [])
+  } finally {
+    rmSync(resources, { recursive: true, force: true })
+  }
+})
+
+test('a missing font folder is an error the reader can act on', async () => {
+  await assert.rejects(
+    exportPdfWith(inputOf('zh-proposal'), {
+      env: { packaged: false, appPath: WORKSPACE, override: join(FIXTURES, 'nowhere') }
+    }),
+    /字体/
+  )
+})
+
+test('an unknown font family fails the export instead of falling back silently', () => {
+  // Typst reports an unknown family as a *warning* and renders with whatever it
+  // finds; for a shipped app that is exactly the tofu-in-production failure the
+  // bundle exists to prevent, so the exporter turns it into an error.
+  const warning = { shortDiagnostics: [{ message: 'unknown font family: SimSun' }] }
+  assert.equal(fontWarnings(warning), 'SimSun')
+  assert.equal(fontWarnings({ shortDiagnostics: [{ message: 'unrelated' }] }), null)
+  assert.equal(fontWarnings(null), null)
+})

@@ -10,6 +10,20 @@ files:
 # grepRunner points at the unpacked copy.
 asarUnpack:
   - out/main/chunks/grepWorker-*.js
+  # The Typst compiler is a napi addon: `dlopen` cannot read from inside the
+  # archive, and pnpm puts the platform binary in a store whose path this file
+  # should not have to know. Every native module is unpacked instead.
+  - '**/*.node'
+# The PDF export must not use a system font, so the faces travel beside the
+# app: `process.resourcesPath/fonts`, which is what export/fonts.ts looks for.
+# Outside the asar on purpose — the native compiler reads with its own syscalls.
+extraResources:
+  - from: resources/fonts
+    to: fonts
+    filter:
+      # The licences and SOURCES.md travel with the faces: OFL requires the
+      # licence text to be redistributed with them.
+      - '**/*'
 mac:
   target: dmg
   category: public.app-category.productivity
