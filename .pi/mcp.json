@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "context7": {
+      "url": "https://mcp.context7.com/mcp",
+      "description": "Current library documentation and usage examples",
+      "exposure": "direct"
+    },
+    "deepwiki": {
+      "url": "https://mcp.deepwiki.com/mcp",
+      "description": "Ask about an open-source project's code, structure and design",
+      "exposure": "direct"
+    }
+  }
+}
