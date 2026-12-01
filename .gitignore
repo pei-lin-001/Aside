@@ -2,6 +2,7 @@ node_modules
 out
 out-e2e
 out-e2e-*/
+out-dev-*/
 dist
 .DS_Store
 *.log
