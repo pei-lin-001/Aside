@@ -441,6 +441,7 @@
 }
 
 [data-platform='darwin'] .rail-mac .rail-head,
+[data-platform='darwin'] .rail-mac .rail-nav,
 [data-platform='darwin'] .rail-mac .rail-list,
 [data-platform='darwin'] .rail-mac .rail-foot,
 [data-platform='darwin'] .page-head button,
