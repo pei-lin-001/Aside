@@ -116,6 +116,11 @@ applyUserDataOverride()
  */
 const E2E = process.env.ASIDE_E2E === '1'
 
+// A test run must never reach the login keychain: from a sandboxed worker
+// macOS cannot find it and stops every launch with a 「找不到钥匙串」 dialog
+// on the reader's screen. The mock keychain keeps safeStorage working in memory.
+if (E2E) app.commandLine.appendSwitch('use-mock-keychain')
+
 /**
  * The repository the running code came from. A build written to another folder
  * (`--outDir out-e2e`) still reads `build/` and `node_modules/` from the

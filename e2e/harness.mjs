@@ -136,7 +136,15 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
       // cannot initialise inside this environment and a headless GPU process
       // would crash the browser before a page loads; neither flag changes what
       // the renderer does, only how it is hosted.
-      args: [OUT, '--no-sandbox', '--disable-gpu', `--user-data-dir=${join(root, 'chromium')}`],
+      // The mock keychain keeps a sandboxed run off the login keychain, which
+      // it cannot reach: macOS would answer with a 「找不到钥匙串」 dialog.
+      args: [
+        OUT,
+        '--no-sandbox',
+        '--disable-gpu',
+        '--use-mock-keychain',
+        `--user-data-dir=${join(root, 'chromium')}`
+      ],
       env: {
         ...process.env,
         ASIDE_E2E: '1',
