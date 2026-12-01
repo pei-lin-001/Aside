@@ -58,7 +58,7 @@ pnpm -s typecheck                  # 类型检查
 |---|---|
 | `sessions/<id>.json` | 每个会话一棵消息树（`nodes` + `threads`），以及标题、时间、项目 id、命名标记、推导出的 `usage` |
 | `notes/<id>.json` | 每条笔记一个文件；`sessionId` 记录写在哪场对话里，可以为空 |
-| `settings.json` | 供应商、预设、当前会话，以及 `preferences`（三段可改写的提示词、阅读四项） |
+| `settings.json` | 供应商、预设、当前会话，以及 `preferences`（四段可改写的提示词及 `promptBasis`、阅读四项） |
 | `projects.json` | 打开过的文件夹：`{id,name,root,createdAt}`，`root` 存的是 `realpath` 解析后的真实路径 |
 | `secrets.json` | key 经 `safeStorage` 加密（macOS 走钥匙串），以 `0600` 创建，不写进对话文件 |
 | `model-capabilities.json` | 确认过的模型思考档位与上下文长度；只保存作用域哈希和 metadata，不含接口地址、模型名或 key |

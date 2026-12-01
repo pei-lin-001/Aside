@@ -1,17 +1,24 @@
 import { useLayoutEffect, useRef } from 'react'
-import { DEFAULT_PROMPTS, type PromptOverrides } from '../../../shared/prompts'
+import {
+  DEFAULT_PROMPTS,
+  hasNewerBuiltin,
+  settledOverrides,
+  type PromptOverrides
+} from '../../../shared/prompts'
 import { Icon } from '../icons/Icon'
 import { estimateTokens } from '../session'
 import { useChat } from '../store'
 import { fmtExact } from './charts/scale'
 
 /**
- * The three slots a reader may rewrite. What is shown in a box is what the
- * model is actually told right now — not a placeholder — so the page needs no
- * explanation of the difference between "empty" and "default".
+ * The four slots a reader may rewrite, in the order the system prompt sends
+ * them: the task, the shared style, then the two notes. What is shown in a box
+ * is what the model is actually told right now — not a placeholder — so the
+ * page needs no explanation of the difference between "empty" and "default".
  */
 const SLOTS = [
   { key: 'main', label: '主对话' },
+  { key: 'style', label: '文风' },
   { key: 'branch', label: '分支' },
   { key: 'figure', label: '图示' }
 ] as const
@@ -54,18 +61,25 @@ export function InstructionPage() {
   const update = useChat((s) => s.updateSettings)
   if (!settings) return null
   const prompt = settings.preferences?.prompt ?? {}
+  const basis = settings.preferences?.promptBasis
 
-  const write = (key: keyof PromptOverrides, value: string) =>
+  /**
+   * Every write stores today's built-in stamp beside the override, so editing a
+   * slot settles it: the page keeps asking for a migration only until the reader
+   * writes. An emptied box drops its override, which is what "restore" does.
+   */
+  const store = (overrides: PromptOverrides) =>
     update({
-      preferences: { ...settings.preferences, prompt: { ...prompt, [key]: value } }
+      preferences: {
+        ...settings.preferences,
+        ...settledOverrides(overrides, prompt, basis)
+      }
     })
 
-  /** Drops the slot entirely, so the built-in text comes back. */
-  const clear = (key: keyof PromptOverrides) => {
-    const next = { ...prompt }
-    delete next[key]
-    update({ preferences: { ...settings.preferences, prompt: next } })
-  }
+  const write = (key: keyof PromptOverrides, value: string) =>
+    store(value.trim() ? { ...prompt, [key]: value } : without(prompt, key))
+
+  const clear = (key: keyof PromptOverrides) => store(without(prompt, key))
 
   return (
     <>
@@ -75,12 +89,16 @@ export function InstructionPage() {
         const stored = prompt[key]
         const text = stored ?? DEFAULT_PROMPTS[key]
         const modified = stored !== undefined && stored !== DEFAULT_PROMPTS[key]
+        // The built-in may have been rewritten after this override was saved.
+        // The recorded stamp is the only way to know; the page says so and the
+        // reader decides — an override is never rewritten here.
+        const newer = hasNewerBuiltin(key, prompt, basis)
         return (
           <section className="sheet-section prompt-slot" key={key}>
             <div className="slot-head">
               <h3>{label}</h3>
               <span className={`slot-tag${modified ? ' is-modified' : ''}`}>
-                {modified ? '已修改' : '内置'}
+                {newer ? '有新的内置版本' : modified ? '已修改' : '内置'}
               </span>
               <span className="slot-count">约 {fmtExact(estimateTokens(text))} token</span>
               <button
@@ -90,7 +108,7 @@ export function InstructionPage() {
                 onClick={() => clear(key)}
               >
                 <Icon name="restore" size="sm" />
-                恢复内置
+                {newer ? '改用内置' : '恢复内置'}
               </button>
             </div>
             <GrowBox
@@ -108,4 +126,11 @@ export function InstructionPage() {
       })}
     </>
   )
+}
+
+/** The overrides minus one slot, so the key is gone rather than empty. */
+function without(prompt: PromptOverrides, key: keyof PromptOverrides): PromptOverrides {
+  const next: PromptOverrides = { ...prompt }
+  delete next[key]
+  return next
 }

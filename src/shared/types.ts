@@ -1,7 +1,7 @@
 import type { DocumentExcerpt } from './docExcerpt'
 import type { PaperApi, PaperTranslateModel } from './paper'
 import type { PermissionMode } from './permissions'
-import type { PromptOverrides } from './prompts'
+import type { PromptBasis, PromptOverrides } from './prompts'
 import type { ThemePreference } from './theme'
 import type { TextEncoding } from './textEncoding'
 
@@ -105,7 +105,15 @@ export interface Preset {
 export interface Preferences {
   /** Absent in profiles saved before 外观 existed; reads as 跟随系统. */
   theme?: ThemePreference
+  /** The reader's replacements for the built-in prompts; blank means built-in. */
   prompt?: PromptOverrides
+  /**
+   * The built-in version each override was saved against. Absent on profiles
+   * written before it existed, which the settings page reads as "written against
+   * an older built-in" — the honest answer, since the built-ins were rewritten
+   * in the same release. Nothing is migrated automatically; the reader chooses.
+   */
+  promptBasis?: PromptBasis
   reading?: {
     /** Multiplier on the prose size; 1 is the designed value. */
     fontScale?: number

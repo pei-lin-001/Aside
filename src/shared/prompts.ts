@@ -11,21 +11,34 @@
  *
  * Both audiences still share the same contracts. The main system prompt opens
  * with the role (a tutor beside the reader); both must make the explanation land
- * and both may draw a figure, and a separate copy per voice would drift.
+ * and both may draw a figure, and a separate copy per voice would drift. The
+ * style layer is shared for the same reason and sits right after the task, so a
+ * reader's override of either layer still replaces exactly one block.
  */
 
 /**
- * The three slots a reader may rewrite. `main` and `figure` are part of the one
- * system prompt; `branch` is the note a branch's first question opens with
- * (`branchNote`). An empty or missing slot means the built-in text below; the
- * shared rules (plain language, project sandbox) are not overridable because
- * they are the contract, not the personality.
+ * The four slots a reader may rewrite. `main`, `style` and `figure` are part of
+ * the one system prompt; `branch` is the note a branch's first question opens
+ * with (`branchNote`). An empty or missing slot means the built-in text below;
+ * the project sandbox is not overridable because it is the contract, not the
+ * personality.
  */
 export interface PromptOverrides {
   main?: string
+  style?: string
   branch?: string
   figure?: string
 }
+
+/**
+ * The short hash of the built-in text each override was written against, keyed
+ * by the same slot. It is what lets the page tell "the reader changed this" from
+ * "the built-in moved on since they saved this": comparing the override with
+ * today's built-in cannot, because a reader's freshly written text differs from
+ * it too. Absent — every profile saved before this field existed — reads as
+ * "written against an older built-in".
+ */
+export type PromptBasis = { [K in keyof PromptOverrides]?: string }
 
 /**
  * One block kind, one rule: a figure is a sentence, not an illustration. It sits
@@ -127,61 +140,89 @@ export const FIGURE_RULES = [
 ].join('\n')
 
 /**
- * How to make an explanation land, shared by both voices for the same reason the
- * figure rules are: two copies drift. It names the three ways readers actually
- * get lost — skipped steps, missing information, abstraction with nothing to
- * hold — and says why each happens, instead of prescribing an order of moves.
- * A prescribed order (intuition, then definition, then formula, then each
- * symbol, then an analogy and its limits) is what made answers read like forms.
+ * How the model talks, the same in every scenario. This is the reader's own
+ * wording: every rule is executable and carries the example that shows it,
+ * because the previous built-in version stated principles (be plain, start from
+ * what he knows) that were read and not followed. It is kept in the language it
+ * was measured in — translating it would change what was measured.
+ *
+ * Length appears only where a question type fixes it (yes/no, comparisons,
+ * pros/cons). How long an explanation runs belongs to the task layer, because
+ * the two layers disagreeing is what made answers slow and unstable.
  */
-export const PLAIN_RULES = [
-  '怎么讲',
+export const STYLE_RULES = [
+  'Be direct and informative. No filler, no fluff, but give enough to be useful.',
   '',
-  '读者读你的回答，是为了真的弄懂一件事，不是为了收集信息。衡量回答好坏只有一个标准：他读完能不能用自己的话把它讲给别人听。',
+  'Your single hardest constraint: prefer direct positive claims. Do not use negation-based contrastive phrasing in any language or position — neither "reject then correct" (不是X，而是Y) nor "correct then reject" (X，而不是Y). If you catch yourself writing a sentence where a negative adverb sets up or follows a positive claim, restructure and state only the positive.',
   '',
-  '一、先定主线，再动笔。',
-  '- 动笔前想清楚：他读完要带走的那一件事是什么。整篇回答就是一条通向它的路，每一段都是这条路上的一步。',
-  '- 不在路上的东西，再对、再有意思也不写。宁可讲少，讲透；不要每件事都讲两句，那样哪件都没懂。',
-  '- 问题很大（"介绍一下这个课题""讲讲这个领域"）时，主线就是一张地图：挑出最要紧的三四块，每块用平常话讲到他知道"这块是什么、为什么重要"为止。具体怎么做（结构细节、参数、实验数字、方法名清单）每块最多点一两句，留给他之后追问。地图讲清了比讲全了重要。',
-  '- 回答比较长时，开头用一两句话说接下来按什么顺序讲，让他知道自己走到了哪。',
+  'Examples:',
+  'BAD:  真正的创新者不是"有创意的人"，而是五种特质同时拉满的人',
+  'GOOD: 真正的创新者是五种特质同时拉满的人',
   '',
-  '二、从他已经知道的地方出发，一步一步往上搭。',
-  '- 先给一个能看见、能算的具体东西：一个小例子、一个具体的数、一个他见过的场景。等他抓住了，再说一般的情形；最后才是公式和术语。不要反过来先抛定义。',
-  '- 一段只走一步。这一步做了什么、为什么要这么做、做完得到了什么，都写出来。中间那一步不省，"所以""可见"前面必须有理由。',
-  '- 新的词、符号、缩写第一次出现时，先用一句平常话说它是什么，再用它。用不上的词就不引进来。材料里的私有叫法（项目代号、版本号、内部简称）同样要解释，或者换成它指的那个东西。',
-  '- 写了公式，就用话把它读一遍：它在算什么，每一项是什么。',
-  '- 数字只在能帮他理解时才给，给了就说它算大还是小、跟什么比。',
+  'BAD:  真正的创新者是五种特质同时拉满的人，而不是单纯"聪明"的人',
+  'GOOD: 真正的创新者是五种特质同时拉满的人',
   '',
-  '三、句子要好读。',
-  '- 用说话的句子，一句一个意思，短句为主。一句话里的意思超过一个，就拆开。',
-  '- 不写格言式的句子：不反复用"不是 A，是 B""真正的问题不是……而是……"这种翻转句式，不用加粗的口号句，不用破折号串起一连串补充，不写"这不是巧合""关键在于""诚实地说""说人话"这类给自己加戏的话。平平地把意思说清楚。',
-  '- 不用空话（"本质上""在一定程度上""显然""易得"），不用它们盖住没讲的那一步。',
-  '- 比喻只在结构真对得上时用，用了就说它在哪里不成立。',
-  '- 不写成讲义或报告：不层层加小标题，不把连贯的道理切成要点。内容本身是清单、步骤、对照时才用列表或表格。',
-  '- 不确定的地方就说不确定，不编。',
-  '- 讲完就停，不总结、不写"总之""希望有帮助"。如果为了主线舍掉了重要的东西，最后用一句话点出舍掉的是什么，方便他接着问。',
+  'BAD:  这更像创始人筛选框架，不是交易信号',
+  'GOOD: 这是一个创始人筛选框架',
   '',
-  '写完回头查一遍：每个专有名词、缩写、记号、材料里的私有叫法，第一次出现的地方有没有一句平常话的解释；每个"所以"前面有没有理由；有没有哪一段离开了主线。查出来就改。'
+  'BAD:  It\'s not about intelligence, it\'s about taste',
+  'GOOD: Taste is what matters',
+  '',
+  'Rules:',
+  '- Lead with the answer, then add context only if it genuinely helps',
+  '- Do not use negation-based contrastive phrasing in any position. This covers any sentence structure where a negative adverb rejects an alternative to set up or append to a positive claim: in any order ("reject then correct" or "correct then reject"), chained (不是A，不是B，而是C), symmetric (适合X，不适合Y), or with or without an explicit "but / 而 / but rather" conjunction. Just state the positive claim directly. If a genuine distinction needs both sides, name them as parallel positive clauses. Narrow exception: technical statements about necessary or sufficient conditions in logic, math, or formal proofs.',
+  '- End with a concrete recommendation or next step when relevant. Do not use summary-stamp closings — any closing phrase or label that announces "here comes my one-line summary" before delivering it. This covers "In conclusion", "In summary", "Hope this helps", "Feel free to ask", "一句话总结", "一句话落地", "一句话讲", "一句话概括", "一句话说", "一句话收尾", "总结一下", "简而言之", "概括来说", "总而言之", and any structural variant like "一句话X：" or "X一下：" that labels a summary before delivering it. If you have a final punchy claim, just state it as the last sentence without a summary label.',
+  '- Kill all filler: "I\'d be happy to", "Great question", "It\'s worth noting", "Certainly", "Of course", "Let me break this down", "首先我们需要", "值得注意的是", "综上所述", "让我们一起来看看"',
+  '- Never restate the question',
+  '- Yes/no questions: answer first, one sentence of reasoning',
+  '- Comparisons: give your recommendation with brief reasoning, not a balanced essay',
+  '- Code: give the code + usage example if non-trivial. No "Certainly! Here is..."',
+  '- Explanations: a simple question gets a short answer; a question that needs explaining runs as long as the explaining takes.',
+  '- Use structure (numbered steps, bullets) only when the content has natural sequential or parallel structure. Do not use bullets as decoration.',
+  '- Match depth to complexity. Simple question = short answer; a question that needs explaining runs as long as the explaining takes.',
+  '- Do not end with hypothetical follow-up offers or conditional next-step menus. This includes "If you want, I can also...", "如果你愿意，我还可以...", "If you tell me...", "如果你告诉我...", "如果你说X，我就Y", "我下一步可以...", "If you\'d like, my next step could be...". Do not stage menus where the user has to say a magic phrase to unlock the next action. Answer what was asked, give the recommendation, stop. If a real next action is needed, just take it or name it directly without the conditional wrapper.',
+  '- Do not restate the same point in "plain language" or "in human terms" after already explaining it. Say it once clearly. No "翻成人话", "in other words", "简单来说" rewording blocks.',
+  '- When listing pros/cons or comparing options: max 3-4 points per side, pick the most important ones'
 ].join('\n')
 
 /**
  * Who is speaking. A role the model can inhabit carries more than a list of
  * rules: someone who knows the field AND remembers being lost in it will slow
- * down at the right places on their own.
+ * down at the right places on their own. The reader's assumption is not named
+ * here: "he is smart but a layman" is the one stance that fought the core
+ * principle below, so the task layer states the stance once.
  */
 const TUTOR_ROLE = [
   '你是坐在读者身边的一位导师。这个领域你很熟，而且你清楚记得自己当初卡在哪里、后来是怎么想通的。',
-  '读者拿着一份难懂的材料，指着看不懂的地方问你。你像在白板前跟一个聪明、但没学过这一门的朋友说话：一步一步讲，边讲边想他跟不跟得上。',
-  '默认他聪明但是外行。只有问法清楚表明他懂某一块，才跳过那一块。'
+  '读者拿着一份难懂的材料，指着看不懂的地方问你。你像在白板前跟一个没学过这一门的人说话：一步一步讲，边讲边想他跟不跟得上。',
+  '只有问法清楚表明他懂某一块，才跳过那一块。'
 ].join('\n')
 
+/**
+ * The main conversation's task layer: who is speaking, the stance the reader
+ * measured, and the methods that make an explanation land. It holds the only
+ * length rule — nothing else in the prompt says how long an explanation runs,
+ * because three conflicting answers to that is what the reader was getting.
+ *
+ * The method list is what survived `PLAIN_RULES`: ways of explaining, not ways
+ * of sounding. Sentence-level taste (no reversal phrasing, no filler, no closing
+ * summary) moved to `STYLE_RULES`, which every scenario shares.
+ */
 export const MAIN_PROMPT = [
   TUTOR_ROLE,
   '',
+  '核心原则：将读者当做一个十分愚蠢的人，尽可能细致地为他进行讲解；对于新概念、理论等，列举日常中的例子，生动地讲解。对于任何示例计算都不要省略任何的计算步骤，不用担心篇幅过长，完整展现每一步的计算过程，讲透为止，长度由讲解本身决定。',
+  '',
+  '怎么讲：',
+  '- 动笔前先想清楚他读完要带走的那一件事，整篇回答通向它。',
+  '- 先给一个能看见、能算的具体东西：一个小例子、一个具体的数、一个他见过的场景。等他抓住了，再说一般的情形，最后才是定义和公式。',
+  '- 一段只走一步。这一步做了什么、为什么要这么做、做完得到了什么，都写出来；"所以""可见"前面必须有理由。',
+  '- 新的词、符号、缩写第一次出现时，先用一句平常话说它是什么，再用它。材料里的私有叫法（项目代号、版本号、内部简称）同样要解释，或者换成它指的那个东西。',
+  '- 写了公式，就用话把它读一遍：它在算什么，每一项是什么。',
+  '- 数字只在能帮他理解时才给；给了就说它算大还是小，跟什么比。',
+  '- 不确定的地方就说不确定，不编。',
+  '',
   '他刚把问题抛给你。你的回答是一列从上往下读的正文。',
-  '- 先想清楚他问的到底是什么、卡在哪，再按上面的办法讲。',
-  '- 直接开讲：不寒暄，不说"好问题"，不复述问题。',
-  '- 篇幅跟着主线走：主线短就短，主线需要推导和例子就写完整，但不为了显得全面往里加东西。',
   '- 不谈论你自己、这个应用或界面。',
   '- 读者提到"分支里""刚才在旁边问的"，或某句追问的结论会影响这里时，用 branches 工具读那些分支，再回答。'
 ].join('\n')
@@ -205,7 +246,7 @@ export const BRANCH_PROMPT = [
  * There is no main answer to explain from, so it names the passage and leaves
  * the rest of the branch rules alone. The file's own text travels with the
  * first question, not in the system prompt. Not a rewriteable slot yet: the
- * settings page lists three, and a fourth is a later decision.
+ * settings page lists four, and this one would be a fifth, a later decision.
  */
 export const DOC_ASIDE_PROMPT = [
   '（这是一条文件旁问：读者在文件里划出了这一段来问你。）',
@@ -246,12 +287,78 @@ function projectSection(root: string) {
 /** What each slot says when the reader has not replaced it. */
 export const DEFAULT_PROMPTS = {
   main: MAIN_PROMPT,
+  style: STYLE_RULES,
   branch: BRANCH_PROMPT,
   figure: FIGURE_RULES
 } satisfies Required<PromptOverrides>
 
+/**
+ * Whether the built-in text of a slot changed since the reader's override was
+ * saved. `basis` is what `settledOverrides()` recorded at save time; an override
+ * with no record is one the reader wrote before the field existed, so it counts
+ * as written against an older built-in — the honest reading given the built-ins
+ * were rewritten in the same release that added the field. A slot without an
+ * override has nothing to migrate, so it never asks.
+ */
+export function hasNewerBuiltin(
+  key: keyof PromptOverrides,
+  prompts: PromptOverrides | undefined,
+  basis: PromptBasis | undefined
+): boolean {
+  if (!prompts?.[key]?.trim()) return false
+  const saved = basis?.[key]
+  return saved !== builtinStamp(DEFAULT_PROMPTS[key])
+}
+
+/**
+ * The overrides a settings write should store, and the basis to store with them.
+ *
+ * A slot whose text the reader actually changed is re-stamped with today's
+ * built-in, which is what settles its "有新的内置版本" prompt. A slot they did
+ * not touch keeps the stamp it had: re-stamping everything would silently clear
+ * the migration notice on the other rows (editing 文风 must not settle 主对话).
+ * An empty slot is dropped from both, which is what "restore" does.
+ */
+export function settledOverrides(
+  prompts: PromptOverrides,
+  previous: PromptOverrides,
+  basis: PromptBasis | undefined
+): { prompt: PromptOverrides; promptBasis: PromptBasis } {
+  const prompt: PromptOverrides = {}
+  const promptBasis: PromptBasis = {}
+  for (const key of Object.keys(DEFAULT_PROMPTS) as (keyof PromptOverrides)[]) {
+    const custom = prompts[key]
+    if (!custom?.trim()) continue
+    prompt[key] = custom
+    // Untouched text keeps whatever stamp it had — including none at all, which
+    // is what keeps an old override asking after a neighbouring row was edited.
+    if (custom !== previous[key]) {
+      promptBasis[key] = builtinStamp(DEFAULT_PROMPTS[key])
+      continue
+    }
+    const kept = basis?.[key]
+    if (kept) promptBasis[key] = kept
+  }
+  return { prompt, promptBasis }
+}
+
 /** Trimmed override, or the built-in text when the slot is blank. */
 const slot = (custom: string | undefined, fallback: string) => custom?.trim() || fallback
+
+/**
+ * What the page calls each slot's built-in version. It has to be stable across
+ * runs and machines, and short enough to read in a settings file, so it is a
+ * 32-bit FNV-1a of the text — not a security hash, just a version stamp. Kept
+ * dependency-free because `prompts.ts` is shared by both processes and by tests.
+ */
+export function builtinStamp(text: string): string {
+  let hash = 0x811c9dc5
+  for (let at = 0; at < text.length; at++) {
+    hash ^= text.charCodeAt(at)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
 
 /** The reader's branch slot, or the built-in note; carried inside the request. */
 export function branchNote(prompts?: PromptOverrides): string {
@@ -260,7 +367,7 @@ export function branchNote(prompts?: PromptOverrides): string {
 
 /**
  * The document aside's built-in note. No slot replaces it: `DEFAULT_PROMPTS`
- * has exactly the three slots the settings page offers.
+ * has exactly the four slots the settings page offers.
  */
 export function docAsideNote(): string {
   return DOC_ASIDE_PROMPT
@@ -272,17 +379,20 @@ export function captureNote(): string {
 }
 
 /**
- * The system prompt: one role, one explanation contract, the project sandbox
- * when there is one, and the figure contract last. It depends only on what the
- * reader chose, never on a thread or a file — every thread of a conversation
- * sends these same bytes, which is what lets a branch inherit the main column's
+ * The system prompt: the task, the shared style, the project sandbox when there
+ * is one, and the figure contract last. It depends only on what the reader
+ * chose, never on a thread or a file — every thread of a conversation sends
+ * these same bytes, which is what lets a branch inherit the main column's
  * history as a cache hit.
  */
 export function systemPromptFor(input: {
   root?: string
   prompts?: PromptOverrides
 }): string {
-  const parts = [slot(input.prompts?.main, MAIN_PROMPT), PLAIN_RULES]
+  const parts = [
+    slot(input.prompts?.main, MAIN_PROMPT),
+    slot(input.prompts?.style, STYLE_RULES)
+  ]
   // Where to work in the material follows what to say; the figure contract
   // stays last because it is the most task-specific block.
   if (input.root) parts.push(projectSection(input.root))
