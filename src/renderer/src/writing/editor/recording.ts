@@ -26,6 +26,7 @@
  */
 import type { MarkType, Node as PMNode } from 'prosemirror-model'
 import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state'
+import { isHistoryTransaction } from 'prosemirror-history'
 import { ReplaceStep, type Step } from 'prosemirror-transform'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
 import type { SuggestionOptions } from './commands.ts'
@@ -78,7 +79,16 @@ export function recordingPlugin(initial: RecordingOptions): Plugin<RecordingStat
       if (isComposing(newState)) return null
       // Only react to edits. A selection-only transaction has no steps, and a
       // transaction the plugin itself produced must not be tagged again.
-      const edits = transactions.filter((tr) => tr.docChanged && !tr.getMeta('suggestionSynthetic'))
+      //
+      // Undo and redo are edits too, but they are not the reader writing: the
+      // text they put back already carries the marks it had (a struck run, an
+      // inserted half), and tagging it again would give the restored words a
+      // fresh suggestion id on top of their own. ⌘Z after an accept would then
+      // land on a document that is *not* the one the reader was looking at a
+      // moment before, which is the half-settled state undo has to avoid.
+      const edits = transactions.filter(
+        (tr) => tr.docChanged && !tr.getMeta('suggestionSynthetic') && !isHistoryTransaction(tr)
+      )
       if (!edits.length) return null
 
       const markType = newState.schema.marks.suggestion_insert

@@ -18,6 +18,10 @@
  * Accept/reject operate on a whole `id`, so a replacement (a deletion and an
  * insertion sharing one id) moves in one step, which is what a model-produced
  * "change this sentence" means.
+ *
+ * Every suggestion command is one undo step (`isolatedStep`): a decision must not
+ * merge with the proposal it decides on, or with the typing that follows it.
+ * "Accept all" settles the whole batch in one transaction for the same reason.
  */
 import { Mark, Node as PMNode, type Schema } from 'prosemirror-model'
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state'
@@ -25,6 +29,7 @@ import { liftTarget } from 'prosemirror-transform'
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list'
 import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable, mergeCells, splitCell } from 'prosemirror-tables'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
+import { isolatedStep } from './history.ts'
 
 export interface SuggestionOptions {
   /** Who is recorded on new suggestion marks. */
@@ -132,13 +137,26 @@ export function extendDeletion(state: EditorState, options: SuggestionOptions, d
  * rejecting does the opposite.
  */
 export function resolveSuggestion(state: EditorState, id: string, decision: 'accept' | 'reject'): Transaction {
+  return resolveSuggestions(state, [id], decision)
+}
+
+/**
+ * Accept or reject a whole batch of suggestions in one transaction.
+ *
+ * One transaction, not one per suggestion: "accept all" is one decision the
+ * reader made, so it must be one ⌘Z. Positions are collected first and applied
+ * from the end backwards, which is what keeps the earlier ones valid while the
+ * later ranges are deleted.
+ */
+export function resolveSuggestions(state: EditorState, ids: string[], decision: 'accept' | 'reject'): Transaction {
   const tr = state.tr
   const struck = state.schema.marks.suggestion_delete
   const inserted = state.schema.marks.suggestion_insert
+  const wanted = new Set(ids)
   const ranges: Array<{ from: number; to: number; marks: readonly Mark[] }> = []
   state.doc.descendants((node, pos) => {
     for (const mark of node.marks) {
-      if (mark.attrs.id !== id) continue
+      if (!wanted.has(String(mark.attrs.id))) continue
       ranges.push({ from: pos, to: pos + node.nodeSize, marks: node.marks })
     }
     return true
@@ -155,7 +173,9 @@ export function resolveSuggestion(state: EditorState, id: string, decision: 'acc
       else if (deletion) tr.removeMark(range.from, range.to, struck)
     }
   }
-  return tr
+  // Nothing found is not a decision: an empty transaction would still seal the
+  // history group for something that did not happen.
+  return ranges.length ? isolatedStep(tr) : tr
 }
 
 export interface PendingSuggestion {
@@ -228,7 +248,7 @@ export function suggestReplacement(state: EditorState, request: SuggestionReques
     // A deletion only: the text stays where it is, struck through.
     if (to > from) tr = tr.addMark(from, to, suggestionMark(state.schema, 'delete', options, id))
     tr = tr.setMeta('suggestionSynthetic', true)
-    return tr.scrollIntoView()
+    return isolatedStep(tr).scrollIntoView()
   }
   // A replacement inserts the new text *before* the old and strikes the old, so
   // both halves stay visible until the author decides — the new sentence first,
@@ -244,7 +264,9 @@ export function suggestReplacement(state: EditorState, request: SuggestionReques
   // inserted half with a *fresh* id, which turns one replacement into two
   // independent suggestions — one that inserts, one that deletes.
   tr = tr.setMeta('suggestionSynthetic', true)
-  return tr.scrollIntoView()
+  // One proposal is one undo step: ⌘Z after `suggest()` must take the whole
+  // suggestion away, not merge it with the typing it interrupted.
+  return isolatedStep(tr).scrollIntoView()
 }
 
 // ---------------------------------------------------------------------------
