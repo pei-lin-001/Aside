@@ -80,6 +80,21 @@ export function Margin() {
   const openFile = useChat((s) => s.openFile)
   const openDoc = useChat((s) => s.openDoc)
   const newSession = useChat((s) => s.newSession)
+  const sessionId = useChat((s) => s.session?.id)
+
+  // The branch the reader last stood in, so the branch list can mark the row
+  // they just came back from. It lives here because the list unmounts while a
+  // branch is open; closing the bar or switching conversations forgets it.
+  const [lastBranchId, setLastBranchId] = useState<string | null>(null)
+  useEffect(() => {
+    if (known && focusId && focusId !== mainThreadId) setLastBranchId(focusId)
+  }, [known, focusId, mainThreadId])
+  useEffect(() => {
+    if (!marginOpen) setLastBranchId(null)
+  }, [marginOpen])
+  useEffect(() => {
+    setLastBranchId(null)
+  }, [sessionId])
 
   // A project's file stays while a new conversation starts in that project;
   // the button belongs to the file, so a conversation without one keeps the
@@ -327,7 +342,7 @@ export function Margin() {
               <Icon name="close" />
             </button>
           </header>
-          <BranchBar threadId={pane.threadId ?? mainThreadId ?? ''} />
+          <BranchBar threadId={pane.threadId ?? mainThreadId ?? ''} lastBranchId={lastBranchId} />
         </>
       ) : (
       <Conversation

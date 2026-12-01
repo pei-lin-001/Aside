@@ -4891,7 +4891,9 @@ button.crumb:hover {
 
 /* A group is one answer and the branches asked beside it. The heading is the
    question that answer answered, quiet: the branches are what the reader is
-   choosing between, and there can be several groups on screen. */
+   choosing between, and there can be several groups on screen. It is also a
+   door back to that answer, so it is a button with a control's height, not a
+   line of text that happens to be clickable. */
 .branch-group {
   margin-top: 14px;
 }
@@ -4899,15 +4901,33 @@ button.crumb:hover {
   margin-top: 2px;
 }
 
+/* The fork mark sits over the first tree cell below it: 6px + half of
+   --icon-sm is the cell's stem at 8px + half of the cell. */
 .branch-group-head {
   display: flex;
   align-items: center;
   gap: var(--icon-gap);
+  width: 100%;
+  min-height: var(--ctl-sm);
   margin: 0 0 4px;
-  padding: 0 8px;
+  padding: 0 8px 0 var(--icon-gap);
+  border-radius: var(--r-sm);
+  text-align: left;
   font-size: var(--fs-2xs);
   font-weight: 400;
   color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+button.branch-group-head:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+button.branch-group-head:active {
+  background: var(--fill-active);
+}
+button.branch-group-head:focus-visible {
+  outline-offset: -2px;
 }
 .branch-group-head svg {
   flex: 0 0 auto;
@@ -4939,6 +4959,14 @@ button.crumb:hover {
 }
 .branch-row:active {
   background: var(--fill-active);
+}
+.branch-row.is-current {
+  background: var(--margin-raise);
+  color: var(--ink);
+  font-weight: 500;
+}
+.branch-row:focus-visible {
+  outline-offset: -2px;
 }
 .branch-row > svg {
   flex: 0 0 auto;
@@ -8800,6 +8828,237 @@ button.crumb:hover {
 .manuscript-meta {
   max-width: 260px;
   font-variant-numeric: tabular-nums;
+}
+
+/* A draft being read: a row with no manuscript behind it yet. It says what is
+   happening with a spinner, and a failed one keeps the reason on the row. */
+.manuscript-importing-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.manuscript-importing[data-import-state='failed'] .library-paper-title {
+  color: var(--danger);
+}
+
+/* ---------------------------------------------------------------------------
+   文稿的历史：版本列表与只读比较。
+
+   The list borrows the export menu's language — a raised sheet, `--shadow-pop`,
+   right-aligned to the 历史 button — because it is the same kind of thing: a
+   small surface hanging off a control. The comparison is not a surface: it takes
+   the editor's place on the same paper, so the reader keeps the page geometry
+   they were reading. Additions and deletions use the editor's own suggestion
+   colours (`--accent` tint for inserted text, `--danger` wash and a strike for
+   removed), so "a change, not the text" reads the same in both places.
+--------------------------------------------------------------------------- */
+
+.manuscript-history {
+  flex: 0 0 auto;
+}
+
+.history-panel {
+  position: fixed;
+  z-index: 60;
+  width: max-content;
+  min-width: 208px;
+  max-width: 300px;
+  max-height: min(420px, calc(100vh - 120px));
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+}
+
+.history-waiting,
+.history-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 72px;
+  padding: 12px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+
+.history-days {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.history-day-label {
+  margin: 0;
+  padding: 6px 8px 2px;
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.history-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--ctl-sm);
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  color: var(--ink-2);
+  text-align: left;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.history-row:hover,
+.history-row:focus-visible {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.history-row-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.history-row-words {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The change since the version below: data, and only the direction carries
+   meaning, so the colour is the smallest possible signal. */
+.history-row-delta {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.history-row-delta[data-delta='up'] {
+  color: var(--accent);
+}
+.history-row-delta[data-delta='down'] {
+  color: var(--ink-2);
+}
+
+/* The column is three wide plus the reason, which most rows do not have. */
+.history-row-reason {
+  grid-column: 1 / -1;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.history-row-reason:empty {
+  display: none;
+}
+
+/* --- the comparison ------------------------------------------------------ */
+
+.history-compare {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--margin);
+}
+
+.history-compare-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm));
+  margin: 0 auto;
+  padding: 8px 0 4px;
+}
+
+.history-back {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  height: var(--ctl-sm);
+  padding: 0 8px 0 4px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-2xs);
+  color: var(--ink-2);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.history-back:hover {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.history-compare-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--read);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.history-restore {
+  flex: 0 0 auto;
+}
+
+/* The paper is the editor's (`--page-pad`, `--sheet-w`, `--sheet-pad`), so a
+   restored paragraph lands where the reader was reading it. */
+.history-prose p,
+.history-prose h2,
+.history-prose h3,
+.history-prose h4,
+.history-prose ul,
+.history-prose ol {
+  margin: 0 0 0.55em;
+}
+
+.history-prose .history-changed,
+.history-prose p {
+  text-align: justify;
+  text-indent: 2em;
+}
+
+.history-prose h2,
+.history-prose h3,
+.history-prose h4 {
+  text-indent: 0;
+}
+
+.history-ins {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.history-del {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+.history-block-ins {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  padding-left: 8px;
+}
+
+.history-block-del {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+  padding-left: 8px;
+}
+
+.history-same {
+  margin: 0;
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  text-indent: 0;
 }
 
 /* --- calm ----------------------------------------------------------------
