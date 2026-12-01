@@ -1,0 +1,76 @@
+[
+ {
+  "id": "li2020",
+  "type": "article-journal",
+  "title": "面向长文档的增量排版方法",
+  "author": [
+   {
+    "family": "李",
+    "given": "明"
+   },
+   {
+    "family": "王",
+    "given": "芳"
+   }
+  ],
+  "container-title": "计算机学报",
+  "issued": {
+   "date-parts": [
+    [
+     2020
+    ]
+   ]
+  },
+  "volume": "43",
+  "issue": "2",
+  "page": "1-10",
+  "DOI": "10.11897/SP.J.1016.2020.00001"
+ },
+ {
+  "id": "smith2019",
+  "type": "book",
+  "title": "Document Engineering: Analyzing and Designing Documents",
+  "author": [
+   {
+    "family": "Smith",
+    "given": "John A."
+   },
+   {
+    "family": "Glushko",
+    "given": "Robert J."
+   }
+  ],
+  "publisher": "MIT Press",
+  "publisher-place": "Cambridge, MA",
+  "issued": {
+   "date-parts": [
+    [
+     2019
+    ]
+   ]
+  },
+  "edition": "2"
+ },
+ {
+  "id": "chen2022",
+  "type": "paper-conference",
+  "title": "Real-time collaborative editing for structured documents",
+  "author": [
+   {
+    "family": "Chen",
+    "given": "Lei"
+   }
+  ],
+  "container-title": "Proceedings of the 2022 ACM Conference on Document Engineering",
+  "publisher-place": "New York",
+  "publisher": "ACM",
+  "issued": {
+   "date-parts": [
+    [
+     2022
+    ]
+   ]
+  },
+  "page": "112-121"
+ }
+]

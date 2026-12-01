@@ -1,0 +1,525 @@
+/**
+ * The export plan: the shape every exporter walks.
+ *
+ * Without it, four exporters each re-implement "walk the document, resolve the
+ * numbers, format the citations", and they drift — which is exactly the
+ * failure mode this spike exists to rule out. Instead:
+ *
+ *     document.json ──numbering──▶ plan ──▶ Word / Typst / LaTeX / Markdown
+ *
+ * The plan is *text*, not layout: runs of characters with a few semantic
+ * markers, block structure, and every number already resolved to a string. So
+ * an exporter never needs to know what a `cross_ref` means, and a numbering
+ * bug shows up in all four exports at once instead of one.
+ *
+ * Costs nothing to keep: it is a plain object, so tests can assert on it.
+ */
+import type { Node as PMNode } from 'prosemirror-model'
+import type { Reference } from '../../../shared/writing/schema/json.ts'
+import {
+  crossRefText,
+  kindLabel,
+  numberDocument,
+  type Lang,
+  type Numbering
+} from '../../../shared/writing/schema/numbering.ts'
+import { formatCitations, type FormattedCitation } from '../../../shared/writing/citations/index.ts'
+
+// ---------------------------------------------------------------------------
+// Runs
+// ---------------------------------------------------------------------------
+
+export interface MarkSet {
+  strong?: boolean
+  em?: boolean
+  sup?: boolean
+  sub?: boolean
+  code?: boolean
+  /** Struck through: a suggestion deletion the author has not decided yet. */
+  strike?: boolean
+  link?: string | null
+}
+
+export type Run =
+  | { kind: 'text'; text: string; marks: MarkSet }
+  | { kind: 'math'; latex: string }
+  /** "[2]" — already formatted by citeproc. */
+  | { kind: 'citation'; marker: string; keys: string[]; superscript: boolean }
+  /** "图 " + a link to the target's number, or just the number. */
+  | { kind: 'crossref'; target: string; form: 'label' | 'number'; label: string; number: string }
+  | { kind: 'footnote'; number: number; blocks: Block[] }
+
+// ---------------------------------------------------------------------------
+// Blocks
+// ---------------------------------------------------------------------------
+
+export interface ImageRef {
+  /** Manuscript-relative src, e.g. `assets/pipeline.png`. */
+  src: string
+  alt: string
+  width: number
+  height: number
+}
+
+export interface Cell {
+  colspan: number
+  rowspan: number
+  header: boolean
+  blocks: Block[]
+}
+
+export type Block =
+  | { kind: 'title'; runs: Run[] }
+  | { kind: 'heading'; level: number; id: string; number: string; runs: Run[] }
+  | {
+      kind: 'paragraph'
+      runs: Run[]
+      /** `quote` and `code` are the two paragraph styles the plan allows. */
+      style: 'body' | 'quote' | 'list'
+      list?: {
+        ordered: boolean
+        level: number
+        index: number
+        /** First number of the outermost list this paragraph belongs to. */
+        start: number
+        /** Stable per list, so exporters can start a new Word/numbering list. */
+        listId: number
+      }
+    }
+  | { kind: 'code'; text: string; lang: string }
+  | { kind: 'figure'; id: string; number: string; label: string; image: ImageRef | null; caption: Run[] }
+  | {
+      kind: 'table'
+      id: string
+      number: string
+      label: string
+      caption: Run[]
+      grid: number[]
+      rows: Cell[][]
+      headerRows: number
+    }
+  | { kind: 'equation'; id: string; number: string; latex: string }
+  | { kind: 'bibliography'; entries: Array<{ id: string; label: string; text: string }> }
+
+export interface Plan {
+  lang: Lang
+  title: string
+  blocks: Block[]
+  numbering: Numbering
+  citation: FormattedCitation
+  /** LaTeX sources temml could not parse; empty means every formula exports. */
+  mathFailures: string[]
+}
+
+export interface PlanOptions {
+  /** Force the reference list to the end even if no such heading exists. */
+  appendBibliography?: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Build
+// ---------------------------------------------------------------------------
+
+export function buildPlan(
+  doc: PMNode,
+  references: Reference[],
+  options: PlanOptions = {}
+): Plan {
+  const lang: Lang = doc.attrs.lang === 'en' ? 'en' : 'zh'
+  const numbering = numberDocument(doc, { headingNumbering: doc.attrs.headingNumbering !== false })
+  const citation = formatCitations(references, numbering)
+  const mathFailures: string[] = []
+  const builder = new PlanBuilder({ lang, numbering, citation, mathFailures })
+
+  const blocks: Block[] = []
+  let title = ''
+  doc.forEach((child) => {
+    if (child.type.name === 'title') title = child.textContent
+    blocks.push(...builder.block(child))
+  })
+
+  const withBibliography = insertBibliography(blocks, citation, lang, options)
+  return { lang, title, blocks: withBibliography, numbering, citation, mathFailures }
+}
+
+interface BuilderInit {
+  lang: Lang
+  numbering: Numbering
+  citation: FormattedCitation
+  mathFailures: string[]
+}
+
+class PlanBuilder {
+  /** Footnote numbers follow document order, including notes in notes. */
+  private footnoteCount = 0
+  /** One id per distinct list, so exporters can restart numbering per list. */
+  private listCount = 0
+  private readonly init: BuilderInit
+
+  constructor(init: BuilderInit) {
+    this.init = init
+  }
+
+  block(node: PMNode): Block[] {
+    switch (node.type.name) {
+      case 'title':
+        return [{ kind: 'title', runs: this.inline(node) }]
+      case 'heading': {
+        const object = this.init.numbering.objects.get(String(node.attrs.id))
+        return [
+          {
+            kind: 'heading',
+            level: Math.min(Math.max(Number(node.attrs.level) || 1, 1), 3),
+            id: String(node.attrs.id ?? ''),
+            number: object?.number ?? '',
+            runs: this.inline(node)
+          }
+        ]
+      }
+      case 'paragraph':
+        return [{ kind: 'paragraph', runs: this.inline(node), style: 'body' }]
+      case 'blockquote': {
+        const out: Block[] = []
+        node.forEach((child) => out.push({ kind: 'paragraph', runs: this.inline(child), style: 'quote' }))
+        return out
+      }
+      case 'bullet_list':
+      case 'ordered_list':
+        return this.list(node, 0)
+      case 'code_block':
+        return [{ kind: 'code', text: node.textContent, lang: String(node.attrs.lang ?? '') }]
+      case 'figure': {
+        const object = this.init.numbering.objects.get(String(node.attrs.id))
+        let image: ImageRef | null = null
+        let caption: Run[] = []
+        node.forEach((child) => {
+          if (child.type.name === 'image') {
+            image = {
+              src: String(child.attrs.src ?? ''),
+              alt: String(child.attrs.alt ?? ''),
+              width: Number(child.attrs.width) || 480,
+              height: Number(child.attrs.height) || 240
+            }
+          }
+          if (child.type.name === 'figure_caption') caption = this.inline(child)
+        })
+        return [
+          {
+            kind: 'figure',
+            id: String(node.attrs.id ?? ''),
+            number: object?.number ?? '?',
+            label: kindLabel('figure', this.init.lang),
+            image,
+            caption
+          }
+        ]
+      }
+      case 'table_block': {
+        const object = this.init.numbering.objects.get(String(node.attrs.id))
+        let caption: Run[] = []
+        let rows: Cell[][] = []
+        let grid: number[] = []
+        let headerRows = 0
+        node.forEach((child) => {
+          if (child.type.name === 'table_caption') caption = this.inline(child)
+          if (child.type.name === 'table') {
+            grid = (child.attrs.grid as number[] | null) ?? deriveGrid(child)
+            rows = []
+            child.forEach((row, _offset, rowIndex) => {
+              const cells: Cell[] = []
+              row.forEach((cell) => {
+                cells.push({
+                  colspan: Math.max(1, Number(cell.attrs.colspan) || 1),
+                  rowspan: Math.max(1, Number(cell.attrs.rowspan) || 1),
+                  header: cell.type.name === 'table_header',
+                  blocks: this.blocksOf(cell)
+                })
+              })
+              if (rowIndex === 0 && cells.every((cell) => cell.header)) headerRows = 1
+              rows.push(cells)
+            })
+          }
+        })
+        return [
+          {
+            kind: 'table',
+            id: String(node.attrs.id ?? ''),
+            number: object?.number ?? '?',
+            label: kindLabel('table', this.init.lang),
+            caption,
+            grid,
+            rows,
+            headerRows
+          }
+        ]
+      }
+      case 'math_display': {
+        const object = this.init.numbering.objects.get(String(node.attrs.id))
+        return [
+          {
+            kind: 'equation',
+            id: String(node.attrs.id ?? ''),
+            number: object?.number ?? '?',
+            latex: String(node.attrs.latex ?? '')
+          }
+        ]
+      }
+      default:
+        return node.isTextblock ? [{ kind: 'paragraph', runs: this.inline(node), style: 'body' }] : []
+    }
+  }
+
+  private blocksOf(parent: PMNode): Block[] {
+    const out: Block[] = []
+    parent.forEach((child) => out.push(...this.block(child)))
+    return out
+  }
+
+  private list(node: PMNode, level: number, parent?: { start: number; listId: number }): Block[] {
+    const ordered = node.type.name === 'ordered_list'
+    const start = ordered ? Number(node.attrs.order) || 1 : 1
+    const listId = parent?.listId ?? (this.listCount += 1)
+    const out: Block[] = []
+    let index = 0
+    node.forEach((item) => {
+      index += 1
+      let first = true
+      item.forEach((child) => {
+        if (child.type.name === 'bullet_list' || child.type.name === 'ordered_list') {
+          // A nested list is its own list for numbering purposes, but shares
+          // the outer list's id so exporters can group the whole tree.
+          out.push(...this.list(child, level + 1, { start, listId }))
+          return
+        }
+        if (child.type.name === 'paragraph' && first) {
+          out.push({
+            kind: 'paragraph',
+            runs: this.inline(child),
+            style: 'list',
+            list: { ordered, level, index, start, listId }
+          })
+          first = false
+          return
+        }
+        out.push(...this.block(child))
+        first = false
+      })
+    })
+    return out
+  }
+
+  inline(parent: PMNode): Run[] {
+    const out: Run[] = []
+    parent.forEach((node) => {
+      if (node.isText) {
+        out.push({ kind: 'text', text: node.text ?? '', marks: readMarks(node) })
+        return
+      }
+      switch (node.type.name) {
+        case 'math_inline':
+          out.push({ kind: 'math', latex: String(node.attrs.latex ?? '') })
+          break
+        case 'citation': {
+          const key = (node.attrs.ids as string[]).join(',')
+          const marker = this.init.citation.markers[key] ?? '[?]'
+          out.push({
+            kind: 'citation',
+            marker,
+            keys: (node.attrs.ids as string[]) ?? [],
+            superscript: isSuperscriptStyle(marker)
+          })
+          break
+        }
+        case 'cross_ref': {
+          const target = String(node.attrs.target ?? '')
+          const form = node.attrs.form === 'number' ? 'number' : 'label'
+          const object = this.init.numbering.objects.get(target)
+          out.push({
+            kind: 'crossref',
+            target,
+            form,
+            label: object ? kindLabel(object.kind, this.init.lang) : '',
+            number: crossRefText(this.init.numbering, target, 'number', this.init.lang) === '??' ? '??' : (object?.number ?? '??')
+          })
+          break
+        }
+        case 'footnote': {
+          this.footnoteCount += 1
+          out.push({ kind: 'footnote', number: this.footnoteCount, blocks: this.blocksOf(node) })
+          break
+        }
+        default:
+          break
+      }
+    })
+    return out
+  }
+}
+
+function readMarks(node: PMNode): MarkSet {
+  const marks: MarkSet = {}
+  for (const mark of node.marks) {
+    switch (mark.type.name) {
+      case 'strong':
+        marks.strong = true
+        break
+      case 'em':
+        marks.em = true
+        break
+      case 'sup':
+        marks.sup = true
+        break
+      case 'sub':
+        marks.sub = true
+        break
+      case 'code':
+        marks.code = true
+        break
+      case 'suggestion_delete':
+        // Only an *undecided* deletion is struck; see the Word exporter's note.
+        marks.strike = true
+        break
+      case 'link':
+        marks.link = String(mark.attrs.href ?? '')
+        break
+      default:
+        break
+    }
+  }
+  return marks
+}
+
+/** GB/T 7714 numbers citations as a superscript; other CSL styles don't. */
+function isSuperscriptStyle(marker: string): boolean {
+  return /^\[[0-9]/.test(marker) || /^[0-9]/.test(marker)
+}
+
+function deriveGrid(table: PMNode): number[] {
+  const occupied: boolean[] = []
+  let columns = 0
+  table.forEach((row, _offset, rowIndex) => {
+    let column = 0
+    row.forEach((cell) => {
+      const colspan = Math.max(1, Number(cell.attrs.colspan) || 1)
+      const rowspan = Math.max(1, Number(cell.attrs.rowspan) || 1)
+      while (occupied[column]) column += 1
+      for (let dr = 0; dr < rowspan; dr += 1) {
+        if (rowIndex + dr > 0) occupied[column] = true
+      }
+      column += colspan
+      columns = Math.max(columns, column)
+    })
+  })
+  return Array.from({ length: columns }, () => Math.floor(9350 / columns))
+}
+
+// ---------------------------------------------------------------------------
+// Bibliography placement
+// ---------------------------------------------------------------------------
+
+const REFERENCE_TITLES = ['参考文献', 'references', 'bibliography', '参考资料']
+
+/**
+ * Where the reference list goes.
+ *
+ * The manuscript carries a plain heading "参考文献" (the author wrote it); the
+ * entries themselves are not in the document, because they are derived from
+ * the citations. So the exporters insert the list right after that heading, and
+ * append it at the end when the author forgot the heading. Either way the
+ * entries are never stored, which is what stops them from disagreeing with the
+ * citations.
+ */
+function insertBibliography(
+  blocks: Block[],
+  citation: FormattedCitation,
+  lang: Lang,
+  options: PlanOptions
+): Block[] {
+  const entries = citation.entries.map(({ id, label, text }) => ({ id, label, text }))
+  const marker: Block = { kind: 'bibliography', entries }
+  const headingIndex = blocks.findIndex(
+    (block) => block.kind === 'heading' && REFERENCE_TITLES.includes(normalize(block.runs))
+  )
+  if (headingIndex >= 0) {
+    const at = headingIndex + 1
+    return [...blocks.slice(0, at), marker, ...blocks.slice(at)]
+  }
+  if (!entries.length) return blocks
+  if (options.appendBibliography === false) return blocks
+  const heading: Block = {
+    kind: 'heading',
+    level: 1,
+    id: 'bibliography',
+    number: '',
+    runs: [{ kind: 'text', text: lang === 'en' ? 'References' : '参考文献', marks: {} }]
+  }
+  return [...blocks, heading, marker]
+}
+
+export function normalize(runs: Run[]): string {
+  return runs
+    .map((run) => (run.kind === 'text' ? run.text : run.kind === 'citation' ? run.marker : ''))
+    .join('')
+    .trim()
+    .toLowerCase()
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers exporters share
+// ---------------------------------------------------------------------------
+
+export function runsText(runs: Run[]): string {
+  return runs
+    .map((run) => {
+      switch (run.kind) {
+        case 'text':
+          return run.text
+        case 'math':
+          return `$${run.latex}$`
+        case 'citation':
+          return run.marker
+        case 'crossref':
+          return run.form === 'label' ? `${run.label} ${run.number}`.trim() : run.number
+        case 'footnote':
+          return `[${run.number}]`
+        default:
+          return ''
+      }
+    })
+    .join('')
+}
+
+/** All footnotes in document order, each with its number. */
+export function footnotes(blocks: Block[]): Array<{ number: number; blocks: Block[] }> {
+  const out: Array<{ number: number; blocks: Block[] }> = []
+  const walkRuns = (runs: Run[]) => {
+    for (const run of runs) {
+      if (run.kind === 'footnote') {
+        out.push({ number: run.number, blocks: run.blocks })
+        walk(run.blocks)
+      }
+    }
+  }
+  const walk = (list: Block[]) => {
+    for (const block of list) {
+      switch (block.kind) {
+        case 'title':
+        case 'heading':
+        case 'paragraph':
+          walkRuns(block.runs)
+          break
+        case 'figure':
+          walkRuns(block.caption)
+          break
+        case 'table':
+          walkRuns(block.caption)
+          for (const row of block.rows) for (const cell of row) walk(cell.blocks)
+          break
+        default:
+          break
+      }
+    }
+  }
+  walk(blocks)
+  return out.sort((a, b) => a.number - b.number)
+}

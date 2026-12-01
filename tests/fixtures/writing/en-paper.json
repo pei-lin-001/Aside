@@ -1,0 +1,472 @@
+{
+ "schemaVersion": 1,
+ "doc": {
+  "type": "doc",
+  "attrs": {
+   "lang": "en",
+   "headingNumbering": false
+  },
+  "content": [
+   {
+    "type": "title",
+    "content": [
+     {
+      "type": "text",
+      "text": "Incremental Typesetting for Structured Manuscripts"
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 1,
+     "id": "en-h1-intro"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "Introduction"
+     }
+    ]
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "Structured editors separate what a document "
+     },
+     {
+      "type": "text",
+      "text": "is",
+      "marks": [
+       {
+        "type": "em"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": " from what it "
+     },
+     {
+      "type": "text",
+      "text": "looks like",
+      "marks": [
+       {
+        "type": "em"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": ". This separation is the reason a single source can be exported to Microsoft Word, PDF and LaTeX without losing semantics"
+     },
+     {
+      "type": "citation",
+      "attrs": {
+       "ids": [
+        "smith2019"
+       ]
+      }
+     },
+     {
+      "type": "text",
+      "text": "."
+     }
+    ]
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "Prior work on real-time collaboration shows that structured operation logs support both merging and export"
+     },
+     {
+      "type": "citation",
+      "attrs": {
+       "ids": [
+        "chen2022"
+       ]
+      }
+     },
+     {
+      "type": "text",
+      "text": "; incremental layout was studied by Li and Wang"
+     },
+     {
+      "type": "citation",
+      "attrs": {
+       "ids": [
+        "li2020"
+       ]
+      }
+     },
+     {
+      "type": "text",
+      "text": "."
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 1,
+     "id": "en-h1-model"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "Document model"
+     }
+    ]
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "Let "
+     },
+     {
+      "type": "math_inline",
+      "attrs": {
+       "latex": "T=(V,E)"
+      }
+     },
+     {
+      "type": "text",
+      "text": " be a rooted ordered tree; each node has a type "
+     },
+     {
+      "type": "math_inline",
+      "attrs": {
+       "latex": "\\tau(v)"
+      }
+     },
+     {
+      "type": "text",
+      "text": ". Object numbers follow from preorder:"
+     }
+    ]
+   },
+   {
+    "type": "math_display",
+    "attrs": {
+     "id": "en-eq-pre",
+     "latex": "N(v)=\\sum_{u\\preceq v}\\mathbf{1}\\left[\\tau(u)=\\tau(v)\\right]"
+    }
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "Equation "
+     },
+     {
+      "type": "cross_ref",
+      "attrs": {
+       "target": "en-eq-pre",
+       "form": "number"
+      }
+     },
+     {
+      "type": "text",
+      "text": " states the invariant that makes renumbering cheap."
+     }
+    ]
+   },
+   {
+    "type": "figure",
+    "attrs": {
+     "id": "en-fig-arch"
+    },
+    "content": [
+     {
+      "type": "image",
+      "attrs": {
+       "src": "assets/architecture.png",
+       "alt": "System architecture",
+       "width": 460,
+       "height": 200
+      }
+     },
+     {
+      "type": "figure_caption",
+      "content": [
+       {
+        "type": "text",
+        "text": "System architecture: editor, schema contract and exporters"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "Figure "
+     },
+     {
+      "type": "cross_ref",
+      "attrs": {
+       "target": "en-fig-arch",
+       "form": "number"
+      }
+     },
+     {
+      "type": "text",
+      "text": " shows the three layers."
+     }
+    ]
+   },
+   {
+    "type": "table_block",
+    "attrs": {
+     "id": "en-tbl-results"
+    },
+    "content": [
+     {
+      "type": "table_caption",
+      "content": [
+       {
+        "type": "text",
+        "text": "Measured export time"
+       }
+      ]
+     },
+     {
+      "type": "table",
+      "attrs": {
+       "grid": [
+        150,
+        150,
+        150
+       ]
+      },
+      "content": [
+       {
+        "type": "table_row",
+        "content": [
+         {
+          "type": "table_header",
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "Document"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_header",
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "Nodes"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_header",
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "Time (ms)"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "table_row",
+        "content": [
+         {
+          "type": "table_cell",
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "Short paper"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_cell",
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "412"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_cell",
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "3"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "table_row",
+        "content": [
+         {
+          "type": "table_cell",
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "Thesis chapter"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_cell",
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "9 830"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_cell",
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "41"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 1,
+     "id": "en-h1-eval"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "Evaluation"
+     }
+    ]
+   },
+   {
+    "type": "bullet_list",
+    "content": [
+     {
+      "type": "list_item",
+      "content": [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "Word export keeps equations editable as OMML"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "list_item",
+      "content": [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "PDF export runs the Typst engine in-process"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "list_item",
+      "content": [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "Markdown export stays Pandoc-compatible"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 1,
+     "id": "en-h1-references"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "References"
+     }
+    ]
+   }
+  ]
+ }
+}
