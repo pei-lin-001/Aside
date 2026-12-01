@@ -17,6 +17,7 @@ description: 旁问项目里 worker 已经踩过的坑与对应做法（环境�
 ## 二、Electron 与进程
 
 - 每次跑完 e2e 或截图，用 `pgrep -fl "out-e2e-<你的名字>"` 确认没有残留；有就杀掉自己的，别杀别人的。
+- **e2e 构建必须是最新的**：主进程在 `ASIDE_E2E=1` 时用 mock keychain（`use-mock-keychain`）。旧构建会去碰登录钥匙串，沙箱里找不到，就在用户屏幕上反复弹「找不到钥匙串」对话框（2026-12-02）。改动拉进来后先重建自己的 out-e2e-<名字> 再跑。
 - Electron 的 cwd 不是项目根：脚本里的路径一律用绝对路径（相对路径在 Electron 里会解析错）。
 - 沙箱可能不让监听本地端口：需要给离屏窗口喂页面时用自定义协议，而不是起 HTTP 服务。
 - 离屏窗口里的动画可能停在第一帧（opacity 0）：截图前先让动画结束（`el.getAnimations().forEach(a => a.finish())`），不要靠 sleep。
