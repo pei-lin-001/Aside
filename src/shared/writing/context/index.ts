@@ -162,6 +162,9 @@ export function manuscriptContext(
   }
 
   let body = parts.join('').trimEnd()
+  // A block whose caption was trimmed away gives its mark an offset past the
+  // end; pull it back so the fence never floats onto a neighbouring line.
+  body = body.replace(/\n*⟦选中⟧\n*(\n|$)/g, OPEN_MARK).replace(/^\n*⟦\/选中⟧/, CLOSE_MARK)
   if (opened && !closed) {
     body += CLOSE_MARK
   } else if (!opened) {
@@ -317,14 +320,20 @@ function withMarkers(
   let closed = false
   const inserts: Array<{ at: number; text: string; open: boolean }> = []
 
-  if (canOpen && block.start <= from && from <= block.end) {
-    // Offsets come from the same walk that produced `raw`; the search over
-    // `points` is what keeps them inside the string after trimming.
-    inserts.push({ at: offsetIn(block, from), text: OPEN_MARK, open: true })
+  const openAt = canOpen && block.start <= from && from <= block.end ? offsetIn(block, from) : -1
+  // A range that ends at a block's end maps past the blank line after it; the
+  // mark belongs to the word it closes, not to the paragraph break.
+  const closeAt =
+    canClose && block.start <= to && to <= block.end ? endOfText(block, offsetIn(block, to)) : -1
+  if (openAt >= 0) {
+    inserts.push({ at: openAt, text: OPEN_MARK, open: true })
     opened = true
   }
-  if (canClose && block.start <= to && to <= block.end) {
-    inserts.push({ at: offsetIn(block, to), text: CLOSE_MARK, open: false })
+  if (closeAt >= 0) {
+    // A collapsed selection has both marks at one offset, and a block's end can
+    // sit before its own start when the block begins with a heading marker:
+    // the close never moves in front of the open.
+    inserts.push({ at: Math.max(closeAt, openAt), text: CLOSE_MARK, open: false })
     closed = true
   }
   // Insert from the back. At the same offset the close mark goes in first, so
@@ -335,6 +344,13 @@ function withMarkers(
     text = `${text.slice(0, at)}${insert.text}${text.slice(at)}`
   }
   return { text, opened, closed }
+}
+
+/** Backs an offset up over trailing whitespace, so a mark hugs the last word. */
+function endOfText(block: RenderedBlock, offset: number): number {
+  let at = Math.min(offset, block.raw.length)
+  while (at > 0 && /\s/.test(block.raw[at - 1])) at -= 1
+  return at
 }
 
 function offsetIn(block: RenderedBlock, pos: number): number {
@@ -427,27 +443,39 @@ function renderNode(node: PMNode, offset: number, block: BlockState, context: Re
       out.write(`$$${latex}$$${number}${BLOCK_SEPARATOR}`)
       return
     }
-    case 'figure':
+    case 'figure': {
+      const object = context.numbering.objects.get(String(node.attrs.id ?? ''))
+      out.point(offset)
+      out.write(object ? captionHeading(context.numbering, object, context.lang) : `${kindLabel('figure', context.lang)} ?`)
+      writeCaption(node, 'figure_caption', offset, block, context)
+      out.write(BLOCK_SEPARATOR)
+      return
+    }
     case 'table_block': {
       const object = context.numbering.objects.get(String(node.attrs.id ?? ''))
-      const kind = node.type.name === 'figure' ? 'figure' : 'table'
-      const line = object ? captionLine(context.numbering, object, context.lang) : `${kindLabel(kind, context.lang)} ?`
-      out.point(offset)
-      out.write(`${line}${BLOCK_SEPARATOR}`)
+      const caption = object
+        ? captionHeading(context.numbering, object, context.lang)
+        : `${kindLabel('table', context.lang)} ?`
+      // The caption text is what a reader sees, so its marks must not land in
+      // front of the derived `表 1` label. The label is written without a
+      // position; the caption's first character gets one.
+      out.write(caption)
+      writeCaption(node, 'table_caption', offset, block, context)
+      out.write(BLOCK_SEPARATOR)
+      node.forEach((child, childOffset) => {
+        if (child.type.name === 'table') renderTable(child, offset + 1 + childOffset, block, context)
+      })
       return
     }
     case 'table':
-      // `table_block` already wrote the caption; the grid itself would spend the
-      // budget on rows a rewrite suggestion never quotes.
-      return
     case 'table_row':
     case 'table_cell':
     case 'table_header':
     case 'table_caption':
     case 'figure_caption':
     case 'image':
-      // Captions are written by their block; the cells and the image reference
-      // carry nothing a suggestion needs.
+      // Written by their block; a cell is reached through `renderTable`, which
+      // is the only caller that has the grid to size it against.
       return
     default:
       // Anything else keeps its text; nothing may disappear from a context the
@@ -455,6 +483,109 @@ function renderNode(node: PMNode, offset: number, block: BlockState, context: Re
       renderInline(node, offset, block, context)
       out.write(BLOCK_SEPARATOR)
   }
+}
+
+/** `图 3　` / `表 2　`: the part of a caption line the document derives. */
+function captionHeading(
+  numbering: ReturnType<typeof numberDocument>,
+  object: Parameters<typeof captionLine>[1],
+  lang: Lang
+): string {
+  const label = kindLabel(object.kind, lang)
+  const head = object.number ? `${label} ${object.number}` : label
+  return object.text ? `${head}\u3000` : head
+}
+
+/**
+ * The caption's own text, drawn with its document positions registered, so a
+ * selection inside a caption gets its marks around the words it selected.
+ */
+function writeCaption(
+  block: PMNode,
+  type: 'figure_caption' | 'table_caption',
+  offset: number,
+  state: BlockState,
+  context: RenderContext
+): void {
+  block.forEach((child, childOffset) => {
+    // `renderInline` takes the parent's own position, and a caption's content
+    // starts one position after the caption itself.
+    if (child.type.name === type) renderInline(child, offset + 1 + childOffset, state, context)
+  })
+}
+
+/**
+ * A GFM pipe table under the caption `table_block` already wrote.
+ *
+ * The grid is expanded: a cell with `colspan` 2 occupies two columns and the
+ * second one is left empty, and a `rowspan` leaves the covered cells empty in
+ * the rows below. That is exactly what a Markdown reader shows, so a model that
+ * copies a row still sees the same shape the reader does.
+ */
+function renderTable(node: PMNode, offset: number, block: BlockState, context: RenderContext): void {
+  const { out } = block
+  const rows: PMNode[] = []
+  node.forEach((row) => rows.push(row))
+  if (!rows.length) return
+
+  const columns = Math.max(
+    1,
+    ...rows.map((row) => {
+      let width = 0
+      row.forEach((cell) => {
+        width += Math.max(1, Number(cell.attrs.colspan) || 1)
+      })
+      return width
+    })
+  )
+
+  const covered: boolean[][] = rows.map(() => Array<boolean>(columns).fill(false))
+  const lines: string[] = []
+
+  rows.forEach((row, rowIndex) => {
+    const cells: string[] = []
+    let column = 0
+    let running = offset + 1
+    // The grid's own start is a real position too (between the caption and the
+    // first cell), and it is where a selection of the table begins.
+    if (rowIndex === 0) out.point(offset)
+    row.forEach((cell) => {
+      const cellPosition = running
+      running += cell.nodeSize
+      while (column < columns && covered[rowIndex][column]) {
+        cells.push('')
+        column += 1
+      }
+      const inner: BlockState = { out: new Out(), cited: block.cited, footnotes: block.footnotes }
+      inner.out.point(cellPosition)
+      cell.forEach((childNode, childOffset) =>
+        renderInline(childNode, cellPosition + 1 + childOffset, inner, context)
+      )
+      const text = inner.out.text().trim().replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|')
+      cells.push(text)
+      const colspan = Math.max(1, Number(cell.attrs.colspan) || 1)
+      const rowspan = Math.max(1, Number(cell.attrs.rowspan) || 1)
+      for (let dr = 0; dr < rowspan; dr += 1) {
+        const target = rowIndex + dr
+        if (target >= rows.length) continue
+        covered[target] ??= Array<boolean>(columns).fill(false)
+        for (let dc = 0; dc < colspan; dc += 1) {
+          if (column + dc < columns) covered[target][column + dc] = true
+        }
+      }
+      // The covered columns of this same row are printed as empty cells below.
+      for (let dc = 1; dc < colspan; dc += 1) cells.push('')
+      column += colspan
+    })
+    while (column < columns) {
+      cells.push('')
+      column += 1
+    }
+    lines.push(`| ${cells.join(' | ')} |`)
+    if (rowIndex === 0) lines.push(`| ${Array.from({ length: columns }, () => '---').join(' | ')} |`)
+  })
+
+  out.write(`${lines.join('\n')}${BLOCK_SEPARATOR}`)
 }
 
 function renderInline(node: PMNode, offset: number, block: BlockState, context: RenderContext): void {

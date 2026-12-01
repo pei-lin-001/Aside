@@ -48,12 +48,22 @@ const SIMILARITY_THRESHOLD = 0.5
 /** Past this many edits the middle is reported as removed + added. */
 const MAX_EDIT_DISTANCE = 1000
 
-interface Edit {
+export interface Edit {
   op: 'eq' | 'ins' | 'del'
   /** Index into the first sequence (absent for `ins`). */
   before?: number
   /** Index into the second sequence (absent for `del`). */
   after?: number
+}
+
+/**
+ * The shortest edit script turning `a` into `b`, by index. Exported for the
+ * rewrite planner, which aligns tokens of two different kinds (text and atomic
+ * nodes) using the same comparison; `diffText` and `diffManuscripts` are its
+ * two other callers.
+ */
+export function alignSequences(a: readonly string[], b: readonly string[]): Edit[] {
+  return editScript(a, b)
 }
 
 export function diffManuscripts(a: Manuscript, b: Manuscript): BlockChange[] {

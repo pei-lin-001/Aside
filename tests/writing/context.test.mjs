@@ -83,8 +83,22 @@ test('formulas, cross references, figures, tables and footnotes render as text',
   assert.ok(markdown.includes('表 1　合并单元格的表格'), 'table caption')
   assert.ok(markdown.includes('[^1]'), 'footnote reference')
   assert.ok(markdown.includes('[^1]: 脚注正文'), 'footnote body at the end')
-  // A table's grid is not part of a context a suggestion would quote.
-  assert.ok(!markdown.includes('| ---'), 'no table grid')
+})
+
+test('a table is a GFM grid under its caption, merged cells left empty', () => {
+  const { doc, references } = load('stress')
+  const range = rangeOf(doc, '合并单元格的表格')
+  const context = manuscriptContext(doc, references, range)
+  const markdown = context.markdown
+  assert.ok(markdown.includes('表 1　⟦选中⟧合并单元格的表格⟦/选中⟧'), markdown)
+  assert.ok(markdown.includes('| 纵向合并 | b1 | c1 | d1 |'))
+  assert.ok(markdown.includes('| --- | --- | --- | --- |'), 'a header separator row')
+  // A rowspan leaves a hole in the row below, printed as an empty cell.
+  assert.ok(markdown.includes('\n|  | b2 | c2 | d2 |'))
+  // The caption stays above the grid, and the grid counts towards the budget.
+  assert.ok(markdown.indexOf('表 1') < markdown.indexOf('| 横向合并'))
+  const tiny = manuscriptContext(doc, references, range, { budgetChars: 300 })
+  assert.equal(tiny.truncated, true)
 })
 
 test('citations are numeric markers and the cited entries follow in GB/T form', () => {
