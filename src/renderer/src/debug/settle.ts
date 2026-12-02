@@ -55,13 +55,19 @@ function runningAnimations(): Animation[] {
  * its row is a spinner (a state). A *read* into the view — a document, a
  * manuscript, a directory listing — is, because the place is half-drawn until
  * it lands.
+ *
+ * Only the in-flight end of a flag counts, never a terminal one that stays on
+ * screen: a failed import keeps its placeholder row with the reason on it by
+ * design, and a row that has already failed is a state — the reader can sit in
+ * front of it for as long as they like — so counting it would make every
+ * settle wait out its timeout on a page that is doing nothing.
  */
 export function requestsInFlight(): boolean {
   const state = useChat.getState()
   if (!state.ready) return true
   if (Object.keys(state.runs).length > 0) return true
   if (state.manuscriptSave.state === 'saving') return true
-  if (state.manuscriptImport) return true
+  if (state.manuscriptImport && !state.manuscriptImport.error) return true
   if (state.openDoc && state.openDoc.status === 'loading') return true
   if (state.manuscriptDoc && state.manuscriptDoc.status === 'loading') return true
   if (state.openDir && state.openDir.status === 'loading') return true

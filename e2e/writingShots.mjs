@@ -310,47 +310,6 @@ async function clearDrag(page) {
   await settle(page)
 }
 
-/**
- * The failed-import row, once it has stopped arriving, without `settle`.
- *
- * `settle` cannot be used here: a failed import keeps its placeholder in the
- * store, and `settle` counts a placeholder as an import still running, so it
- * would wait out its whole timeout on a screen that is doing nothing. What is
- * left to wait for is the row's own entrance — the reason line makes it taller,
- * and the row grows inside a wrapper whose `row-in` animation is the growth.
- * That animation is the condition: no finite animation still running on the
- * wrapper (the spinner inside is infinite, and belongs to a running import
- * that is by definition not this state), then two frames so the last one lands.
- */
-async function failedRowSettled(page, selector, timeout = 5000) {
-  await page.waitForFunction(
-    (sel) =>
-      new Promise((resolve) => {
-        const at = performance.now()
-        const done = () => {
-          const node = document.querySelector(sel)
-          if (!node) return true
-          const wrap = node.parentElement ?? node
-          return !wrap.getAnimations({ subtree: true }).some((animation) => {
-            const timing = animation.effect?.getComputedTiming()
-            return Boolean(timing) && timing.endTime !== Infinity && animation.playState === 'running'
-          })
-        }
-        let frames = 0
-        const tick = () => {
-          if (done()) frames += 1
-          else frames = 0
-          if (frames >= 2) return resolve(true)
-          if (performance.now() - at > 4600) return resolve(false)
-          requestAnimationFrame(tick)
-        }
-        requestAnimationFrame(tick)
-      }),
-    selector,
-    { timeout, polling: 'raf' }
-  )
-}
-
 /** A close-up: the element plus a 16px surround, for the detail a spec argues about. */
 async function clipShot(app, name, selector) {
   const box = await app.page.locator(selector).first().boundingBox()
@@ -430,7 +389,7 @@ async function polish(theme) {
       undefined,
       { timeout: 5000 }
     )
-    await failedRowSettled(page, '.manuscript-importing')
+    await settle(page)
     await shot(app, `ui-import-error-${theme}`)
     await clipShot(app, `ui-import-error-row-${theme}`, '.manuscript-importing')
     await page.locator('.manuscript-importing .library-act').click({ timeout: 5000 })

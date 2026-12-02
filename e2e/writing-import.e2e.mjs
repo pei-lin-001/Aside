@@ -251,6 +251,13 @@ test('损坏的 .docx：错误留在列表那一行，磁盘上不留半个文�
       .locator('.manuscript-importing-reason')
       .innerText({ timeout: 5000 })
     assert.match(reason, /\.docx|损坏|Word/)
+    // The row that failed stays on the list with its reason, and that is a
+    // state, not a request: nothing is arriving, so quiet has to come back at
+    // once. `settle` throws when the bridge says the page never went quiet, so
+    // both halves of the claim are here — it returned, and it returned fast.
+    const quiet = await settle(page)
+    assert.equal(quiet.ok, true, '失败行停着，页面应当已经静止')
+    assert.ok(quiet.waitedMs < 2000, `失败行之后 settle 应当立刻返回：${quiet.waitedMs}ms`)
     // No folder, and no staging directory left behind.
     assert.deepEqual(await manuscriptFolders(app.seed.root), [])
     await shot(app, 'import-error')
