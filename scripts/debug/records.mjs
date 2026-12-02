@@ -9,7 +9,7 @@
  *
  * A record is one line, one test:
  *
- *   { t, file, test, ms, ok, error?, bundle?, build, run, settleMs,
+ *   { t, file, test, ms, ok, error?, bundle?, build, run, motion?, settleMs,
  *     settleCalls?, settleBy?, settleTop?, suite? }
  *
  * - `t` is when the test ended; `ms` is the test's own time (body plus its
@@ -28,6 +28,12 @@
  * - `run` identifies one execution of one file (its own process), `suite` one
  *   whole `pnpm e2e` invocation. Per-file medians and the full run's wall time
  *   both need the grouping, and neither can be guessed from timestamps alone.
+ * - `motion` is the animation speed the page actually ran at: `fast` (ten times
+ *   the reader's, what a launch does unless the file asks otherwise) or `real`.
+ *   A test that launched two apps can have both, comma-separated. A slow test at
+ *   the reader's speed and a slow one at ten times that are different facts, and
+ *   the duration alone cannot tell them apart. Records written before the field
+ *   existed have none; nothing is ever rewritten to add it.
  *
  * A reader skips lines it cannot parse: a crash mid-append leaves half a line,
  * and one bad line must not make `pnpm test:stats` useless.
@@ -108,7 +114,7 @@ export function firstLine(error) {
 
 /** One record object, with the fields a reader needs and nothing else. */
 export function makeRecord(
-  { file, test, ms, ok, error, bundle, bundleMs, build, run, settleMs, settleCalls, settleBy, settleTop, suite },
+  { file, test, ms, ok, error, bundle, bundleMs, build, run, motion, settleMs, settleCalls, settleBy, settleTop, suite },
   now = Date.now()
 ) {
   return {
@@ -122,6 +128,9 @@ export function makeRecord(
     ...(bundleMs === undefined ? {} : { bundleMs: Math.round(bundleMs) }),
     build: String(build ?? 'unknown'),
     run: String(run ?? ''),
+    // Only when the recorder read it: a line that said `motion: ''` would look
+    // like a launch at no speed at all, which is a different fact from 「没记」.
+    ...(motion ? { motion: String(motion) } : {}),
     ...(settleMs === undefined ? {} : { settleMs: Math.round(settleMs) }),
     // The attribution is written only when the recorder could read it: a line
     // that promised a breakdown of `{}` would look like a test that waited on

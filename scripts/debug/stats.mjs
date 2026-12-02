@@ -58,6 +58,30 @@ export function shortError(error, max = 80) {
 }
 
 /**
+ * The animation speed the run really had, counted per record.
+ *
+ * `fast` and `real` are counted apart because a test at the reader's speed and
+ * the same test at ten times that are not comparable, and the duration alone
+ * says nothing about which one it was. A record can name both (a test that
+ * launched two apps); it then counts on both sides, which is the honest reading
+ * of 「这一条里有 fast，也有 real」. Records from before the field existed are
+ * `unknown`, never folded into either.
+ */
+export function motionCounts(records) {
+  const counts = { fast: 0, real: 0, unknown: 0 }
+  for (const record of records) {
+    const modes = String(record.motion ?? '')
+      .split(',')
+      .map((mode) => mode.trim())
+      .filter(Boolean)
+    if (!modes.length) counts.unknown += 1
+    if (modes.includes('fast')) counts.fast += 1
+    if (modes.includes('real')) counts.real += 1
+  }
+  return counts
+}
+
+/**
  * One file's wall time per run: `run` ids group the records, and each group is
  * as long as its own first start to last end.
  */
@@ -132,6 +156,7 @@ export function testRows(records) {
       lastFailure: null,
       lastBundle: null,
       lastBuild: '',
+      motions: new Set(),
       settle: 0,
       settleCalls: 0,
       settleBy: {},
@@ -139,6 +164,11 @@ export function testRows(records) {
     }
     current.durations.push(Number(record.ms) || 0)
     current.runs += 1
+    for (const mode of String(record.motion ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean))
+      current.motions.add(mode)
     current.settle += Number(record.settleMs) || 0
     current.settleCalls += Number(record.settleCalls) || 0
     for (const [signal, value] of Object.entries(record.settleBy ?? {}))
@@ -179,6 +209,8 @@ export function testRows(records) {
       /** The signal most of the settle time went to, or `null` with no attribution. */
       settleSignal: mainSignal(settleBy),
       settleTop,
+      /** The motion modes this test ran at, joined; `''` for records that did not say. */
+      motion: [...row.motions].join(','),
       build: row.lastBuild
     }
   })
@@ -296,6 +328,8 @@ export function summarize(records, { budget = BUDGET_MS, now = Date.now(), top =
   return {
     generatedAt: now,
     records: records.length,
+    /** fast / real / unknown record counts, so a duration can be read at its own speed. */
+    motion: motionCounts(records),
     tests,
     files,
     runs,
@@ -432,6 +466,12 @@ export function formatReport(summary, { color = false, top = 10 } = {}) {
   lines.push(
     `测试记录：${summary.records} 条，${summary.files.length} 个文件，${summary.tests.length} 个测试`
   )
+  const motion = summary.motion
+  if (motion && (motion.fast || motion.real))
+    lines.push(
+      `动画：fast ${motion.fast} 条 / real ${motion.real} 条` +
+        (motion.unknown ? dim(`（另有 ${motion.unknown} 条旧记录没记）`) : '')
+    )
   if (!summary.records) {
     lines.push('没有记录：先跑一次 pnpm e2e（记录写在 .test-runs/runs.jsonl）')
     return lines.join('\n')
@@ -443,7 +483,18 @@ export function formatReport(summary, { color = false, top = 10 } = {}) {
       ['平均', 'p90', '次数', '失败', '测试'],
       summary.tests
         .slice(0, top)
-        .map((row) => [secs(row.mean), secs(row.p90), String(row.runs), String(row.failures), `${row.file} › ${row.test || '（整个文件）'}`])
+        .map((row) => {
+          const name = `${row.file} › ${row.test || '（整个文件）'}`
+          // A `real` row costs the reader's speed, so its seconds are not the
+          // same seconds as a `fast` row's.
+          return [
+            secs(row.mean),
+            secs(row.p90),
+            String(row.runs),
+            String(row.failures),
+            row.motion?.includes('real') ? `${name}${dim(' · real')}` : name
+          ]
+        })
     )
   )
 

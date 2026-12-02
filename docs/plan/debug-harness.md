@@ -64,6 +64,7 @@
   - **选中**：左栏实心选中恰好一处，并且和 §四 表一致；
   - **名字**：图标按钮有 `aria-label` 和 `data-name`，没有原生 `title`。
 - **`act(action)`**：悬停、点击、选字、拖动都用真实坐标。动手前先做命中检查，目标被盖住就作为违例返回，不硬点。
+- **`instantMotion(on)`**：Motion 的主线程弹簧直接跳到终态（`on: false` 恢复）。CSS / WAAPI 动画由 CDP 的 `Animation.setPlaybackRate` 管，这一半管不到它们；反过来 CDP 也管不到主线程弹簧。两半一起由 `speedMotion(page, rate)` 调用，`launchApp` 默认按 `fast` 调它。
 - **事件环**：最近 500 条 store 动作、IPC、错误、`settle` 记录，失败现场直接取用。
 
 ### B. 常驻调试会话与命令（`scripts/debug/`，`pnpm dbg`）
@@ -77,8 +78,8 @@
 
 ### C. 测试记录与守卫（`e2e/harness.mjs`、`scripts/test-stats.mjs`）
 
-- harness 在每个测试结束时追加一条记录到 `.test-runs/runs.jsonl`（已忽略、不提交）：测试名、文件、用时、结果、构建哈希、`settle` 的总等待时间；失败时把现场打包到 `.test-runs/fail/<时间>-<测试>/`（快照、事件环、控制台、截图）。
-- `pnpm test:stats`：列出最慢的测试、失败率大于 0 的测试、每个测试最近一次失败的原因。
+- harness 在每个测试结束时追加一条记录到 `.test-runs/runs.jsonl`（已忽略、不提交）：测试名、文件、用时、结果、构建哈希、`settle` 的总等待时间、动画模式（`fast` / `real`）；失败时把现场打包到 `.test-runs/fail/<时间>-<测试>/`（快照、事件环、控制台、截图）。
+- `pnpm test:stats`：列出最慢的测试、失败率大于 0 的测试、每个测试最近一次失败的原因；报告顶部按条数分 `fast` / `real`，最慢测试表里 `real` 的标出来。
 - 单测守卫：e2e 里出现 `waitForTimeout` 或 `setTimeout` 等待时测试失败（白名单只留在必须真实计时的地方，比如「3 分钟内不再拍快照」，那里用假时钟）。
 - 审计自检：`e2e/audit-selfcheck.e2e.mjs` 往界面注入已知缺陷（透明层盖按钮、横向溢出、左沿差 30px、两处实心选中、笔记按钮压正文、拖窗区盖住按钮），每一种都必须被 `audit()` 报出；去掉注入后零违例。这条用来证明审计是准的。
 

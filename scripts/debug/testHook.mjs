@@ -265,6 +265,11 @@ function install() {
     if (startedAt === undefined) return
     const handles = apps().splice(0)
     const failed = !t.passed
+    // The animation speed the page really ran at, per app and joined (`fast`,
+    // `real`, `fast,real`). Read from the handles the tests registered, because
+    // only the harness knows what a launch decided; a test with no app leaves it
+    // empty and the record says nothing rather than guessing.
+    const motion = [...new Set(handles.map((handle) => handle.motion).filter(Boolean))].join(',')
     // The scene first, while the app is still open: the test's own `t.after`
     // runs after this hook and is what closes it. A bundle taken later would be
     // a screenshot of a window that is already gone.
@@ -295,6 +300,7 @@ function install() {
             bundleMs,
             build: build.tag,
             run: runId(),
+            motion,
             settleMs,
             settleCalls,
             settleBy,

@@ -130,6 +130,7 @@ const app = await launchApp({ seed: async (context) => { … } }) // 自己的�
 | `act(page, spec)` | 悬停 / 点击 / 选字 / 拖动 / 按键，先用 `planAct` 做命中检查，被盖住就报违例、不发输入；动了之后 `settle` |
 | `snapshot(page)` | 一次拿到地方、右栏、左栏选中、浮层、焦点、所有可见地标的盒子 |
 | `audit(page, { checks, known })` | 跑内置检查；`known` 里的（冻结的已知产品问题）放过，其余抛错 |
+| `speedMotion(page, rate)` | 整页动画按 `rate` 倍速播放（`1` 恢复），返回 `{ playbackRate, cdp, motion }` |
 
 `act` 的 `spec` 是 `src/shared/debug.ts` 的 `Act`，或者 dbg 的简写：
 `'hover:rail-row[1]'`、`'click:page-head control=导出'`、`'select:text-col'`、
@@ -137,6 +138,23 @@ const app = await launchApp({ seed: async (context) => { … } }) // 自己的�
 
 `settle` 花掉的时间会累加进这条记录的 `settleMs`（`.test-runs/runs.jsonl`），所以迁移前后能直接
 比一个文件慢在哪里。
+
+`speedMotion` 是两半：CDP 的 `Animation.setPlaybackRate`（CSS / WAAPI），加调试桥的 `instantMotion`（Motion 的主线程弹簧）。两半都生效才返回 `motion: 'on'`。它加速不了 JS 定时器，定时器照真实时间跑，这是对的。
+
+### 动画速度（`launchApp({ motion })`）
+
+`launchApp` 默认 `motion: 'fast'`：在第一条断言之前把整页动画调到十倍速，每一步都是同一段代码、同一个终态。需要常速的文件传 `motion: 'real'`。
+
+用 `real` 的四种情况：
+
+- 被测的就是动画本身（哪个元素在动、动的什么属性、时长是不是 token）；
+- 要在动画中途的一帧上断言（退场中的透明度、淡入的起点）；
+- 用时就是结论（某个操作真的在多少秒内完成）；
+- 要拍过渡中的一帧。
+
+`fast` 下这些都读不到真东西：十倍速的一段 160ms 淡入只剩 16ms，正好落在两帧之间。
+
+排查只在常速下出现的失败时，用 `ASIDE_E2E_MOTION=real` 让每一次启动都走 `real`，不用改文件。它只能强制 `real`，不能强制 `fast`。每条记录会写上这次实际用的模式（`motion`，两个应用时是 `fast,real`），`pnpm test:stats` 报告顶部按条数分 fast / real，最慢测试表里 `real` 的会标出来。
 
 **以前就有的助手**（没迁移的文件还在用，行为没变）：
 

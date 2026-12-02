@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
-import { ask, frames, launchApp, railRow, switchTo, waitForIdle } from './harness.mjs'
+import { ask, frames, launchApp, railRow, switchTo, waitForIdle, waitUntil } from './harness.mjs'
 
 /**
  * The motion of the middle and right columns, as the reader experiences it —
@@ -29,7 +29,15 @@ async function boot(t, { label = 'motion-thread' } = {}) {
     label,
     motion: 'real',
     seed: async ({ userData, fake }) => {
-      await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
+      // The two sessions are written in the same millisecond only by luck: the
+      // app opens the most recently updated one, and a seed that left them 1 ms
+      // apart would open `conv-n` on some runs and `conv-m` on others. The
+      // remembered conversation is what a reader leaves behind, and it is what
+      // makes the switch below go from and to a thread with messages.
+      await writeSettings(userData, {
+        ...settingsFor({ baseURL: fake.baseURL }),
+        activeSessionId: 'conv-m'
+      })
       await writeSession(userData, makeSession({ id: 'conv-m', title: '动效' }))
       await writeSession(userData, makeSession({ id: 'conv-n', title: '另一场' }))
     }
@@ -191,6 +199,15 @@ test('切换对话：位置还原好，淡入发生过且全程不动', async (t
     record()
   })
   await switchTo(page, 'conv-m')
+  // `switchTo` returns when the column holds the conversation's first frame; the
+  // fade is attached a commit later, so the observer above has to still be
+  // listening when `.thread-in` is inserted. Waiting for that element — not for a
+  // duration — is what closes the gap: the fade is 0.16 s and the switch's own
+  // settle is 0.15 s, so reading before the commit is a coin toss, not a timing.
+  await waitUntil(
+    () => page.evaluate(() => document.querySelectorAll('.thread-in').length > 0),
+    { timeoutMs: 5000, intervalMs: 10, what: '切换后 .thread-in 挂上（淡入被 observer 记下）' }
+  )
   const fade = await page.evaluate(() => {
     window.__fadeStop?.()
     return window.__fade ? { found: true, ...window.__fade } : null
@@ -207,10 +224,27 @@ test('切换对话：位置还原好，淡入发生过且全程不动', async (t
   // the conversation it belongs to rather than across conversations, because a
   // switch is two renders and the frame boundary between them is not something
   // a test should need to guess at.
-  const where = await page.evaluate(() => {
+  //
+  // The restore is followed for a few frames after the paint (content-visibility
+  // replaces an estimate with the real height), so the place to hold is the one
+  // the correction has finished with: `Thread.tsx` stops itself after ten frames
+  // without a correction, and twenty still frames here are past that.
+  const where = await page.evaluate(async () => {
     const scroller = document.querySelector('.pane-scroll')
-    return { top: Math.round(scroller.scrollTop), max: scroller.scrollHeight - scroller.clientHeight }
+    let top = Math.round(scroller.scrollTop)
+    let still = 0
+    for (let frame = 0; frame < 200 && still < 20; frame += 1) {
+      await new Promise((done) => requestAnimationFrame(done))
+      const at = Math.round(scroller.scrollTop)
+      if (at === top) still += 1
+      else {
+        top = at
+        still = 0
+      }
+    }
+    return { top, still, max: scroller.scrollHeight - scroller.clientHeight }
   })
+  assert.ok(where.still >= 20, `位置停下来之后才量（${where.top}，保持 ${where.still} 帧）`)
   assert.ok(where.top > 20, `不是回到顶部（${where.top}）`)
   assert.ok(where.top < where.max - 20, `也不是到底（${where.top} / ${where.max}）`)
   const settled = where.top

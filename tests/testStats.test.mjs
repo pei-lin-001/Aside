@@ -23,13 +23,13 @@ import test from 'node:test'
 import { BUDGET_MS } from '../src/shared/debug.ts'
 import { parseRecords, readRecords } from '../scripts/debug/records.mjs'
 import { fileVerdicts, brokenFileRecord } from '../scripts/debug/reporter.mjs'
-import { fileRuns, formatReport, mainSignal, runsOf, settleAttribution, summarize } from '../scripts/debug/stats.mjs'
+import { fileRuns, formatReport, mainSignal, motionCounts, runsOf, settleAttribution, summarize } from '../scripts/debug/stats.mjs'
 import { makeRecord } from '../scripts/debug/records.mjs'
 
 const ROOT = new URL('..', import.meta.url).pathname
 
 /** One run of one file, as `pnpm e2e` would write it. */
-function record({ file, test, ms, ok = true, at, error, bundle, build = 'out-aaaa1111', run, suite, settleMs, settleCalls, settleBy, settleTop }) {
+function record({ file, test, ms, ok = true, at, error, bundle, build = 'out-aaaa1111', run, suite, motion, settleMs, settleCalls, settleBy, settleTop }) {
   return {
     t: at,
     file,
@@ -40,6 +40,7 @@ function record({ file, test, ms, ok = true, at, error, bundle, build = 'out-aaa
     ...(bundle ? { bundle } : {}),
     build,
     run,
+    ...(motion ? { motion } : {}),
     ...(settleMs === undefined ? {} : { settleMs }),
     ...(settleBy ? { settleBy } : {}),
     ...(settleCalls ? { settleCalls } : {}),
@@ -490,4 +491,57 @@ test('settle 归因：旧记录照样能读，新字段只在有归因时才写'
   assert.equal(empty.settleCalls, undefined)
   assert.equal(empty.settleBy, undefined)
   assert.equal(empty.settleTop, undefined)
+})
+
+// ---------------------------------------------------------------------------
+// 动画模式：一条记录的用时是在哪个速度下得到的
+// ---------------------------------------------------------------------------
+
+test('动画模式：makeRecord 只在有值时写，旧记录照读', () => {
+  const fast = makeRecord({ file: 'a.mjs', test: 'x', ms: 3, ok: true, build: 'out-1', run: 'r1', motion: 'fast' })
+  assert.equal(fast.motion, 'fast')
+  // Two apps under one test: both speeds were really used, so both are written.
+  const both = makeRecord({ file: 'a.mjs', test: 'x', ms: 3, ok: true, build: 'out-1', run: 'r1', motion: 'fast,real' })
+  assert.equal(both.motion, 'fast,real')
+  // No value is not `''`: a line with an empty mode would read as a launch at no
+  // speed at all, which is a different fact from 「这条没记」.
+  const bare = makeRecord({ file: 'a.mjs', test: 'x', ms: 3, ok: true, build: 'out-1', run: 'r1' })
+  assert.equal(bare.motion, undefined)
+  assert.equal('motion' in bare, false)
+
+  // A record written before the field existed reads back without it, and one
+  // hand-written line with it reads as written.
+  const old = parseRecords('{"t":1,"file":"a.mjs","test":"x","ms":10,"ok":true,"build":"out-1","run":"r1"}\n')[0]
+  assert.equal(old.motion, undefined)
+  const line = parseRecords('{"t":1,"file":"a.mjs","test":"x","ms":10,"ok":true,"build":"out-1","run":"r1","motion":"real"}\n')[0]
+  assert.equal(line.motion, 'real')
+})
+
+test('动画模式：报告顶部按记录数 fast / real，最慢测试表里标出 real', () => {
+  const base = 1_700_300_000_000
+  const records = [
+    record({ file: 'e2e/fast.e2e.mjs', test: '快的那条', ms: 2_000, at: base + 2_000, run: 'r1', motion: 'fast' }),
+    // The reader's speed: twice the seconds of the fast row for the same work,
+    // which is exactly the reading the label has to keep apart.
+    record({ file: 'e2e/real.e2e.mjs', test: '常速的那条', ms: 4_000, at: base + 6_000, run: 'r1', motion: 'real' }),
+    record({ file: 'e2e/both.e2e.mjs', test: '两个应用', ms: 1_000, at: base + 7_000, run: 'r1', motion: 'fast,real' }),
+    // A record from before the field: counted as unknown, never as either mode.
+    record({ file: 'e2e/old.e2e.mjs', test: '旧的', ms: 500, at: base + 7_500, run: 'r1' })
+  ]
+  assert.deepEqual(motionCounts(records), { fast: 2, real: 2, unknown: 1 })
+
+  const summary = summarize(records)
+  assert.deepEqual(summary.motion, { fast: 2, real: 2, unknown: 1 })
+  const text = formatReport(summary)
+  assert.match(text, /动画：fast 2 条 \/ real 2 条/)
+  assert.match(text, /另有 1 条旧记录没记/)
+  assert.match(text, /real\.e2e\.mjs › 常速的那条 · real/, '最慢测试表里标出 real')
+  assert.match(text, /both\.e2e\.mjs › 两个应用 · real/, '一条记录里有过 real 也标')
+  assert.doesNotMatch(text, /fast\.e2e\.mjs › 快的那条 · real/)
+
+  // A summary built only from old records says nothing at all about motion,
+  // rather than 「fast 0 / real 0」, which nobody can act on.
+  const plain = summarize([record({ file: 'e2e/old.e2e.mjs', test: '旧的', ms: 500, at: base })])
+  assert.deepEqual(plain.motion, { fast: 0, real: 0, unknown: 1 })
+  assert.doesNotMatch(formatReport(plain), /动画：/)
 })
