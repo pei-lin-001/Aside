@@ -58,6 +58,8 @@ export const TOUR = {
     long: 'tour-long',
     branch: 'tour-branch',
     empty: 'tour-empty',
+    /** The review project's own conversation: the door to that project's files. */
+    review: 'tour-review',
     /** The manuscript's own conversation: the only place a branch tree has depth. */
     manuscript: 'tour-manuscript'
   }
@@ -1025,6 +1027,81 @@ function projectSession(now) {
   }
 }
 
+/**
+ * The review project's own conversation.
+ *
+ * A project's files open from a conversation of that project (`docs/model.md`
+ * 四: the right column is the conversation the file was opened from, and it must
+ * belong to the file's project). 综述 keeps the paper and the reading list but
+ * had no conversation of its own, so its own folder could not be opened at all:
+ * `resolvePlace` could only fall back to another project's conversation, and the
+ * tour enumerated `file:reading-list.md` with the fact that stopped it.
+ *
+ * Two rounds, the way the reader works on a review: the order of the sections,
+ * then where the two lines of work belong. Its stamp is older than the blank
+ * conversation on purpose — the tour samples the four most recent ordinary
+ * conversations (`scripts/debug/tour.mjs` → `tourPlaces`), and this one is here
+ * to open a folder, not to take a place in that sample away.
+ */
+function reviewSession(now) {
+  const at = now - 3 * DAY
+  const nodes = {
+    u1: ask('u1', '综述的骨架我打算按方法排，不按时间排。这样会不会被说不讲脉络？', at),
+    a1: answer('a1', {
+      content: [
+        '按方法排完全可以，前提是每一节都写清它替换掉了上一节的哪个假设。审稿人挑的从来不是没有时间线，而是并列关系没有理由。',
+        '',
+        '我一般拆成四节：',
+        '',
+        '1. 端元与字典：先估光谱，再反演丰度',
+        '2. 紧耦合分解：字典与丰度放在同一个目标函数里',
+        '3. 深度先验：用网络代替显式约束',
+        '4. 与其他模态的联合：高光谱配多光谱、配 LiDAR',
+        '',
+        '四节之间是一条线：约束越来越紧，对训练数据的依赖越来越强。这条线本身就是脉络，比年份更能说明为什么下一节会出现。',
+        '',
+        '时间只在一处必须出现：第四节之前加一段，说明 2019 年之后深度方法为什么迅速取代了手工先验。那一段按时间写，其余按方法写。'
+      ].join('\n'),
+      reasoning:
+        '读者已经决定了排法，问的其实是这个排法会不会被挑。先肯定可行的部分，再给一条能让并列站得住的线，最后指出唯一必须按时间写的地方。',
+      at: at + 47_000,
+      usage: { input: 4310, output: 690, cached: 2048 }
+    }),
+    u2: ask('u2', '那解混和融合这两条线分开写，还是合成一节？', at + 2 * 60 * 60 * 1000),
+    a2: answer('a2', {
+      content: [
+        '合成一节，放在第一节之前当背景。分开写会重复一遍线性混合模型，而两边的进展都建立在它上面。',
+        '',
+        '那一节只回答一个问题：解混给出的是端元与丰度，融合要的是高分辨率立方体，两者差在哪一步。差在下采样算子上——解混假设像元已经混合完，融合假设还能把混合过程写出来。',
+        '',
+        '这样后面每一节都可以引用同一段话，不用各自再解释一次，篇幅上也能省掉两页。'
+      ].join('\n'),
+      reasoning:
+        '两条线共用一个模型，分开写就会重复定义。回答要给出合并后那一节写什么，以及为什么合并能省篇幅。',
+      at: at + 2 * 60 * 60 * 1000 + 38_000,
+      usage: { input: 5620, output: 430, cached: 3072 }
+    })
+  }
+  return {
+    id: TOUR.session.review,
+    title: '综述先按方法排还是按时间',
+    projectId: TOUR.reviewProjectId,
+    createdAt: at,
+    updatedAt: at + 2 * 60 * 60 * 1000 + 38_000,
+    nodes,
+    threads: {
+      'th-main': {
+        id: 'th-main',
+        parentThreadId: null,
+        nodeIds: ['u1', 'a1', 'u2', 'a2'],
+        createdAt: at,
+        forkFromNodeId: null
+      }
+    },
+    mainThreadId: 'th-main'
+  }
+}
+
 /** The blank conversation: a row in the rail and nothing else. */
 function emptySession(now) {
   return {
@@ -1355,7 +1432,8 @@ export async function seedTour({ userData, folder, root, theme = 'light', empty 
     return
   }
 
-  // Projects: HSISR holds the manuscripts and the reading file; 综述 holds one paper.
+  // Projects: HSISR holds the manuscripts and the reading file; 综述 holds one
+  // paper, a reading list and the conversation that opens its own folder.
   const reviewRoot = join(root, 'review-project')
   await mkdir(reviewRoot, { recursive: true })
   await writeFile(join(reviewRoot, 'reading-list.md'), '# 综述\n\n- [ ] 光谱超分的方法对比\n- [ ] 解混与融合的关系\n')
@@ -1369,6 +1447,7 @@ export async function seedTour({ userData, folder, root, theme = 'light', empty 
   await writeSession(userData, projectSession(now))
   await writeSession(userData, withMaterial(longSession(now), await writeAttachments(userData), now))
   await writeSession(userData, branchSession(now))
+  await writeSession(userData, reviewSession(now))
 
   // Notes, each in its own file.
   const notesDir = join(userData, 'notes')

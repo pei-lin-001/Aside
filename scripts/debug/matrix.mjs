@@ -402,6 +402,55 @@ export const DRAG_HANDLES = {
 const count = (value) => (Number.isFinite(value) ? String(value) : '0')
 
 /**
+ * A selection reading's own description: what has to be unchanged twice in a row
+ * for the page to have settled on a selection.
+ */
+export const selectionMark = (reading) =>
+  `${reading?.raw ?? 0}:${reading?.text ?? ''}@${reading?.left ?? 0},${reading?.top ?? 0}`
+
+/**
+ * What a press left on the page, from the readings taken after it.
+ *
+ * A press is one `selectText`; what it leaves is not one fact but three, and they
+ * arrive at different times:
+ *
+ * - the chip is mounted a frame after the selection (a drag's many
+ *   `selectionchange` events are coalesced), so its absence in the first
+ *   reading means nothing;
+ * - the selection itself can be taken back right after the press — the editor
+ *   writes its own caret over it (`prosemirror-view`'s `mousedown` ladder makes
+ *   two clicks within 500 ms and 10 px a double click and the next one a triple
+ *   click), and a press on a passage the reader already dismissed shows no chip
+ *   (`pickGate`);
+ * - so a reading can say 「选中了这几个字，还没有浮钮」 for a moment and
+ *   「选区没了」 a frame later.
+ *
+ * `chip` is the chip on screen. `selected` is a selection that is still there
+ * and unchanged between two readings: that is the page's answer for this press.
+ * `collapsed` is a press that left no selection — read twice, or read once after
+ * a reading that had one, because a selection the editor takes back is the
+ * page's answer either way. `blank` is a selection of whitespace, which is no
+ * passage either. `no-chip` is a selection that settled without a chip appearing
+ * before the deadline — a fact about the page, and the only one of the five that
+ * a 「浮层打开」 cell may report as a reason.
+ *
+ * `final` is the deadline passing: readings that never settled are judged on
+ * the last one instead of waiting forever.
+ */
+export function judgeSelection(readings, { requireChip = false, final = false } = {}) {
+  const last = readings?.at(-1)
+  if (!last) return { verdict: 'pending' }
+  if (last.chip && last.chip.w > 0) return { verdict: 'chip' }
+  const settled = (readings?.length ?? 0) > 1 && selectionMark(readings.at(-2)) === selectionMark(last)
+  if (last.raw === 0)
+    return (readings?.length ?? 0) > 1 || final ? { verdict: 'collapsed' } : { verdict: 'pending' }
+  if (!last.trimmed) return settled || final ? { verdict: 'blank' } : { verdict: 'pending' }
+  if (!settled && !final) return { verdict: 'pending' }
+  if (!requireChip) return { verdict: 'selected' }
+  return final ? { verdict: 'no-chip' } : { verdict: 'pending' }
+}
+
+/**
  * The seed fact a missing row class is explained by.
  *
  * A cell is unreachable because the thing is not there; the report has to say

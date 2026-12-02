@@ -28,9 +28,16 @@ import { BUDGET_MS, VIEWPORT_HEIGHT } from '../src/shared/debug.ts'
  *
  * `U18`–`U20` are `docs/plan/ui-review-2026-12-02.md`'s entries for the three
  * product problems behind these targets. Every target below was measured on the
- * tour seed at 1280×800 (`out-e2e-polish`, 43 distinct addresses, 44 violations
- * across the six places — the citation card and the attachment row share one).
- * None of them is an audit false positive.
+ * tour seed at 1280×800 (`out-e2e-main` after the seed's 综述 project gained its
+ * own conversation: 49 distinct addresses, 50 violations across the six places —
+ * the citation card and the attachment row share one). None of them is an audit
+ * false positive.
+ *
+ * 综述's own conversation put a row inside that project's group, above the loose
+ * one: the loose conversation moved from `rail-row[3]` to `rail-row[4]`, and the
+ * project's rows kept their indices. `rail-row[3]` therefore names a different
+ * row than it used to — the new one, carrying the same native `title` — so no
+ * entry was renumbered and the list grew by one entry per place.
  */
 const WIDTH = 1280
 const VIEWPORT = { width: WIDTH, height: VIEWPORT_HEIGHT }
@@ -77,6 +84,7 @@ const KNOWN = [
   { place: 'conversation', check: 'name', target: 'rail-row[1] › button', reason: 'U18：对话行原生 title，第 1 行' },
   { place: 'conversation', check: 'name', target: 'rail-row[2] › button', reason: 'U18：对话行原生 title，第 2 行' },
   { place: 'conversation', check: 'name', target: 'rail-row[3] › button', reason: 'U18：对话行原生 title，第 3 行' },
+  { place: 'conversation', check: 'name', target: 'rail-row[4] › button', reason: 'U18：对话行原生 title，第 4 行' },
   {
     place: 'conversation',
     check: 'name',
@@ -100,6 +108,7 @@ const KNOWN = [
   { place: 'projectFile', check: 'name', target: 'rail-row[1] › button', reason: 'U18：对话行原生 title，第 1 行' },
   { place: 'projectFile', check: 'name', target: 'rail-row[2] › button', reason: 'U18：对话行原生 title，第 2 行' },
   { place: 'projectFile', check: 'name', target: 'rail-row[3] › button', reason: 'U18：对话行原生 title，第 3 行' },
+  { place: 'projectFile', check: 'name', target: 'rail-row[4] › button', reason: 'U18：对话行原生 title，第 4 行' },
   { place: 'projectFile', check: 'name', target: 'page-head › span', reason: 'U18：文件页头的目录按钮用原生 title' },
   { place: 'projectFile', check: 'name', target: 'page-title › h1', reason: 'U18：文件名标题用原生 title' },
   { place: 'projectFile', check: 'name', target: 'right-head › span', reason: 'U18：右栏头的名字用原生 title' },
@@ -108,10 +117,12 @@ const KNOWN = [
   { place: 'library', check: 'name', target: 'rail-row[1] › button', reason: 'U18：对话行原生 title，第 1 行' },
   { place: 'library', check: 'name', target: 'rail-row[2] › button', reason: 'U18：对话行原生 title，第 2 行' },
   { place: 'library', check: 'name', target: 'rail-row[3] › button', reason: 'U18：对话行原生 title，第 3 行' },
+  { place: 'library', check: 'name', target: 'rail-row[4] › button', reason: 'U18：对话行原生 title，第 4 行' },
   { place: 'paper', check: 'name', target: 'rail-row › button', reason: 'U18：对话行原生 title' },
   { place: 'paper', check: 'name', target: 'rail-row[1] › button', reason: 'U18：对话行原生 title，第 1 行' },
   { place: 'paper', check: 'name', target: 'rail-row[2] › button', reason: 'U18：对话行原生 title，第 2 行' },
   { place: 'paper', check: 'name', target: 'rail-row[3] › button', reason: 'U18：对话行原生 title，第 3 行' },
+  { place: 'paper', check: 'name', target: 'rail-row[4] › button', reason: 'U18：对话行原生 title，第 4 行' },
   { place: 'paper', check: 'name', target: 'page-title › h1', reason: 'U18：论文标题用原生 title' },
   { place: 'paper', check: 'name', target: 'right-head › span', reason: 'U18：右栏头的名字用原生 title' },
   { place: 'manuscripts', check: 'name', target: 'rail-project › button', reason: 'U18：项目行原生 title' },
@@ -119,6 +130,7 @@ const KNOWN = [
   { place: 'manuscripts', check: 'name', target: 'rail-row[1] › button', reason: 'U18：对话行原生 title，第 1 行' },
   { place: 'manuscripts', check: 'name', target: 'rail-row[2] › button', reason: 'U18：对话行原生 title，第 2 行' },
   { place: 'manuscripts', check: 'name', target: 'rail-row[3] › button', reason: 'U18：对话行原生 title，第 3 行' },
+  { place: 'manuscripts', check: 'name', target: 'rail-row[4] › button', reason: 'U18：对话行原生 title，第 4 行' },
   {
     place: 'manuscript',
     check: 'alignment',
@@ -130,6 +142,7 @@ const KNOWN = [
   { place: 'manuscript', check: 'name', target: 'rail-row[1] › button', reason: 'U18：对话行原生 title，第 1 行' },
   { place: 'manuscript', check: 'name', target: 'rail-row[2] › button', reason: 'U18：对话行原生 title，第 2 行' },
   { place: 'manuscript', check: 'name', target: 'rail-row[3] › button', reason: 'U18：对话行原生 title，第 3 行' },
+  { place: 'manuscript', check: 'name', target: 'rail-row[4] › button', reason: 'U18：对话行原生 title，第 4 行' },
   {
     place: 'manuscript',
     check: 'name',

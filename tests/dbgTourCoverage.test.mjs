@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { PLACE_TABLE, LANDMARKS } from '../src/shared/debug.ts'
 import {
   DRAG_HANDLES,
@@ -11,11 +14,13 @@ import {
   dragEmptyRangeReason,
   dragUnreachableReason,
   enumerateCells,
+  judgeSelection,
   overlayUnreachableReason,
   pageFact,
   percent,
   rowSeedFact,
   rowUnreachableReason,
+  selectionMark,
   statesOf,
   summarizeCoverage
 } from '../scripts/debug/matrix.mjs'
@@ -308,4 +313,85 @@ test('没有原因和有原因的区别就是导览的退出码：缺一格 acco
   const summary = summarizeCoverage(cells, results)
   assert.ok(summary.missing.length > 0)
   assert.ok(summary.accounted < 1)
+})
+
+// --- what a press left, and when it is a fact -----------------------------
+
+/**
+ * One reading of the page after a press, the shape `tour.mjs` reads
+ * (`SELECTION_PROBE_JS`): the chip's box, and the selection at that moment.
+ */
+const reading = ({ chip = null, text = '', left = 100, top = 200 } = {}) => ({
+  chip,
+  raw: text.length,
+  trimmed: text.trim().length,
+  text: text.trim().slice(0, 40),
+  left,
+  top
+})
+
+test('judgeSelection：一次读不算事实，浮钮要出现在最后一次读里', () => {
+  // The chip is mounted a frame after the selection, so its absence in the first
+  // reading is not 「there will be no chip」.
+  assert.deepEqual(judgeSelection([reading({ text: '方法' })]), { verdict: 'pending' })
+  // The same selection twice: that is the page's answer.
+  const settled = [reading({ text: '方法' }), reading({ text: '方法' })]
+  assert.deepEqual(judgeSelection(settled), { verdict: 'selected' })
+  // 引用 is what a 浮层打开 cell is about: a selection that settled is not it.
+  assert.deepEqual(judgeSelection(settled, { requireChip: true }), { verdict: 'pending' })
+  assert.deepEqual(judgeSelection(settled, { requireChip: true, final: true }), { verdict: 'no-chip' })
+  // The chip on screen ends the wait at once, whatever the deadline says.
+  assert.deepEqual(judgeSelection([reading({ text: '方法', chip: { w: 44, h: 26 } })], { requireChip: true }), {
+    verdict: 'chip'
+  })
+  // A chip that is there and then gone is not 「the chip is up」: the last reading
+  // is the page.
+  assert.deepEqual(
+    judgeSelection([reading({ text: '方法', chip: { w: 44, h: 26 } }), reading({ text: '', chip: null })]),
+    { verdict: 'collapsed' }
+  )
+  // Nothing read at all is not an answer either.
+  assert.deepEqual(judgeSelection([]), { verdict: 'pending' })
+})
+
+test('judgeSelection：选区被编辑器收回去，不算「选中了这些字」', () => {
+  // The case that made the same page come out as both 拍到 and 到不了: a press
+  // selects the word for a moment and the editor writes its own caret over it a
+  // frame later (a press it reads as part of a multi-click). Judging on that
+  // first reading reported 「选中了『方法』但 .quote-pick 不在页面上」 while the
+  // page had no selection at all.
+  const transient = [reading({ text: '方法' }), reading({ text: '' })]
+  assert.deepEqual(judgeSelection(transient, { requireChip: true }), { verdict: 'collapsed' })
+  assert.deepEqual(judgeSelection(transient), { verdict: 'collapsed' })
+  // Two empty readings are enough; the deadline is only for readings that move.
+  assert.deepEqual(judgeSelection([reading({}), reading({})]), { verdict: 'collapsed' })
+  assert.deepEqual(judgeSelection([reading({})], { final: true }), { verdict: 'collapsed' })
+  // Whitespace is no passage: the page's own words for it, not 「empty」.
+  assert.deepEqual(judgeSelection([reading({ text: ' ' }), reading({ text: ' ' })]), { verdict: 'blank' })
+})
+
+test('selectionMark：同一处同样的字才叫没变（位置也算）', () => {
+  assert.equal(selectionMark(reading({ text: '方法' })), selectionMark(reading({ text: '方法' })))
+  assert.notEqual(selectionMark(reading({ text: '方法' })), selectionMark(reading({ text: '方法', left: 101 })))
+  assert.notEqual(selectionMark(reading({ text: '方法' })), selectionMark(reading({ text: '本文' })))
+})
+
+test('导览自己的滚动不能带动画：平滑滚动会在每一帧把浮钮收掉', () => {
+  // The manuscript's pane is `scroll-behavior: smooth` (`editor.css`), and the app
+  // hides the 引用 chip on every scroll frame (`selection.ts` → `onScroll`). A
+  // tour that wrote `scrollTop` directly therefore scrolled to its candidate
+  // position over half a second and pressed in the middle of that animation, and
+  // the chip it had just made was taken away a frame later — the same page
+  // photographed in one run and 到不了 in the next. Every write goes through the
+  // `jump` helper, which stands aside from the animation the way the editor's own
+  // `scrollSheetTo` does; this test is what keeps it that way.
+  const source = readFileSync(join(fileURLToPath(import.meta.url), '..', '..', 'scripts', 'debug', 'tour.mjs'), 'utf8')
+  const writes = source.split('\n').filter((line) => /\.scroll(Top|Left)\s*=/.test(line) && !/^\s*(\/\/|\*|\/\*)/.test(line))
+  assert.deepEqual(
+    writes.map((line) => line.trim()),
+    ['element.scrollTop = top', 'if (left !== undefined) element.scrollLeft = left'],
+    '导览里只有一个地方能写 scrollTop/scrollLeft：INSTANT_SCROLL 的 jump 助手'
+  )
+  // And that one place does turn the animation off around the write.
+  assert.match(source, /element\.style\.scrollBehavior = 'auto'/)
 })

@@ -33,6 +33,7 @@ import {
   dragEmptyRangeReason,
   dragUnreachableReason,
   enumerateCells,
+  judgeSelection,
   overlayUnreachableReason,
   pageFact,
   percent,
@@ -223,12 +224,50 @@ async function readHandleRange(meta, record, css) {
   return read.data ?? null
 }
 
-/** The chip's box, for the overlay reached by selecting text. */
-const CHIP_JS = `(() => {
+/**
+ * What one press left on the page: the 引用 chip's box, and the selection.
+ *
+ * Read repeatedly after a press, not once. The chip is mounted a frame after the
+ * selection (`selection.ts` coalesces a drag's many `selectionchange` events),
+ * and the selection itself can be taken back a frame later: ProseMirror writes
+ * its own caret over it when it reads the press as part of a multi-click (two
+ * clicks within 500ms and 10px of each other are a double click to it, the next
+ * one a triple click), and a press on a passage the reader already dismissed
+ * gets no chip at all (`pickGate`). One read cannot tell 「the chip has not
+ * appeared yet」 from 「there will be no chip」, and judging on one is how the same
+ * page came out as both photographed and 到不了 in the same report series.
+ */
+const SELECTION_PROBE_JS = `(() => {
   const chip = document.querySelector('.quote-pick')
-  if (!chip) return { found: false, w: 0, h: 0 }
-  const box = chip.getBoundingClientRect()
-  return { found: true, w: Math.round(box.width), h: Math.round(box.height) }
+  const box = chip ? chip.getBoundingClientRect() : null
+  const selection = window.getSelection()
+  const text = selection ? selection.toString() : ''
+  const rect = selection && selection.rangeCount ? selection.getRangeAt(0).getBoundingClientRect() : null
+  return {
+    chip: box && box.width > 0 ? { w: Math.round(box.width), h: Math.round(box.height) } : null,
+    raw: text.length,
+    trimmed: text.trim().length,
+    text: text.trim().slice(0, 40),
+    left: rect ? Math.round(rect.left) : 0,
+    top: rect ? Math.round(rect.top) : 0
+  }
+})()`
+
+/**
+ * The selection cleared, before a press: setup, like the size and the theme.
+ *
+ * It has to happen before *every* press, not once per cell. Measured on the
+ * manuscript body: once the chip is up, the next double click at the same point
+ * comes back with an empty selection and no chip, every time — the editor is
+ * counting presses at that point (see `PRESS_TRIES`), and `selection.ts` →
+ * `pickGate` also refuses the passage the reader just dismissed. Clearing first
+ * is what makes the second, third and tenth press of a cell the same test as the
+ * first.
+ */
+const CLEAR_SELECTION_JS = `(() => {
+  const had = (window.getSelection()?.toString() ?? '').length
+  window.getSelection()?.removeAllRanges()
+  return had
 })()`
 
 /** The overlay ids a snapshot says are open, for the record and the reason. */
@@ -251,30 +290,46 @@ const textNodesJs = (landmark) => `(() => {
   return { textNodes, roots: roots.length, canvases: document.querySelectorAll(selector + ' canvas').length }
 })()`
 
+/**
+ * `scrollTop = top` that does not animate, for every scroll the tour writes.
+ *
+ * The manuscript's pane is `scroll-behavior: smooth` (`writing/editor/editor.css`),
+ * so a plain `scrollTop` assignment starts a half-second animation — and the app
+ * hides the 引用 chip on every scroll frame (`selection.ts` → `onScroll`). A tour
+ * that scrolled to a candidate position and pressed while that animation was
+ * still running had the chip it had just made taken away a frame later, which is
+ * exactly the instability the same page showed across runs; the editor's own
+ * `scrollSheetTo` stands aside from the same animation for the same reason (「a
+ * jump is a destination, and an animation would make every correction read a
+ * position that has not arrived yet」). Every write below goes through this.
+ */
+const INSTANT_SCROLL = `const jump = (element, top, left) => {
+    if (!element) return 0
+    const behavior = element.style.scrollBehavior
+    element.style.scrollBehavior = 'auto'
+    element.scrollTop = top
+    if (left !== undefined) element.scrollLeft = left
+    element.style.scrollBehavior = behavior
+    return Math.round(element.scrollTop)
+  }`
+
 /** Every scroller back to its top: the place's own starting point. */
 const RESET_SCROLLS_JS = `(() => {
+  ${INSTANT_SCROLL}
   let moved = 0
   for (const element of document.querySelectorAll('*')) {
     // Only elements that are actually scrolled are touched; writing scrollTop on
     // a box that cannot scroll is a no-op, and reading it costs nothing.
     if (!element.scrollTop && !element.scrollLeft) continue
-    element.scrollTop = 0
-    element.scrollLeft = 0
+    jump(element, 0, 0)
     moved += 1
   }
   const doc = document.scrollingElement
   if (doc && (doc.scrollTop || doc.scrollLeft)) {
-    doc.scrollTop = 0
-    doc.scrollLeft = 0
+    jump(doc, 0, 0)
     moved += 1
   }
   return moved
-})()`
-
-/** The selection after a double click, as lengths and a short excerpt. */
-const SELECTION_JS = `(() => {
-  const text = window.getSelection()?.toString() ?? ''
-  return { raw: text.length, trimmed: text.trim().length, text: text.trim().slice(0, 40) }
 })()`
 
 /** The file view's own error line: what the page says when a paper will not draw. */
@@ -297,9 +352,12 @@ const FILE_ERROR_JS = `(() => {
  * `visiblePart` mirrors `src/renderer/src/debug/controls.ts` (the same clipping by
  * scrollers and viewport), so the point measured here is the point the press gets.
  * A caret probe still cannot say whether a double click will select (a ToC entry
- * has text and is not selectable), which is why the candidates are tried.
+ * has text and is not selectable), which is why the candidates are tried — and why
+ * the ones whose text sits in read-only chrome (`contentEditable = false`, the
+ * table of contents) sort last.
  */
 const aimJs = (landmark) => `(() => {
+  ${INSTANT_SCROLL}
   const root = document.querySelector(${JSON.stringify(`[data-landmark="${landmark}"]`)})
   if (!root) return null
   const style = (element) => getComputedStyle(element)
@@ -331,7 +389,21 @@ const aimJs = (landmark) => `(() => {
     const text = node && node.nodeType === 3 ? node.textContent.trim() : ''
     const element = document.elementFromPoint(at.x, at.y)
     const inside = Boolean(element && (element === root || root.contains(element)))
-    return { inside, ok: inside && text !== '', text: text.slice(0, 24) }
+    // Text inside the document's read-only chrome is not a passage: the table of
+    // contents is a node view with contentEditable = false
+    // (writing/editor/decorations.ts -> tocNodeView), so a double click on it
+    // selects the words for a moment and the editor writes its caret back over
+    // them. A candidate there is a press that leaves nothing, and sorting it
+    // first spends the cell's presses on the one place the state cannot be
+    // reached.
+    const selectable = (node) => {
+      for (let current = node && (node.nodeType === 3 ? node.parentElement : node); current; current = current.parentElement) {
+        if (current === root) return true
+        if (current.contentEditable === 'false') return false
+      }
+      return true
+    }
+    return { inside, ok: inside && text !== '' && selectable(node), text: text.slice(0, 24) }
   }
   let scroller = root
   while (scroller) {
@@ -344,7 +416,7 @@ const aimJs = (landmark) => `(() => {
   const offsets = scroller ? [0, step, -step, step * 2, -step * 2, step * 3, -step * 3] : [0]
   const candidates = []
   for (const delta of offsets) {
-    if (scroller) scroller.scrollTop = start + delta
+    if (scroller) jump(scroller, start + delta)
     const at = point()
     if (!at) continue
     const check = probe(at)
@@ -352,9 +424,10 @@ const aimJs = (landmark) => `(() => {
     candidates.push({ scrollTop: scroller ? Math.round(scroller.scrollTop) : 0, at, text: check.text, hasText: check.ok })
   }
   // Text under the point first: a caret probe cannot promise that a double click
-  // selects there, but it makes a better first guess than a figure or a gap.
+  // selects there, but it makes a better first guess than a figure or a gap, and
+  // far better than the read-only table of contents.
   candidates.sort((a, b) => Number(b.hasText) - Number(a.hasText))
-  if (scroller) scroller.scrollTop = start
+  if (scroller) jump(scroller, start)
   return {
     scroller: scroller ? String(scroller.className || scroller.tagName).split(' ')[0] : null,
     start,
@@ -366,6 +439,7 @@ const aimJs = (landmark) => `(() => {
 
 /** Scroll the landmark's own scroller to `top`; answers where it landed. */
 const scrollToJs = (landmark, top) => `(() => {
+  ${INSTANT_SCROLL}
   const root = document.querySelector(${JSON.stringify(`[data-landmark="${landmark}"]`)})
   if (!root) return null
   let scroller = root
@@ -375,36 +449,93 @@ const scrollToJs = (landmark, top) => `(() => {
     scroller = scroller.parentElement
   }
   if (!scroller) return null
-  scroller.scrollTop = ${Math.round(top)}
+  jump(scroller, ${Math.round(top)})
   return { top: Math.round(scroller.scrollTop) }
 })()`
 
+/** How long one press may take to leave its answer, and how often it is read. */
+const SELECTION_POLL_MS = 12
+const SELECTION_DEADLINE_MS = 400
+/** The candidates `aimJs` found that the cell presses, at most this many. */
+const MAX_CANDIDATES = 5
 /**
- * One double click at the landmark's centre, then the selection it left.
+ * Presses per candidate: the press cycle is three long, so three of them include
+ * one the page keeps.
+ *
+ * Two clicks within 500ms and 10px of each other are a double click to
+ * ProseMirror, and the next one a *triple* click (`prosemirror-view` →
+ * `handlers.mousedown`): it counts presses itself, so a run of presses at one
+ * point is answered select, select, *caret* — measured over twelve presses in a
+ * row at one point of the manuscript body (chip, 选区消失, chip, chip, 选区消失,
+ * chip…). One press therefore cannot be judged on its own, and two would be a
+ * coin toss; three covers the cycle whatever phase it starts in. A press that
+ * takes longer than the 500ms window starts the cycle over, which is also a
+ * press that takes.
+ */
+const PRESS_TRIES = 3
+
+/**
+ * The gap between two readings of one press.
+ *
+ * Not a wait for a fixed duration: `waitForSelection` stops on the page's own
+ * answer, and this is only how often it asks. Reads are cheap and the answer is
+ * a few milliseconds away when it comes at all.
+ */
+const pollGap = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Reads the page until the press's answer is a settled fact.
+ *
+ * A fact is `chip` (the chip is on screen), `collapsed` (the press left no
+ * selection), `blank` (whitespace only), `no-chip` (a selection that settled and
+ * stayed, with no chip before the deadline) or `selected` (for 选中文字, where the
+ * selection is the state the cell is about). See `judgeSelection` for why one
+ * reading is not enough and why `no-chip` needs the deadline.
+ */
+async function waitForSelection(meta, record, { requireChip }) {
+  const readings = []
+  const deadline = Date.now() + SELECTION_DEADLINE_MS
+  for (;;) {
+    const read = await step(meta, record, { cmd: 'eval', js: SELECTION_PROBE_JS })
+    if (!read.ok) throw new Error(read.error)
+    readings.push(read.data)
+    const final = Date.now() >= deadline
+    const judged = judgeSelection(readings, { requireChip, final })
+    if (judged.verdict !== 'pending') return { verdict: judged.verdict, readings }
+    await pollGap(SELECTION_POLL_MS)
+  }
+}
+
+/**
+ * One press at the landmark, then what it left on the page.
  *
  * `skipped` is the bridge's own hit check saying something else would take the
  * press; that is a fact about the page (reported as unreachable, with what
  * covers the point), not an error of the tour's.
  */
-async function selectOnce(meta, record, landmark) {
+async function selectOnce(meta, record, landmark, { requireChip }) {
+  const cleared = await step(meta, record, { cmd: 'eval', js: CLEAR_SELECTION_JS })
+  if (!cleared.ok) throw new Error(cleared.error)
   const acted = await step(meta, record, { cmd: 'act', act: { kind: 'selectText', landmark } })
   if (!acted.ok) {
     if (isMissingTarget(acted.error)) return { missing: acted.error }
     throw new Error(acted.error)
   }
   if (acted.data?.skipped) return { acted, skipped: acted.data.violation?.measured ?? '（计划点被挡，没有说明）' }
-  const chosen = await step(meta, record, { cmd: 'eval', js: SELECTION_JS })
-  if (!chosen.ok) throw new Error(chosen.error)
-  return { acted, chosen: chosen.data }
+  const settled = await waitForSelection(meta, record, { requireChip })
+  return { acted, verdict: settled.verdict, readings: settled.readings }
 }
 
 /**
- * 选中文字 at a landmark, trying every scroll position that has text under the
- * point until one double click really selects something.
+ * 选中文字 at a landmark, pressing every scroll position that has text under the
+ * point until one press leaves a selection the page keeps.
  *
- * Bounded by the candidates `aimJs` found (at most seven offsets, at most five
- * presses): a state that needs luck to land is retried with a real gesture, not
- * waited on.
+ * Bounded by the candidates `aimJs` found (at most five) and by `PRESS_TRIES`
+ * presses on each: a state that needs luck to land is reached with a real
+ * gesture, not waited on. Repeating a press is the reader's own second try, and
+ * it is what makes the cell reproducible — whether one press selects depends on
+ * how many presses the editor has already counted at that point, which depends on
+ * the cell before it.
  */
 async function selectAtLandmark(meta, record, landmark, { requireChip = false } = {}) {
   const aimed = await step(meta, record, { cmd: 'eval', js: aimJs(landmark) })
@@ -416,37 +547,28 @@ async function selectAtLandmark(meta, record, landmark, { requireChip = false } 
 
   const attempts = []
   record.attempts = attempts
-  for (const candidate of plan.candidates.slice(0, 5)) {
+  for (const candidate of plan.candidates.slice(0, MAX_CANDIDATES)) {
     const moved = await step(meta, record, { cmd: 'eval', js: scrollToJs(landmark, candidate.scrollTop) })
     if (!moved.ok) throw new Error(moved.error)
     if (moved.data && moved.data.top !== plan.start) record.scrollMoved = true
-    const attempt = await selectOnce(meta, record, landmark)
-    const entry = {
-      at: attempt.acted?.data?.at ?? candidate.at,
-      text: candidate.text,
-      selection: attempt.chosen ?? null,
-      skipped: attempt.skipped ?? null,
-      chip: null
-    }
-    attempts.push(entry)
-    if (attempt.missing) return { missing: attempt.missing, attempts }
-    if (attempt.skipped) return { skipped: attempt.skipped, attempts }
-    if (!(attempt.chosen?.trimmed > 0)) continue
-    if (requireChip) {
-      // 引用 appears on a selection the editor can resolve to a place in the
-      // document; a word selected in the table of contents selects fine and
-      // still opens nothing, so the chip is what this cell is really waiting for.
-      // The chip is shown a frame after the selection (it coalesces a drag's many
-      // selectionchange events), so the read is retried until it is on screen
-      // rather than sampled once: reads, not waits.
-      for (let read = 0; read < 5 && !(entry.chip && entry.chip.w > 0); read += 1) {
-        const chip = await step(meta, record, { cmd: 'eval', js: CHIP_JS })
-        if (!chip.ok) throw new Error(chip.error)
-        entry.chip = chip.data
+    for (let press = 1; press <= PRESS_TRIES; press += 1) {
+      const attempt = await selectOnce(meta, record, landmark, { requireChip })
+      if (attempt.missing) return { missing: attempt.missing, attempts }
+      if (attempt.skipped) return { skipped: attempt.skipped, attempts }
+      const last = attempt.readings.at(-1)
+      const entry = {
+        at: attempt.acted?.data?.at ?? candidate.at,
+        text: candidate.text,
+        press,
+        verdict: attempt.verdict,
+        reads: attempt.readings.length,
+        selection: last ? { raw: last.raw, trimmed: last.trimmed, text: last.text } : null,
+        chip: last?.chip ?? null
       }
-      if (!entry.chip || entry.chip.w <= 0) continue
+      attempts.push(entry)
+      if (attempt.verdict === 'chip') return { attempt: entry, attempts, chip: last.chip }
+      if (attempt.verdict === 'selected') return { attempt: entry, attempts }
     }
-    return { attempt, attempts, chip: entry.chip }
   }
   return { attempts }
 }
@@ -578,16 +700,10 @@ async function runCell(meta, entry, { audit, shotsDir, facts }) {
 
       // The cell before this one may have left a selection and its 「引用」chip
       // right where this cell has to double click; a press on top of them
-      // selects nothing. Clearing is setup, the same way the size and the theme
-      // are: the state itself is reached by real pointer input.
-      const cleared = await step(meta, record, {
-        cmd: 'eval',
-        js: `(() => {
-  const had = (window.getSelection()?.toString() ?? '').length
-  window.getSelection()?.removeAllRanges()
-  return had
-})()`
-      })
+      // selects nothing. Clearing here is setup, the same way the size and the
+      // theme are, and each press clears again (`selectOnce`): the state itself
+      // is reached by real pointer input.
+      const cleared = await step(meta, record, { cmd: 'eval', js: CLEAR_SELECTION_JS })
       if (!cleared.ok) throw new Error(cleared.error)
       record.selectionBeforeCell = cleared.data
 
@@ -609,9 +725,7 @@ async function runCell(meta, entry, { audit, shotsDir, facts }) {
         const selected = outcome.attempts?.find((attempt) => attempt.selection?.trimmed > 0)
         if (selected)
           return finish(record, 'unreachable', {
-            reason: `「${noun}」页选中了「${selected.selection.text}」（${selected.selection.trimmed} 个字），但 .quote-pick ${
-              selected.chip?.found === false ? '不在页面上' : `的盒子是 ${selected.chip?.w ?? 0}×${selected.chip?.h ?? 0}`
-            }：试了 ${outcome.attempts.length} 个滚动位置`
+            reason: `「${noun}」页选中了「${selected.selection.text}」（${selected.selection.trimmed} 个字），但 .quote-pick 没上屏：按了 ${outcome.attempts.length} 次，每次都等到 ${SELECTION_DEADLINE_MS}ms 也没有浮钮（选区一直在）`
           })
         const last = outcome.attempts?.at(-1)
         if (!outcome.attempts?.length)
@@ -620,14 +734,19 @@ async function runCell(meta, entry, { audit, shotsDir, facts }) {
           })
         if (last?.selection?.raw > 0)
           return finish(record, 'unreachable', {
-            reason: `「${noun}」页的 ${landmark} 中心双击只选中了 ${last.selection.raw} 个空白字符（去掉空白后 0 个字）：试了 ${outcome.attempts.length} 个滚动位置，act 只能按地标取点`
+            reason: `「${noun}」页的 ${landmark} 中心双击只选中了 ${last.selection.raw} 个空白字符（去掉空白后 0 个字）：试了 ${outcome.attempts.length} 次，act 只能按地标取点`
           })
-        throw new Error(
-          `${landmark} 上双击之后 window.getSelection() 是空的：试了 ${outcome.attempts.length} 个滚动位置，最后一次计划点是 (${last?.at?.x ?? '?'}, ${last?.at?.y ?? '?'})，那里的文字是「${last?.text ?? '（无）'}」`
-        )
+        // The press left nothing: the editor took the selection back and wrote a
+        // caret instead — what it does with a press it reads as part of a
+        // multi-click, and with a passage the reader dismissed. Not a broken
+        // page (the words are there and selectable), so the cell says so with
+        // the count instead of pretending it failed.
+        return finish(record, 'unreachable', {
+          reason: `「${noun}」页的 ${landmark} 双击之后选区没留在页面上（${outcome.attempts.length} 次，最后一次计划点 (${last?.at?.x ?? '?'}, ${last?.at?.y ?? '?'})，那里的文字是「${last?.text ?? '（无）'}」）：每次都是先清空选区再双击`
+        })
       }
 
-      record.selection = outcome.attempt.chosen
+      record.selection = outcome.attempt.selection
       if (bySelection) record.chip = outcome.chip ?? null
     }
 
