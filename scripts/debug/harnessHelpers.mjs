@@ -397,6 +397,96 @@ export async function act(page, spec) {
 }
 
 // ---------------------------------------------------------------------------
+// speedMotion
+// ---------------------------------------------------------------------------
+
+/**
+ * The CDP session a page's animation rate is set on, one per page.
+ *
+ * Per page, so two apps under one test do not share a rate. Cached because the
+ * rate is a property of the session, not of the call: setting it twice would
+ * only reopen the same target. It survives a reload — measured on 2026-12-03 on
+ * this app, `page.reload()` kept the rate and the left rail's unfold still took
+ * 55 ms instead of 380 — so nothing here listens for `load`.
+ */
+const animationSessions = new WeakMap()
+
+/** The session for this page, with the Animation domain already enabled. */
+async function animationSession(page) {
+  const cached = animationSessions.get(page)
+  if (cached) return cached
+  const context = page.context?.()
+  if (!context || typeof context.newCDPSession !== 'function')
+    throw new Error('speedMotion 需要一个 Playwright 页面（page.context().newCDPSession 不存在）')
+  const session = await context.newCDPSession(page)
+  await session.send('Animation.enable')
+  animationSessions.set(page, session)
+  return session
+}
+
+/**
+ * The bridge's half of the speed-up, reported as `'on' | 'off' | 'unavailable'`.
+ *
+ * Motion's springs run on the main thread — the right column writes its margin
+ * as an inline style every frame — so no CDP playback rate reaches them. The
+ * bridge is where that half belongs (`window.__asideDebug.instantMotion(on)`);
+ * until it exists, a test gets the CSS/WAAPI half and this says so instead of
+ * pretending the whole page is fast.
+ */
+async function instantMotion(page, on) {
+  return page.evaluate(async (enabled) => {
+    const bridge = window.__asideDebug
+    if (!bridge || typeof bridge.instantMotion !== 'function') return 'unavailable'
+    await bridge.instantMotion(enabled)
+    return enabled ? 'on' : 'off'
+  }, on)
+}
+
+/**
+ * `speedMotion(page, rate)`: play the page's motion at `rate` (`1` restores).
+ *
+ * Same code path, same final state, less waiting: Chrome's own
+ * `Animation.setPlaybackRate` runs CSS transitions, CSS animations and WAAPI
+ * animations faster without touching a single line of the app. It is for the
+ * scenarios whose subject is not the animation; a file that asserts a frame or
+ * a duration keeps `rate = 1`.
+ *
+ * What it does **not** speed up, and a test must not assume otherwise:
+ *
+ * - Motion's main-thread springs. The right column's entrance is `marginRight`
+ *   written as an inline style every frame, not an `Animation` object, so its
+ *   settle is unchanged (measured: 765 ms at rate 1 and at rate 10; only the
+ *   accelerated `quietAt.animations` drops, 611 ms → 274 ms, while `layout`
+ *   stays at ~720 ms). Its opacity spring *is* WAAPI and does speed up.
+ * - JS timers. A `setTimeout` the app scheduled runs at real time, which is
+ *   right: `settle` waits for a change that has not happened yet, not for
+ *   motion. The left rail's fold therefore stops at ~135 ms (a timer), not at
+ *   the ~40 ms its animations take.
+ *
+ * Measured on this app at `rate = 10` (two runs each): the left rail's unfold
+ * 380 ms → 56 ms, its fold 255 ms → 46–139 ms (the 139 ms is a JS timer that
+ * happened to be pending, the 46 ms is the same fold with none), and
+ * `quietAt.animations` 364 ms → 40 ms for both. Returning the `motion` verdict
+ * is how a caller can tell whether it got the bridge half as well.
+ */
+export async function speedMotion(page, rate = 1) {
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0)
+    throw new Error(`speedMotion 的速率要是正数，收到 ${String(rate)}`)
+  const apply = async (session) => session.send('Animation.setPlaybackRate', { playbackRate: rate })
+  let session = await animationSession(page)
+  try {
+    await apply(session)
+  } catch {
+    // A renderer that was replaced leaves the old session detached; a fresh one
+    // is the same call from the caller's side.
+    animationSessions.delete(page)
+    session = await animationSession(page)
+    await apply(session)
+  }
+  return { playbackRate: rate, cdp: 'ok', motion: await instantMotion(page, rate > 1) }
+}
+
+// ---------------------------------------------------------------------------
 // snapshot / audit
 // ---------------------------------------------------------------------------
 

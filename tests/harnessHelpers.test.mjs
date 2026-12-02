@@ -23,6 +23,7 @@ import {
   isKnownViolation,
   settle,
   settleMsOf,
+  speedMotion,
   unexpectedViolations
 } from '../scripts/debug/harnessHelpers.mjs'
 import {
@@ -218,6 +219,116 @@ test('settle：页面没有桥时，错误说的是桥，不是产品', async ()
   const page = fakePage({})
   page.evaluate = async () => ({ missing: true })
   await assert.rejects(settle(page), /bridge missing/)
+})
+
+// ---------------------------------------------------------------------------
+// speedMotion
+// ---------------------------------------------------------------------------
+
+/**
+ * A page shaped like Playwright's for `speedMotion`: it records the CDP
+ * commands a session was sent, and runs the page-side function against a stub
+ * `window` so the bridge half is answered the way the page would answer it.
+ */
+function speedPage({ bridge } = {}) {
+  const commands = []
+  const sessions = []
+  const page = {
+    commands,
+    sessions,
+    context: () => ({
+      newCDPSession: async () => {
+        const session = {
+          send: async (method, params) => commands.push([method, params])
+        }
+        sessions.push(session)
+        return session
+      }
+    }),
+    // The helper's page-side function closes over `window`, which is what a
+    // real evaluate would give it.
+    evaluate: async (fn, arg) => {
+      globalThis.window = { __asideDebug: bridge }
+      try {
+        return await fn(arg)
+      } finally {
+        delete globalThis.window
+      }
+    }
+  }
+  return page
+}
+
+test('speedMotion：先 enable 再设速率，恢复时把 1 送回同一个会话', async () => {
+  const page = speedPage()
+  const fast = await speedMotion(page, 10)
+  assert.deepEqual(page.commands, [
+    ['Animation.enable', undefined],
+    ['Animation.setPlaybackRate', { playbackRate: 10 }]
+  ])
+  assert.deepEqual(fast, { playbackRate: 10, cdp: 'ok', motion: 'unavailable' }, '没有桥方法就照实说')
+
+  await speedMotion(page, 10)
+  assert.equal(page.sessions.length, 1, '同一个页面只开一个会话，速率是会话的属性')
+
+  const restored = await speedMotion(page, 1)
+  assert.deepEqual(page.commands.at(-1), ['Animation.setPlaybackRate', { playbackRate: 1 }])
+  assert.equal(restored.playbackRate, 1)
+})
+
+test('speedMotion：桥上有 instantMotion 时连主线程那一半一起开关', async () => {
+  const seen = []
+  const page = speedPage({
+    bridge: { instantMotion: async (on) => seen.push(on) }
+  })
+  const fast = await speedMotion(page, 10)
+  assert.equal(fast.motion, 'on')
+  const plain = await speedMotion(page, 1)
+  assert.equal(plain.motion, 'off')
+  assert.deepEqual(seen, [true, false], '加速与恢复各打开一次')
+})
+
+test('speedMotion：速率不是正数时在碰页面之前就报错', async () => {
+  const page = speedPage()
+  for (const rate of [0, -1, Number.NaN, '10']) {
+    await assert.rejects(speedMotion(page, rate), /速率要是正数/)
+  }
+  assert.deepEqual(page.commands, [], '一个命令都没发')
+  assert.equal(page.sessions.length, 0)
+})
+
+test('speedMotion：两个页面各自一个会话，速率不串页', async () => {
+  const one = speedPage()
+  const two = speedPage()
+  await speedMotion(one, 10)
+  await speedMotion(two, 1)
+  assert.equal(one.sessions.length, 1)
+  assert.equal(two.sessions.length, 1)
+  assert.notEqual(one.sessions[0], two.sessions[0])
+})
+
+test('speedMotion：会话断了（渲染进程被换掉）时换一个新会话再设一次', async () => {
+  const commands = []
+  let opened = 0
+  const page = {
+    context: () => ({
+      newCDPSession: async () => {
+        opened += 1
+        const broken = opened === 1
+        return {
+          send: async (method, params) => {
+            if (broken && method === 'Animation.setPlaybackRate') throw new Error('Session closed')
+            commands.push([method, params])
+          }
+        }
+      }
+    }),
+    evaluate: async () => 'unavailable'
+  }
+  const answer = await speedMotion(page, 10)
+  assert.equal(opened, 2, '旧会话断了就重开一个')
+  assert.deepEqual(commands.at(-1), ['Animation.setPlaybackRate', { playbackRate: 10 }])
+  assert.equal(answer.cdp, 'ok')
 })
 
 test('describeEvent：每种事件的细节都是判断用的那句', () => {
