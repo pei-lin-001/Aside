@@ -105,7 +105,9 @@ async function boot() {
   const width = requestedWidth ?? launch.width ?? 1280
   const height = launch.height ?? VIEWPORT_HEIGHT
   if (width !== launch.width || height !== launch.height) await setWindowSize(page, width, height)
-  const run = createCommands({ page, root: process.cwd(), ensureBuild })
+  // The launch handle goes in as well: `dbg act --os` shows the window for the
+  // length of one real click and reads its content bounds from the main process.
+  const run = createCommands({ page, app, root: process.cwd(), ensureBuild })
   // A theme the seed did not boot in goes through the app's own path, exactly
   // like `dbg theme` does later: settings write, one page reload.
   const theme = requestedTheme ?? launch.theme ?? (await paintedTheme(page))

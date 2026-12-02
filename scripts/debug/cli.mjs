@@ -337,9 +337,10 @@ async function dispatch(argv) {
     case 'act': {
       const meta = await resolveSession(flags.id)
       const act = parseAct(positionals[0])
-      // `--os` is reserved: system-level clicks need a visible window and the
-      // reader's mouse, so the session answers "not enabled" rather than
-      // pretending a Playwright click is the same evidence.
+      // `--os` sends the same plan through the operating system (cliclick)
+      // instead of CDP: the only evidence a click survives the window server's
+      // drag regions. It needs a visible window, the reader's pointer and the
+      // 辅助功能 permission, so it is for acceptance runs only.
       return runOne(meta, flags.os ? { cmd: 'act', act, os: true } : { cmd: 'act', act })
     }
     case 'shot': {

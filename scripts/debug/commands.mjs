@@ -20,6 +20,8 @@
  */
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { describeAct } from './harnessHelpers.mjs'
+import { osAct } from './osClick.mjs'
 import { createSession, paintedSize, paintedTheme } from './page.mjs'
 
 /** The viewport a command's answer was measured at. */
@@ -28,7 +30,34 @@ async function viewportOf(page) {
   return { ...size, theme }
 }
 
-export function createCommands({ page, root, ensureBuild }) {
+/**
+ * The violation a system click that never arrived is reported as.
+ *
+ * `hit`, because that is what went wrong from the reader's side: the plan's hit
+ * check said the point belongs to the target, and the press still never got
+ * there. The measurement carries both coordinate systems — a screen point is
+ * what was clicked, a window point is what can be compared with a snapshot — and
+ * what the recorder did see, so a press eaten by a drag region (nothing at all)
+ * reads differently from one that arrived somewhere else.
+ */
+function osMissViolation(action, os, place) {
+  const events = Array.isArray(os?.events) ? os.events : []
+  const landed = [...new Set(events.map((event) => event?.on).filter(Boolean))].slice(0, 3)
+  const detail = events.length
+    ? `记录器收到 ${events.length} 个事件，落在 ${landed.join('、') || '（未知位置）'}`
+    : '记录器一个事件都没有收到（拖窗区会这样吃掉整个按下）'
+  const target = describeAct(action)
+  return {
+    check: 'hit',
+    place,
+    target,
+    at: os?.cssPoint,
+    measured: `系统点击没有到达 ${target}：屏幕点 (${os?.point?.x}, ${os?.point?.y})，窗口内 (${os?.cssPoint?.x}, ${os?.cssPoint?.y})；${detail}`,
+    expected: '记录器收到落在目标内、isTrusted 的 pointerdown（系统点击确实到达了目标）'
+  }
+}
+
+export function createCommands({ page, app, root, ensureBuild, exec }) {
   const session = createSession({ page })
   const { viaBridge, needBridge } = session
 
@@ -61,10 +90,15 @@ export function createCommands({ page, root, ensureBuild }) {
     /**
      * The bridge plans and hit-checks the action; the driver sends the input at
      * the coordinates it answered, so a covered target is reported instead of
-     * clicked through. `--os` (system-level cliclick) is reserved and not built.
+     * clicked through.
+     *
+     * With `--os` the same plan is sent by the operating system (`osClick.mjs`)
+     * instead of CDP: the window is shown for the length of one press, cliclick
+     * posts a real mouse event, and the page's recorder says whether it arrived.
+     * A press that never arrived is a violation, not a pass — cliclick exits 0
+     * when the window server hands the press to a drag region.
      */
     async act(command) {
-      if (command.os) throw new Error('not enabled: --os（系统级点击）尚未实现')
       await needBridge()
       const plan = await viaBridge('planAct', command.act)
       if (plan?.violation) return { skipped: true, violation: plan.violation, at: plan.at ?? null }
@@ -72,6 +106,17 @@ export function createCommands({ page, root, ensureBuild }) {
       if (!at || !Number.isFinite(at.x) || !Number.isFinite(at.y))
         throw new Error('planAct 没有给出坐标，没有发送任何输入')
       const act = command.act
+      if (command.os) {
+        const os = await osAct({ app, page, plan: { at }, act, exec })
+        if (!os.delivered) {
+          const place = await viaBridge('snapshot').then(
+            (snapshot) => snapshot?.place ?? null,
+            () => null
+          )
+          return { skipped: false, at, os, violation: osMissViolation(act, os, place) }
+        }
+        return { skipped: false, at, os, settle: await session.quiet('act') }
+      }
       if (act.kind === 'key') await page.keyboard.press(act.keys)
       else if (act.kind === 'hover') await page.mouse.move(at.x, at.y)
       else if (act.kind === 'click') await page.mouse.click(at.x, at.y)
