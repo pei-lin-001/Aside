@@ -752,15 +752,33 @@ test('macOS 拖窗区：每个控件的整个盒子都不在窗口的拖动区�
   const page = app.page
   const reports = []
 
-  // The guard's own proof that it can fail: with the sheet's `no-drag` rule on
-  // a head's pseudo-elements taken away, the fade under the head is a drag strip
-  // again and the toolbar's top edge is inside it. `ASIDE_DRAG_NEGATIVE=1` runs
-  // this scenario that way and expects the sample to catch it; the side effect
-  // is the window the reader had before the fix.
+  // The guard's own proof that it can fail: the reader's window before the fix
+  // (performance.md §十), put back as the two rules that broke it.
+  //
+  //  1. the 24px fade under the head (`::after`) drags again, because it hangs
+  //     from a head that dragged;
+  //  2. the editor's bar and its buttons stop subtracting themselves, so the
+  //     bar is not `no-drag` and neither is a button inside it — the global
+  //     control rule is the only thing left, and an `!important` in the sheet
+  //     outranks it, exactly as `editor.css` did before it said `no-drag`.
+  //
+  // Both halves are needed. The window's own hit test is Chromium's paint-order
+  // subtraction: every `drag` box is added, every `no-drag` box subtracted. With
+  // the bar or a button still `no-drag` under the fade, the subtraction cuts the
+  // strip back out at every sampled point and the region never grows — which is
+  // why the injection this test shipped with used to pass: `app-region: inherit`
+  // on `.page-head::before/::after` inherits `.page-head`'s own region, which is
+  // `none` (the head is not a drag surface any more, only its `.drag-strip`
+  // child is), so it was a no-op and the window was never changed at all.
+  //
+  // `ASIDE_DRAG_NEGATIVE=1` runs the sample against that window and expects it
+  // to name the toolbar's controls.
   if (process.env.ASIDE_DRAG_NEGATIVE === '1') {
     await page.addStyleTag({
-      content:
-        "[data-platform='darwin'] .page-head::before, [data-platform='darwin'] .page-head::after { -webkit-app-region: inherit !important }"
+      content: [
+        "[data-platform='darwin'] .page-head::after { -webkit-app-region: drag !important }",
+        "[data-platform='darwin'] .we-bar, [data-platform='darwin'] .we-bar * { -webkit-app-region: inherit !important }"
+      ].join('\n')
     })
   }
 
