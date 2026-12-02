@@ -18,7 +18,7 @@
  */
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { frames, launchApp, settled, switchTo } from './harness.mjs'
+import { frames, launchApp, settle, settled, switchTo } from './harness.mjs'
 import { seedTour, TOUR } from './tourFixtures.mjs'
 
 const OUT = '/tmp/aside-e2e/shots/tour'
@@ -87,7 +87,33 @@ async function atSize(page, { width, height }) {
     { timeout: 10000 }
   )
   await frames(page, 3)
-  await page.waitForTimeout(200)
+  await settle(page)
+}
+
+/**
+ * The PDF canvases on screen have their pixels.
+ *
+ * A page's canvas stays transparent until pdf.js has drawn into it, and no
+ * settle signal sees that: the render is the library's own promise, and the
+ * page's `images` check watches `<img>`, not a canvas. Waiting on the paper's
+ * own pixels is what keeps a screenshot of a page from being a screenshot of
+ * blank paper with the text arriving a moment later.
+ */
+async function pagesPainted(page) {
+  await page.waitForFunction(
+    () => {
+      const canvases = [...document.querySelectorAll('.pdf-canvas')]
+      return (
+        canvases.length > 0 &&
+        canvases.every((canvas) => {
+          const pixels = canvas.getContext('2d')?.getImageData(0, 0, 1, 1).data
+          return Boolean(pixels && pixels[3] > 0)
+        })
+      )
+    },
+    undefined,
+    { timeout: 20000 }
+  )
 }
 
 /** The rail's entry, which is a place rather than a toggle for these three. */
@@ -98,7 +124,7 @@ async function railEntry(page, label) {
 async function openLibrary(page) {
   await railEntry(page, '论文库')
   await page.waitForSelector('.library-sheet', { timeout: 10000 })
-  await page.waitForTimeout(250)
+  await settle(page)
 }
 
 /** The project popover and one file inside it, opened from the rail's folder row. */
@@ -111,14 +137,13 @@ async function openProjectFile(page, name) {
   }
   await page.locator('.rail-project-open').first().click({ timeout: 10000 })
   await page.waitForSelector('.browser .doc-row', { timeout: 10000 })
-  await page.waitForTimeout(250)
+  await settle(page)
   await page.locator('.browser .doc-row', { hasText: name }).first().click({ timeout: 10000 })
   await page.waitForSelector('.file-head', { timeout: 15000 })
   await page.waitForSelector('.file-sheet [data-src]', { timeout: 15000 })
   // The right column widens into its place after the file opens; a drag measured
   // while the sheet is still moving lands where the text no longer is.
-  await settled(page)
-  await page.waitForTimeout(300)
+  await settle(page)
 }
 
 /** A real drag over one paragraph of the file sheet, which asks for the pick chip. */
@@ -151,7 +176,7 @@ async function selectParagraph(page) {
     console.log('  选中浮层没有出现：拖选没有产出可引用的片段')
     return false
   }
-  await page.waitForTimeout(300)
+  await settle(page)
   return true
 }
 
@@ -178,7 +203,7 @@ async function scrollBy(page, selector, fraction) {
     [selector, fraction]
   )
   await frames(page, 3)
-  await page.waitForTimeout(250)
+  await settle(page)
 }
 
 // --- the pages ------------------------------------------------------------
@@ -187,11 +212,11 @@ async function library(app, cfg) {
   const { page, width, theme } = cfg
   await openLibrary(page)
   await page.waitForSelector('.library-row', { timeout: 10000 })
-  await page.waitForTimeout(300)
+  await settle(page)
   if (wants(GROUP.library)) {
     await shot(app, `01-library-rest-${width}-${theme}.png`, { page, width, theme })
     await page.locator('.library-row .library-main').nth(1).hover()
-    await page.waitForTimeout(350)
+    await settle(page)
     await shot(app, `02-library-hover-${width}-${theme}.png`, { page, width, theme })
   }
   if (!wants(GROUP.paper)) return
@@ -203,10 +228,12 @@ async function library(app, cfg) {
   await page.waitForFunction(() => Boolean(document.querySelector('.file-pages-now')), undefined, {
     timeout: 20000
   })
-  await page.waitForTimeout(700)
+  await pagesPainted(page)
+  await settle(page)
   await shot(app, `03-paper-top-${width}-${theme}.png`, { page, width, theme })
   await scrollBy(page, '.file-scroll', 0.5)
-  await page.waitForTimeout(500)
+  await pagesPainted(page)
+  await settle(page)
   await shot(app, `04-paper-middle-${width}-${theme}.png`, { page, width, theme })
   await page.locator('.file-head .close').click({ timeout: 5000 })
   await page.waitForFunction(() => !document.querySelector('.file-head'), undefined, {
@@ -226,9 +253,9 @@ async function filePage(app, cfg) {
   await shot(app, `07-file-selection-${width}-${theme}.png`, { page, width, theme })
   // The chip's claim on the passage goes before the next page: Escape clears it.
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(250)
+  await settle(page)
   if (picked) await page.keyboard.press('Escape')
-  await page.waitForTimeout(250)
+  await settle(page)
   if (await page.locator('.file-head .close').count())
     await page.locator('.file-head .close').click({ timeout: 5000 })
   await page.waitForFunction(() => !document.querySelector('.file-head'), undefined, {
@@ -245,7 +272,7 @@ async function notes(app, cfg) {
   await page.locator('.note-scope button', { hasText: '全部' }).click({ timeout: 5000 })
   await page.waitForSelector('.note-search', { timeout: 10000 })
   await page.waitForSelector('.note-row', { timeout: 10000 })
-  await page.waitForTimeout(500)
+  await settle(page)
   await shot(app, `08-notes-list-${width}-${theme}.png`, { page, width, theme })
   await page.locator('.note-launch').click({ timeout: 5000 })
   await page.waitForFunction(
@@ -253,18 +280,18 @@ async function notes(app, cfg) {
     undefined,
     { timeout: 5000 }
   )
-  await page.waitForTimeout(250)
+  await settle(page)
 }
 
 async function manuscripts(app, cfg) {
   const { page, width, theme } = cfg
   await railEntry(page, '文稿')
   await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-  await page.waitForTimeout(300)
+  await settle(page)
   if (!wants(GROUP.manuscripts)) return
   await shot(app, `09-manuscripts-rest-${width}-${theme}.png`, { page, width, theme })
   await page.locator('.manuscript-row[data-manuscript-folder="实验记录"]').hover()
-  await page.waitForTimeout(350)
+  await settle(page)
   await shot(app, `10-manuscripts-hover-${width}-${theme}.png`, { page, width, theme })
 }
 
@@ -277,7 +304,7 @@ async function manuscript(app, cfg) {
   await page.waitForSelector('.we-page', { timeout: 20000 })
   await page.waitForSelector('.we-prose h1', { timeout: 20000 })
   await saveSettled(page)
-  await page.waitForTimeout(800)
+  await settle(page)
   await shot(app, `11-manuscript-top-${width}-${theme}.png`, { page, width, theme })
 
   // The middle of the document: the toolbar has to be stuck to the top there.
@@ -288,48 +315,48 @@ async function manuscript(app, cfg) {
     return { scrollTop: scroller?.top, barTop: barNode?.top, stick: Boolean(scroller && barNode && Math.abs(scroller.top - barNode.top) < 1) }
   })
   console.log(`  工具栏吸顶: ${bar.stick}（滚动区 ${bar.scrollTop}，工具栏 ${bar.barTop}）`)
-  await page.waitForTimeout(300)
+  await settle(page)
   await shot(app, `12-manuscript-middle-${width}-${theme}.png`, { page, width, theme })
 
   // The style menu, on a heading near the middle of the page.
   await page.locator('.we-prose h2').nth(2).click({ timeout: 5000 })
-  await page.waitForTimeout(200)
+  await settle(page)
   await page.locator('.we-bar-style-button').click({ timeout: 5000 })
   await page.waitForSelector('.we-menu-style:not([hidden])', { timeout: 5000 })
-  await page.waitForTimeout(300)
+  await settle(page)
   await shot(app, `13-manuscript-style-menu-${width}-${theme}.png`, { page, width, theme })
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(250)
+  await settle(page)
 
   // The export menu, which also carries the pending suggestion's count.
   await page.locator('.manuscript-export').click({ timeout: 5000 })
   await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
-  await page.waitForTimeout(400)
+  await settle(page)
   await shot(app, `14-manuscript-export-menu-${width}-${theme}.png`, { page, width, theme })
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(250)
+  await settle(page)
 
   // The version history, two day groups over three seeded versions.
   await page.locator('.manuscript-history').click({ timeout: 5000 })
   await page.waitForSelector('.history-panel', { timeout: 5000 })
   await page.waitForSelector('.history-row', { timeout: 5000 }).catch(() => undefined)
-  await page.waitForTimeout(400)
+  await settle(page)
   await shot(app, `15-manuscript-history-${width}-${theme}.png`, { page, width, theme })
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(300)
+  await settle(page)
 
   // The reference sheet, over the same page.
   await barAction(page, '引用文献')
   await page.waitForSelector('.reference-sheet', { timeout: 5000 })
-  await page.waitForTimeout(500)
+  await settle(page)
   await shot(app, `16-manuscript-references-${width}-${theme}.png`, { page, width, theme })
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(300)
+  await settle(page)
 
   // One toolbar button under the pointer.
   const button = page.locator('.we-bar-button[aria-label^="加粗"]').first()
   await button.hover({ timeout: 5000 })
-  await page.waitForTimeout(700)
+  await settle(page)
   await shot(app, `17-manuscript-toolbar-hover-${width}-${theme}.png`, { page, width, theme })
 }
 
@@ -344,7 +371,7 @@ async function conversations(app, cfg) {
   await page.waitForFunction(() => document.querySelectorAll('.msg-reply').length >= 3, undefined, {
     timeout: 10000
   })
-  await page.waitForTimeout(400)
+  await settle(page)
   await page.evaluate(() => {
     const thread = document.querySelector('.thread')
     const scroller = thread?.closest('.pane-scroll') ?? document.querySelector('.page-scroll')
@@ -357,7 +384,7 @@ async function conversations(app, cfg) {
     scroller.scrollTop = top + Math.max(0, (last.clientHeight - scroller.clientHeight) / 2)
   })
   await frames(page, 3)
-  await page.waitForTimeout(400)
+  await settle(page)
   await shot(app, `18-conversation-long-middle-${width}-${theme}.png`, { page, width, theme })
 
   // The thinking behind that answer: the process fold, then its 思考 block.
@@ -381,7 +408,7 @@ async function conversations(app, cfg) {
       await page.waitForSelector('.msg-reply .think-open', { timeout: 5000 })
     }
     await frames(page, 3)
-    await page.waitForTimeout(300)
+    await settle(page)
   } else {
     console.log('  最后一条回答没有过程折叠')
   }
@@ -397,22 +424,22 @@ async function conversations(app, cfg) {
     scroller.scrollTop = Math.max(0, top - 24)
   })
   await frames(page, 3)
-  await page.waitForTimeout(300)
+  await settle(page)
   await shot(app, `19-conversation-thinking-${width}-${theme}.png`, { page, width, theme })
 
   // The two-level branch tree in the right column.
   await switchTo(page, TOUR.session.branch)
   await page.mouse.move(700, 320)
-  await page.waitForTimeout(400)
+  await settle(page)
   await page.locator('.branch-bar-toggle').click({ timeout: 5000 })
   await page.waitForSelector('.margin .branch-list', { timeout: 5000 })
   await page.waitForFunction(() => document.querySelectorAll('.branch-list .branch-row').length >= 2, undefined, {
     timeout: 5000
   })
-  await page.waitForTimeout(600)
+  await settle(page)
   await shot(app, `20-conversation-branches-${width}-${theme}.png`, { page, width, theme })
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(400)
+  await settle(page)
 }
 
 async function settings(app, cfg) {
@@ -420,11 +447,11 @@ async function settings(app, cfg) {
   await page.locator('.rail-settings').click({ timeout: 5000 })
   await page.waitForSelector('.sheet', { timeout: 5000 })
   await page.waitForSelector('.sheet-nav-item', { timeout: 5000 })
-  await page.waitForTimeout(500)
+  await settle(page)
   const pages = ['模型预设', '供应商', '指令', '阅读', '用量', '数据']
   for (const [index, label] of pages.entries()) {
     await page.locator('.sheet-nav-item', { hasText: label }).click({ timeout: 5000 })
-    await page.waitForTimeout(600)
+    await settle(page)
     await shot(app, `${String(21 + index).padStart(2, '0')}-settings-${label}-${width}-${theme}.png`, {
       page,
       width,
@@ -440,11 +467,11 @@ async function emptyStates(app, cfg) {
   const { page, width, theme } = cfg
   await openLibrary(page)
   await page.waitForSelector('.library-drop', { timeout: 10000 })
-  await page.waitForTimeout(350)
+  await settle(page)
   await shot(app, `27-library-empty-${width}-${theme}.png`, { page, width, theme })
   await railEntry(page, '文稿')
   await page.waitForSelector('.library-drop', { timeout: 10000 })
-  await page.waitForTimeout(350)
+  await settle(page)
   await shot(app, `28-manuscripts-empty-${width}-${theme}.png`, { page, width, theme })
 }
 
@@ -460,7 +487,7 @@ async function storeProviderKey(page) {
     await page.locator('.rail-settings').click({ timeout: 5000 })
     await page.waitForSelector('.sheet', { timeout: 5000 })
     await page.locator('.sheet-nav-item', { hasText: '供应商' }).click({ timeout: 5000 })
-    await page.waitForTimeout(500)
+    await settle(page)
     const fold = page.locator('.fold', { has: page.locator('.sum-name', { hasText: 'Anthropic' }) })
     await fold.locator('.fold-head').click({ timeout: 5000 })
     const input = page.locator('input[aria-label="Anthropic 的 API key"]')
@@ -475,7 +502,7 @@ async function storeProviderKey(page) {
   } catch {
     console.log('  写入 fixture key 失败：对话页的输入框会显示未配置模型')
     if (await page.locator('.sheet').count()) await page.keyboard.press('Escape')
-    await page.waitForTimeout(300)
+    await settle(page)
   }
 }
 
@@ -492,9 +519,9 @@ async function run({ width, height }, theme) {
     await page.waitForSelector('.composer-page', { timeout: 20000 })
     await page.evaluate(() => document.fonts?.ready?.then(() => true)).catch(() => undefined)
     await atSize(page, { width, height })
-    await page.waitForTimeout(600)
+    await settle(page)
     await storeProviderKey(page)
-    await page.waitForTimeout(300)
+    await settle(page)
 
     if (wants(GROUP.library) || wants(GROUP.paper)) await library(app, cfg)
     if (wants(GROUP.file)) await filePage(app, cfg)
@@ -520,7 +547,7 @@ async function runEmpty({ width, height }, theme) {
     await app.page.waitForSelector('.composer-page', { timeout: 20000 })
     await app.page.evaluate(() => document.fonts?.ready?.then(() => true)).catch(() => undefined)
     await atSize(app.page, { width, height })
-    await app.page.waitForTimeout(600)
+    await settle(app.page)
     await emptyStates(app, cfg)
   } finally {
     await app.close()

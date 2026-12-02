@@ -19,7 +19,7 @@ import {
   writeSession,
   writeSettings
 } from './fixtures.mjs'
-import { ask, frames, launchApp, settled, waitForIdle } from './harness.mjs'
+import { ask, launchApp, settle, waitForIdle } from './harness.mjs'
 
 const SHOTS = '/tmp/aside-e2e/shots'
 const KEEP = join(SHOTS, 'areas')
@@ -31,6 +31,9 @@ async function boot(label, reducedMotion) {
   await writeFile(join(folder, 'notes.md'), '# 线性代数\n\n矩阵的迹是特征值之和。\n')
   const app = await launchApp({
     label,
+    // The playhead is this script's to control, at the animation's real
+    // length; the harness's fast default would finish it before the freeze.
+    motion: 'real',
     seed: async ({ userData, fake }) => {
       await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
       await writeProject(userData, projectRow({ id: 'p1', name: 'p1', root: folder }))
@@ -101,7 +104,7 @@ async function thaw(page) {
   await page.evaluate(() => {
     if (window.__thaw) window.__thaw()
   })
-  await page.waitForTimeout(600)
+  await settle(page)
 }
 
 /**
@@ -118,7 +121,7 @@ async function midAndSettled(app, name, click, settleSelector, fraction) {
   if (settleSelector) await page.waitForSelector(settleSelector, { timeout: 5000 })
   const mid = await app.screenshot(`${name}-mid`)
   await thaw(page)
-  await page.waitForTimeout(800)
+  await settle(page)
   const settledShot = await app.screenshot(`${name}-settled`)
   return [mid, settledShot]
 }
@@ -173,10 +176,10 @@ async function settingsShots(app, suffix) {
   // entrance a reader actually sees from then on.
   await page.locator(settings).click()
   await page.waitForSelector(sheet, { timeout: 10000 })
-  await page.waitForTimeout(500)
+  await settle(page)
   await page.keyboard.press('Escape')
   await page.waitForSelector(sheet, { state: 'detached', timeout: 5000 })
-  await page.waitForTimeout(300)
+  await settle(page)
 
   // The sheet's own arrival is the long spring (0.36 s), so the shot is taken
   // a third of the way in: at an eighth it would still be too faint to read.
@@ -192,7 +195,7 @@ async function settingsShots(app, suffix) {
   await page.locator('.sheet-nav-item').nth(1).click()
   shots.push(await app.screenshot(`settings-${suffix}-page-mid`))
   await thaw(page)
-  await page.waitForTimeout(400)
+  await settle(page)
   // The veil is the layer that leaves — it takes the sheet with it — so the
   // departure is read on the veil, not on the panel inside it.
   shots.push(
@@ -212,22 +215,22 @@ async function railShots(app, suffix) {
   await group.click()
   shots.push(await app.screenshot(`rail-${suffix}-fold-mid`))
   await thaw(page)
-  await page.waitForTimeout(800)
+  await settle(page)
   shots.push(await app.screenshot(`rail-${suffix}-fold-settled`))
   await group.click()
-  await page.waitForTimeout(700)
+  await settle(page)
 
   // A project opening its files, and a conversation leaving the list. Only the
   // current project's name opens its files, so the row is asked for after the
   // conversation inside it is the one on screen.
   await page.locator('.rail-item[data-session-id="conv-p"] .rail-open').click()
-  await page.waitForTimeout(600)
+  await settle(page)
   await page.locator('[data-browser-anchor="p1"]').click()
   await page.waitForSelector('.browser', { timeout: 5000 })
-  await page.waitForTimeout(700)
+  await settle(page)
   shots.push(await app.screenshot(`rail-${suffix}-browser`))
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(500)
+  await settle(page)
 
   // A conversation leaves: the row collapses and its neighbour moves up.
   const row = page.locator('.rail-item[data-session-id="conv-3"]')
@@ -235,7 +238,7 @@ async function railShots(app, suffix) {
   shots.push(
     await midCollapse(app, `rail-${suffix}`, row, () => row.locator('.rail-del').click())
   )
-  await page.waitForTimeout(800)
+  await settle(page)
   return shots
 }
 
@@ -247,7 +250,7 @@ async function noteShots(app, suffix) {
   await ask(page, '你好')
   await waitForIdle(page)
   await page.locator('.msg-reply .msg-acts .msg-act[aria-label="存入笔记"]').last().click()
-  await page.waitForTimeout(400)
+  await settle(page)
   shots.push(...(await midAndSettled(app, `note-${suffix}`, () => page.locator('.note-launch').click(), '.note-panel.is-open')))
   // List → note: the sheet changes page, not shape.
   await freezeAt(page, 0.3)
@@ -255,7 +258,7 @@ async function noteShots(app, suffix) {
   await page.waitForSelector('.note-title', { timeout: 3000 })
   shots.push(await app.screenshot(`note-${suffix}-open-mid`))
   await thaw(page)
-  await page.waitForTimeout(600)
+  await settle(page)
   shots.push(await app.screenshot(`note-${suffix}-open-settled`))
   shots.push(
     await midExit(
@@ -266,7 +269,7 @@ async function noteShots(app, suffix) {
       0.4
     )
   )
-  await page.waitForTimeout(700)
+  await settle(page)
   return shots
 }
 
@@ -276,12 +279,12 @@ async function fileShots(app, suffix) {
   // The project's own row carries the browser anchor only while one of its
   // conversations is the one on screen.
   await page.locator('.rail-item[data-session-id="conv-p"] .rail-open').click()
-  await page.waitForTimeout(600)
+  await settle(page)
   await page.locator('[data-browser-anchor="p1"]').click()
   await page.waitForSelector('.browser .doc-row', { timeout: 5000 })
   await page.locator('.browser .doc-row', { hasText: 'notes.md' }).first().click()
   await page.waitForSelector('.file-head .file-name', { timeout: 5000 })
-  await settled(page)
+  await settle(page)
   shots.push(await app.screenshot(`file-${suffix}-settled`))
   return shots
 }

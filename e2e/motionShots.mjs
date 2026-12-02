@@ -12,7 +12,7 @@
 import { copyFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
-import { ask, launchApp, waitForIdle } from './harness.mjs'
+import { ask, launchApp, settle, waitForIdle } from './harness.mjs'
 
 const SHOTS = '/tmp/aside-e2e/shots'
 const ANSWER = '一段回答，用来让右栏与跳转有东西可显示。第二句稍长一些，好让页面里有可以点的位置。'
@@ -20,6 +20,10 @@ const ANSWER = '一段回答，用来让右栏与跳转有东西可显示。第�
 async function boot(label, reducedMotion) {
   const app = await launchApp({
     label,
+    // Mid-transition frames are what this file captures, so the app's own
+    // motion must run at its real length; the harness's fast default would
+    // compress every entrance to a frame this script cannot catch.
+    motion: 'real',
     seed: async ({ userData, fake }) => {
       await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
       await writeSession(userData, makeSession({ id: 'conv-m', title: '动效截图' }))
@@ -44,7 +48,7 @@ async function midAndSettled(app, name, click, settleSelector) {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))))
   const mid = await app.screenshot(`${name}-mid`)
   await page.waitForSelector(settleSelector, { timeout: 5000 })
-  await page.waitForTimeout(700)
+  await settle(page)
   const settled = await app.screenshot(`${name}-settled`)
   return [mid, settled]
 }
@@ -86,7 +90,9 @@ async function noticeShots(app, suffix) {
   await page.waitForSelector('.notice', { timeout: 5000 })
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))))
   const mid = await app.screenshot(`notice-${suffix}-mid`)
-  await page.waitForTimeout(600)
+  // The line's own lifetime (2.5 s) is longer than the tracked timers `settle`
+  // waits for, so it is still on screen when the settled shot is taken.
+  await settle(page)
   const settled = await app.screenshot(`notice-${suffix}-settled`)
   return [mid, settled]
 }

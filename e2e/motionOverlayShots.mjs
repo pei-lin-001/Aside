@@ -19,7 +19,7 @@ import {
   writeSession,
   writeSettings
 } from './fixtures.mjs'
-import { ask, frames, launchApp, waitForIdle } from './harness.mjs'
+import { ask, frames, launchApp, settle, waitForIdle } from './harness.mjs'
 
 const SHOTS = '/tmp/aside-e2e/shots'
 const KEEP = join(SHOTS, 'overlays')
@@ -41,6 +41,9 @@ async function boot(label, reducedMotion) {
   const folder = await makeProjectFolder('overlay-shots')
   const app = await launchApp({
     label,
+    // The overlay's entrance is captured mid-flight, so it runs at its real
+    // length; the harness's fast default is for shots of a settled page.
+    motion: 'real',
     seed: async ({ userData, fake }) => {
       await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
       await writeProject(userData, projectRow({ id: 'p1', name: 'p1', root: folder }))
@@ -90,7 +93,7 @@ async function three(app, page, name, selector, open) {
   await page.waitForSelector(selector, { timeout: 5000 })
   await frames(page, 1)
   const entering = await shot(app, page, `${name}-enter`, selector)
-  await page.waitForTimeout(600)
+  await settle(page)
   const settled = await shot(app, page, `${name}-settled`, selector)
   await page.keyboard.press('Escape')
   await frames(page, 1)
@@ -141,10 +144,14 @@ async function shoot(reducedMotion, suffix) {
     await page.waitForSelector('.fork-pick', { timeout: 5000 })
     await frames(page, 1)
     paths.push(await shot(app, page, `overlay-chip-${suffix}-enter`, '.fork-pick'))
-    await page.waitForTimeout(500)
+    await settle(page)
     paths.push(await shot(app, page, `overlay-chip-${suffix}-settled`, '.fork-pick'))
     // A press elsewhere dismisses the chip: the departure is the fade-out.
-    await page.mouse.click(8, 300)
+    // The point is the page's own empty area, not (8, 300): the rail moved
+    // under that coordinate, and what sits there now is the 对话 group header —
+    // pressing it folds the group and takes the row the confirmation needs.
+    const column = await page.locator('.pane-scroll.page-scroll').first().boundingBox()
+    await page.mouse.click(column.x + column.width / 2, column.y + column.height - 24)
     await frames(page, 1)
     if (await page.locator('.fork-pick').count())
       paths.push(await shot(app, page, `overlay-chip-${suffix}-exit`, '.fork-pick'))
@@ -156,7 +163,7 @@ async function shoot(reducedMotion, suffix) {
     await page.waitForSelector('.confirm', { timeout: 5000 })
     await frames(page, 1)
     paths.push(await shot(app, page, `overlay-confirm-${suffix}-enter`, '.confirm'))
-    await page.waitForTimeout(500)
+    await settle(page)
     paths.push(await shot(app, page, `overlay-confirm-${suffix}-settled`, '.confirm'))
     await page.keyboard.press('Escape')
     await frames(page, 1)

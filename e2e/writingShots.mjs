@@ -23,7 +23,7 @@ import {
   writeSettings
 } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { frames, launchApp } from './harness.mjs'
+import { frames, launchApp, settle } from './harness.mjs'
 
 const SHOTS = '/tmp/aside-e2e/shots'
 
@@ -171,7 +171,7 @@ async function boot(label, theme, { unready = false } = {}) {
   })
   const { page } = app
   await page.waitForSelector('.rail-mark', { timeout: 20000 })
-  await page.waitForTimeout(500)
+  await settle(page)
   return app
 }
 
@@ -195,18 +195,18 @@ async function run(theme) {
     // The list.
     await entry.click({ timeout: 10000 })
     await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await shot(app, `manuscripts-${theme}`)
 
     // A brand-new manuscript: the empty title line with its 标题 placeholder.
     await page.locator('.library-import').click({ timeout: 10000 })
     await page.waitForSelector('.we-prose', { timeout: 10000 })
-    await page.waitForTimeout(500)
+    await settle(page)
     await shot(app, `manuscript-new-${theme}`)
     await page.locator('.manuscript-back').click({ timeout: 5000 })
     await page.waitForSelector('.manuscript-row', { timeout: 10000 })
     // The new one is first in the list now; the proposal is still there.
-    await page.waitForTimeout(300)
+    await settle(page)
     await shot(app, `manuscripts-after-new-${theme}`)
 
     // One manuscript open.
@@ -214,30 +214,30 @@ async function run(theme) {
       .locator('.manuscript-row[data-manuscript-folder="开题报告"] .library-main')
       .click({ timeout: 5000 })
     await page.waitForSelector('.we-prose', { timeout: 20000 })
-    await page.waitForTimeout(600)
+    await settle(page)
     await shot(app, `manuscript-${theme}`)
 
     // The export menu, over that view.
     await page.locator('.manuscript-export').click({ timeout: 5000 })
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await shot(app, `export-menu-${theme}`)
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(300)
+    await settle(page)
 
     // The style menu, on the abstract heading: 编号 shown ticked off.
     await page.locator('.we-prose h2').first().click({ timeout: 5000 })
     await page.locator('.we-bar-style-button').click({ timeout: 5000 })
     await page.waitForSelector('.we-menu:not(.we-menu-more):not([hidden])', { timeout: 5000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     await shot(app, `style-menu-${theme}`)
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(200)
+    await settle(page)
 
     // The reference picker.
     await barAction(page, '引用文献')
     await page.waitForSelector('.reference-sheet', { timeout: 5000 })
-    await page.waitForTimeout(500)
+    await settle(page)
     await shot(app, `reference-picker-${theme}`)
   } finally {
     await app.close()
@@ -258,7 +258,7 @@ async function atWidth(app, width) {
   await app.page.setViewportSize({ width, height: 900 })
   await app.page.waitForFunction((next) => window.innerWidth === next, width, { timeout: 10000 })
   await frames(app.page, 3)
-  await app.page.waitForTimeout(250)
+  await settle(app.page)
 }
 
 /** A real drag over one paragraph, which is what asks for the selection chips. */
@@ -272,7 +272,7 @@ async function selectParagraph(page, index) {
   await page.mouse.move(box.x + box.width * 0.62, y, { steps: 12 })
   await page.mouse.up()
   await page.waitForSelector('.chip-anchor .pick-acts', { timeout: 5000 })
-  await page.waitForTimeout(300)
+  await settle(page)
 }
 
 /** A drag carrying a real .docx, so the list lights up as it does for Finder. */
@@ -297,7 +297,7 @@ async function dragDraft(page) {
       )
   })
   await page.waitForSelector('.library-scroll.is-dropping', { timeout: 5000 })
-  await page.waitForTimeout(250)
+  await settle(page)
 }
 
 async function clearDrag(page) {
@@ -307,7 +307,48 @@ async function clearDrag(page) {
       ?.dispatchEvent(new DragEvent('dragleave', { bubbles: true }))
     document.querySelector('#e2e-drop-input')?.remove()
   })
-  await page.waitForTimeout(200)
+  await settle(page)
+}
+
+/**
+ * The failed-import row, once it has stopped arriving, without `settle`.
+ *
+ * `settle` cannot be used here: a failed import keeps its placeholder in the
+ * store, and `settle` counts a placeholder as an import still running, so it
+ * would wait out its whole timeout on a screen that is doing nothing. What is
+ * left to wait for is the row's own entrance — the reason line makes it taller,
+ * and the row grows inside a wrapper whose `row-in` animation is the growth.
+ * That animation is the condition: no finite animation still running on the
+ * wrapper (the spinner inside is infinite, and belongs to a running import
+ * that is by definition not this state), then two frames so the last one lands.
+ */
+async function failedRowSettled(page, selector, timeout = 5000) {
+  await page.waitForFunction(
+    (sel) =>
+      new Promise((resolve) => {
+        const at = performance.now()
+        const done = () => {
+          const node = document.querySelector(sel)
+          if (!node) return true
+          const wrap = node.parentElement ?? node
+          return !wrap.getAnimations({ subtree: true }).some((animation) => {
+            const timing = animation.effect?.getComputedTiming()
+            return Boolean(timing) && timing.endTime !== Infinity && animation.playState === 'running'
+          })
+        }
+        let frames = 0
+        const tick = () => {
+          if (done()) frames += 1
+          else frames = 0
+          if (frames >= 2) return resolve(true)
+          if (performance.now() - at > 4600) return resolve(false)
+          requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      }),
+    selector,
+    { timeout, polling: 'raf' }
+  )
 }
 
 /** A close-up: the element plus a 16px surround, for the detail a spec argues about. */
@@ -351,13 +392,11 @@ async function polish(theme) {
     // The list: the two ways in, a drop, a draft being read, a broken one.
     await page.locator('.rail-entry[aria-label="文稿"]').click({ timeout: 10000 })
     await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await shot(app, `ui-list-${theme}`)
     await atWidth(app, 900)
-    await page.waitForTimeout(300)
     await shot(app, `ui-list-900-${theme}`)
     await atWidth(app, 1728)
-    await page.waitForTimeout(300)
     await shot(app, `ui-list-1728-${theme}`)
     await atWidth(app, 1280)
     await dragDraft(page)
@@ -372,10 +411,10 @@ async function polish(theme) {
     await page.waitForSelector('.manuscript-importing', { timeout: 5000 })
     await instantShot(app, `ui-importing-${theme}`)
     await page.waitForSelector('.we-prose', { timeout: 60000 })
-    await page.waitForTimeout(600)
+    await settle(page)
     await page.locator('.manuscript-back').click({ timeout: 5000 })
     await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-    await page.waitForTimeout(400)
+    await settle(page)
 
     const broken = join(app.folder, 'broken.docx')
     await writeFile(broken, Buffer.from('PK\u0003\u0004not really a zip'))
@@ -384,7 +423,14 @@ async function polish(theme) {
     await page.waitForSelector('.manuscript-importing[data-import-state="failed"]', {
       timeout: 20000
     })
-    await page.waitForTimeout(300)
+    // The row's second line is the reason, and it arrives with the failure:
+    // waiting on it is waiting on the state the picture is about.
+    await page.waitForFunction(
+      () => (document.querySelector('.manuscript-importing-reason')?.textContent ?? '').trim() !== '',
+      undefined,
+      { timeout: 5000 }
+    )
+    await failedRowSettled(page, '.manuscript-importing')
     await shot(app, `ui-import-error-${theme}`)
     await clipShot(app, `ui-import-error-row-${theme}`, '.manuscript-importing')
     await page.locator('.manuscript-importing .library-act').click({ timeout: 5000 })
@@ -398,26 +444,25 @@ async function polish(theme) {
       .locator('.manuscript-row[data-manuscript-folder="开题报告"] .library-main')
       .click({ timeout: 10000 })
     await page.waitForSelector('.we-page', { timeout: 20000 })
-    await page.waitForTimeout(600)
+    await settle(page)
     await shot(app, `ui-manuscript-${theme}`)
 
     await atWidth(app, 900)
     await page.locator('.we-prose h2').nth(1).click({ timeout: 5000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     await shot(app, `ui-manuscript-900-${theme}`)
     if (
       await page.evaluate(() => !document.querySelector('.we-bar-more')?.hasAttribute('hidden'))
     ) {
       await page.locator('.we-bar-more button').click({ timeout: 5000 })
       await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
-      await page.waitForTimeout(250)
+      await settle(page)
       await shot(app, `ui-more-menu-${theme}`)
       await page.keyboard.press('Escape')
-      await page.waitForTimeout(250)
+      await settle(page)
     }
 
     await atWidth(app, 1728)
-    await page.waitForTimeout(300)
     await shot(app, `ui-manuscript-1728-${theme}`)
 
     // The style menu, on the unnumbered 摘要 heading, and on the title.
@@ -425,18 +470,18 @@ async function polish(theme) {
     await page.locator('.we-prose h2').first().click({ timeout: 5000 })
     await page.locator('.we-bar-style-button').click({ timeout: 5000 })
     await page.waitForSelector('.we-menu-style:not([hidden])', { timeout: 5000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     await shot(app, `ui-style-menu-${theme}`)
     await clipShot(app, `ui-style-menu-crop-${theme}`, '.we-menu-style')
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(250)
+    await settle(page)
     await page.locator('.we-prose h1').first().click({ timeout: 5000 })
     await page.locator('.we-bar-style-button').click({ timeout: 5000 })
     await page.waitForSelector('.we-menu-style:not([hidden])', { timeout: 5000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     await clipShot(app, `ui-style-menu-title-${theme}`, '.we-menu-style')
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(250)
+    await settle(page)
 
     // A document with no title node: 文稿标题 is offered on its first paragraph.
     await page.locator('.manuscript-back').click({ timeout: 5000 })
@@ -445,14 +490,14 @@ async function polish(theme) {
       .locator('.manuscript-row[data-manuscript-folder="无标题文稿"] .library-main')
       .click({ timeout: 10000 })
     await page.waitForSelector('.we-page p', { timeout: 10000 })
-    await page.waitForTimeout(500)
+    await settle(page)
     await page.locator('.we-page p').first().click({ timeout: 5000 })
     await page.locator('.we-bar-style-button').click({ timeout: 5000 })
     await page.waitForSelector('.we-menu-style:not([hidden])', { timeout: 5000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     await clipShot(app, `ui-style-menu-notitle-${theme}`, '.we-menu-style')
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(250)
+    await settle(page)
 
     // Back to the proposal for the rest.
     await page.locator('.manuscript-back').click({ timeout: 5000 })
@@ -461,7 +506,7 @@ async function polish(theme) {
       .locator('.manuscript-row[data-manuscript-folder="开题报告"] .library-main')
       .click({ timeout: 10000 })
     await page.waitForSelector('.we-page p', { timeout: 15000 })
-    await page.waitForTimeout(500)
+    await settle(page)
 
     // The selection chips, the request row over them, at two widths.
     await selectParagraph(page, 2)
@@ -471,15 +516,14 @@ async function polish(theme) {
       timeout: 5000
     })
     await page.waitForSelector('.rewrite-bar', { timeout: 5000 })
-    await page.waitForTimeout(350)
+    await settle(page)
     await shot(app, `ui-rewrite-bar-${theme}`)
     await clipShot(app, `ui-rewrite-bar-crop-${theme}`, '.rewrite-bar')
     await atWidth(app, 900)
-    await page.waitForTimeout(300)
     await shot(app, `ui-rewrite-bar-900-${theme}`)
     await atWidth(app, 1280)
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(300)
+    await settle(page)
 
     // A rewrite that fails: the reason at the passage, with 重试.
     app.fake.plan({ error: { status: 500, body: '{"error":{"message":"boom"}}' } })
@@ -489,11 +533,11 @@ async function polish(theme) {
     await page.waitForSelector('.rewrite-bar', { timeout: 5000 })
     await page.locator('.rewrite-preset', { hasText: '精简' }).click({ timeout: 5000 })
     await page.waitForSelector('.rewrite-state.is-failed', { timeout: 15000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     await shot(app, `ui-rewrite-failed-${theme}`)
     await clipShot(app, `ui-rewrite-failed-crop-${theme}`, '.rewrite-status-row')
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(300)
+    await settle(page)
 
     // A rewrite while it runs, then what it landed.
     app.fake.plan({
@@ -508,36 +552,38 @@ async function polish(theme) {
     await page.waitForSelector('.rewrite-bar', { timeout: 5000 })
     await page.locator('.rewrite-preset', { hasText: '润色' }).click({ timeout: 5000 })
     await page.waitForSelector('.rewrite-run', { timeout: 5000 })
+    // time-is-the-subject: 取样改写跑到一半的那一帧；页面这时候本来就不静止（请求在飞、
+    // 转圈在转），等静止就是等改写结束，拍到的是结果而不是「正在改写」。
     await page.waitForTimeout(400)
     await shot(app, `ui-rewrite-running-${theme}`)
     await page.waitForFunction(() => !document.querySelector('.rewrite-run'), undefined, {
       timeout: 25000
     })
-    await page.waitForTimeout(500)
+    await settle(page)
     await shot(app, `ui-suggestions-${theme}`)
     await clipShot(app, `ui-suggestions-crop-${theme}`, '.rewrite-state')
 
     // The export menu, with the count of unaccepted suggestions.
     await page.locator('.manuscript-export').click({ timeout: 5000 })
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await shot(app, `ui-export-pending-${theme}`)
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(250)
+    await settle(page)
 
     // The history panel and the comparison it opens.
     await page.locator('.manuscript-history').click({ timeout: 5000 })
     await page.waitForSelector('.history-panel', { timeout: 5000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await shot(app, `ui-history-${theme}`)
     if ((await page.locator('.history-row').count()) > 0) {
       await page.locator('.history-row').first().click({ timeout: 5000 })
       await page.waitForSelector('.history-compare', { timeout: 10000 })
-      await page.waitForTimeout(500)
+      await settle(page)
       await shot(app, `ui-history-compare-${theme}`)
       await clipShot(app, `ui-history-compare-bar-${theme}`, '.history-compare-bar')
       await page.locator('.history-back').click({ timeout: 5000 })
-      await page.waitForTimeout(400)
+      await settle(page)
     }
 
     // The composer, at the column's own width and narrow enough that the three
@@ -587,7 +633,7 @@ async function measure(theme) {
       .locator('.manuscript-row[data-manuscript-folder="开题报告"] .library-main')
       .click({ timeout: 10000 })
     await page.waitForSelector('.we-page', { timeout: 15000 })
-    await page.waitForTimeout(600)
+    await settle(page)
     console.log(
       'MANUSCRIPT',
       JSON.stringify(
@@ -688,7 +734,7 @@ async function measure(theme) {
     )
     await page.locator('.chip-anchor .pick-acts .fork-pick', { hasText: '改写' }).click({ timeout: 5000 })
     await page.waitForSelector('.rewrite-bar', { timeout: 5000 })
-    await page.waitForTimeout(350)
+    await settle(page)
     console.log(
       'REWRITE',
       JSON.stringify(
@@ -730,12 +776,12 @@ async function measure(theme) {
       )
     )
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(300)
+    await settle(page)
 
     // The toolbar at a narrow pane: what is on the row, and where.
     await atWidth(app, 900)
     await page.locator('.we-prose h2').nth(1).click({ timeout: 5000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     console.log(
       'TOOLBAR',
       JSON.stringify(
@@ -796,7 +842,7 @@ async function measure(theme) {
     )
     await page.locator('.manuscript-history').click({ timeout: 5000 })
     await page.waitForSelector('.history-panel', { timeout: 5000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     console.log(
       'HISTORY',
       JSON.stringify(
@@ -827,7 +873,7 @@ async function measure(theme) {
     if ((await page.locator('.history-row').count()) > 0) {
       await page.locator('.history-row').first().click({ timeout: 5000 })
       await page.waitForSelector('.history-compare', { timeout: 10000 })
-      await page.waitForTimeout(500)
+      await settle(page)
       console.log(
         'COMPARE',
         JSON.stringify(
@@ -883,11 +929,10 @@ async function composer(theme) {
   try {
     await atWidth(app, 1280)
     await page.waitForSelector('.composer textarea.composer-input', { timeout: 15000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await shot(app, `ui-composer-${theme}`)
     await clipShot(app, `ui-composer-picks-${theme}`, '.composer-foot')
     await atWidth(app, 620)
-    await page.waitForTimeout(400)
     await shot(app, `ui-composer-narrow-${theme}`)
     await clipShot(app, `ui-composer-narrow-picks-${theme}`, '.composer-foot')
     await atWidth(app, 1280)
@@ -895,10 +940,10 @@ async function composer(theme) {
     // Settings, on the provider whose key is missing.
     await page.locator('.rail-settings').click({ timeout: 5000 })
     await page.waitForSelector('.sheet', { timeout: 5000 })
-    await page.waitForTimeout(600)
+    await settle(page)
     await shot(app, `ui-settings-${theme}`)
     await page.locator('.sheet-nav-item', { hasText: '供应商' }).click({ timeout: 5000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await shot(app, `ui-settings-key-${theme}`)
     await clipShot(app, `ui-settings-key-crop-${theme}`, '.sheet-section')
   } finally {
@@ -913,7 +958,7 @@ async function unready(theme) {
   try {
     await atWidth(app, 1280)
     await page.waitForSelector('.composer textarea.composer-input', { timeout: 15000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await shot(app, `ui-composer-unready-${theme}`)
     await clipShot(app, `ui-composer-unready-row-${theme}`, '.composer-foot')
   } finally {

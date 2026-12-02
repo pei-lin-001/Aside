@@ -21,7 +21,7 @@ import {
   writeSession,
   writeSettings
 } from './fixtures.mjs'
-import { launchApp } from './harness.mjs'
+import { launchApp, settle } from './harness.mjs'
 
 const SHOTS = '/tmp/aside-e2e/shots/rail'
 
@@ -105,7 +105,7 @@ async function boot(label, { papers = true } = {}) {
 
 async function theme(page, scheme) {
   await page.emulateMedia({ colorScheme: scheme })
-  await page.waitForTimeout(250)
+  await settle(page)
 }
 
 for (const scheme of ['light', 'dark']) {
@@ -123,11 +123,11 @@ for (const scheme of ['light', 'dark']) {
       undefined,
       { timeout: 20000 }
     )
-    await page.waitForTimeout(500)
+    await settle(page)
     await page.screenshot({ path: join(SHOTS, `library-${scheme}.png`) })
     // A filter, so the chosen place is in the same image as the state it names.
     await page.locator('.library-filter button', { hasText: 'NOBLE' }).click()
-    await page.waitForTimeout(400)
+    await settle(page)
     await page.screenshot({ path: join(SHOTS, `library-filter-${scheme}.png`) })
   } finally {
     await app.close()
@@ -140,7 +140,7 @@ for (const scheme of ['light', 'dark']) {
     await theme(page, scheme)
     await page.locator('.rail-entry[aria-label="论文库"]').click()
     await page.waitForSelector('.library-drop', { timeout: 5000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await page.screenshot({ path: join(SHOTS, `library-empty-${scheme}.png`) })
   } finally {
     await empty.close()
@@ -155,7 +155,7 @@ for (const scheme of ['light', 'dark']) {
     await theme(page, scheme)
     await page.locator('.note-launch').click()
     await page.waitForSelector('.note-panel.is-open', { timeout: 5000 })
-    await page.waitForTimeout(500)
+    await settle(page)
     await page.screenshot({ path: join(SHOTS, `notes-panel-${scheme}.png`) })
   } finally {
     await notes.close()
