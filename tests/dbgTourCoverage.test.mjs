@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PLACE_TABLE } from '../src/shared/debug.ts'
+import { PLACE_TABLE, LANDMARKS } from '../src/shared/debug.ts'
 import {
   DRAG_HANDLES,
   OVERLAY_ENTRY,
@@ -11,6 +11,7 @@ import {
   dragUnreachableReason,
   enumerateCells,
   overlayUnreachableReason,
+  pageFact,
   percent,
   rowSeedFact,
   rowUnreachableReason,
@@ -125,7 +126,7 @@ test('enumerateCells：地方自己的原因跟着它的每一格走，不会被
 
 // --- the reasons a cell cannot be reached ---------------------------------
 
-test('原因说的是具体事实：行没有、浮层打不开、把手没有地标', () => {
+test('原因说的是具体事实：行没有、浮层打不开、把手不在页面上', () => {
   const rowReason = rowUnreachableReason('论文库', 'library-row', { papers: 0 })
   assert.match(rowReason, /「论文库」页没有可悬停的 library-row/)
   assert.match(rowReason, /快照里 0 个/)
@@ -137,17 +138,46 @@ test('原因说的是具体事实：行没有、浮层打不开、把手没有�
   const overlayReason = overlayUnreachableReason(
     '文稿列表',
     'rowMenu',
-    'goto: .library-row .library-act[aria-label="所属项目"] is not on screen'
+    'goto: 页面上没有可以打开 rowMenu 的控件（.manuscript-row .library-act[aria-label="更多"]）'
   )
   assert.match(overlayReason, /「文稿列表」页打不开浮层 rowMenu/)
-  assert.match(overlayReason, /所属项目/)
-  assert.match(OVERLAY_ENTRY.rowMenu, /所属项目/)
+  assert.match(overlayReason, /更多/)
+  assert.match(OVERLAY_ENTRY.rowMenu, /更多/)
 
-  const drawn = dragUnreachableReason('right-pane-grip', true)
-  assert.match(drawn, /没有 data-landmark/)
-  assert.match(drawn, new RegExp(DRAG_HANDLES['right-pane-grip'].css.replace('.', '\\.')))
+  // The page's own line is quoted, not paraphrased: a paper that will not draw
+  // says why, and the cell's reason repeats it.
+  assert.match(
+    rowUnreachableReason('论文', 'pdf-page', { pageError: 'PDF 读不出来：文件可能已损坏' }),
+    /页面上写着「PDF 读不出来：文件可能已损坏」/
+  )
+  assert.equal(pageFact({}), '')
+
   const absent = dragUnreachableReason('note-panel-head', false)
-  assert.match(absent, /页面上没有 \.note-head-grip/)
+  assert.match(absent, /页面上没有 \.note-head/)
+  assert.equal(dragUnreachableReason('没有这个把手', false), '不认识的拖动把手 没有这个把手')
+})
+
+test('每个拖动把手都有地标：planAct 只能按地标取点', () => {
+  // The handle itself is drawn by CSS; the drag addresses a landmark. A handle
+  // without one is a cell that can never be sent, which is the gap this pins.
+  for (const [id, handle] of Object.entries(DRAG_HANDLES)) {
+    assert.ok(handle.landmark in LANDMARKS, `${id} 的 landmark ${handle.landmark} 不在 LANDMARKS 里`)
+    assert.ok(handle.witness in LANDMARKS, `${id} 的 witness ${handle.witness} 不在 LANDMARKS 里`)
+    assert.notEqual(handle.dx + handle.dy, 0, `${id} 的位移不能是 0：拖动必须真的移动什么`)
+  }
+  // Every place's 拖动中 state names a handle the table knows.
+  for (const [kind, declaration] of Object.entries(PLACE_STATES)) {
+    if (!declaration.drag) continue
+    assert.ok(declaration.drag in DRAG_HANDLES, `${kind} 的拖动把手 ${declaration.drag} 不在 DRAG_HANDLES 里`)
+    assert.ok(
+      statesOf(kind).some((state) => state.kind === 'drag'),
+      `${kind} 声明了拖动把手，却没有拖动格`
+    )
+  }
+  // 论文库 and 文稿列表 have no handle at rest: the right column is closed and the
+  // notebook is folded, so a 拖动中 cell there would be one no reader can make.
+  assert.equal(statesOf('library').some((state) => state.kind === 'drag'), false)
+  assert.equal(statesOf('manuscripts').some((state) => state.kind === 'drag'), false)
 })
 
 test('SELECTION_OVERLAYS：引用浮钮只能由选中文字打开', () => {

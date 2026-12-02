@@ -1187,7 +1187,11 @@ export function Notebook() {
   }, [open, openId, summaries])
 
   const listHeader = (
-    <header className="note-head">
+    // The whole bar is the drag handle (`draggable` below: any pixel of the head
+    // that is not a control), so the landmark is the bar and not the blank strip
+    // a note's own header has: the list head has no strip, and a reader drags the
+    // sheet by either one.
+    <header className="note-head" data-landmark="note-panel-head">
       <span className="note-mark">笔记</span>
       <div className="note-scope" role="group" aria-label="笔记范围">
         <button
@@ -1307,7 +1311,7 @@ export function Notebook() {
     // the header stays put. Both halves of the list ↔ editor pair wear the same
     // class, so the switch has one speed in both directions.
     <div className="note-swap-in note-swap-fill" key={note.id}>
-      <header className="note-head note-head-editor">
+      <header className="note-head note-head-editor" data-landmark="note-panel-head">
         <button
           type="button"
           className="note-act"

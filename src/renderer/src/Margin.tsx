@@ -320,6 +320,7 @@ export function Margin() {
   const grip = (
     <div
       className="margin-grip"
+      data-landmark="right-pane-grip"
       role="separator"
       aria-orientation="vertical"
       aria-label="调整右栏宽度"

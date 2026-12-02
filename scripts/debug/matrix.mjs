@@ -290,7 +290,10 @@ export const PLACE_STATES = {
     rows: [...RAIL_ROWS, 'library-row'],
     overlays: ['rowMenu'],
     selectText: null,
-    drag: 'note-panel-head'
+    // 论文库 at rest has no handle: the right column is closed and the notebook
+    // is folded, so a 拖动中 cell here would be a cell no reader can make (the
+    // same reason 设置 has none).
+    drag: null
   },
   paper: {
     rows: [...RAIL_ROWS, 'pdf-page'],
@@ -305,7 +308,8 @@ export const PLACE_STATES = {
     rows: [...RAIL_ROWS, 'manuscript-row'],
     overlays: ['rowMenu'],
     selectText: null,
-    drag: 'note-panel-head'
+    // Same as 论文库: nothing is draggable on the list at rest.
+    drag: null
   },
   manuscript: {
     rows: [...RAIL_ROWS],
@@ -362,21 +366,36 @@ export const OVERLAY_ENTRY = {
   referencePicker: '工具条的「引用文献」按钮（.we-bar-button[aria-label="引用文献"]）',
   toolbarMore: '工具条的「更多」按钮（.we-bar-more button）',
   styleMenu: '工具条的样式按钮（.we-bar-style-button）',
-  rowMenu: '论文库行上的「所属项目」按钮（.library-row .library-act[aria-label="所属项目"]）',
+  rowMenu: '论文库行上的「所属项目」按钮（.library-row .library-act[aria-label="所属项目"]），或文稿列表行上的「更多」按钮（.manuscript-row .library-act[aria-label="更多"]）',
   noteSearch: '笔记面板范围栏最后一项（.note-scope button:last-child）',
   quotePick: '选中文字后出现的「引用」浮钮（.quote-pick）'
 }
 
 /**
- * The handles 拖动中 would use, and the selector that draws each one.
+ * The handles 拖动中 uses, and where each one is on the page.
  *
- * None of them carries `data-landmark`: `planAct` can only aim a drag at a
- * landmark, so a drag cell today has no addressable point even where the handle
- * is drawn. That is the fact the unreachable reason states.
+ * `css` is the element the reader sees, `landmark` is its `data-landmark`
+ * (`src/shared/debug.ts` → LANDMARKS: `planAct` can only aim at a landmark),
+ * and `witness` is the landmark whose box must move when the handle is dragged —
+ * the evidence a `shot` cell was a real drag rather than a press in place.
  */
 export const DRAG_HANDLES = {
-  'right-pane-grip': { css: '.margin-grip', note: '右栏的分隔条' },
-  'note-panel-head': { css: '.note-head-grip', note: '笔记卡片的标题栏' }
+  'right-pane-grip': {
+    css: '.margin-grip',
+    landmark: 'right-pane-grip',
+    witness: 'right-pane',
+    note: '右栏的分隔条',
+    dx: -40,
+    dy: 0
+  },
+  'note-panel-head': {
+    css: '.note-head',
+    landmark: 'note-panel-head',
+    witness: 'note-panel',
+    note: '笔记卡片的标题栏',
+    dx: -40,
+    dy: -24
+  }
 }
 
 /** `12` → `12`, `0` → `0`: a count the reason can read out loud. */
@@ -414,17 +433,28 @@ export function rowSeedFact(landmark, facts = {}) {
 
 /** The reason a hover cell could not be reached: the landmark is not on screen. */
 export function rowUnreachableReason(placeLabel, landmark, facts) {
-  const fact = rowSeedFact(landmark, facts)
-  return `「${placeLabel}」页没有可悬停的 ${landmark}：快照里 0 个${fact ? `，${fact}` : ''}`
+  const parts = [rowSeedFact(landmark, facts), pageFact(facts)].filter(Boolean)
+  return `「${placeLabel}」页没有可悬停的 ${landmark}：快照里 0 个${parts.length ? `，${parts.join('，')}` : ''}`
 }
 
-/** The reason a drag cell could not be reached, from whether the handle is drawn. */
+/** The reason a drag cell could not be reached: the handle is not on the page. */
 export function dragUnreachableReason(handle, onScreen) {
   const spec = DRAG_HANDLES[handle]
   if (!spec) return `不认识的拖动把手 ${handle}`
   if (!onScreen)
-    return `这一格没有可拖的把手：页面上没有 ${spec.css}（${spec.note}），快照里也没有对应的地标`
-  return `拖动只能按地标取点，但 ${spec.css}（${spec.note}）没有 data-landmark：src/shared/debug.ts 的 LANDMARKS 里没有这个把手，planAct 的 drag 找不到它`
+    return `这一格没有可拖的把手：页面上没有 ${spec.css}（${spec.note}），快照里也没有 ${spec.landmark} 地标`
+  return `拖动把手 ${spec.css}（${spec.note}）在页面上，却没有可拖的点：planAct 说它没有可见的部分`
+}
+
+/**
+ * What the page itself says when the landmark a cell needs is missing.
+ *
+ * The paper view says 「PDF 读不出来：文件可能已损坏」 in its own words, and a
+ * cell that reports 「快照里 0 个 pdf-page」 while that line is on screen has not
+ * said why. `facts.pageError` is that line, read from `.file-error`.
+ */
+export function pageFact(facts = {}) {
+  return facts.pageError ? `页面上写着「${facts.pageError}」` : ''
 }
 
 /** The reason an overlay cell could not be reached: its opener is not on screen. */

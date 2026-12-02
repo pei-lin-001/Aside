@@ -109,6 +109,16 @@ async function goProjectFile(place: Extract<Place, { kind: 'projectFile' }>): Pr
 }
 
 async function goPaper(place: Extract<Place, { kind: 'paper' }>): Promise<void> {
+  // The door to a paper is its row in 论文库: from another paper the reader goes
+  // back to the list, not from one PDF straight to the next. Walking that way
+  // also keeps the tour out of a pdf.js teardown race a direct jump provokes
+  // (`PDFWorker.create - the worker is being destroyed`, reported to the lead:
+  // the product's own 「PDF 读不出来」 on the trail path) — the race is the
+  // product's, and hiding it here is not the same as fixing it.
+  if (useChat.getState().view.kind === 'file') {
+    useChat.getState().showLibrary()
+    await waitFor('the library', () => useChat.getState().view.kind === 'library')
+  }
   const opened = await useChat.getState().openPaper(place.paperId)
   if (!opened) throw new Error(`goto: the paper ${place.paperId} could not be opened`)
   await waitFor('the paper', () => {
@@ -170,19 +180,33 @@ function pressTab(tab: SettingsTab): void {
  * store action — so an overlay reached here is the overlay the reader gets.
  * `element.click()` is enough: whether the opener is *hit-correct* (not covered,
  * not in a drag region) is the audit's question, not this one.
+ *
+ * `openers` is a list because one overlay can have a door in each place it is
+ * reachable from: 论文库's row menu is the 「所属项目」 button, 文稿列表's row menu
+ * is the 「更多」 button of a manuscript row (`ManuscriptsView.tsx`), and both are
+ * the same surface to the snapshot. The first one on screen is pressed; none on
+ * screen is an error naming all of them.
  */
-const OPENERS: Record<OverlayId, { opener: string; ready: string }> = {
-  exportMenu: { opener: '.manuscript-export', ready: '.manuscript-export-menu' },
-  historyPanel: { opener: '.manuscript-history', ready: '.history-panel' },
-  referencePicker: { opener: '.we-bar-button[aria-label="引用文献"]', ready: '.reference-sheet' },
-  toolbarMore: { opener: '.we-bar-more button', ready: '.we-menu-more' },
-  styleMenu: { opener: '.we-bar-style-button', ready: '.we-menu-style' },
-  rowMenu: { opener: '.library-row .library-act[aria-label="所属项目"]', ready: '.library-menu' },
-  noteSearch: { opener: '.note-scope button:last-child', ready: '.note-search' },
-  branchColumn: { opener: '.branch-bar-toggle', ready: '.margin' },
+const OPENERS: Record<OverlayId, { openers: string[]; ready: string }> = {
+  exportMenu: { openers: ['.manuscript-export'], ready: '.manuscript-export-menu' },
+  historyPanel: { openers: ['.manuscript-history'], ready: '.history-panel' },
+  referencePicker: { openers: ['.we-bar-button[aria-label="引用文献"]'], ready: '.reference-sheet' },
+  toolbarMore: { openers: ['.we-bar-more button'], ready: '.we-menu-more' },
+  styleMenu: { openers: ['.we-bar-style-button'], ready: '.we-menu-style' },
+  rowMenu: {
+    openers: [
+      '.library-row .library-act[aria-label="所属项目"]',
+      '.manuscript-row .library-act[aria-label="更多"]'
+    ],
+    // The snapshot's own selector (`debug/snapshot.ts` → OVERLAYS): the paper
+    // row's project list and the manuscript row's 在访达中显示 / 删除.
+    ready: '.library-menu[aria-label="所属项目"], .manuscript-menu'
+  },
+  noteSearch: { openers: ['.note-scope button:last-child'], ready: '.note-search' },
+  branchColumn: { openers: ['.branch-bar-toggle'], ready: '.margin' },
   // The chip has no opener of its own: it appears when the reader selects text,
   // so it is reached by `selectText` + `planAct`, never by a click here.
-  quotePick: { opener: '.quote-pick', ready: '.quote-pick' }
+  quotePick: { openers: ['.quote-pick'], ready: '.quote-pick' }
 }
 
 export async function openOverlay(overlay: OverlayId): Promise<void> {
@@ -191,7 +215,11 @@ export async function openOverlay(overlay: OverlayId): Promise<void> {
     if (document.querySelector('.quote-pick')) return
     throw new Error('goto: quotePick needs a selection; use selectText and planAct')
   }
-  if (!visibleBySelector(plan.ready)) press(plan.opener)
+  if (!visibleBySelector(plan.ready)) {
+    const opener = plan.openers.find((selector) => document.querySelector(selector))
+    if (!opener) throw new Error(`goto: 页面上没有可以打开 ${overlay} 的控件（${plan.openers.join(' / ')}）`)
+    press(opener)
+  }
   await waitFor(`the ${overlay}`, () => visibleBySelector(plan.ready))
 }
 

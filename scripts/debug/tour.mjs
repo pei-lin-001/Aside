@@ -33,6 +33,7 @@ import {
   dragUnreachableReason,
   enumerateCells,
   overlayUnreachableReason,
+  pageFact,
   percent,
   rowUnreachableReason,
   summarizeCoverage,
@@ -244,6 +245,12 @@ const RESET_SCROLLS_JS = `(() => {
 const SELECTION_JS = `(() => {
   const text = window.getSelection()?.toString() ?? ''
   return { raw: text.length, trimmed: text.trim().length, text: text.trim().slice(0, 40) }
+})()`
+
+/** The file view's own error line: what the page says when a paper will not draw. */
+const FILE_ERROR_JS = `(() => {
+  const line = document.querySelector('.file-error')
+  return line ? line.textContent.trim() : ''
 })()`
 
 /**
@@ -460,7 +467,7 @@ async function runCell(meta, entry, { audit, shotsDir, facts }) {
     await call(meta, { cmd: 'size', w: entry.width, h: entry.height })
     await call(meta, { cmd: 'theme', theme: entry.theme })
     const place = await resolvePlaceFor(meta, entry.shorthand)
-    const cellFacts = await factsFor(entry, meta, facts)
+    let cellFacts = await factsFor(entry, meta, facts)
     // `quotePick` has no button of its own: it appears when the reader selects
     // text, so its cell is driven as 选中文字 followed by the chip's own check.
     const bySelection = state.kind === 'overlay' && SELECTION_OVERLAYS.has(state.overlay)
@@ -492,6 +499,14 @@ async function runCell(meta, entry, { audit, shotsDir, facts }) {
     // tour leaves that place (`closeLayers`).
     record.snapshot = snapshot.data
     if ((record.snapshot.overlays ?? []).length) record.overlaysBeforeCell = snapOverlays(record.snapshot)
+    // A place that draws a file can say in its own words why it drew nothing
+    // (「PDF 读不出来：文件可能已损坏」), and that line is the reason a cell needs
+    // when the landmark it asks for is missing because of it.
+    if (entry.kind === 'paper' || entry.kind === 'projectFile') {
+      const line = await step(meta, record, { cmd: 'eval', js: FILE_ERROR_JS })
+      if (!line.ok) throw new Error(line.error)
+      if (line.data) cellFacts = { ...cellFacts, pageError: line.data }
+    }
 
     // Read through `record.snapshot` rather than a captured list: a cell that
     // re-reads the snapshot must not keep answering from the old page.
@@ -525,7 +540,11 @@ async function runCell(meta, entry, { audit, shotsDir, facts }) {
       const landmark = bySelection ? PLACE_STATES[entry.kind].selectText : state.landmark
       if (!landmark) return finish(record, 'unreachable', { reason: `「${noun}」页没有声明可选文字的正文地标` })
       if (!boxesOf(landmark).length)
-        return finish(record, 'unreachable', { reason: `「${noun}」页没有可选中文字的 ${landmark} 地标：快照里 0 个` })
+        return finish(record, 'unreachable', {
+          reason: `「${noun}」页没有可选中文字的 ${landmark} 地标：快照里 0 个${
+            pageFact(cellFacts) ? `，${pageFact(cellFacts)}` : ''
+          }`
+        })
 
       // The cell before this one may have left a selection and its 「引用」chip
       // right where this cell has to double click; a press on top of them
@@ -585,15 +604,87 @@ async function runCell(meta, entry, { audit, shotsDir, facts }) {
     if (state.kind === 'drag') {
       const handle = DRAG_HANDLES[state.handle]
       if (!handle) throw new Error(`不认识的拖动把手 ${state.handle}`)
-      const present = await step(meta, record, {
-        cmd: 'eval',
-        js: `Boolean(document.querySelector(${JSON.stringify(handle.css)}))`
-      })
-      if (!present.ok) throw new Error(present.error)
-      record.handleOnScreen = present.data === true
-      return finish(record, 'unreachable', {
-        reason: dragUnreachableReason(state.handle, record.handleOnScreen)
-      })
+      // A handle is only draggable from a page at rest: a panel an earlier cell of
+      // this place opened (the reference sheet is a scrim over the window) takes
+      // the press that was meant for the grip. Closing is setup, the same way the
+      // size and the theme are — the state itself is still the reader's gesture.
+      const closed = await closeLayers(meta)
+      if (closed) {
+        record.layersBeforeDrag = closed
+        // Escape is also the app's way out of the file and manuscript views, so
+        // the place is walked again after the layer is gone: the cell must
+        // measure the place it was sent to, not a conversation.
+        const back = await step(meta, record, { cmd: 'goto', place })
+        if (!back.ok) throw new Error(back.error)
+        const again = await step(meta, record, { cmd: 'snapshot' })
+        if (!again.ok) throw new Error(again.error)
+        record.snapshot = again.data
+      }
+      // The handle is a landmark now (`src/shared/debug.ts` → LANDMARKS), so a
+      // drag has an address: the cell sends the same pointer gesture a reader
+      // does and then proves something moved.
+      if (!boxesOf(handle.landmark).length) {
+        const present = await step(meta, record, {
+          cmd: 'eval',
+          js: `Boolean(document.querySelector(${JSON.stringify(handle.css)}))`
+        })
+        if (!present.ok) throw new Error(present.error)
+        record.handleOnScreen = present.data === true
+        return finish(record, 'unreachable', {
+          reason: dragUnreachableReason(state.handle, record.handleOnScreen)
+        })
+      }
+      const witnessBox = (snap) => (snap?.landmarks ?? []).find((box) => box.id === handle.witness)?.border ?? null
+      const before = witnessBox(record.snapshot)
+      // A pane already at its largest leaves no room to grow: a drag that way is
+      // a press in place, so the handle is pulled the other way too before the
+      // cell says the drag reached nothing.
+      const deltas = [
+        [handle.dx, handle.dy],
+        [-handle.dx, -handle.dy]
+      ]
+      let moved = null
+      for (const [dx, dy] of deltas) {
+        const acted = await step(meta, record, {
+          cmd: 'act',
+          act: { kind: 'drag', landmark: handle.landmark, dx, dy }
+        })
+        if (!acted.ok) {
+          if (isMissingTarget(acted.error))
+            return finish(record, 'unreachable', { reason: dragUnreachableReason(state.handle, false) })
+          throw new Error(acted.error)
+        }
+        if (acted.data?.skipped) {
+          record.dragSkipped = acted.data.violation?.measured ?? null
+          continue
+        }
+        record.at = acted.data?.at ?? null
+        // The handle is dragged back after the shot (`record.dragRestore`) so the
+        // next cell measures the layout the reader did not change.
+        record.dragRestore = { landmark: handle.landmark, dx: -dx, dy: -dy }
+        const dragged = await step(meta, record, { cmd: 'snapshot' })
+        if (!dragged.ok) throw new Error(dragged.error)
+        record.snapshot = dragged.data
+        const after = witnessBox(record.snapshot)
+        record.drag = { handle: state.handle, dx, dy, from: before, to: after }
+        moved =
+          before &&
+          after &&
+          (Math.abs(after.x - before.x) >= 2 ||
+            Math.abs(after.y - before.y) >= 2 ||
+            Math.abs(after.w - before.w) >= 2 ||
+            Math.abs(after.h - before.h) >= 2)
+        if (moved) break
+      }
+      if (!moved) record.dragRestore = null
+      if (!moved && !record.drag)
+        return finish(record, 'unreachable', {
+          reason: `拖动没有送到 ${handle.css}：${record.dragSkipped ?? '计划点被挡，没有说明'}`
+        })
+      if (!moved)
+        return finish(record, 'error', {
+          reason: `把 ${handle.css} 拖了 (${record.drag.dx}, ${record.drag.dy})，${handle.witness} 的盒子没有动：${JSON.stringify({ from: record.drag.from, to: record.drag.to })}`
+        })
     }
 
     // The audit's rules are 「no visible control is covered / misnamed / out of
@@ -625,6 +716,13 @@ async function runCell(meta, entry, { audit, shotsDir, facts }) {
     record.reason = error?.message ?? String(error)
     return record
   } finally {
+    // A drag cell leaves the layout where the gesture put it. Putting the handle
+    // back is not part of the measurement (its time is not charged to the cell),
+    // and without it every later cell would measure a page the reader never
+    // moved.
+    if (record.dragRestore) {
+      await call(meta, { cmd: 'act', act: { kind: 'drag', ...record.dragRestore } }).catch(() => undefined)
+    }
     record.overBudget = record.status === 'shot' && record.ms > BUDGET_MS.cell
     record.wallMs = Date.now() - started
   }
