@@ -35,7 +35,7 @@ import {
   runId,
   suiteId
 } from './records.mjs'
-import { settleMsOf } from './harnessHelpers.mjs'
+import { mergeSettleStats, settleCostOf, settleStatsOf } from './harnessHelpers.mjs'
 
 /** Shared even when this module is instantiated twice (two specifiers, one file). */
 const REGISTRY = Symbol.for('aside.e2e.apps')
@@ -176,32 +176,63 @@ function errorText(error) {
   return String(inner?.stack ?? inner?.message ?? inner ?? error)
 }
 
+/** The record's settle fields with nothing in them. */
+function emptySettleStats() {
+  return { settleMs: 0, settleCalls: 0, settleBy: {}, settleTop: [] }
+}
+
 /**
- * How long the bridge's `settle()` calls made this test wait, summed.
+ * The ring's settle events as the record's fields.
  *
- * Two sources, and the larger wins: the in-page ledger (`harnessHelpers.mjs`
+ * The same charge rule as the ledger's (`settleCostOf`: the signal that went
+ * quiet last owns the wait), because a total that is summed one way here and
+ * another way there would disagree with itself on the same run.
+ */
+function settleStatsFromEvents(events) {
+  const stats = emptySettleStats()
+  if (!Array.isArray(events)) return stats
+  for (const event of events) {
+    const result = event?.kind === 'settle' ? event.result : null
+    if (!result || typeof result.waitedMs !== 'number') continue
+    const ms = Math.max(0, Math.round(result.waitedMs))
+    const signal = settleCostOf(result)
+    stats.settleMs += ms
+    stats.settleCalls += 1
+    if (signal) stats.settleBy[signal] = (stats.settleBy[signal] ?? 0) + ms
+    stats.settleTop.push({ ms, signal, pending: [...(result.pending ?? [])] })
+  }
+  stats.settleTop.sort((a, b) => b.ms - a.ms)
+  if (stats.settleTop.length > 3) stats.settleTop.length = 3
+  return stats
+}
+
+/**
+ * What the bridge's `settle()` calls cost this test: total, count, per signal,
+ * and the slowest calls.
+ *
+ * Two sources, and the larger total wins: the in-page ledger (`harnessHelpers.mjs`
  * adds every `settle(page)` / `goto(page)` / `act(page)` to it, and it survives a
  * page that closed while the record was still being written), and the event ring
  * (which also holds the settles a scenario called on `window.__asideDebug`
- * directly). Neither is the whole story alone; the total is what a person
- * comparing a migrated file's time before and after wants to see.
+ * directly). Neither is the whole story alone; whichever it is, the breakdown
+ * is read from the same source as the total, so a test's signals add up to its
+ * `settleMs`. The count is the source's own too, which is why it can be read as
+ * 「一次 settle 平均等了多久」.
  */
-async function settleTotal(handles) {
-  let ms = 0
+async function settleStats(handles) {
+  let ledger = emptySettleStats()
+  for (const handle of handles) ledger = mergeSettleStats([ledger, settleStatsOf(handle.page)])
+  let best = ledger
   for (const handle of handles) {
-    const ledged = settleMsOf(handle.page)
-    if (ledged > ms) ms = ledged
     if (!handle.page || handle.closed) continue
     const events = await settleSoon(
       handle.page.evaluate(() => window.__asideDebug?.events?.() ?? []),
       500
     )
-    if (!Array.isArray(events)) continue
-    let ring = 0
-    for (const event of events) if (event?.kind === 'settle') ring += Number(event.result?.waitedMs) || 0
-    if (ring > ms) ms = ring
+    const ring = settleStatsFromEvents(events)
+    if (ring.settleMs > best.settleMs) best = ring
   }
-  return ms
+  return best
 }
 
 /**
@@ -240,10 +271,10 @@ function install() {
     let bundle
     let bundleMs
     if (failed) ({ bundle, bundleMs } = await recordFailure(handles, t))
-    // The settle total is read here for the same reason as the scene: after the
-    // cleanups the page is gone and its event ring with it.
+    // The settle numbers are read here for the same reason as the scene: after
+    // the cleanups the page is gone and its event ring with it.
     const settleReadAt = performance.now()
-    const settleMs = await settleTotal(handles)
+    const { settleMs, settleCalls, settleBy, settleTop } = await settleStats(handles)
     const recorderMs = (bundleMs ?? 0) + (performance.now() - settleReadAt)
     // The record comes last, after the cleanups: node runs `t.after` callbacks
     // in registration order, and this one is the last registered.
@@ -265,6 +296,9 @@ function install() {
             build: build.tag,
             run: runId(),
             settleMs,
+            settleCalls,
+            settleBy,
+            settleTop,
             suite: suiteId()
           })
         )

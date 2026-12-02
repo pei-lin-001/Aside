@@ -79,7 +79,7 @@ const settleLedger = new WeakMap()
 function ledgerOf(page) {
   let entry = settleLedger.get(page)
   if (!entry) {
-    entry = { ms: 0, calls: 0 }
+    entry = { ms: 0, calls: 0, by: {}, longest: [] }
     settleLedger.set(page, entry)
   }
   return entry
@@ -90,6 +90,61 @@ function noteSettle(page, result) {
   const entry = ledgerOf(page)
   entry.ms += result.waitedMs
   entry.calls += 1
+  // Where the wait went: the whole call is charged to the signal that went
+  // quiet last, which is the one the call was actually waiting on.
+  const ms = Math.max(0, Math.round(result.waitedMs))
+  const signal = settleCostOf(result)
+  if (signal) entry.by[signal] = (entry.by[signal] ?? 0) + ms
+  entry.longest.push({ ms, signal, pending: [...(result.pending ?? [])] })
+  entry.longest.sort((a, b) => b.ms - a.ms)
+  if (entry.longest.length > 3) entry.longest.length = 3
+}
+
+/**
+ * The signal one settle call paid for: the one with the latest `quietAt`.
+ * `null` when no signal was busy (the page was already still; the call cost
+ * only settle's own lag frames).
+ */
+export function settleCostOf(result) {
+  let signal = null
+  let last = -Infinity
+  for (const [name, at] of Object.entries(result?.quietAt ?? {})) {
+    if (typeof at !== 'number' || !Number.isFinite(at)) continue
+    if (at > last) {
+      signal = name
+      last = at
+    }
+  }
+  return signal
+}
+
+/** One page's settle costs, as the record's `settleMs/settleCalls/settleBy/settleTop`. */
+export function settleStatsOf(page) {
+  const entry = settleLedger.get(page)
+  if (!entry) return { settleMs: 0, settleCalls: 0, settleBy: {}, settleTop: [] }
+  return {
+    settleMs: Math.round(entry.ms),
+    settleCalls: entry.calls,
+    settleBy: { ...entry.by },
+    settleTop: entry.longest.map((call) => ({ ...call, pending: [...call.pending] }))
+  }
+}
+
+/** Several pages' stats (a test with more than one app) as one: sums add, top 3 of the union. */
+export function mergeSettleStats(parts = []) {
+  const out = { settleMs: 0, settleCalls: 0, settleBy: {}, settleTop: [] }
+  for (const part of parts) {
+    if (!part) continue
+    out.settleMs += Number(part.settleMs) || 0
+    out.settleCalls += Number(part.settleCalls) || 0
+    for (const [name, ms] of Object.entries(part.settleBy ?? {}))
+      out.settleBy[name] = (out.settleBy[name] ?? 0) + (Number(ms) || 0)
+    out.settleTop.push(...(part.settleTop ?? []))
+  }
+  out.settleMs = Math.round(out.settleMs)
+  out.settleTop.sort((a, b) => b.ms - a.ms)
+  if (out.settleTop.length > 3) out.settleTop.length = 3
+  return out
 }
 
 /** The settle total for one page, as the record's `settleMs`. */

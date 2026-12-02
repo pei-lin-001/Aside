@@ -132,11 +132,22 @@ export function testRows(records) {
       lastFailure: null,
       lastBundle: null,
       lastBuild: '',
-      settle: 0
+      settle: 0,
+      settleCalls: 0,
+      settleBy: {},
+      settleTop: []
     }
     current.durations.push(Number(record.ms) || 0)
     current.runs += 1
     current.settle += Number(record.settleMs) || 0
+    current.settleCalls += Number(record.settleCalls) || 0
+    for (const [signal, value] of Object.entries(record.settleBy ?? {}))
+      current.settleBy[signal] = (current.settleBy[signal] ?? 0) + (Number(value) || 0)
+    // A row keeps the slowest calls it has seen, not only the last run's:
+    // 「最慢的那次等的是什么」 is a question about the history, and the history
+    // is every record. `settleTop` of one run is already the top three of that
+    // run, so pushing them all and keeping three keeps the right three.
+    if (Array.isArray(record.settleTop)) current.settleTop.push(...record.settleTop)
     current.lastBuild = record.build ?? current.lastBuild
     if (!record.ok) {
       current.failures += 1
@@ -145,18 +156,46 @@ export function testRows(records) {
     }
     rows.set(key, current)
   }
-  return [...rows.values()].map((row) => ({
-    file: row.file,
-    test: row.test,
-    ...stats(row.durations),
-    runs: row.runs,
-    failures: row.failures,
-    rate: row.runs ? row.failures / row.runs : 0,
-    lastFailure: row.lastFailure,
-    bundle: row.lastBundle,
-    settleMs: round1(row.settle),
-    build: row.lastBuild
-  }))
+  return [...rows.values()].map((row) => {
+    const settleBy = Object.fromEntries(
+      Object.entries(row.settleBy).map(([signal, value]) => [signal, round1(value)])
+    )
+    const settleTop = [...row.settleTop]
+      .sort((a, b) => (Number(b.ms) || 0) - (Number(a.ms) || 0))
+      .slice(0, 3)
+      .map((call) => ({ ms: round1(Number(call.ms) || 0), signal: call.signal ?? null, pending: [...(call.pending ?? [])] }))
+    return {
+      file: row.file,
+      test: row.test,
+      ...stats(row.durations),
+      runs: row.runs,
+      failures: row.failures,
+      rate: row.runs ? row.failures / row.runs : 0,
+      lastFailure: row.lastFailure,
+      bundle: row.lastBundle,
+      settleMs: round1(row.settle),
+      settleCalls: row.settleCalls,
+      settleBy,
+      /** The signal most of the settle time went to, or `null` with no attribution. */
+      settleSignal: mainSignal(settleBy),
+      settleTop,
+      build: row.lastBuild
+    }
+  })
+}
+
+/** The signal with the most ms in a `settleBy` map; ties go by the larger group. */
+export function mainSignal(settleBy = {}) {
+  let best = null
+  let bestMs = 0
+  for (const [signal, ms] of Object.entries(settleBy)) {
+    const value = Number(ms) || 0
+    if (value > bestMs) {
+      best = signal
+      bestMs = value
+    }
+  }
+  return best
 }
 
 /** Per-file rows: the median of its runs is the budgeted number. */
@@ -181,12 +220,68 @@ export function fileRows(records) {
 }
 
 /**
+ * Where the settle time went, across every test that left an attribution.
+ *
+ * Two questions, two tables: which signal the suite waits on (a file that is
+ * slow because of a debounce is fixed in a different place than one waiting on
+ * fonts), and which tests pay the most for it, each with the signal it paid
+ * with. Records written before the attribution existed are counted as tests
+ * with a `settleMs` and no breakdown — the `settleCalls` of 0 says so, instead
+ * of charging their time to no signal and reading as 「等得不多」.
+ */
+export function settleAttribution(records, { top = 10 } = {}) {
+  const bySignal = {}
+  let unattributedMs = 0
+  let attributedMs = 0
+  let calls = 0
+  for (const record of records) {
+    const ms = Number(record.settleMs) || 0
+    const bySignalOf = Object.entries(record.settleBy ?? {})
+    if (!Number(record.settleCalls) || !bySignalOf.length) {
+      unattributedMs += ms
+      continue
+    }
+    attributedMs += ms
+    calls += Number(record.settleCalls) || 0
+    for (const [signal, value] of bySignalOf) bySignal[signal] = (bySignal[signal] ?? 0) + (Number(value) || 0)
+  }
+  const signals = Object.entries(bySignal)
+    .map(([signal, ms]) => ({ signal, ms: round1(ms), share: attributedMs ? ms / attributedMs : 0 }))
+    .sort((a, b) => b.ms - a.ms)
+
+  const rows = testRows(records)
+    .filter((row) => row.settleMs > 0)
+    .sort((a, b) => b.settleMs - a.settleMs)
+    .slice(0, top)
+    .map((row) => ({
+      file: row.file,
+      test: row.test,
+      settleMs: row.settleMs,
+      settleCalls: row.settleCalls,
+      signal: row.settleSignal,
+      perCallMs: row.settleCalls ? round1(row.settleMs / row.settleCalls) : null,
+      settleBy: row.settleBy,
+      settleTop: row.settleTop
+    }))
+
+  return {
+    /** Total settle across every record, attributed or not. */
+    totalMs: round1(attributedMs + unattributedMs),
+    attributedMs: round1(attributedMs),
+    unattributedMs: round1(unattributedMs),
+    calls,
+    signals,
+    rows
+  }
+}
+
+/**
  * The whole answer: rows, budgets and the verdicts.
  *
  * `budget` is passed in so a test can drive a small budget instead of waiting
  * for a real slow file; the CLI passes the contract's `BUDGET_MS`.
  */
-export function summarize(records, { budget = BUDGET_MS, now = Date.now() } = {}) {
+export function summarize(records, { budget = BUDGET_MS, now = Date.now(), top = 10 } = {}) {
   const tests = testRows(records).sort((a, b) => b.mean - a.mean)
   const files = fileRows(records).sort((a, b) => b.median - a.median)
   const runs = runsOf(records)
@@ -205,6 +300,7 @@ export function summarize(records, { budget = BUDGET_MS, now = Date.now() } = {}
     files,
     runs,
     flaky,
+    settle: settleAttribution(records, { top }),
     budget: {
       e2eFileMedian: budget.e2eFileMedian,
       e2eAll: budget.e2eAll,
@@ -241,6 +337,88 @@ function width(text) {
 
 function pad(text, to) {
   return `${text}${' '.repeat(Math.max(0, to - width(text)))}`
+}
+
+/**
+ * The 「settle 花在哪」 section, as lines.
+ *
+ * Two tables because there are two readers: the signal table tells whoever is
+ * fixing speed *where* the waiting is (a debounce and a font load are fixed in
+ * different files), and the test table says which test pays for it and what was
+ * still running on its slowest call. The slowest calls carry `pending`, which is
+ * the difference between 「等了 700ms 的 timer」 and 「等到超时还没停」.
+ */
+function settleLines(settle, { top, dim, red }) {
+  const lines = []
+  if (!settle || !settle.totalMs) {
+    lines.push(dim('（记录里没有 settle 用时）'))
+    return lines
+  }
+  const says = (ms) => `${Math.round(ms)}ms`
+  // One count, one total per side: the attributed calls add up to the signals
+  // below, and the old records are named as a whole instead of being split into
+  // a count nobody knows.
+  if (!settle.signals.length) {
+    lines.push(`合计 ${secs(settle.totalMs)}（还没有带归因的记录）`)
+    return lines
+  }
+  lines.push(
+    `合计 ${secs(settle.totalMs)}：${settle.calls} 次 settle 带归因` +
+      (settle.unattributedMs ? dim(`；另有 ${secs(settle.unattributedMs)} 来自没有归因的旧记录`) : '')
+  )
+  lines.push('', '按信号（一次 settle 的时间全归到最晚静止的那个信号）')
+  lines.push(
+    table(
+      ['信号', '合计', '占归因后'],
+      settle.signals.map((row) => [row.signal, says(row.ms), `${Math.round(row.share * 1000) / 10}%`])
+    )
+  )
+
+  if (settle.rows.length) {
+    const slowest = settle.rows.some((row) => row.signal)
+    lines.push('', `settle 最多的测试（前 ${top}）`)
+    lines.push(
+      table(
+        slowest ? ['settle', '次数', '每次', '主要信号', '测试'] : ['settle', '次数', '测试'],
+        settle.rows.map((row) => {
+          const name = `${row.file} › ${row.test || '（整个文件）'}`
+          if (!slowest) return [secs(row.settleMs), String(row.settleCalls || '—'), name]
+          const spread = Object.entries(row.settleBy)
+            .sort((a, b) => b[1] - a[1])
+            .map(([signal, ms]) => `${signal} ${says(ms)}`)
+            .join('，')
+          return [
+            secs(row.settleMs),
+            String(row.settleCalls || '—'),
+            row.perCallMs === null ? '—' : says(row.perCallMs),
+            row.signal ? `${row.signal}${spread ? dim(`（${spread}）`) : ''}` : dim('没记'),
+            name
+          ]
+        })
+      )
+    )
+    // The slowest calls are the ones worth opening: a 700ms timer that one
+    // test waits for three times is a different problem from a 2000ms timeout.
+    const calls = settle.rows
+      .flatMap((row) => row.settleTop.map((call) => ({ ...call, where: `${row.file} › ${row.test}` })))
+      .sort((a, b) => b.ms - a.ms)
+      .slice(0, 3)
+    if (calls.length) {
+      lines.push('', '最慢的几次调用')
+      lines.push(
+        table(
+          ['ms', '信号', 'pending', '测试'],
+          calls.map((call) => [
+            String(call.ms),
+            call.signal ?? dim('无'),
+            call.pending?.length ? red(call.pending.join('、')) : dim('—'),
+            call.where
+          ])
+        )
+      )
+    }
+  }
+  return lines
 }
 
 /**
@@ -286,6 +464,9 @@ export function formatReport(summary, { color = false, top = 10 } = {}) {
   )
   if (summary.budget.overFileBudget.length)
     lines.push(red(`超预算的文件：${summary.budget.overFileBudget.join('、')}`))
+
+  lines.push('', 'settle 花在哪')
+  lines.push(...settleLines(summary.settle, { top, dim, red }))
 
   lines.push('', '失败过的测试')
   if (!summary.flaky.length) lines.push(dim('（没有）'))

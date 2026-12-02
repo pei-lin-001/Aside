@@ -23,12 +23,13 @@ import test from 'node:test'
 import { BUDGET_MS } from '../src/shared/debug.ts'
 import { parseRecords, readRecords } from '../scripts/debug/records.mjs'
 import { fileVerdicts, brokenFileRecord } from '../scripts/debug/reporter.mjs'
-import { fileRuns, formatReport, runsOf, summarize } from '../scripts/debug/stats.mjs'
+import { fileRuns, formatReport, mainSignal, runsOf, settleAttribution, summarize } from '../scripts/debug/stats.mjs'
+import { makeRecord } from '../scripts/debug/records.mjs'
 
 const ROOT = new URL('..', import.meta.url).pathname
 
 /** One run of one file, as `pnpm e2e` would write it. */
-function record({ file, test, ms, ok = true, at, error, bundle, build = 'out-aaaa1111', run, suite }) {
+function record({ file, test, ms, ok = true, at, error, bundle, build = 'out-aaaa1111', run, suite, settleMs, settleCalls, settleBy, settleTop }) {
   return {
     t: at,
     file,
@@ -39,7 +40,10 @@ function record({ file, test, ms, ok = true, at, error, bundle, build = 'out-aaa
     ...(bundle ? { bundle } : {}),
     build,
     run,
-    settleMs: 0,
+    ...(settleMs === undefined ? {} : { settleMs }),
+    ...(settleBy ? { settleBy } : {}),
+    ...(settleCalls ? { settleCalls } : {}),
+    ...(settleTop ? { settleTop } : {}),
     ...(suite ? { suite } : {})
   }
 }
@@ -291,4 +295,199 @@ test('文件级的失败才记「文件」这一条：语法错误、进程被�
   const [dead] = fileVerdicts(killed).filter((row) => row.file.includes('c.e2e.mjs'))
   assert.ok(dead, '没有跑完的文件要被报出来')
   assert.match(String(brokenFileRecord(dead, { build: 'out-1', run: 'r' }).error), /进程中途退出/)
+})
+
+// ---------------------------------------------------------------------------
+// settle 花在哪：归因、汇总、旧记录
+// ---------------------------------------------------------------------------
+
+/** Records written by the new hook: a settle total, its calls, and the signals. */
+function attributed() {
+  const base = 1_700_100_000_000
+  return [
+    // Three calls in one run: 700ms on a timer, 60ms on an animation, 40ms with
+    // no signal at all (the page was already still). The timer case is the one
+    // the task named: a debounce the ring sees as a pending timeout.
+    record({
+      file: 'e2e/writing.e2e.mjs',
+      test: '几何',
+      ms: 4_700,
+      at: base + 4_700,
+      run: 'r1',
+      suite: 's1',
+      settleMs: 800,
+      settleCalls: 3,
+      settleBy: { timers: 700, animations: 60 },
+      settleTop: [
+        { ms: 700, signal: 'timers', pending: [] },
+        { ms: 60, signal: 'animations', pending: [] },
+        { ms: 40, signal: null, pending: [] }
+      ]
+    }),
+    record({
+      file: 'e2e/writing.e2e.mjs',
+      test: '自动保存',
+      ms: 2_200,
+      at: base + 7_000,
+      run: 'r1',
+      suite: 's1',
+      settleMs: 450,
+      settleCalls: 2,
+      settleBy: { timers: 300, fonts: 150 },
+      settleTop: [{ ms: 300, signal: 'timers', pending: [] }]
+    }),
+    // A record from before the attribution existed: it has a `settleMs` and
+    // nothing else. It must be counted as unattributed, not as 「等了 0」.
+    record({ file: 'e2e/old.e2e.mjs', test: '旧的', ms: 1_000, at: base + 9_000, run: 'r1', suite: 's1', settleMs: 500 })
+  ]
+}
+
+test('settle 归因：按信号汇总，合计等于各信号之和', () => {
+  const settle = settleAttribution(attributed())
+  assert.equal(settle.calls, 5, '3 + 2 次调用')
+  assert.equal(settle.attributedMs, 1_250, '800 + 450')
+  assert.equal(settle.unattributedMs, 500, '旧记录没有 settleBy，单独算')
+  assert.equal(settle.totalMs, 1_750, '合计还是全部记录相加，和 settleMs 对得上')
+  assert.deepEqual(
+    settle.signals.map((row) => [row.signal, row.ms]),
+    [
+      ['timers', 1_000],
+      ['fonts', 150],
+      ['animations', 60]
+    ],
+    '按合计从大到小'
+  )
+  assert.equal(Math.round(settle.signals[0].share * 100) / 100, 0.8, '1000/1250')
+})
+
+test('settle 归因：每个测试的主要信号，最慢的调用带 pending', () => {
+  const settle = settleAttribution(attributed())
+  const geometry = settle.rows.find((row) => row.test === '几何')
+  assert.equal(geometry.settleMs, 800)
+  assert.equal(geometry.settleCalls, 3)
+  assert.equal(geometry.signal, 'timers', '最晚静止的是 timer，这次等的是自动保存的去抖')
+  assert.equal(geometry.perCallMs, 266.7, '每次平均（800/3，一位小数）')
+  assert.equal(geometry.settleTop[0].ms, 700)
+  assert.equal(geometry.settleTop[0].signal, 'timers')
+  assert.deepEqual(geometry.settleTop[0].pending, [], '停了，不是超时')
+
+  // Rows are the settle-heavy tests, slowest first, and a timeout's `pending`
+  // survives into the report: 「还在跑」 is a different bug from 「等了 700ms」.
+  assert.deepEqual(
+    settle.rows.map((row) => row.test),
+    ['几何', '旧的', '自动保存']
+  )
+  const text = formatReport(summarize(attributed()))
+  assert.match(text, /settle 花在哪/)
+  assert.match(text, /按信号/)
+  assert.match(text, /timers\s+1000ms\s+80%/)
+  assert.match(text, /来自没有归因的旧记录/)
+  assert.match(text, /最慢的几次调用/)
+  assert.match(text, /700\s+timers/)
+})
+
+test('settle 归因：主要信号取最大的那个，没有归因时是 null 而不是一个假信号', () => {
+  assert.equal(mainSignal({ timers: 10, fonts: 200 }), 'fonts')
+  assert.equal(mainSignal({ timers: 10, fonts: 0 }), 'timers', '0 不是「一点没等」的候选')
+  assert.equal(mainSignal({}), null)
+  assert.equal(mainSignal(undefined), null)
+  const summary = summarize([
+    record({ file: 'a.mjs', test: 'x', ms: 10, at: 1, run: 'r1', settleMs: 300 })
+  ])
+  assert.equal(summary.tests[0].settleSignal, null)
+  assert.deepEqual(summary.tests[0].settleBy, {})
+  assert.match(formatReport(summary), /没有带归因的记录/)
+})
+
+test('settle 归因：多次运行的 top 3 是历史里最慢的三次', () => {
+  const base = 1_700_200_000_000
+  const summary = summarize([
+    record({
+      file: 'a.mjs',
+      test: 'x',
+      ms: 100,
+      at: base,
+      run: 'r1',
+      settleMs: 100,
+      settleCalls: 1,
+      settleBy: { timers: 100 },
+      settleTop: [
+        { ms: 100, signal: 'timers', pending: [] },
+        { ms: 40, signal: 'layout', pending: [] },
+        { ms: 20, signal: 'fonts', pending: [] }
+      ]
+    }),
+    // A later run is slower: its call has to displace the older third place,
+    // and the run's own third place must not outrank the first run's second.
+    record({
+      file: 'a.mjs',
+      test: 'x',
+      ms: 900,
+      at: base + 1_000,
+      run: 'r2',
+      settleMs: 900,
+      settleCalls: 1,
+      settleBy: { requests: 900 },
+      settleTop: [
+        { ms: 900, signal: 'requests', pending: ['requests'] },
+        { ms: 10, signal: 'images', pending: [] }
+      ]
+    })
+  ])
+  const row = summary.tests[0]
+  assert.equal(row.settleMs, 1_000)
+  assert.equal(row.settleCalls, 2)
+  assert.deepEqual(
+    row.settleTop.map((call) => call.ms),
+    [900, 100, 40]
+  )
+  assert.deepEqual(row.settleTop[0].pending, ['requests'], '超时的那次说它还在等什么')
+  assert.equal(row.settleSignal, 'requests')
+})
+
+test('settle 归因：旧记录照样能读，新字段只在有归因时才写', () => {
+  const old = parseRecords('{"t":1,"file":"a.mjs","test":"x","ms":10,"ok":true,"build":"out-1","run":"r1","settleMs":50}\n')[0]
+  assert.equal(old.settleCalls, undefined)
+  assert.equal(old.settleBy, undefined)
+  const summary = summarize([old])
+  assert.equal(summary.tests[0].settleMs, 50)
+  assert.equal(summary.settle.unattributedMs, 50)
+  assert.equal(summary.settle.calls, 0)
+
+  // `makeRecord` keeps a line for an old-style caller free of the new fields,
+  // and writes all four when the recorder read them.
+  const bare = makeRecord({ file: 'a.mjs', test: 'x', ms: 3, ok: true, build: 'out-1', run: 'r1', settleMs: 5 })
+  assert.deepEqual(Object.keys(bare).filter((key) => key.startsWith('settle')), ['settleMs'])
+  const full = makeRecord({
+    file: 'a.mjs',
+    test: 'x',
+    ms: 3,
+    ok: true,
+    build: 'out-1',
+    run: 'r1',
+    settleMs: 700.4,
+    settleCalls: 2,
+    settleBy: { timers: 700 },
+    settleTop: [{ ms: 700.4, signal: 'timers', pending: [] }]
+  })
+  assert.equal(full.settleMs, 700, '毫秒取整')
+  assert.equal(full.settleCalls, 2)
+  assert.deepEqual(full.settleBy, { timers: 700 })
+  assert.deepEqual(full.settleTop, [{ ms: 700, signal: 'timers', pending: [] }])
+  // An empty breakdown is not written: `{}` would read as a test that waited on
+  // nothing, which is a different fact from 「没记」.
+  const empty = makeRecord({
+    file: 'a.mjs',
+    test: 'x',
+    ms: 3,
+    ok: true,
+    build: 'out-1',
+    run: 'r1',
+    settleCalls: 0,
+    settleBy: {},
+    settleTop: []
+  })
+  assert.equal(empty.settleCalls, undefined)
+  assert.equal(empty.settleBy, undefined)
+  assert.equal(empty.settleTop, undefined)
 })

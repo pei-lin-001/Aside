@@ -9,10 +9,18 @@
  *
  * A record is one line, one test:
  *
- *   { t, file, test, ms, ok, error?, bundle?, build, run, settleMs, suite? }
+ *   { t, file, test, ms, ok, error?, bundle?, build, run, settleMs,
+ *     settleCalls?, settleBy?, settleTop?, suite? }
  *
  * - `t` is when the test ended; `ms` is the test's own time (body plus its
  *   `t.after` cleanups, which is what node itself counts).
+ * - `settleMs` is how long the bridge's `settle()` calls made the test wait in
+ *   total. A total answers 「这个测试慢了」 but not 「等的是什么」, so the three
+ *   fields beside it name the cost: `settleCalls` how many calls, `settleBy` ms
+ *   per signal (each call charged to the signal that went quiet last), and
+ *   `settleTop` the three slowest calls as `{ ms, signal, pending }`. A record
+ *   written before those existed reads as a test that waited and left no
+ *   attribution; nothing is ever rewritten to add them.
  * - `build` identifies what was under test: a hash of the e2e build's mtime and
  *   size, or git HEAD plus a dirty flag when no build is there. The old build
  *   of new source is the failure mode that reads like a product bug (see
@@ -99,7 +107,10 @@ export function firstLine(error) {
 }
 
 /** One record object, with the fields a reader needs and nothing else. */
-export function makeRecord({ file, test, ms, ok, error, bundle, bundleMs, build, run, settleMs, suite }, now = Date.now()) {
+export function makeRecord(
+  { file, test, ms, ok, error, bundle, bundleMs, build, run, settleMs, settleCalls, settleBy, settleTop, suite },
+  now = Date.now()
+) {
   return {
     t: now,
     file: repoPath(file),
@@ -112,7 +123,24 @@ export function makeRecord({ file, test, ms, ok, error, bundle, bundleMs, build,
     build: String(build ?? 'unknown'),
     run: String(run ?? ''),
     ...(settleMs === undefined ? {} : { settleMs: Math.round(settleMs) }),
+    // The attribution is written only when the recorder could read it: a line
+    // that promised a breakdown of `{}` would look like a test that waited on
+    // nothing, which is a different fact from 「没记」.
+    ...(settleCalls ? { settleCalls: Math.round(Number(settleCalls) || 0) } : {}),
+    ...(settleBy && Object.keys(settleBy).length
+      ? { settleBy: Object.fromEntries(Object.entries(settleBy).map(([signal, value]) => [signal, Math.round(Number(value) || 0)])) }
+      : {}),
+    ...(settleTop?.length ? { settleTop: settleTop.map(normalizeTop) } : {}),
     ...(suite ? { suite } : {})
+  }
+}
+
+/** One `settleTop` entry as a record keeps it: ms rounded, the rest as given. */
+function normalizeTop(call) {
+  return {
+    ms: Math.round(Number(call?.ms) || 0),
+    signal: call?.signal ?? null,
+    pending: Array.isArray(call?.pending) ? call.pending.map(String) : []
   }
 }
 

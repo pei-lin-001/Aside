@@ -86,7 +86,7 @@ function main() {
   }
   const all = readRecords(file)
   const records = since === null ? all : all.filter((record) => Number(record.t) >= since)
-  const summary = summarize(records, { budget: BUDGET_MS })
+  const summary = summarize(records, { budget: BUDGET_MS, top: options.top })
   if (options.json) {
     console.log(JSON.stringify({ ...summary, file, since }, null, 2))
   } else {
