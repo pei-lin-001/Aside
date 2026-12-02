@@ -26,6 +26,20 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'scripts', 'debug', 'cli.mjs')
 const SHOT = join('/tmp', 'aside-e2e', 'dbg-session-shot.png')
 
+/**
+ * The budgets this file asserts, with one deliberate exception.
+ *
+ * `ASIDE_DBG_NEGATIVE=budget` is this file's reverse self-proof
+ * (`docs/plan/gate-selfproof.md` §五): the `start` budget is replaced here, in the
+ * test, with 1ms. A budget that is only ever met is not shown to be a check —
+ * the run has to go red and say the measured value. The constant in
+ * `src/shared/debug.ts` and the CLI that uses it stay as they are; only this
+ * assertion's expectation moves, and the failure text carries both numbers
+ * (`start 用了 xms，预算 1ms`), so the red cannot be mistaken for a slow machine.
+ */
+const NEGATIVE = process.env.ASIDE_DBG_NEGATIVE === 'budget'
+const BUDGET = NEGATIVE ? { ...BUDGET_MS, start: 1 } : BUDGET_MS
+
 /** One command through the CLI, as `{ ok, data, ms, overBudget, stdout, stderr }`. */
 function dbg(args, { timeout = 120_000 } = {}) {
   const result = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', CLI, ...args], {
@@ -63,8 +77,8 @@ test('调试会话：一条命令查一次，stop 之后 socket 不留', { timeo
   })
   assert.equal(existsSync(socket), true, 'start 之后应该有 socket 文件')
   assert.ok(
-    started.ms <= BUDGET_MS.start,
-    `start 用了 ${started.ms}ms，预算 ${BUDGET_MS.start}ms`
+    started.ms <= BUDGET.start,
+    `start 用了 ${started.ms}ms，预算 ${BUDGET.start}ms${NEGATIVE ? '（注入 ASIDE_DBG_NEGATIVE=budget）' : ''}`
   )
   assert.notEqual(started.overBudget, true, 'start 不该超预算')
 
@@ -79,50 +93,52 @@ test('调试会话：一条命令查一次，stop 之后 socket 不留', { timeo
   assert.match(dbg(['ls', '--md']).stdout, /^\| id \|/)
 
   // eval answers the page's own value, not a cached one.
-  const evaluated = dbg(['eval', '1 + 1'])
+  const evaluated = dbg(['eval', '1 + 1', '--id', id])
   assert.equal(evaluated.ok, true, evaluated.stdout)
   assert.equal(evaluated.data, 2)
 
   // size is what the page is laid out in.
-  const sized = dbg(['size', '900x800'])
+  const sized = dbg(['size', '900x800', '--id', id])
   assert.equal(sized.ok, true, sized.stdout)
   assert.deepEqual(sized.data, { w: 900, h: 800 })
   const measured = dbg([
     'eval',
-    'window.innerWidth + "x" + window.innerHeight + " " + document.documentElement.dataset.theme'
+    'window.innerWidth + "x" + window.innerHeight + " " + document.documentElement.dataset.theme',
+    '--id',
+    id
   ])
   assert.equal(measured.data, '900x800 light')
 
   // theme goes through the app's own settings path, and both ways work.
-  const dark = dbg(['theme', 'dark'])
+  const dark = dbg(['theme', 'dark', '--id', id])
   assert.equal(dark.ok, true, dark.stdout)
   assert.equal(dark.data.painted, 'dark')
-  assert.equal(dbg(['eval', 'document.documentElement.dataset.theme']).data, 'dark')
-  const light = dbg(['theme', 'light'])
+  assert.equal(dbg(['eval', 'document.documentElement.dataset.theme', '--id', id]).data, 'dark')
+  const light = dbg(['theme', 'light', '--id', id])
   assert.equal(light.data.painted, 'light')
 
   // shot writes a real PNG where it was asked to.
-  const shot = dbg(['shot', SHOT])
+  const shot = dbg(['shot', SHOT, '--id', id])
   assert.equal(shot.ok, true, shot.stdout)
   assert.equal(shot.data.path, SHOT)
   assert.ok(existsSync(SHOT), '没有写出截图')
   assert.ok(statSync(SHOT).size > 10_000, `截图太小：${statSync(SHOT).size}`)
 
   // reload keeps the session: same id, new page, within the reload budget.
-  const reloaded = dbg(['reload'])
+  const reloaded = dbg(['reload', '--id', id])
   assert.equal(reloaded.ok, true, reloaded.stdout)
   assert.ok(
-    reloaded.ms <= BUDGET_MS.reload,
-    `reload 用了 ${reloaded.ms}ms，预算 ${BUDGET_MS.reload}ms`
+    reloaded.ms <= BUDGET.reload,
+    `reload 用了 ${reloaded.ms}ms，预算 ${BUDGET.reload}ms`
   )
   assert.notEqual(reloaded.overBudget, true, 'reload 不该超预算')
-  assert.equal(dbg(['eval', '1 + 1']).data, 2, 'reload 之后命令还要能跑')
+  assert.equal(dbg(['eval', '1 + 1', '--id', id]).data, 2, 'reload 之后命令还要能跑')
   assert.ok(dbg(['ls']).data.some((session) => session.id === id), 'reload 不该换会话')
 
   // The bridge, when it is there: one command, three widths, three snapshots.
-  const bridge = dbg(['eval', 'typeof window.__asideDebug'])
+  const bridge = dbg(['eval', 'typeof window.__asideDebug', '--id', id])
   if (bridge.data === 'object') {
-    const matrix = dbg(['goto', 'library', '--widths', '900,1280,1600', '--snapshot'])
+    const matrix = dbg(['goto', 'library', '--widths', '900,1280,1600', '--snapshot', '--id', id])
     assert.equal(matrix.ok, true, matrix.stdout)
     const cells = matrix.data.cells
     assert.deepEqual(
@@ -131,7 +147,7 @@ test('调试会话：一条命令查一次，stop 之后 socket 不留', { timeo
     )
     for (const cell of cells) {
       assert.equal(cell.ok, true, `${cell.cell} 失败：${cell.error}`)
-      assert.ok(cell.ms <= BUDGET_MS.cell, `${cell.cell} 用了 ${cell.ms}ms，预算 ${BUDGET_MS.cell}ms`)
+      assert.ok(cell.ms <= BUDGET.cell, `${cell.cell} 用了 ${cell.ms}ms，预算 ${BUDGET.cell}ms`)
       assert.equal(cell.overBudget, false)
       const snapshot = cell.data[1]
       assert.equal(snapshot.place, 'library', `${cell.cell} 没到论文库`)
@@ -152,19 +168,85 @@ test('调试会话：一条命令查一次，stop 之后 socket 不留', { timeo
       )
     }
     // A matrix leaves the session as it found it: the original size and theme.
-    const back = dbg(['eval', 'window.innerWidth + "x" + window.innerHeight + " " + document.documentElement.dataset.theme'])
+    const back = dbg(['eval', 'window.innerWidth + "x" + window.innerHeight + " " + document.documentElement.dataset.theme', '--id', id])
     assert.equal(back.data, '1280x800 light', `矩阵跑完之后会话没有复原：${back.data}`)
     assert.equal(matrix.restored.width, 1280)
     assert.equal(matrix.restored.theme, 'light')
 
+    // `act` sends real input at a coordinate the bridge hit-checked, and it is
+    // the one command whose plumbing nothing else in this suite touches:
+    // `commands.mjs` destructures `needBridge` off the session object, and a
+    // session that did not export it answered every `act` with 「TypeError:
+    // needBridge is not a function」 (fixed in d2782d2). No test sent a
+    // `{cmd:'act'}` before this one, so `goto`, `snapshot` and `audit` stayed
+    // green through it — they reach the bridge through `viaBridge`, which calls
+    // `needBridge` inside the closure rather than through the session object.
+    //
+    // Both shapes are exercised because the two branches differ: `hover` names a
+    // row and lands the pointer on it, and `select` is a double click on text.
+    // What each one did is read back from the page, so a reply of `ok` that
+    // moved nothing would not pass.
+    //
+    // `--id` is passed on every command: a second session on this machine (a
+    // person's `pnpm dbg start`, another worker's) would otherwise be the one
+    // `resolveSession` picks, and this test would act in somebody else's window.
+    const rows = `[...document.querySelectorAll('[data-landmark="rail-row"]')]`
+    const beforeHover = dbg(['eval', `${rows}.filter((node) => node.matches(':hover')).length`, '--id', id])
+    assert.equal(beforeHover.data, 0, `鼠标本来就在对话行上：${beforeHover.stdout}`)
+    const hovered = dbg(['act', 'hover:rail-row', '--id', id])
+    assert.equal(hovered.ok, true, `act hover 失败：${hovered.stdout}\n${hovered.stderr}`)
+    assert.equal(hovered.data.skipped, false, `act hover 被跳过了：${JSON.stringify(hovered.data)}`)
+    assert.equal(hovered.data.settle.ok, true, `act hover 之后没有静止：${JSON.stringify(hovered.data.settle)}`)
+    assert.deepEqual(hovered.data.settle.pending, [], `act hover 之后还有没停的东西：${JSON.stringify(hovered.data.settle)}`)
+    const afterHover = dbg(['eval', `${rows}.filter((node) => node.matches(':hover')).length`, '--id', id])
+    assert.equal(afterHover.data, 1, `act hover 之后指针不在对话行上：${afterHover.stdout}`)
+
+    // `select` on the title: the reader's own gesture for "this word", and the
+    // selection is read back from the page — a double click that landed
+    // somewhere else would leave nothing selected.
+    const selected = dbg(['act', 'select:page-title', '--id', id])
+    assert.equal(selected.ok, true, `act select 失败：${selected.stdout}\n${selected.stderr}`)
+    assert.equal(selected.data.skipped, false, `act select 被跳过了：${JSON.stringify(selected.data)}`)
+    assert.equal(selected.data.settle.ok, true, `act select 之后没有静止：${JSON.stringify(selected.data.settle)}`)
+    assert.deepEqual(selected.data.settle.pending, [], `act select 之后还有没停的东西：${JSON.stringify(selected.data.settle)}`)
+    const picked = dbg([
+      'eval',
+      `(() => { const s = window.getSelection(); const anchor = s.anchorNode; const node = anchor?.nodeType === 3 ? anchor.parentElement : anchor; return JSON.stringify({ text: s.toString(), in: node?.closest('[data-landmark]')?.dataset.landmark ?? null }) })()`,
+      '--id',
+      id
+    ])
+    const selection = JSON.parse(picked.data)
+    assert.ok(selection.text.length > 0, `act select 之后页面上没有选中的文字：${picked.stdout}`)
+    assert.equal(selection.in, 'page-title', `选中的不是标题里的文字：${picked.stdout}`)
+    console.log(
+      `[dbg] act：hover 落在 (${hovered.data.at.x},${hovered.data.at.y})（${hovered.data.settle.waitedMs}ms），` +
+        `select 选中「${selection.text}」（${selected.data.settle.waitedMs}ms）`
+    )
+
+    // Both acts are in the bridge's event ring, which is the other half of the
+    // wiring: an `act` that never reached the page has no event, and a plan that
+    // found something in the way records `ok: false` instead of pressing.
+    const ring = dbg(['events', '--id', id])
+    assert.equal(ring.ok, true, ring.stdout)
+    const acts = (ring.data ?? []).filter((event) => event.kind === 'act')
+    assert.deepEqual(
+      acts.map((event) => event.act?.kind),
+      ['hover', 'selectText'],
+      `事件环里的 act 不是这两次：${JSON.stringify(acts.map((event) => event.act))}`
+    )
+    assert.ok(
+      acts.every((event) => event.ok === true),
+      `有一次 act 的命中检查没通过：${JSON.stringify(acts.filter((event) => !event.ok))}`
+    )
+
     // A theme flip is a reload, and a reload lands in a plain conversation
     // (§四 rule 7). The session remembers the last goto, so the next audit is
     // still about the library — the bug this task fixed.
-    const themed = dbg(['goto', 'library', '--themes', 'dark,light'])
+    const themed = dbg(['goto', 'library', '--themes', 'dark,light', '--id', id])
     assert.equal(themed.ok, true, themed.stdout)
     for (const cell of themed.data.cells) assert.equal(cell.data[1].place, 'library', `${cell.cell} 丢了地方`)
     // `--md` prints a table, not JSON: the exit code is its verdict.
-    const audit = dbg(['audit', '--widths', '900,1600', '--md'])
+    const audit = dbg(['audit', '--widths', '900,1600', '--md', '--id', id])
     assert.equal(audit.status, 0, audit.stdout)
     assert.match(audit.stdout, /\| library \|/, '违例表说的地方是论文库')
     assert.match(audit.stdout, /\| 检查 \| 地方 \| 目标 \| 格 \| 实测 \| 期望 \|/, '矩阵的 audit --md 是违例表')
@@ -181,10 +263,13 @@ test('调试会话：一条命令查一次，stop 之后 socket 不留', { timeo
     false,
     'stop 之后 ls 里还有这个会话'
   )
-  // A command with no session is a message, not a hang.
-  const afterStop = dbg(['snapshot'])
+  // A command for a session that is gone is a message, not a hang. The message
+  // differs with the machine: with no other session on it, the CLI says there is
+  // none running; with somebody else's session standing, it names the id it does
+  // not have. Both are the same fact, so only that is asserted.
+  const afterStop = dbg(['snapshot', '--id', id])
   assert.equal(afterStop.ok, false)
-  assert.match(afterStop.error, /没有正在运行的调试会话/)
+  assert.match(afterStop.error, /没有.*会话/)
 })
 
 /**
@@ -399,8 +484,8 @@ test(
       // The budget: writing the scene has to fit in 2 s, or nobody waits for it.
       assert.equal(typeof record.bundleMs, 'number', '记录里没有打包用时')
       assert.ok(
-        record.bundleMs <= BUDGET_MS.failBundle,
-        `打包用了 ${record.bundleMs}ms，预算 ${BUDGET_MS.failBundle}ms`
+        record.bundleMs <= BUDGET.failBundle,
+        `打包用了 ${record.bundleMs}ms，预算 ${BUDGET.failBundle}ms`
       )
 
       // The reader still sees what the failure was: the bundle is a side effect,

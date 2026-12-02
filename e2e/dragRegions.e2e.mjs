@@ -86,6 +86,47 @@ async function scan(page, view) {
   return { view, ...result }
 }
 
+/**
+ * The injection's own proof, read back from the page rather than trusted.
+ *
+ * A negative run that is green proves nothing about the guard unless the
+ * injection changed what the guard reads. Both shapes here are exactly the two
+ * ways that has gone wrong: `drag !important` that the global `no-drag` floor
+ * outranks, and `remove()` on nodes that were not there yet. So when a negative
+ * mode is on, this reads the fact the sample would read and fails if it did not
+ * change — the injection is then reported as a no-op instead of as a pass.
+ *
+ * With no mode on it is one `querySelector` total and returns.
+ */
+async function assertInjectionTook(page) {
+  const mode = process.env.ASIDE_DRAG_NEGATIVE
+  if (!mode) return
+  const fact = await page.evaluate(() => ({
+    control: document.querySelector('.rail-new')
+      ? getComputedStyle(document.querySelector('.rail-new')).webkitAppRegion
+      : null,
+    // A `.drag-strip` with no box is no drag surface: the sample skips it too.
+    strips: [...document.querySelectorAll('.drag-strip')].filter(
+      (node) => node.getClientRects().length > 0
+    ).length
+  }))
+  console.log(
+    `  注入 ${mode}：.rail-new 计算 ${fact.control ?? '（不在页上）'}，可见的 .drag-strip ${fact.strips} 个`
+  )
+  if (mode === 'control')
+    assert.equal(
+      fact.control,
+      'drag',
+      `ASIDE_DRAG_NEGATIVE=control 没有生效：.rail-new 仍计算为 ${fact.control}，这一跑不能算自证`
+    )
+  if (mode === 'noregion')
+    assert.equal(
+      fact.strips,
+      0,
+      `ASIDE_DRAG_NEGATIVE=noregion 没有生效：页上还有 ${fact.strips} 个能拖的 .drag-strip，这一跑不能算自证`
+    )
+}
+
 test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 60_000 }, async (t) => {
   // The rules are written for `[data-platform='darwin']`; elsewhere there is
   // no drag strip and nothing to judge.
@@ -127,14 +168,51 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
     const { page } = app
     await page.waitForSelector('.rail-mark', { timeout: 20000 })
 
+    // The guard's own proof that it can fail, in the two shapes it can pass on.
+    //
+    //  `control`: put `drag` back on a control. `!important` is what a control
+    //  needs to win: the global rule at the bottom of the sheet (`:is(button,
+    //  …) { no-drag }`) is the floor under every control, so a plain `drag` on
+    //  a button changes nothing at all — an injection that passes is not a
+    //  proof. This is the shape that broke the rail's 论文库 / 笔记 / 文稿.
+    //
+    //  `noregion`: take every `.drag-strip` away. The sample then walks a page
+    //  with nothing to drag the window by, which is the other way this guard
+    //  can lie: with no region on screen the violation list is empty for the
+    //  wrong reason, and only the `regions === 0` assertion can say so. Hidden
+    //  with a sheet rather than removed from the DOM: removing the nodes is put
+    //  back by React the moment a view remounts its head, so half the walk
+    //  would be judging the fixed page and only the first two views would go
+    //  red. A hidden strip stays hidden for the whole run.
+    //
+    // `ASIDE_DRAG_NEGATIVE=1` and `=edge` belong to the window-level sample
+    // below and must stay no-ops here.
+    if (process.env.ASIDE_DRAG_NEGATIVE === 'control')
+      await page.addStyleTag({
+        content: "[data-platform='darwin'] .rail-new { -webkit-app-region: drag !important }"
+      })
+    if (process.env.ASIDE_DRAG_NEGATIVE === 'noregion')
+      await page.addStyleTag({
+        content: "[data-platform='darwin'] .drag-strip { display: none !important }"
+      })
+
     // 对话
     await page.waitForSelector('.composer-page textarea.composer-input', { timeout: 20000 })
     await page.waitForSelector('.attach-single', { timeout: 10000 })
+    // The injected shape has to be on screen before the walk judges it, or the
+    // first page is judged against the page as it was and the injection only
+    // starts reporting from the second view on.
+    await settle(page)
+    await assertInjectionTook(page)
     reports.push(await scan(page, '对话'))
 
     // 附件查看器
     await page.locator('.attach-single').click()
     await page.waitForSelector('.attach-viewer', { timeout: 5000 })
+    // The viewer is a popover that fades in; the injection has to be in force
+    // over it before it is judged, and a scan taken mid-crossfade reads the
+    // wrong page.
+    await settle(page)
     reports.push(await scan(page, '附件查看器'))
     await page.locator('.attach-viewer-close').click()
     await page.waitForFunction(() => !document.querySelector('.attach-viewer'), undefined, {
@@ -164,6 +242,7 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
     // 论文库
     await page.locator('.rail-entry[aria-label="论文库"]').click()
     await page.waitForSelector('.library-sheet', { timeout: 10000 })
+    await settle(page)
     reports.push(await scan(page, '论文库'))
 
     // 笔记: the floating launcher is its only door — the rail has no entry for it.
@@ -174,6 +253,7 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
     )
     await page.locator('.note-launch').click()
     await page.waitForSelector('.note-panel.is-open', { timeout: 5000 })
+    await settle(page)
     reports.push(await scan(page, '笔记'))
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('.note-panel.is-open'), undefined, {
@@ -183,6 +263,7 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
     // 文稿列表
     await page.locator('.rail-entry[aria-label="文稿"]').click()
     await page.waitForSelector('.manuscript-row', { timeout: 10000 })
+    await settle(page)
     reports.push(await scan(page, '文稿列表'))
 
     // 文稿编辑
@@ -194,6 +275,7 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
     // 导出菜单
     await page.locator('.manuscript-export').click()
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    await settle(page)
     reports.push(await scan(page, '导出菜单'))
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('.manuscript-export-menu'), undefined, {
@@ -210,6 +292,7 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
       await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click()
     }
     await page.waitForSelector('.reference-sheet', { timeout: 5000 })
+    await settle(page)
     reports.push(await scan(page, '文献浮层'))
     await page.locator('.reference-close').click()
     await page.waitForFunction(() => !document.querySelector('.reference-sheet'), undefined, {
@@ -219,6 +302,7 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
     // 设置面板
     await page.locator('.rail-settings').click()
     await page.waitForSelector('.sheet', { timeout: 5000 })
+    await settle(page)
     reports.push(await scan(page, '设置'))
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('.sheet'), undefined, { timeout: 5000 })

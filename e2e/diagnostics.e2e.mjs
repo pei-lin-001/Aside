@@ -18,6 +18,14 @@ import { ask, launchApp, setWindowSize, waitForIdle, waitUntil } from './harness
  * manuscript save, and the whole diagnostics folder is read afterwards to prove
  * they are not in it.
  *
+ * `ASIDE_DIAG_NEGATIVE=1` is that last check's reverse self-proof: the reader's
+ * text is put into an entry through the app's own reporter — an uncaught
+ * renderer error whose message is the manuscript body — so the "正文一个字也不进"
+ * assertion has something to catch and goes red, naming the word. Without the
+ * variable nothing is injected, and the run is the green one above. It is opt-in
+ * because the whole point of the file is that its green result is the product's
+ * promise; the negative run is run on purpose, from the plan's checklist.
+ *
  * The log is in `userData/diagnostics`, which under the harness is a throwaway
  * folder — never the reader's own.
  */
@@ -30,6 +38,13 @@ const KINDS = ['error', 'ipc', 'stream', 'longtask', 'startup']
 const LONG_TASK_MS = 80
 /** The slow call the IPC entry is about. */
 const SLOW_IPC_MS = 300
+
+/**
+ * Whether this run injects the body into an entry (the reverse self-proof).
+ * Read once, so the scenario is either the product's own green case or the
+ * negative one, never a mixture.
+ */
+const NEGATIVE = process.env.ASIDE_DIAG_NEGATIVE === '1'
 
 /** Every entry written so far, read off the disk the app wrote to. */
 async function diagEntries(userData) {
@@ -269,6 +284,30 @@ test('诊断日志：渲染进程错误、慢 IPC、流式失败、长任务；�
     // text must not be in the export either.
     assert.equal(packed.includes('SENTINEL'), false, '导出的诊断里出现了正文')
 
+    // 7. The reverse self-proof, when it is asked for: the reader's text goes
+    // into an entry through the app's own reporter, so the check at the end has
+    // something to find. The shape is a real one — an error whose message is a
+    // body — and no file is written: the renderer throws, the page's reporter
+    // sends it, the main process scrubs and files it.
+    //
+    // Nothing is asserted red here: this run's job is to leave the entry on the
+    // disk and say it did, and the assertion at the bottom is what turns red.
+    if (NEGATIVE) {
+      assert.ok(saved.includes(SENTINEL), '负向注入前，正文必须已经在文稿里')
+      const injectedAt = Date.now()
+      await page.evaluate((text) => {
+        setTimeout(() => {
+          throw new Error(text)
+        }, 0)
+      }, SENTINEL)
+      const injected = await until(userData, '负向注入的诊断条目', (entries) =>
+        entries.find(
+          (entry) => entry.kind === 'error' && entry.t >= injectedAt && entry.message.includes(SENTINEL)
+        )
+      )
+      console.log(`[diag] 负向注入生效，日志里的条目：${JSON.stringify(injected)}`)
+    }
+
     // Quit first: the quit path flushes what is buffered, so the folder read
     // below is everything this run will ever write.
     closed = true
@@ -293,8 +332,17 @@ test('诊断日志：渲染进程错误、慢 IPC、流式失败、长任务；�
     assert.ok(names.length >= 1)
     let text = ''
     for (const name of names) text += await readFile(join(dir, name), 'utf8')
+    // The words are the sentinel's parts, the manuscript's title and its old
+    // body, and the message: each one has been written by this run somewhere
+    // else on the disk, so finding it here means it took the log with it.
     for (const word of ['SENTINEL', '7f3a', '机密正文', MANUSCRIPT_TITLE, '原来的正文', '这一句只进模型']) {
-      assert.equal(text.includes(word), false, `日志里出现了「${word}」：\n${text.slice(0, 3000)}`)
+      const at = text.indexOf(word)
+      assert.equal(
+        at,
+        -1,
+        `正文进了诊断日志：哨兵「${SENTINEL}」里的一段「${word}」出现在这里：\n` +
+          `…${text.slice(Math.max(0, at - 160), at + 160)}…`
+      )
     }
   } catch (error) {
     console.log(await app.screenshot('diagnostics-fail').catch(() => '(没有截到图)'))

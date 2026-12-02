@@ -57,6 +57,14 @@ export {
  *   one, so a broken launch cannot silently reach the real data folder.
  * - The window is created hidden by main (`ASIDE_E2E=1`), so nothing appears on
  *   the reader's screen and no keystroke of theirs lands in the test.
+ * - The app cannot reach the internet (`src/main/e2eNetwork.ts`, installed by
+ *   main when `ASIDE_E2E=1`). `releaseNetworkGuard` takes that off a running app,
+ *   and `ASIDE_E2E_NETWORK_GUARD=0` does it to every launch of a run: the
+ *   reverse self-proof in `e2e/network-guard.e2e.mjs` needs the same request with
+ *   the guard not there, to show that "blocked" is not "this machine has no
+ *   network", and the guard's own test needs to be run once with it off to show
+ *   that it goes red. Nothing in the app reads the variable, and a shipped build
+ *   has no guard to release in the first place.
  */
 
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
@@ -125,19 +133,24 @@ function pgrepLines(args) {
  * already know: that keeps them tied to the dead run, not to a live one. Three
  * levels is more than Electron's own tree needs (main → helper → utility) and
  * bounds the walk if the tree changes underneath.
+ *
+ * `pgrep` is a parameter rather than a call out to the machine: the walk below
+ * is where the listing is stitched together, and a listing is only as good as
+ * its parse — a `pid ppid command` line assembled from the wrong column makes
+ * the reaper that uses it fail silently (`tests/e2eReap.test.mjs`).
  */
-function orphanListing() {
+export function leftoverLines(pgrep = pgrepLines, { dir = E2E_DIR } = {}) {
   const rows = []
   const seen = new Set()
-  let level = pgrepLines(['-P', '1', '-lf', E2E_DIR]).map((line) => ({ line, ppid: 1 }))
+  let level = pgrep(['-P', '1', '-lf', dir]).map((line) => ({ line, ppid: 1 }))
   for (let depth = 0; depth < 3 && level.length > 0; depth++) {
     const next = []
     for (const { line, ppid } of level) {
-      const [pid, ...rest] = line.split(/\s+/)
+      const [pid, ...rest] = line.trim().split(/\s+/)
       if (!pid || !/^\d+$/.test(pid) || seen.has(Number(pid))) continue
       seen.add(Number(pid))
       rows.push(`${pid} ${ppid} ${rest.join(' ')}`)
-      for (const child of pgrepLines(['-P', pid, '-lf', E2E_DIR]))
+      for (const child of pgrep(['-P', pid, '-lf', dir]))
         next.push({ line: child, ppid: Number(pid) })
     }
     level = next
@@ -155,7 +168,7 @@ function orphanListing() {
  */
 function reapLeftovers() {
   const killed = []
-  for (const pid of leftoverTargets(orphanListing())) {
+  for (const pid of leftoverTargets(leftoverLines())) {
     try {
       process.kill(pid, 'SIGKILL')
       killed.push(pid)
@@ -351,6 +364,35 @@ export async function launchApp({
       await mineruServer?.close().catch(() => undefined)
       await doiServer.close().catch(() => undefined)
     },
+    /**
+     * Takes the app's network guard off, for the one attempt a reverse
+     * self-proof needs: the same request with the guard not there, so its
+     * failure is the machine's own and can be compared with the guard's.
+     *
+     * `webRequest.onBeforeRequest(null)` unsubscribes every listener on that
+     * hook — the one main registered for this session, which under `ASIDE_E2E`
+     * is the guard. What is left is Electron's own client, so a failure after
+     * this is a DNS failure, a refused connection or the sandbox's proxy closing
+     * it, never the guard's sentence. (Measured: unguarding this way turns
+     * `net::ERR_BLOCKED_BY_CLIENT` into `net::ERR_CONNECTION_CLOSED` at the same
+     * address, and the loud line stops.)
+     *
+     * It has to come from the main process: a listener registered from this
+     * driver process is not one Electron's session knows about, so unsubscribing
+     * here would leave it in place and the "unguarded" half would still be
+     * guarded (measured: the loud line survived).
+     *
+     * The `fetch` half of the guard stays on: that is main's one HTTP client,
+     * and the proofs go through the renderer's. The app is unguarded for the
+     * rest of this launch, so a caller must finish with this app.
+     *
+     * `ASIDE_E2E_NETWORK_GUARD=0` calls this on every launch, so a whole run can
+     * be run unguarded (the negative run of `e2e/network-guard.e2e.mjs`: the
+     * guard's test has to go red when the guard is not there).
+     */
+    async releaseNetworkGuard() {
+      return child.evaluate(({ session }) => session.defaultSession.webRequest.onBeforeRequest(null))
+    },
     /** A screenshot into /tmp/aside-e2e/shots, for a failure's evidence. */
     async screenshot(name) {
       mkdirSync(SHOTS, { recursive: true })
@@ -363,6 +405,11 @@ export async function launchApp({
   // gets its screenshot, snapshot and event ring without the scenario doing
   // anything (docs/plan/debug-harness.md §C).
   registerApp(handle)
+  // A run that turned the guard off does it to every app it launches, so the
+  // whole run sees one state: a scenario that only unguarded its own app would
+  // still be guarded by whatever else the test started (the record hook, a
+  // second scenario in the same file).
+  if (process.env.ASIDE_E2E_NETWORK_GUARD === '0') await handle.releaseNetworkGuard()
   return handle
 }
 

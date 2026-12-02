@@ -216,6 +216,66 @@ function drawnInside(row, selector) {
 }
 
 /**
+ * Lays a see-through box of a control's own size over it: where the control is,
+ * nothing to look at, and above it in paint order.
+ *
+ * This is the reader's failure, not a weakened one. A control that is drawn,
+ * measured and hovered while something of its own size sits on top of it is
+ * exactly what 12-02 was — and the box is `transparent` with no `pointer-events`
+ * trick, so the only reason the sweep can pass is that the compositor answered
+ * with the control.
+ *
+ * `pointer-events: none` on the control itself is the cheaper injection and a
+ * lie: the scan skips a control that says `none` before it asks the compositor
+ * at all, so that shape is skipped rather than caught, and a green run would
+ * read as a proof.
+ */
+async function coverRemoves(page) {
+  return page.evaluate(() => {
+    const placed = []
+    for (const button of document.querySelectorAll('.attach-remove, .quote-remove')) {
+      const box = button.getBoundingClientRect()
+      if (box.width < 2 || box.height < 2) continue
+      const cover = document.createElement('div')
+      cover.className = 'e2e-negative-cover'
+      cover.setAttribute('aria-hidden', 'true')
+      cover.style.cssText = [
+        'position: fixed',
+        `left: ${box.left}px`,
+        `top: ${box.top}px`,
+        `width: ${box.width}px`,
+        `height: ${box.height}px`,
+        'background: transparent',
+        'z-index: 2147483647'
+      ].join('; ')
+      document.body.appendChild(cover)
+      placed.push({ name: button.getAttribute('aria-label'), box: [box.left, box.top, box.width, box.height].map(Math.round) })
+    }
+    return placed
+  })
+}
+
+/** What is really under each × , so the injection is a fact and not a claim. */
+function underRemoves(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('.attach-remove, .quote-remove')].map((button) => {
+      const box = button.getBoundingClientRect()
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+      const classes = hit ? [...hit.classList].map((name) => `.${name}`).join('') : ''
+      return {
+        name: button.getAttribute('aria-label'),
+        hit: hit ? `${hit.tagName.toLowerCase()}${classes}` : '（画布）'
+      }
+    })
+  )
+}
+
+/** Takes the injected covers back out, so the walk can keep pressing the × . */
+async function uncover(page) {
+  await page.evaluate(() => document.querySelectorAll('.e2e-negative-cover').forEach((node) => node.remove()))
+}
+
+/**
  * Parks the pointer where no row, button or head is hovered.
  *
  * `settle` is what waits for the row that was just left to finish its crossfade
@@ -795,8 +855,39 @@ test('守卫自己的证明：把 .library-tail 的修复覆盖回去，行上�
  * the page here: the sheet is left as it is and only the absence of any
  * violation is asked for, which is what says the two hovers are real sweeps of a
  * control rather than a `count()` that quietly found nothing.
+ *
+ * `ASIDE_HIT_NEGATIVE=1` is the proof that this last sentence is not a claim:
+ * while each × is on screen, a transparent box of its own size is laid over it,
+ * and the sweep has to name that ×. Both stages run in the same walk and both
+ * names are asserted at the end, so one run says whether the scan really judges
+ * either button — and `uncover` puts the page back before the next stage presses
+ * anything, which also keeps the red from being a Playwright click timeout.
  */
 test('守卫自己的证明：引用卡与附件托盘的 × 都是扫得着的', { timeout: 180_000 }, async (t) => {
+  const negative = process.env.ASIDE_HIT_NEGATIVE === '1'
+  /** Each stage's sweep while its × was covered, with the assertion it belongs to. */
+  const covered = []
+
+  /** Covers the × on screen, proves the cover is in force, scans, takes it out. */
+  const withCover = async (stage, assertion, run) => {
+    const placed = await coverRemoves(page)
+    const hit = await underRemoves(page)
+    console.log(
+      `  盖上之后（${stage}）：${hit.map((item) => `${item.name} → ${item.hit}`).join('、') || '（页上没有 ×）'}`
+    )
+    // The injection's own proof, read back from the compositor: the × centre
+    // now belongs to the cover. A cover that missed (the × moved, the size was
+    // read off a faded box, the box went away) would leave the sweep green for
+    // the wrong reason — an empty injection proves nothing.
+    assert.ok(
+      placed.length > 0 && hit.every((item) => item.hit.includes('.e2e-negative-cover')),
+      `ASIDE_HIT_NEGATIVE=1 没有生效（${stage}）：× 的中心仍然命中 ${hit.map((item) => item.hit).join('、') || '（什么也没有）'}，这一跑不能算自证`
+    )
+    const scan = await run()
+    await uncover(page)
+    covered.push({ stage, assertion, violations: scan.violations })
+  }
+
   const app = await launchApp({
     label: 'hit-targets-negative-material',
     seed: (context) => seedTour({ ...context, theme: 'light' })
@@ -821,8 +912,12 @@ test('守卫自己的证明：引用卡与附件托盘的 × 都是扫得着的'
       await drawnInside(thumb, '.attach-remove'),
       '悬停附件之后没有画出 ×：这一扫没走到那个按钮'
     )
-    const attachScan = await sweep(page, [], '悬停附件')
-    assert.deepEqual(attachScan.violations, [], '附件的 × 按不到')
+    if (negative) {
+      await withCover('附件', '附件的 × 按不到', () => sweep(page, [], '悬停附件'))
+    } else {
+      const attachScan = await sweep(page, [], '悬停附件')
+      assert.deepEqual(attachScan.violations, [], '附件的 × 按不到')
+    }
     await page.locator('.attach-tray .attach-remove').first().click({ timeout: 5000 })
 
     // 引用: a passage quoted into the composer, hovered, with its × on screen.
@@ -847,8 +942,23 @@ test('守卫自己的证明：引用卡与附件托盘的 × 都是扫得着的'
       await drawnInside(chip, '.quote-remove'),
       '悬停引用卡之后没有画出 ×：这一扫没走到那个按钮'
     )
-    const quoteScan = await sweep(page, [], '悬停引用卡')
-    assert.deepEqual(quoteScan.violations, [], '引用卡的 × 按不到')
+    if (negative) {
+      await withCover('引用卡', '引用卡的 × 按不到', () => sweep(page, [], '悬停引用卡'))
+      // One assertion over both stages, so a red run names both × rather than
+      // only the one it reached first — the whole point is that each of the two
+      // hovers is judged by the same zero-violation rule.
+      const named = covered.flatMap((item) =>
+        item.violations.map(
+          (violation) =>
+            `${item.assertion}（${item.stage}）：${violation.control} 的中心点（${violation.centre.join(',')}）命中了 ${violation.hit}`
+        )
+      )
+      console.log(`  盖住之后报出 ${named.length} 处：${named.join('；') || '（无）'}`)
+      assert.deepEqual(named, [], '附件的 × 按不到、引用卡的 × 按不到')
+    } else {
+      const quoteScan = await sweep(page, [], '悬停引用卡')
+      assert.deepEqual(quoteScan.violations, [], '引用卡的 × 按不到')
+    }
     await page.locator('.quote-tray .quote-remove').first().click({ timeout: 5000 })
   } catch (error) {
     console.log(await app.screenshot('hit-targets-negative-material-fail'))

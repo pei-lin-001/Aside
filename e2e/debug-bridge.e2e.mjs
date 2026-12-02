@@ -28,6 +28,25 @@ import { BUDGET_MS, LANDMARKS, PLACE_TABLE, VIEWPORT_HEIGHT } from '../src/share
 const WIDTH = 1280
 const VIEWPORT = { width: WIDTH, height: VIEWPORT_HEIGHT }
 
+/**
+ * The reverse self-proofs, one per guard this file makes (`ASIDE_BRIDGE_NEGATIVE`).
+ *
+ * - `landmark` renames the rail's `data-landmark` before the walk. The table's
+ *   columns still agree — where the window is does not live in a landmark id —
+ *   but the walk's own coverage assertion must go red and name `rail`.
+ *   Otherwise 「every id in the contract is on screen somewhere in this walk」
+ *   is a claim nothing checks.
+ * - `late` starts a 300ms move *after* `settle()` said the page was still, so
+ *   the snapshot taken a second later has to disagree: 「settle 之后两次快照必须
+ *   相同」 goes red. A `settle` that returned while the page was still moving
+ *   looks exactly like a still page without this.
+ */
+const NEGATIVE = process.env.ASIDE_BRIDGE_NEGATIVE
+
+/** The injection, named in the failure of the guard it is aimed at. */
+const negativeNote = (what) =>
+  NEGATIVE ? `（注入 ASIDE_BRIDGE_NEGATIVE=${NEGATIVE}：${what}）` : ''
+
 /** One cell of the walk: the place to reach and how the table names it. */
 const CELLS = [
   { label: '对话', place: { kind: 'conversation', sessionId: TOUR.session.long } },
@@ -90,6 +109,35 @@ async function visit(page, place, state) {
     },
     { place, state: state ?? null }
   )
+}
+
+/**
+ * `ASIDE_BRIDGE_NEGATIVE=late`: the page moves for 300ms *after* `settle()`
+ * said it was still, so the snapshot one second later has to disagree.
+ *
+ * The animation is read back (`getAnimations()`), because an injection that did
+ * not run would leave the guard green and prove nothing. The rail is the target
+ * — it is on screen in every cell — and `transform` rather than a layout
+ * property, so moving it cannot reflow the place the cell just measured.
+ */
+async function lateMove(page) {
+  const injected = await page.evaluate(() => {
+    const rail = document.querySelector('[data-landmark="rail"]')
+    if (!rail) return null
+    const next =
+      rail.style.transform === 'translateX(40px)' ? 'translateX(0px)' : 'translateX(40px)'
+    rail.style.transition = 'transform 300ms linear'
+    rail.style.transform = next
+    // Reading the computed value pushes the change through style recalc, which
+    // is when the transition comes into being and not one frame later.
+    getComputedStyle(rail).transform
+    return { to: next, running: document.getAnimations().length }
+  })
+  assert.ok(
+    injected && injected.running > 0,
+    `ASIDE_BRIDGE_NEGATIVE=late 没有生效：settle 之后没有运行中的动画（${JSON.stringify(injected)}），这一跑不能算自证`
+  )
+  return injected
 }
 
 /**
@@ -212,6 +260,22 @@ test('调试桥：每个地方都走到表里的那一行', { timeout: 240_000 }
     { timeout: 10_000 }
   )
 
+  if (NEGATIVE === 'landmark') {
+    // The rail is mounted once for the whole run, so React does not put the
+    // attribute back underneath the injection between two cells.
+    const left = await page.evaluate(() => {
+      const rail = document.querySelector('[data-landmark="rail"]')
+      if (!rail) return -1
+      rail.dataset.landmark = 'rail-renamed'
+      return document.querySelectorAll('[data-landmark="rail"]').length
+    })
+    assert.equal(
+      left,
+      0,
+      `ASIDE_BRIDGE_NEGATIVE=landmark 没有生效：页上还有 ${left} 个 data-landmark="rail"，这一跑不能算自证`
+    )
+  }
+
   // A warm-up cell, discarded: the first goto pays for a cold renderer (fonts,
   // the editor chunk), and the budget is about a session already in use.
   const warm = await visit(page, CELLS[0].place)
@@ -240,12 +304,13 @@ test('调试桥：每个地方都走到表里的那一行', { timeout: 240_000 }
 
     // settle-self-proof: 1 秒后再拍一次，除了时间和计数，两次快照必须相同。
     // 这是本文件里唯一允许的固定等待：它测的就是「一秒钟以后界面还是不是同一个」。
+    if (NEGATIVE === 'late') await lateMove(page)
     await new Promise((resolve) => setTimeout(resolve, 1000)) // settle-self-proof
     const later = await page.evaluate(() => window.__asideDebug.snapshot())
     assert.deepEqual(
       stable(later),
       stable(snapshot),
-      `${cell.label}：settle 之后一秒，快照变了——静止判定有漏洞`
+      `${cell.label}：settle 之后一秒，快照变了——静止判定有漏洞${negativeNote('settle 之后注入 300ms 的 transition')}`
     )
   }
 
@@ -346,7 +411,11 @@ test('调试桥：每个地方都走到表里的那一行', { timeout: 240_000 }
 
   // 全: every id in the contract is on screen somewhere in this walk.
   const missing = Object.keys(LANDMARKS).filter((id) => !seen.has(id))
-  assert.deepEqual(missing, [], `这些地标一次都没有出现在快照里：${missing.join('、')}`)
+  assert.deepEqual(
+    missing,
+    [],
+    `这些地标一次都没有出现在快照里：${missing.join('、')}${negativeNote('把左栏的 data-landmark 改名')}`
+  )
 
   // The timings, for the delivery report (docs/plan/debug-harness.md S1). The
   // split stays in the output: a cell over budget has to say what the time was.
