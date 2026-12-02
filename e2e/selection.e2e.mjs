@@ -56,7 +56,7 @@ test('选择后立刻在别处按下：chip 几个帧内消失', async (t) => {
     // shortly after — not that the node disappears in the same tick.
     await gone(page, '.fork-pick')
     assert.equal(await page.locator('.fork-pick').count(), 0, '按下之后 chip 退场')
-    await page.waitForTimeout(600)
+    await page.waitForTimeout(600) // time-is-the-subject: 断言的是「过一会儿也不会回来」，等多久就是被测的事
     assert.equal(await page.locator('.fork-pick').count(), 0, '等一会儿也不会回来')
   } catch (error) {
     console.log(await app.screenshot('chip-fast-fail'))
@@ -76,12 +76,12 @@ test('选择后停 500ms 再在别处按下：chip 同样消失', async (t) => {
 
     await selectInReply(page)
     await page.waitForSelector('.fork-pick', { timeout: 3000 })
-    await page.waitForTimeout(500)
+    await page.waitForTimeout(500) // time-is-the-subject: 场景就是「选中后停一会儿再按下」，这段间隔本身是被测的
     assert.equal(await page.locator('.fork-pick').count(), 1, '停住时 chip 仍在')
     await pressElsewhere(page)
     await gone(page, '.fork-pick')
     assert.equal(await page.locator('.fork-pick').count(), 0, '按下之后 chip 退场')
-    await page.waitForTimeout(600)
+    await page.waitForTimeout(600) // time-is-the-subject: 同上，等一会儿确认它不回来
     assert.equal(await page.locator('.fork-pick').count(), 0)
   } catch (error) {
     console.log(await app.screenshot('chip-slow-fail'))

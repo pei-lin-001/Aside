@@ -23,7 +23,7 @@ import {
   writeSettings
 } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { frames, launchApp } from './harness.mjs'
+import { act, launchApp, settle } from './harness.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
 const SPIKE = join(ROOT, 'experiments', 'docx-spike', 'fixtures')
@@ -134,11 +134,11 @@ async function shot(app, name) {
   await app.page.screenshot({ path: join(SHOTS, `${name}.png`) }).catch(() => undefined)
 }
 
+/** The window at one width, quiet: `settle` waits for the layout a resize starts. */
 async function atWidth(app, width) {
   await app.page.setViewportSize({ width, height: 900 })
   await app.page.waitForFunction((next) => window.innerWidth === next, width, { timeout: 10000 })
-  await frames(app.page, 3)
-  await app.page.waitForTimeout(250)
+  await settle(app.page)
 }
 
 /** 文稿 → the manuscript → its sheet is drawn. */
@@ -317,9 +317,10 @@ test('改写操作带：不盖住选段的行，选段不移位，Esc 之后也�
     await selectParagraph(page, 1)
     const before = await paragraphTop(page, 1)
 
-    await page.locator('.chip-anchor .pick-acts .fork-pick', { hasText: '改写' }).click()
+    // The chip's 改写 is the `quote-pick` landmark: `act` presses its centre once
+    // nothing covers it, then waits for the band to stop moving.
+    await act(page, 'click:quote-pick')
     await page.waitForSelector('.rewrite-bar', { timeout: 5000 })
-    await page.waitForTimeout(350)
     const after = await paragraphTop(page, 1)
     assert.ok(
       before !== null && after !== null && Math.abs(after - before) <= 2,
@@ -352,7 +353,9 @@ test('改写操作带：不盖住选段的行，选段不移位，Esc 之后也�
     await page.waitForFunction(() => !document.querySelector('.rewrite-bar'), undefined, {
       timeout: 5000
     })
-    await page.waitForTimeout(350)
+    // The band leaves through the page's own layout; Esc is a key, not a press
+    // on a landmark, so the wait is `settle` rather than `act`.
+    await settle(page)
     const closed = await paragraphTop(page, 1)
     assert.ok(
       Math.abs(closed - before) <= 2,
@@ -396,9 +399,12 @@ test('比较页：标题是标题块，编号与目录来自文档，页眉与�
     await page.locator('.manuscript-history').click({ timeout: 5000 })
     await page.waitForSelector('.history-panel', { timeout: 5000 })
     assert.ok((await page.locator('.history-row').count()) > 0, '历史面板里应该有版本')
+    // A history row carries no aria-label, so this stays a locator press; what
+    // the 400 ms stood for is the panel's exit and the comparison page's own
+    // layout, which is the page being quiet.
     await page.locator('.history-row').first().click({ timeout: 5000 })
     await page.waitForSelector('.history-compare', { timeout: 10000 })
-    await page.waitForTimeout(400)
+    await settle(page)
 
     const page1 = await page.evaluate(() => {
       const first = document.querySelector('.history-prose > *')
@@ -531,7 +537,7 @@ test('导入失败行有危险色的左沿，× 清掉它；拖放点亮纸的�
         )
     })
     await page.waitForSelector('.library-scroll.is-dropping', { timeout: 5000 })
-    await page.waitForTimeout(200)
+    await settle(page)
     const dragging = await shadow()
     assert.notEqual(dragging, resting, '拖放时纸的边缘没有变化')
 
@@ -546,7 +552,7 @@ test('导入失败行有危险色的左沿，× 清掉它；拖放点亮纸的�
       undefined,
       { timeout: 5000 }
     )
-    await page.waitForTimeout(200)
+    await settle(page)
     assert.equal(await shadow(), resting, '离开后纸的边缘没有还原')
   } catch (error) {
     await shot(app, 'import-fail')
@@ -683,9 +689,10 @@ test('文稿列表行与论文库行同一规则：四边等距内缩、同心�
   const { app, page } = await boot(t, 'polish-row-fill')
   try {
     await atWidth(app, 1280)
-    await page.locator('.rail-entry[aria-label="文稿"]').click({ timeout: 10000 })
+    // 论文库 is rail-entry[0] and 文稿 is [1]; `act` presses the entry's own
+    // centre and settles, so the sheet is drawn before anything on it is measured.
+    await act(page, { kind: 'click', landmark: 'rail-entry', index: 1 })
     await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-    await page.waitForTimeout(400)
 
     const card = await page.evaluate(() => {
       const sheet = document.querySelector('.library-sheet').getBoundingClientRect()
@@ -730,8 +737,9 @@ test('文稿列表行与论文库行同一规则：四边等距内缩、同心�
     assert.ok(rest.slotWidth >= rest.actsWidth, `槽位 ${rest.slotWidth} 比操作 ${rest.actsWidth} 窄`)
     assert.equal(rest.idle, '1', '静止时行数据在')
     assert.equal(rest.actsOpacity, '0', '静止时 更多 不可见')
-    await page.locator('.manuscript-row .library-main').first().hover()
-    await page.waitForTimeout(250)
+    // `:hover` on `.library-row` is what fades the tail, so the pointer goes on
+    // the row itself; `act` hovers its centre and waits for the crossfade.
+    await act(page, { kind: 'hover', landmark: 'manuscript-row', index: 0 })
     const hovered = await page.evaluate(() => {
       const row = document.querySelector('.manuscript-row')
       return {

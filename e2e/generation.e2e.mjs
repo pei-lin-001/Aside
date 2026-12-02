@@ -38,8 +38,11 @@ test('慢速生成在切换对话后继续，切回来是完整的', async (t) =
     await switchTo(page, 'conv-b')
     // A is off-screen and still working: the rail keeps its busy mark.
     await railRow(page, 'conv-a').locator('.spinner').waitFor({ timeout: 3000 })
-    // Give the fake stream time to finish while B is on screen.
-    await page.waitForTimeout(6500)
+    // The stream finishes while B is on screen. The run's own end is what the
+    // row's busy mark reports — not a guess at how long the fake stream takes.
+    await railRow(page, 'conv-a')
+      .locator('.spinner')
+      .waitFor({ state: 'detached', timeout: 30000 })
     assert.equal(await page.locator('.msg-reply .caret').count(), 0, 'B was never asked anything')
 
     await switchTo(page, 'conv-a')
@@ -78,7 +81,11 @@ test('项目对话与普通对话之间切换，生成同样继续', async (t) =
 
     await switchTo(page, 'plain-b')
     await railRow(page, 'proj-a').locator('.spinner').waitFor({ timeout: 3000 })
-    await page.waitForTimeout(6500)
+    // The run ends on its own while the other conversation is on screen; the
+    // rail row's mark is the state, so wait for it instead of for a duration.
+    await railRow(page, 'proj-a')
+      .locator('.spinner')
+      .waitFor({ state: 'detached', timeout: 30000 })
     await switchTo(page, 'proj-a')
     await waitForIdle(page)
     const answer = await page.locator('.msg-reply .prose').last().innerText()
@@ -119,7 +126,11 @@ test('两个对话同时生成，各自完成；停止一个不影响另一个',
 
     // Stopping 二号 leaves 一号's request alone.
     await page.locator('.send-stop').click()
-    await page.waitForTimeout(1200)
+    // 二号 being stopped is the row's busy mark going away; 一号's stream is the
+    // state that must survive it, and the assertions below read both.
+    await railRow(page, 'conv-2')
+      .locator('.spinner')
+      .waitFor({ state: 'detached', timeout: 10000 })
     assert.equal(await railRow(page, 'conv-1').locator('.spinner').count(), 1, '一号仍在生成')
     assert.equal(await railRow(page, 'conv-2').locator('.spinner').count(), 0, '二号已停')
 

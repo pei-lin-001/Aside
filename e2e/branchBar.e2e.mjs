@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
-import { ask, launchApp, settled, switchTo, waitForIdle, waitForReply } from './harness.mjs'
+import { ask, launchApp, railRow, settle, settled, switchTo, waitForIdle, waitForReply } from './harness.mjs'
 
 /**
  * The branch bar, opened without a branch being picked.
@@ -166,7 +166,11 @@ test('快捷键开关分支栏，Esc 只在键盘在栏里时收起', async (t) 
     await page.keyboard.press(shortcut)
     await page.waitForSelector('.branch-list', { timeout: 5000 })
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(300)
+    // Nothing is supposed to happen, so there is no state to wait for but the
+    // page's own: `settle` returns once the column's exit (were Escape to fold
+    // it) and every other motion have finished, and the count below then says
+    // whether it stayed.
+    await settle(page)
     assert.equal(await page.locator('.margin').count(), 1, '页面里的 Esc 不关分支栏')
 
     // Inside the column it does.
@@ -196,7 +200,9 @@ test('切换对话时保持打开，显示新对话的列表', async (t) => {
     assert.equal(await listRows(page).count(), 1)
 
     await switchTo(page, 'conv-b')
-    await page.waitForTimeout(400)
+    // The column stays open on the new conversation's list; the rail row is
+    // active before the list is drawn, so the list is what to wait for.
+    await settle(page)
     assert.equal(await page.locator('.margin').count(), 1, '切对话后栏还开着')
     assert.equal(await page.locator('.branch-list').count(), 1, '显示的是新对话的列表')
     assert.equal(await listRows(page).count(), 0, '新对话还没有分支')
@@ -204,7 +210,7 @@ test('切换对话时保持打开，显示新对话的列表', async (t) => {
 
     // Back to A: its list is still there.
     await switchTo(page, 'conv-a')
-    await page.waitForTimeout(400)
+    await settle(page)
     assert.equal(await listRows(page).count(), 1)
   } finally {
     await app.close()
@@ -228,8 +234,10 @@ test('流式输出中关掉再打开：分支还在列表里，回答继续写�
 
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+B' : 'Control+Shift+B')
     await page.waitForSelector('.margin', { state: 'detached', timeout: 5000 })
-    // The run belongs to its thread, not to the column: it keeps going.
-    await page.waitForTimeout(600)
+    // The run belongs to its thread, not to the column: with the column closed
+    // the conversation's rail row still carries the busy mark, and it keeps
+    // carrying it until the answer is done.
+    await railRow(page, 'conv-a').locator('.spinner').waitFor({ timeout: 10000 })
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+B' : 'Control+Shift+B')
     await page.waitForSelector('.branch-list', { timeout: 5000 })
     const rows = listRows(page)

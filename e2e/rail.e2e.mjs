@@ -13,7 +13,7 @@ import {
   writeSession,
   writeSettings
 } from './fixtures.mjs'
-import { gone, launchApp, railRow, switchTo } from './harness.mjs'
+import { act, gone, launchApp, railRow, settle, switchTo } from './harness.mjs'
 
 /**
  * The rail's two type entries and the library they open.
@@ -330,9 +330,11 @@ test('空论文库：只有导入', async (t) => {
 test('列表行：悬停填色与所在纸同心，右端状态与操作不重叠，长标题只截字', async (t) => {
   const { app, page } = await boot(t)
   try {
-    await entry(page, '论文库').click()
+    // The first entry is 论文库 (`rail-entry` is a row landmark, so it is
+    // addressed by index): the press is the reader's, hit-checked before it is
+    // sent, and `settle` waits for the sheet's own entrance.
+    await act(page, 'click:rail-entry[0]')
     await page.waitForSelector('.library-row', { timeout: 10000 })
-    await page.waitForTimeout(300)
 
     // A row's fill has to be inset from the sheet on every side by the same
     // amount, with the corner the sheet's radius less that inset: a fill that
@@ -342,7 +344,10 @@ test('列表行：悬停填色与所在纸同心，右端状态与操作不重�
     for (const width of [900, 1280, 1600]) {
       await page.setViewportSize({ width, height: 800 })
       await page.waitForFunction((next) => window.innerWidth === next, width, { timeout: 5000 })
-      await page.waitForTimeout(200)
+      // A resize re-lays the sheet and its rows out; the geometry below is read
+      // from the layout that has stopped moving, not from a guess of how long
+      // the resize takes.
+      await settle(page)
       const card = await page.evaluate(() => {
         const sheet = document.querySelector('.library-sheet').getBoundingClientRect()
         const rows = document.querySelectorAll('.library-row')
@@ -384,7 +389,7 @@ test('列表行：悬停填色与所在纸同心，右端状态与操作不重�
     // while it is hovered. The slot is never narrower than the actions, so a
     // three-button row cannot cross into the words.
     await page.setViewportSize({ width: 900, height: 800 })
-    await page.waitForTimeout(200)
+    await settle(page)
     // The widest state on the row: a failed paper carries three buttons, and
     // its reason is free to be long.
     const rest = await page.evaluate(
@@ -411,7 +416,9 @@ test('列表行：悬停填色与所在纸同心，右端状态与操作不重�
     assert.ok(rest.clipped, '长标题在窄窗里被截断，而不是把右端挤出去')
 
     await page.locator(`.library-row[data-paper-id="${FAILED}"] .library-main`).hover()
-    await page.waitForTimeout(250)
+    // The slot cross-fades: the opacities below are read once the transitions
+    // have run, which is the state the reader ends at.
+    await settle(page)
     const hovered = await page.evaluate((id) => {
       const row = document.querySelector(`.library-row[data-paper-id="${id}"]`)
       return {

@@ -11,7 +11,7 @@ import {
   writeSession,
   writeSettings
 } from './fixtures.mjs'
-import { launchApp, settled, switchTo } from './harness.mjs'
+import { act, launchApp, settle, switchTo } from './harness.mjs'
 
 /**
  * The middle column follows the project, not the conversation. A file opened in
@@ -109,8 +109,9 @@ async function openFromPopover(page, projectId, name) {
   await page.waitForSelector(`.file-head .file-name:text-is("${name}")`, { timeout: 5000 })
   // The column beside the file is still taking its width back from the panel
   // that just left; a grip measured before that ends sits where it used to.
-  await page.waitForTimeout(250)
-  await settled(page)
+  // A doc row carries no aria-label, so the press stays the locator's; the
+  // panel's exit is what `settle` waits out.
+  await settle(page)
 }
 
 /** The scroll offset of the middle column's page. */
@@ -156,7 +157,9 @@ test('文件历史：打开 A → 从对话的路径打开 B → 后退回 A（�
       const scroller = document.querySelector('.file-scroll')
       if (scroller) scroller.scrollTop = 900
     })
-    await page.waitForTimeout(300)
+    // The scroll event that records the place fires on the next frame, and the
+    // record is written by a 400 ms timer — both are things `settle` waits for.
+    await settle(page)
     const placeA = await fileTop(page)
     assert.ok(placeA > 500, 'A 已经滚到中间')
     assert.equal(await page.locator('.file-trail-step').first().isDisabled(), true, '第一个文件没有可退的')
@@ -167,10 +170,9 @@ test('文件历史：打开 A → 从对话的路径打开 B → 后退回 A（�
     assert.equal(await openFileName(page), 'code.ts')
     assert.equal(await page.locator('.file-trail-step').first().isDisabled(), false, '有可退的')
 
-    // Back to A, where it was left.
-    await page.locator('.file-trail-step').first().click()
+    // Back to A, where it was left. 上一个文件 is the page head's own control.
+    await act(page, 'click:page-head control=上一个文件')
     await page.waitForSelector('.file-head .file-name:text-is("long.ts")', { timeout: 5000 })
-    await page.waitForTimeout(400)
     assert.equal(await openFileName(page), 'long.ts')
     assert.ok(Math.abs((await fileTop(page)) - placeA) < 4, '退回来时滚动位置还原')
 
@@ -183,7 +185,7 @@ test('文件历史：打开 A → 从对话的路径打开 B → 后退回 A（�
     // The keyboard does the same walk.
     await page.keyboard.press('Meta+[')
     await page.waitForSelector('.file-head .file-name:text-is("long.ts")', { timeout: 5000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     assert.ok(Math.abs((await fileTop(page)) - placeA) < 4, '⌘[ 回到 A 也还原位置')
     await page.keyboard.press('Meta+]')
     await page.waitForSelector('.file-head .file-name:text-is("code.ts")', { timeout: 5000 })
@@ -216,7 +218,7 @@ test('分隔条：悬停与拖动的高亮只在分界线上，热区仍然够�
     // has nowhere to go. Give the window the room the drag is meant to use.
     await page.setViewportSize({ width: 1600, height: 900 })
     await page.waitForFunction(() => window.innerWidth === 1600, undefined, { timeout: 10000 })
-    await settled(page)
+    await settle(page)
 
     const grip = page.locator('.margin-grip')
     const box = await grip.boundingBox()
@@ -232,7 +234,8 @@ test('分隔条：悬停与拖动的高亮只在分界线上，热区仍然够�
     assert.equal(idle.background, 'rgba(0, 0, 0, 0)', '不悬停时线是透明的')
 
     await page.mouse.move(box.x + box.width / 2, box.y + 200)
-    await page.waitForTimeout(300)
+    // The line is a `::after` whose colour and width are the hover transition.
+    await settle(page)
     const hover = await page.evaluate(() => {
       const node = document.querySelector('.margin-grip')
       const line = node ? getComputedStyle(node, '::after') : null

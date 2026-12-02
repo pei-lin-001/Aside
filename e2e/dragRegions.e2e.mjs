@@ -6,7 +6,7 @@ import test from 'node:test'
 
 import { makeSession, projectRow, settingsFor, writeProject, writeSession, writeSettings } from './fixtures.mjs'
 import { manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { launchApp } from './harness.mjs'
+import { launchApp, settle, waitUntil } from './harness.mjs'
 
 /**
  * macOS runs without a title bar, so the empty strips of the rail, the page
@@ -144,7 +144,9 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
     // 分支栏 (⌘⇧B)
     await page.keyboard.press('Meta+Shift+B')
     await page.waitForSelector('.branch-bar-title', { timeout: 5000 })
-    await page.waitForTimeout(300)
+    // The bar slides in; the styles below are read off boxes that are still
+    // moving until it stops.
+    await settle(page)
     reports.push(await scan(page, '分支栏'))
     await page.keyboard.press('Meta+Shift+B')
     await page.waitForFunction(() => !document.querySelector('.margin'), undefined, {
@@ -156,7 +158,7 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
     await page.waitForSelector('.browser .doc-row', { timeout: 10000 })
     await page.locator('.browser .doc-row', { hasText: 'notes.md' }).first().click()
     await page.waitForSelector('.file-head', { timeout: 10000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     reports.push(await scan(page, '文件'))
 
     // 论文库
@@ -186,7 +188,7 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
     // 文稿编辑
     await page.locator('.manuscript-row .library-main').click()
     await page.waitForSelector('.we-page', { timeout: 10000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     reports.push(await scan(page, '文稿编辑'))
 
     // 导出菜单
@@ -293,21 +295,29 @@ function watchDragRegions(app) {
   app.app.process().stdout?.on('data', read)
   app.app.process().stderr?.on('data', read)
 
-  /** The recomputation after `mark`, once the page has stopped changing. */
+  /** The recomputation after `mark`, once the window has stopped logging them. */
   const settle = async (mark, timeout) => {
-    const deadline = Date.now() + timeout
-    while (Date.now() < deadline) {
-      if (updates.length > mark) {
-        // Layout can trail a mutation by a frame (the bar's ResizeObserver, a
-        // panel's entrance); a beat later the last line is what is on screen.
-        await new Promise((resolve) => setTimeout(resolve, 80))
-        return updates[updates.length - 1]
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
-    throw new Error(
-      `Electron 在 ${timeout}ms 内没有重算拖窗区：场景要用 ELECTRON_DEBUG_DRAGGABLE_REGIONS=1 启动`
+    // The answer is the window's own log line, which arrives when it arrives:
+    // the condition is the line, not a guessed millisecond count. It lives
+    // outside the page, which is what `waitUntil` polls for.
+    await waitUntil(() => updates.length > mark, {
+      timeoutMs: timeout,
+      what: 'Electron 重算拖窗区（场景要用 ELECTRON_DEBUG_DRAGGABLE_REGIONS=1 启动）'
+    })
+    // Layout can trail a mutation by a frame (the bar's ResizeObserver, a
+    // panel's entrance), so a second line can follow the first. Wait for the
+    // log to stop growing rather than for a beat: a count that is still the
+    // same on the next poll is the region the page settled on.
+    let seen = -1
+    await waitUntil(
+      () => {
+        if (updates.length === seen) return true
+        seen = updates.length
+        return false
+      },
+      { timeoutMs: timeout, what: '拖窗区重算停止' }
     )
+    return updates[updates.length - 1]
   }
 
   return { mark: () => updates.length, settle }
@@ -692,18 +702,18 @@ test('macOS 拖窗区：只有 .drag-strip 能拖，且它不压在控件上', {
     await check('文稿列表')
     await page.locator('.manuscript-row .library-main').click()
     await page.waitForSelector('.we-prose', { timeout: 15000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await check('文稿编辑')
     // Folded rail: the unfold button moves into the head's corner, under the strip.
     await page.locator('.rail-fold').click()
     await page.waitForSelector('.rail-unfold', { timeout: 5000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await check('文稿编辑（收起左栏）')
     await page.locator('.rail-unfold').click()
     await page.waitForSelector('.rail-fold', { timeout: 5000 })
     await page.locator('.rail-entry[aria-label="论文库"]').click()
     await page.waitForSelector('.library-sheet', { timeout: 10000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     await check('论文库')
 
     console.log('拖窗条形状：', seen.join(' / '))
@@ -786,25 +796,33 @@ test('macOS 拖窗区：每个控件的整个盒子都不在窗口的拖动区�
 
     // 对话
     await page.waitForSelector('.composer-page textarea.composer-input', { timeout: 20000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     await check('对话', { blanks: true })
 
     // 文稿列表
     await page.locator('.rail-entry[aria-label="文稿"]').click()
     await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     await check('文稿列表', { blanks: true })
 
     // 文稿编辑, then the same page with the sheet scrolled under the bar
     await page.locator('.manuscript-row .library-main').click()
     await page.waitForSelector('.we-prose', { timeout: 15000 })
-    await page.waitForTimeout(600)
+    await settle(page)
     await check('文稿编辑', { bar: '.we-bar', blanks: true })
     await page.evaluate(() => {
       const scroller = document.querySelector('.we-scroll')
       if (scroller) scroller.scrollTop = 720
     })
-    await page.waitForTimeout(400)
+    // `.we-scroll` scrolls smoothly, so the sticky bar and every sampled box
+    // keep moving while the scroll is in flight: the condition is the scroll
+    // position, and `settle` then waits for the layout to stop with it.
+    await page.waitForFunction(
+      () => (document.querySelector('.we-scroll')?.scrollTop ?? 0) > 400,
+      undefined,
+      { timeout: 5000 }
+    )
+    await settle(page)
     const scrolled = await page.evaluate(() => document.querySelector('.we-scroll')?.scrollTop ?? 0)
     assert.ok(scrolled > 400, `正文没有滚动，吸顶没有发生（scrollTop=${scrolled}）`)
     await check('文稿编辑（吸顶）', { bar: '.we-bar', blanks: true })
@@ -818,13 +836,13 @@ test('macOS 拖窗区：每个控件的整个盒子都不在窗口的拖动区�
     await page.waitForSelector('.browser .doc-row', { timeout: 10000 })
     await page.locator('.browser .doc-row', { hasText: 'notes.md' }).first().click()
     await page.waitForSelector('.file-head', { timeout: 10000 })
-    await page.waitForTimeout(400)
+    await settle(page)
     await check('文件', { blanks: true })
 
     // 论文库
     await page.locator('.rail-entry[aria-label="论文库"]').click()
     await page.waitForSelector('.library-sheet', { timeout: 10000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     await check('论文库', { blanks: true })
 
     // 笔记: opened from the floating launcher, the only entry it has.
@@ -837,7 +855,7 @@ test('macOS 拖窗区：每个控件的整个盒子都不在窗口的拖动区�
     await page.waitForSelector('.note-panel.is-open', { timeout: 5000 })
     await page.locator('.note-act[aria-label="新建笔记"]').click()
     await page.waitForSelector('.note-panel .cm-content', { timeout: 5000 })
-    await page.waitForTimeout(500)
+    await settle(page)
     await check('笔记', { blanks: true })
 
     assert.deepEqual(

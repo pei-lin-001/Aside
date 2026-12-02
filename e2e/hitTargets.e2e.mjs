@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { frames, launchApp, settled, switchTo } from './harness.mjs'
+import { act, launchApp, settle, switchTo } from './harness.mjs'
 import { seedTour, TOUR } from './tourFixtures.mjs'
 
 /**
@@ -215,10 +215,17 @@ function drawnInside(row, selector) {
   }, selector)
 }
 
-/** Parks the pointer where no row, button or head is hovered. */
+/**
+ * Parks the pointer where no row, button or head is hovered.
+ *
+ * `settle` is what waits for the row that was just left to finish its crossfade
+ * (`--motion-instant`): measuring before that reads the reveal's resting state
+ * from a row the pointer has already left, and the next scan would judge it as
+ * if the reader were still on it.
+ */
 async function park(page) {
   await page.mouse.move(Math.round(VIEWPORT.width / 2), 4)
-  await page.waitForTimeout(120)
+  await settle(page)
 }
 
 /**
@@ -234,7 +241,7 @@ async function pickPassage(page) {
   const paragraph = page.locator('.file-sheet p', { hasText: '未知数多于方程' }).first()
   if (!(await paragraph.count())) return false
   await paragraph.scrollIntoViewIfNeeded()
-  await settled(page)
+  await settle(page)
   const box = await paragraph.boundingBox()
   if (box) {
     const y = box.y + Math.min(10, box.height / 2)
@@ -266,11 +273,30 @@ async function pickPassage(page) {
 }
 
 /**
+ * Reveals the jump rail the way the reader does and leaves the pointer there.
+ *
+ * The ticks are a reading aid: drawn while the pointer is in the conversation
+ * and taken away after it has been still for `HIDE_AFTER`. A scan of the
+ * conversation therefore judges them only if the pointer is in the column, so
+ * they are revealed on purpose instead of being left to whatever the previous
+ * step did with the pointer — the old fixed wait read them in the last frames of
+ * their fade, which was luck, not coverage.
+ */
+async function showJumpRail(page) {
+  const frame = page.locator('.pane-frame').first()
+  const box = await frame.boundingBox()
+  if (!box) return false
+  await page.mouse.move(Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 3))
+  await settle(page)
+  return (await page.locator('.jump-rail.is-shown .jump-tick').count()) > 0
+}
+
+/**
  * Hovers each row of `selector` and scans while it is hovered.
  *
- * The wait is for the reveal's crossfade (`--motion-instant`), not for the
- * page: a scan taken in the middle of it reads the actions at opacity below a
- * half, skips them, and would miss the bug this scenario exists for.
+ * `settle` is what waits for the reveal's crossfade (`--motion-instant`), not
+ * for the page: a scan taken in the middle of it reads the actions at opacity
+ * below a half, skips them, and would miss the bug this scenario exists for.
  *
  * The scan after the hover is the whole page again, not just the row: what
  * covers a control need not be inside its row — a page head's band, a floating
@@ -286,7 +312,7 @@ async function hoverEach(page, scans, label, selector, scope = 'body') {
     const row = page.locator(selector).nth(index)
     if (!(await row.isVisible().catch(() => false))) continue
     await row.hover({ timeout: 5000 })
-    await page.waitForTimeout(320)
+    await settle(page)
     if (control && !revealed) {
       if (!present) present = (await row.locator(control).count()) > 0
       if (present) revealed = await drawnInside(row, control)
@@ -310,15 +336,28 @@ async function hoverEach(page, scans, label, selector, scope = 'body') {
   console.log(`  ${label} · ${selector}：悬停并扫了 ${hovered}/${total} 个`)
 }
 
-/** Two frames and a quiet moment, so a scan never reads a transition. */
+/** The page is still before a page it has just drawn is judged. */
 async function quiet(page) {
-  await frames(page, 2)
-  await page.waitForTimeout(300)
+  await settle(page)
 }
 
-/** The rail's entry, which is a place rather than a toggle for these three. */
+/**
+ * The rail's entry, which is a place rather than a toggle for these three.
+ *
+ * `act` is the reader's press: `planAct` finds the entry's own centre and checks
+ * the compositor answers the entry itself before any input is sent, then the
+ * press goes to that coordinate (the row used to be a locator click, which lands
+ * on the element even when something covers it).
+ */
 async function railEntry(page, label) {
-  await page.locator(`.rail-entry[aria-label="${label}"]`).click({ timeout: 10000 })
+  const entries = page.locator('.rail-entry')
+  const total = await entries.count()
+  for (let index = 0; index < total; index += 1) {
+    if ((await entries.nth(index).getAttribute('aria-label')) !== label) continue
+    await act(page, { kind: 'click', landmark: 'rail-entry', index })
+    return
+  }
+  throw new Error(`左栏没有「${label}」这一项`)
 }
 
 /** The window the app is really laid out in, not the one it asked for. */
@@ -329,7 +368,7 @@ async function atSize(page) {
     VIEWPORT,
     { timeout: 10000 }
   )
-  await frames(page, 3)
+  await settle(page)
 }
 
 /**
@@ -342,7 +381,6 @@ async function walk(page, scans) {
   await page.waitForSelector('.composer-page', { timeout: 20000 })
   await page.evaluate(() => document.fonts?.ready?.then(() => true)).catch(() => undefined)
   await atSize(page)
-  await page.waitForTimeout(500)
 
   // 对话: the seeded long thread, its message actions and the rail it sits in.
   await switchTo(page, TOUR.session.long)
@@ -350,6 +388,10 @@ async function walk(page, scans) {
   await quiet(page)
   await park(page)
   await sweep(page, scans, '对话')
+  // The jump rail's ticks are drawn while the pointer is in the column, so
+  // they are judged with the pointer there, as the reader has it while reading.
+  if (await showJumpRail(page)) await sweep(page, scans, '对话 · 滚动位置')
+  else console.log('  对话：指针在正文里也没有画出滚动位置标记，跳过')
   await hoverEach(page, scans, '对话', '.rail-item')
   await hoverEach(page, scans, '对话', '.rail-project-row')
   await hoverEach(page, scans, '对话', '.msg-ask')
@@ -359,7 +401,7 @@ async function walk(page, scans) {
   // 笔记: the panel the dock button opens over the column, its scope toggle, the
   // search box and the rows. `全部` is the scope with the search box in it; the
   // list is what the reader moves through, so both are scanned.
-  await page.locator('.note-launch').click({ timeout: 5000 })
+  await act(page, 'click:note-button')
   await page.waitForSelector('.note-panel.is-open', { timeout: 5000 })
   await quiet(page)
   await park(page)
@@ -376,7 +418,7 @@ async function walk(page, scans) {
   await hoverEach(page, scans, '笔记 · 全部', '.note-row', '.note-panel.is-open')
   await page.locator('.note-head .note-act', { hasText: '' }).last().click({ timeout: 5000 })
   await page.waitForFunction(() => !document.querySelector('.note-panel.is-open'), undefined, { timeout: 5000 })
-  await page.waitForTimeout(300)
+  await settle(page)
 
   // 附件: the reader's own way in — the picker answers with a file, and the
   // tray's × is only ever drawn for an attachment still being composed, so a
@@ -391,13 +433,16 @@ async function walk(page, scans) {
   await hoverEach(page, scans, '对话 · 附件', '.attach-chip')
   await page.locator('.attach-tray .attach-remove').first().click({ timeout: 5000 })
   await page.waitForFunction(() => !document.querySelector('.attach-tray'), undefined, { timeout: 5000 })
-  await page.waitForTimeout(300)
+  await settle(page)
 
-  // 分支列表: the branch bar in the right column.
+  // 分支列表: the branch bar in the right column. The pointer is parked on the
+  // column first: the bar is drawn where the pointer is not, and a scan reads
+  // the message actions it may be covering as hovered if the pointer sits there.
   await switchTo(page, TOUR.session.branch)
+  await settle(page)
   await page.mouse.move(700, 320)
-  await page.waitForTimeout(400)
-  await page.locator('.branch-bar-toggle').click({ timeout: 5000 })
+  await settle(page)
+  await act(page, 'click:page-head control=分支栏')
   await page.waitForSelector('.margin .branch-list', { timeout: 5000 })
   await page.waitForFunction(() => document.querySelectorAll('.branch-list .branch-row').length >= 2, undefined, {
     timeout: 5000
@@ -405,9 +450,13 @@ async function walk(page, scans) {
   await quiet(page)
   await park(page)
   await sweep(page, scans, '分支列表')
+  // The page's own jump rail: shown while the pointer is in the column, and
+  // the branch list sits beside it rather than over it, so both are judged.
+  if (await showJumpRail(page)) await sweep(page, scans, '分支列表 · 滚动位置')
+  else console.log('  分支列表：指针在正文里也没有画出滚动位置标记，跳过')
   await hoverEach(page, scans, '分支列表', '.branch-row')
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(250)
+  await settle(page)
 
   // 论文库: rows in every state, which is where the 12-02 bug lived.
   await railEntry(page, '论文库')
@@ -426,8 +475,8 @@ async function walk(page, scans) {
     .filter({ has: page.locator('.library-act[aria-label="所属项目"]') })
     .first()
   await belong.hover({ timeout: 5000 })
-  await page.waitForTimeout(320)
-  await belong.locator('.library-act[aria-label="所属项目"]').click({ timeout: 5000 })
+  await settle(page)
+  await act(page, 'click:library-row control=所属项目')
   await page.waitForSelector('.library-menu', { timeout: 5000 })
   await quiet(page)
   await park(page)
@@ -435,7 +484,7 @@ async function walk(page, scans) {
   await sweep(page, scans, '论文库 · 所属项目', '.library-menu')
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('.library-menu'), undefined, { timeout: 5000 })
-  await page.waitForTimeout(250)
+  await settle(page)
 
   // 论文: the PDF in the middle column, with its own head and controls.
   await page.locator(`.library-row[data-paper-id="${TOUR.paperId}"] .library-main`).click({ timeout: 10000 })
@@ -456,11 +505,11 @@ async function walk(page, scans) {
     await sweep(page, scans, '论文 · 跳到页')
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('.file-page-input'), undefined, { timeout: 5000 })
-    await page.waitForTimeout(250)
+    await settle(page)
   }
   await page.locator('.file-head .close').click({ timeout: 5000 })
   await page.waitForFunction(() => !document.querySelector('.file-head'), undefined, { timeout: 10000 })
-  await page.waitForTimeout(250)
+  await settle(page)
 
   // 文件: the project's file browser, then one document open in the column.
   await switchTo(page, TOUR.session.project)
@@ -475,8 +524,7 @@ async function walk(page, scans) {
   await page.locator('.browser .doc-row', { hasText: TOUR.readingFile }).first().click({ timeout: 10000 })
   await page.waitForSelector('.file-head', { timeout: 15000 })
   await page.waitForSelector('.file-sheet [data-src]', { timeout: 15000 })
-  await settled(page)
-  await page.waitForTimeout(300)
+  await settle(page)
   await park(page)
   await sweep(page, scans, '文件')
 
@@ -499,7 +547,7 @@ async function walk(page, scans) {
     // question being written, and the next page wants the composer empty.
     await page.locator('.quote-tray .quote-remove').first().click({ timeout: 5000 })
     await page.waitForFunction(() => !document.querySelector('.quote-tray'), undefined, { timeout: 5000 })
-    await page.waitForTimeout(250)
+    await settle(page)
   } else {
     console.log('  文件页：拖选没有产出可引用的片段，跳过引用 Chip')
   }
@@ -518,7 +566,7 @@ async function walk(page, scans) {
     .locator(`.manuscript-row[data-manuscript-folder="${TOUR.manuscript}"] .library-main`)
     .click({ timeout: 10000 })
   await page.waitForSelector('.we-prose h1', { timeout: 20000 })
-  await page.waitForTimeout(800)
+  await settle(page)
   await park(page)
   await sweep(page, scans, '文稿')
 
@@ -535,7 +583,7 @@ async function walk(page, scans) {
   await page.waitForFunction(() => !document.querySelector('.manuscript-export-menu'), undefined, {
     timeout: 5000
   })
-  await page.waitForTimeout(250)
+  await settle(page)
 
   // 文稿 · 更多: the groups that did not fit the row. The row itself was scanned
   // above; this is the menu the reader at a narrow column actually presses.
@@ -550,7 +598,7 @@ async function walk(page, scans) {
     await page.waitForFunction(() => document.querySelector('.we-menu-more')?.hidden !== false, undefined, {
       timeout: 5000
     })
-    await page.waitForTimeout(250)
+    await settle(page)
   } else {
     console.log('  工具条没有折起的分组，跳过「更多」')
   }
@@ -601,7 +649,7 @@ async function walk(page, scans) {
   await page.locator('.rail-settings').click({ timeout: 5000 })
   await page.waitForSelector('.sheet', { timeout: 5000 })
   await page.waitForSelector('.sheet-nav-item', { timeout: 5000 })
-  await page.waitForTimeout(400)
+  await settle(page)
   for (const tab of ['模型预设', '供应商', '指令', '阅读', '用量', '数据']) {
     await page.locator('.sheet-nav-item', { hasText: tab }).click({ timeout: 5000 })
     await quiet(page)
@@ -712,7 +760,7 @@ test('守卫自己的证明：把 .library-tail 的修复覆盖回去，行上�
       .filter({ has: page.locator('.library-row-acts') })
       .first()
     await row.hover({ timeout: 5000 })
-    await page.waitForTimeout(320)
+    await settle(page)
     const broken = await sweep(page, [], '覆盖回 12-02 的状态 · 悬停第一行')
     const named = broken.violations.map((violation) => violation.control)
     console.log(`  覆盖回去之后报出 ${named.length} 处：${named.join('、') || '（无）'}`)
@@ -723,7 +771,7 @@ test('守卫自己的证明：把 .library-tail 的修复覆盖回去，行上�
     )
 
     await undo.evaluate((node) => node.remove())
-    await page.waitForTimeout(320)
+    await settle(page)
     const restored = await sweep(page, [], '取回修复之后 · 悬停第一行')
     assert.deepEqual(
       restored.violations.map((violation) => `${violation.control} → ${violation.hit}`),
@@ -768,7 +816,7 @@ test('守卫自己的证明：引用卡与附件托盘的 × 都是扫得着的'
     await quiet(page)
     const thumb = page.locator('.attach-tray .attach-thumb').first()
     await thumb.hover({ timeout: 5000 })
-    await page.waitForTimeout(320)
+    await settle(page)
     assert.ok(
       await drawnInside(thumb, '.attach-remove'),
       '悬停附件之后没有画出 ×：这一扫没走到那个按钮'
@@ -787,15 +835,14 @@ test('守卫自己的证明：引用卡与附件托盘的 × 都是扫得着的'
     await page.waitForSelector('.browser .doc-row', { timeout: 10000 })
     await page.locator('.browser .doc-row', { hasText: TOUR.readingFile }).first().click({ timeout: 10000 })
     await page.waitForSelector('.file-sheet [data-src]', { timeout: 15000 })
-    await settled(page)
-    await page.waitForTimeout(300)
+    await settle(page)
     assert.ok(await pickPassage(page), '文件页里选不出一段可引用的文字：这一次没有走到引用卡')
     await page.locator('.quote-pick').click({ timeout: 5000 })
     await page.waitForSelector('.quote-tray .quote-chip', { timeout: 5000 })
     await quiet(page)
     const chip = page.locator('.quote-tray .quote-chip').first()
     await chip.hover({ timeout: 5000 })
-    await page.waitForTimeout(320)
+    await settle(page)
     assert.ok(
       await drawnInside(chip, '.quote-remove'),
       '悬停引用卡之后没有画出 ×：这一扫没走到那个按钮'
