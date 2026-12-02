@@ -1,4 +1,4 @@
-import { isLocalEndpoint } from '../../../shared/providerConfig.ts'
+import { isLocalEndpoint, isLoopbackBaseURL } from '../../../shared/providerConfig.ts'
 import { catalogEntryFacts } from '../../../shared/providerCatalogIndex.ts'
 import type { CatalogProvider } from '../../../shared/providerCatalog.ts'
 import type { KeyStatus, Provider, ProviderKind, ThinkingFormat } from '../../../shared/types'
@@ -127,12 +127,23 @@ export function keyState(status: KeyStatus | undefined): KeyState {
 export const KEY_STATE_LABELS: Record<KeyState, string> = {
   ok: '已保存',
   stale: '需重新保存',
-  missing: '未保存'
+  // A key that was never filled is not a failed save: name what is missing.
+  missing: '未填 Key'
 }
 
 /** A local Ollama daemon takes no key; everything else cannot be reached without one. */
 export function needsKey(provider: Pick<Provider, 'kind' | 'baseURL'>): boolean {
   return !(provider.kind === 'ollama' && isLocalEndpoint(provider.baseURL))
+}
+
+/**
+ * Whether a key is part of this provider's configuration at all: a local daemon
+ * (`needsKey`) or a loopback address answers without one, and `keyStatus`
+ * already calls a loopback address usable even with no key stored. The provider
+ * row hides its state and the composer does not gate on a key there.
+ */
+export function keyRequired(provider: Pick<Provider, 'kind' | 'baseURL'>): boolean {
+  return needsKey(provider) && !isLoopbackBaseURL(provider.baseURL)
 }
 
 /**

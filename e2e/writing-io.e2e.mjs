@@ -590,21 +590,27 @@ test('选文献浮层：论文库里的论文能选，.bib 能导入', { timeout
   })
   try {
     await openManuscript(page, '开题报告')
-    // Two widths: at 1280 with the conversation open the citation button is
+    // Two widths: at 1024 with the conversation open the citation button is
     // folded into 更多, at 1728 it sits on the row. Both paths must open the
     // same picker.
     await page.waitForSelector('.margin', { timeout: 5000 })
-    for (const width of [1280, 1728]) {
+    for (const width of [1024, 1728]) {
       await page.setViewportSize({ width, height: 900 })
       await page.waitForFunction((next) => window.innerWidth === next, width, { timeout: 10000 })
-      const folded = width === 1280
-      await page.waitForFunction(
-        (expected) =>
-          (document.querySelector('.we-bar-button[aria-label="引用文献"]')?.offsetParent === null) ===
-          expected,
-        folded,
-        { timeout: 5000 }
-      )
+      const folded = width === 1024
+      // The right column re-clamps after the resize and may animate, so the bar
+      // can fold and unfold on the way: wait until the state has held for 300ms.
+      await page.evaluate(async (expected) => {
+        const folded = () =>
+          document.querySelector('.we-bar-button[aria-label="引用文献"]')?.offsetParent === null
+        let since = performance.now()
+        const end = since + 5000
+        while (performance.now() < end) {
+          await new Promise((resolve) => requestAnimationFrame(resolve))
+          if (folded() !== expected) since = performance.now()
+          else if (performance.now() - since > 300) return
+        }
+      }, folded)
       assert.equal(
         await page.evaluate(
           () => document.querySelector('.we-bar-button[aria-label="引用文献"]')?.offsetParent === null

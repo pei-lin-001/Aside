@@ -665,18 +665,18 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
       )
     }
 
-    // 更多: with the right pane open at 1280 the last group does not fit, so it
+    // 更多: with the right pane open at 1024 the last group does not fit, so it
     // folds; the menu carries its buttons with the same glyph and name, and
     // choosing one runs the real button.
-    await page.setViewportSize({ width: 1280, height: 900 })
-    await page.waitForFunction(() => window.innerWidth === 1280, undefined, { timeout: 10000 })
+    await page.setViewportSize({ width: 1024, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 1024, undefined, { timeout: 10000 })
     await settledLayout(page)
     const fold = await page.evaluate(() => ({
       more: !document.querySelector('.we-bar-more').hidden,
       folded: document.querySelectorAll('.we-bar-group.is-folded').length,
       barHeight: document.querySelector('.we-bar').clientHeight
     }))
-    assert.equal(fold.more, true, '1280 右栏开着时没有出现「更多」')
+    assert.equal(fold.more, true, '1024 右栏开着时没有出现「更多」')
     assert.ok(fold.folded > 0, '「更多」出现了，却没有分组收起')
     await page.locator('.we-bar-more button').click()
     await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })

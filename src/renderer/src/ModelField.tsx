@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Select } from './Select'
 import { describeError } from '../../shared/errors'
 import { catalogEntryFacts } from '../../shared/providerCatalogIndex'
+import { defaultModelId } from './presets'
 import { fmtTokens } from './settings/charts/scale'
 import { failureIsMissingKey } from './settings/providerView'
 import { useChat } from './store'
@@ -11,10 +12,15 @@ interface Props {
   value: string
   onChange: (value: string) => void
   ariaLabel: string
+  /**
+   * Preset editing: a preset with no model must store the first known one, so
+   * the field never displays a model the request does not send.
+   */
+  autoPick?: boolean
 }
 
 /** Model ids come from the provider's own list; falls back to typing. */
-export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
+export function ModelField({ providerId, value, onChange, ariaLabel, autoPick }: Props) {
   const catalog = useChat((s) => s.catalogs[providerId])
   const error = useChat((s) => s.catalogError[providerId])
   const provider = useChat((s) => s.settings?.providers.find((item) => item.id === providerId))
@@ -31,6 +37,15 @@ export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
   // An endpoint whose model id is the reader's own (Azure's deployment name)
   // keeps the list as suggestions, but always takes typed text.
   const free = catalogEntryFacts(provider)?.freeModel === true
+
+  // A picker that displays its first row while the preset stores nothing is
+  // lying about what will be sent. Write that row back, once the list answers.
+  useEffect(() => {
+    if (!autoPick || free) return
+    const id = defaultModelId(known, value)
+    if (id) onChange(id)
+  }, [autoPick, free, known, value, onChange])
+
   if (known.length === 0 || free) {
     const listId = `model-list-${providerId}`
     return (
@@ -38,7 +53,7 @@ export function ModelField({ providerId, value, onChange, ariaLabel }: Props) {
         <input
           className="in"
           value={value}
-          placeholder={free ? '部署名' : 'model-id'}
+          placeholder={free ? '部署名' : '未选模型'}
           aria-label={ariaLabel}
           list={free && known.length ? listId : undefined}
           onChange={(event) => onChange(event.target.value)}

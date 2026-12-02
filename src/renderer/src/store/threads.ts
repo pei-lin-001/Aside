@@ -5,6 +5,7 @@ import { uid } from '../session'
 import * as tree from '../session'
 import { jumpTiming } from '../jumpWash'
 import { prefersReducedMotion } from '../motion.ts'
+import { rememberMargin } from './browse'
 import { reportError } from './notice'
 import { persist } from './persist'
 import type { SliceCreator, StoreGet, ThreadsSlice } from './types'
@@ -80,6 +81,7 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
       .find((thread) => thread.parentThreadId === parentThreadId && thread.nodeIds.length === 0)
     if (existing && !quote) {
       rememberFork(get(), existing.id)
+      rememberMargin(true)
       set({ focusThreadId: existing.id, marginOpen: true })
       return
     }
@@ -94,6 +96,7 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
     // The branch is opened to be typed in, so the bar opens with it: the
     // reader sees where the branch goes and the list it came from is one
     // click away (`←`), instead of the column appearing out of nowhere.
+    rememberMargin(true)
     set({ session: next, focusThreadId: threadId, marginOpen: true })
     persist(next)
   },
@@ -119,8 +122,10 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
   focus(threadId) {
     const { session, focusThreadId } = get()
     // Entering a branch is an act on the bar: it opens for it, so the reader
-    // can see where the branch sits and step back out to the list.
+    // can see where the branch sits and step back out to the list. Any door
+    // writes the same memory: the header toggle is not the only one.
     const opened = threadId ? { marginOpen: true } : {}
+    if (threadId) rememberMargin(true)
     if (!session) {
       set({ focusThreadId: threadId, ...opened })
       return

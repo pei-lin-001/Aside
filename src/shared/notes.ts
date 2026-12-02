@@ -130,6 +130,28 @@ export function visibleNoteRows(
 }
 
 /**
+ * One line as it reads in a list: link text without its target, markdown marks
+ * off. A note keeps the markdown it was written in; a row of the list is prose,
+ * so an `aside://` link must not be printed as its own source.
+ */
+function plainLine(line: string): string {
+  return line
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<(?:https?|aside):\/\/[^>]*>/gi, '')
+    .replace(/(?:https?|aside):\/\/\S+/gi, '')
+    .replace(/`+([^`]*)`+/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/(^|[\s（(])\*([^*\n]+)\*(?=$|[\s）)。，,])/g, '$1$2')
+    .replace(/(^|[\s（(])_([^_\n]+)_(?=$|[\s）)。，,])/g, '$1$2')
+    .replace(/\\([\\`*_{}\[\]()#+\-.!>])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
  * The words on a note's first visible line, with the markdown marks that only
  * mean something once it is typeset removed. Fences carry no words, and so does
  * neither form of the reader's own marks: a highlight is its words, not its
@@ -143,7 +165,7 @@ function plainLines(text: string): string[] {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith('```') && !line.startsWith('~~~'))
-    .map((line) => line.replace(/^[>#*+\-\s]+/, '').trim())
+    .map((line) => plainLine(line).replace(/^[>#*+\-\s]+/, '').trim())
     .filter(Boolean)
 }
 

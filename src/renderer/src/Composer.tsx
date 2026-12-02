@@ -43,7 +43,8 @@ import { SwapIcon } from './SwapIcon'
 import { ThinkSelect } from './ThinkSelect'
 import { permissionFor } from './permission'
 import { PERMISSION_LABELS, PERMISSION_MODES } from '../../shared/permissions'
-import { presetFor, usesMainPreset } from './presets'
+import { presetFor, presetGap, usesMainPreset } from './presets'
+import { openSettingsOn } from './openSettings'
 import { activeRunForThread } from './streamRuns'
 import { useChat } from './store'
 
@@ -119,6 +120,7 @@ export function Composer({
   const setThinking = useChat((s) => s.setThinking)
   const ensureModelMeta = useChat((s) => s.ensureModelMeta)
   const openSettings = useChat((s) => s.setSettingsOpen)
+  const openProviderSettings = useChat((s) => s.openProviderSettings)
   const notify = useChat((s) => s.notify)
 
   const preset =
@@ -141,6 +143,12 @@ export function Composer({
   const provider: Provider | undefined = settings?.providers.find(
     (item) => item.id === preset?.providerId
   )
+  // The stored key of this composer's provider: readiness is a fact about the
+  // preset, not about the window.
+  const keyStatus = useChat((s) => (preset ? s.keyStatus[preset.providerId] : undefined))
+  // A preset that cannot send yet says so before the reader types, not after
+  // the first question fails. Each gap has one page that fixes it.
+  const gap = presetGap(preset, provider, keyStatus)
   // null means the endpoint said nothing; undefined means the answer is still
   // in flight. Both are "unknown", which lets the server decide.
   const meta = useChat((s) =>
@@ -254,6 +262,8 @@ export function Composer({
   }
 
   const submit = () => {
+    // An unusable preset cannot send: the foot offers its one fix instead.
+    if (gap) return
     // Pending attachments cannot be sent yet (their bytes are not read), while
     // a tray of quotes alone is a question the model can answer.
     if (streaming || reading || (!text.trim() && !refs.length && !quotes.length)) return
@@ -288,6 +298,12 @@ export function Composer({
       setAttachments((current) => (current.length ? current : draftAttachments))
       restoreQuotes(owner, draftQuotes)
     })
+  }
+
+  const goToSetup = () => {
+    if (!gap) return
+    if (gap.kind === 'key') openProviderSettings(gap.providerId)
+    else openSettingsOn('presets')
   }
 
   return (
@@ -409,6 +425,8 @@ export function Composer({
                 <Select
                   variant="quiet"
                   ariaLabel="这次回答使用哪个模型"
+                  icon={<Icon name="sliders" size="sm" />}
+                  title={`模型：${preset?.name || preset?.model || '未选模型'}`}
                   value={preset?.id ?? ''}
                   options={settings.presets.map((item) => ({
                     value: item.id,
@@ -435,6 +453,8 @@ export function Composer({
                   <Select
                     variant="quiet"
                     ariaLabel="权限模式"
+                    icon={<Icon name="settings" size="sm" />}
+                    title={`权限：${PERMISSION_LABELS[permission]}`}
                     value={permission}
                     options={PERMISSION_MODES.map((mode) => ({
                       value: mode,
@@ -452,17 +472,27 @@ export function Composer({
           </div>
           {/* One disc, two states: the glyph crosses over and the colour
               follows, so a run starting looks like the same button changing
-              rather than one button replacing another. */}
-          <button
-            type="button"
-            className={`send${streaming ? ' send-stop' : ''}`}
-            onClick={streaming ? () => stop(threadId) : submit}
-            disabled={!streaming && (reading || (!text.trim() && !refs.length && !quotes.length))}
-            aria-label={streaming ? '停止生成' : '发送'}
-            data-name={streaming ? '停止生成' : '发送'}
-          >
-            <SwapIcon from="send" to="stop" swapped={streaming} />
-          </button>
+              rather than one button replacing another. An unusable preset
+              takes the disc's place instead: a state, and its one door. */}
+          {gap && !streaming ? (
+            <div className="composer-unready">
+              <span className="composer-unready-label">未配置模型</span>
+              <button type="button" className="btn btn-secondary" onClick={goToSetup}>
+                去设置
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={`send${streaming ? ' send-stop' : ''}`}
+              onClick={streaming ? () => stop(threadId) : submit}
+              disabled={!streaming && (reading || (!text.trim() && !refs.length && !quotes.length))}
+              aria-label={streaming ? '停止生成' : '发送'}
+              data-name={streaming ? '停止生成' : '发送'}
+            >
+              <SwapIcon from="send" to="stop" swapped={streaming} />
+            </button>
+          )}
         </div>
       </div>
       <StatsLine threadId={threadId} />

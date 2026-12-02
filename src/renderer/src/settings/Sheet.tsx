@@ -1,5 +1,6 @@
-import { useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { useDismiss } from '../dismiss'
+import { takeSettingsPage } from '../openSettings'
 import { pressIsBackdrop } from '../transient'
 import { Icon } from '../icons/Icon'
 import type { IconName } from '../icons/icons'
@@ -62,6 +63,14 @@ export function SettingsSheet({ page, onPage }: Props) {
   const open = useChat((s) => s.settingsOpen)
   const current = PAGES.find((item) => item.id === page) ?? PAGES[0]
   const sheet = useRef<HTMLDivElement>(null)
+
+  // A caller that opened the sheet for one page (the composer's 去设置) says so
+  // before the open; the sheet reads it once and leaves its own page thereafter.
+  useEffect(() => {
+    if (!open) return
+    const requested = takeSettingsPage()
+    if (requested && requested !== page) onPage(requested)
+  }, [open, page, onPage])
 
   // The sheet is a modal, not a popover: a press on the paper behind it closes
   // it, and so does Escape — unless a picker inside it is open, because that

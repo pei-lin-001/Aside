@@ -22,6 +22,7 @@ import {
   STOCK_URLS,
   THINKING_FORMAT_LABELS,
   hostOf,
+  keyRequired,
   keyState,
   needsKey,
   providerFromCatalog,
@@ -212,10 +213,15 @@ export function ProvidersPage() {
                         {KIND_LABELS[provider.kind]} · {hostOf(provider.baseURL)}
                       </span>
                     </span>
-                    <span className={`key-state is-${state}`}>
-                      <span className="key-dot" aria-hidden="true" />
-                      {KEY_STATE_LABELS[state]}
-                    </span>
+                    {/* A local endpoint takes no key, so there is no state to
+                        report: a dot and 「未填 Key」 would ask for something
+                        the provider does not want. */}
+                    {keyRequired(provider) && (
+                      <span className={`key-state is-${state}`}>
+                        <span className="key-dot" aria-hidden="true" />
+                        {KEY_STATE_LABELS[state]}
+                      </span>
+                    )}
                   </>
                 }
               >

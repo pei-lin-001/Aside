@@ -30,13 +30,20 @@ import { useChat } from './store'
 const MIN = 330
 const MAX = 800
 /**
- * What a window must still hold beside the rail: a document keeps its reading
+ * What the window must still hold beside the rail: a document keeps its reading
  * page (the sheet has its own padding on top), a conversation its own column.
- * With a document open the right column gives way first, so the middle column
- * is never the one that gets squeezed to nothing.
+ * The rail's width is measured on top of this, so the middle column keeps its
+ * share whether the rail is there or folded. With a document open the right
+ * column gives way first, so the middle column is never squeezed to nothing.
  */
 const FILE_RESERVE = 700
-const PAGE_RESERVE = 480
+const CONVERSATION_RESERVE = 350
+
+/** The rail's share of the row right now; a folded rail is not in the row. */
+function railWidth(open: boolean): number {
+  if (!open) return 0
+  return document.querySelector('.rail')?.getBoundingClientRect().width ?? 0
+}
 
 /** Stable empties, so a closed margin never hands React a new array. */
 const NO_THREADS: Thread[] = []
@@ -75,6 +82,7 @@ export function Margin() {
   const known = useChat((s) => Boolean(s.focusThreadId && s.session?.threads[s.focusThreadId]))
   const focus = useChat((s) => s.focus)
   const marginOpen = useChat((s) => s.marginOpen)
+  const railOpen = useChat((s) => s.railOpen)
   const setMarginOpen = useChat((s) => s.setMarginOpen)
   const setConvoOpen = useChat((s) => s.setConvoOpen)
   const openFile = useChat((s) => s.openFile)
@@ -150,8 +158,8 @@ export function Margin() {
     useShallow((s) => (s.session && asideId ? inheritedNodes(s.session, asideId) : NO_NODES))
   )
   // A width remembered from a wider window must not squeeze the main column.
-  // The reserve follows the view: opening a document (a file or a manuscript)
-  // takes room back from the conversation column instead of from the page.
+  // The rail is subtracted too: at 900px a 220px rail plus a 350px conversation
+  // leaves the right column 330, not the 420 the window alone would allow.
   const clampWidth = useCallback(
     (value: number) =>
       Math.min(
@@ -161,11 +169,14 @@ export function Margin() {
           Math.max(
             MIN,
             window.innerWidth -
-              (view.kind === 'file' || view.kind === 'manuscript' ? FILE_RESERVE : PAGE_RESERVE)
+              railWidth(railOpen) -
+              (view.kind === 'file' || view.kind === 'manuscript'
+                ? FILE_RESERVE
+                : CONVERSATION_RESERVE)
           )
         )
       ),
-    [view.kind]
+    [view.kind, railOpen]
   )
   const [width, setWidth] = useState(() => {
     const stored = Number(localStorage.getItem('marginWidth'))
@@ -191,8 +202,10 @@ export function Margin() {
     panel: treeNode
   })
 
-  // The window and the view can take room away after the width was chosen; the
-  // column shrinks with them, up to the window's own limit, never below MIN.
+  // The window, the rail and the view can take room away after the width was
+  // chosen; the column shrinks with them, up to the window's own limit, never
+  // below MIN. `clampWidth` changes when the rail folds, so unfolding it at a
+  // narrow window clamps an already-open column on the same pass.
   useEffect(() => {
     const fit = () => setWidth((current) => clampWidth(current))
     fit()

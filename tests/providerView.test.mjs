@@ -4,6 +4,7 @@ import test from 'node:test'
 import { normalizeProvider } from '../src/shared/providerConfig.ts'
 import {
   CUSTOM_PROVIDER,
+  KEY_STATE_LABELS,
   KIND_LABELS,
   STOCK_URLS,
   failureIsMissingKey,
@@ -89,11 +90,13 @@ test('目录实例互不共享 thinking 对象', () => {
   assert.equal(providerFromCatalog(catalogEntryById('deepseek'), 'b').thinking.format, 'deepseek')
 })
 
-test('Key 状态：已保存可用 / 需重新保存 / 未保存', () => {
+test('Key 状态：已保存可用 / 需重新保存 / 未填 Key', () => {
   assert.equal(keyState({ saved: true, usable: true }), 'ok')
   assert.equal(keyState({ saved: true, usable: false }), 'stale')
   assert.equal(keyState({ saved: false, usable: false }), 'missing')
   assert.equal(keyState(undefined), 'missing')
+  // Missing a key is a state the row names, not a failed save.
+  assert.equal(KEY_STATE_LABELS.missing, '未填 Key')
 })
 
 test('没保存 Key 时取不到列表是提示，不是报错；本机 Ollama 例外', () => {

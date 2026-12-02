@@ -3488,6 +3488,22 @@ button.branch-doc:hover {
   cursor: not-allowed;
 }
 
+/* A preset that cannot send yet: a state and its one door, in the send disc's
+   place. The line keeps the foot's height, so nothing jumps when the reader
+   comes back from settings with a working model. */
+.composer-unready {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.composer-unready-label {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
 /* Stop keeps the same disc but turns into a soft danger tint with a danger
    glyph: a destructive action does not deserve a solid red fill (§六). */
 .send-stop {
@@ -3645,6 +3661,18 @@ button.branch-doc:hover {
   flex: 0 0 auto;
   color: var(--ink-3);
   transition: transform var(--motion-quick) var(--ease-spring-quick);
+}
+
+/* A picker's own glyph, inside its button. The composer keeps the glyph and
+   drops only the word in a narrow column, so one control stays one button. */
+.select-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--ink-3);
+  transition: color var(--motion-instant) var(--ease-out);
+}
+.select-quiet .select-button:hover .select-icon {
+  color: var(--ink);
 }
 .select-button[aria-expanded='true'] .select-chevron {
   transform: rotate(180deg);
@@ -3855,6 +3883,7 @@ button.branch-doc:hover {
 .select-quiet .select-button {
   height: var(--ctl-sm);
   padding: 0 6px 0 7px;
+  gap: var(--icon-gap);
   border-color: transparent;
   border-radius: 999px;
   background: transparent;
@@ -3872,6 +3901,27 @@ button.branch-doc:hover {
   background: var(--fill-active);
   box-shadow: none;
   color: var(--ink);
+}
+
+/* A narrow composer foot keeps the three pickers as glyph-only buttons. A
+   half-cut label (「⌄工 ⌄」) is neither readable nor a button the reader can
+   aim at; here each control is the same 26px circle it was, with its name in
+   the hover title and its full word one press away in the menu. */
+@container (max-width: 400px) {
+  .composer-picks .select-quiet .select-button {
+    width: var(--ctl-sm);
+    height: var(--ctl-sm);
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+  }
+  .composer-picks .select-quiet .select-value,
+  .composer-picks .select-quiet .select-chevron {
+    display: none;
+  }
+  .composer-picks .think-pick .select-quiet .select-button {
+    padding: 0;
+  }
 }
 
 /* --- margin panel --------------------------------------------------------- */
@@ -8605,6 +8655,17 @@ button.branch-group-head:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/* The count of unaccepted suggestions sits under the formats, past a hairline:
+   it is about the file's content, not one more format to pick. */
+.manuscript-export-pending {
+  margin: 6px 0 0;
+  padding: 7px 8px 0;
+  border-top: 1px solid var(--hair);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
 /* The editor is a column of its own (`writing/editor/editor.css`): the view
    gives it everything below the head and never wraps it in a scroller. */
 .manuscript-body {
@@ -8618,6 +8679,13 @@ button.branch-group-head:focus-visible {
   flex: 1;
   min-height: 0;
   display: flex;
+}
+
+/* A comparison takes the page: the editor stays mounted underneath (so 返回
+   restores its place and undo history) but must not also be on screen. The
+   flex display above would otherwise beat the `hidden` attribute. */
+.manuscript-mount[hidden] {
+  display: none;
 }
 
 .manuscript-scroll {
@@ -8655,17 +8723,6 @@ button.branch-group-head:focus-visible {
 .manuscript-problems {
   flex: 0 0 auto;
   max-width: calc(var(--col) + 64px);
-/* The count of unaccepted suggestions sits under the formats, past a hairline:
-   it is about the file's content, not one more format to pick. */
-.manuscript-export-pending {
-  margin: 6px 0 0;
-  padding: 7px 8px 0;
-  border-top: 1px solid var(--hair);
-  font-size: var(--fs-2xs);
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
   margin: 8px auto;
   padding: 8px 16px;
   border-radius: var(--r-sm);
@@ -8681,13 +8738,6 @@ button.branch-group-head:focus-visible {
 /* 引用: the picker is a small sheet over the page, not a page of its own. */
 .reference-scrim {
   position: fixed;
-/* A comparison takes the page: the editor stays mounted underneath (so 返回
-   restores its place and undo history) but must not also be on screen. The
-   flex display above would otherwise beat the `hidden` attribute. */
-.manuscript-mount[hidden] {
-  display: none;
-}
-
   inset: 0;
   z-index: 70;
   display: grid;
@@ -8852,6 +8902,10 @@ button.branch-group-head:focus-visible {
    as any other — the file's name, then the project — with a spinner while it
    runs and the reason in the second line when it stopped. */
 .manuscript-importing-main {
+  min-width: 0;
+}
+
+.manuscript-importing-name {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -8869,6 +8923,19 @@ button.branch-group-head:focus-visible {
   line-height: 1.4;
   color: var(--danger);
 }
+.manuscript-importing-reason:empty {
+  display: none;
+}
+
+/* A failed import is the only row whose × must be visible without hovering:
+   the reason is on this row, so the way to clear it is too. The row's data
+   moves over the way it does on hover, so the × never sits on the project. */
+.manuscript-importing[data-import-state='failed'] .library-row-acts {
+  opacity: 1;
+}
+.manuscript-importing[data-import-state='failed'] .library-projects {
+  transform: translateX(-32px);
+}
 
 /* ---------------------------------------------------------------------------
    文稿的历史：版本列表与只读比较。
@@ -8883,6 +8950,11 @@ button.branch-group-head:focus-visible {
 --------------------------------------------------------------------------- */
 
 .manuscript-history {
+  flex: 0 0 auto;
+}
+
+/* 导入 Word sits beside 新建文稿; both are quiet until looked at. */
+.manuscript-import-button {
   flex: 0 0 auto;
 }
 
@@ -8911,10 +8983,6 @@ button.branch-group-head:focus-visible {
   color: var(--ink-3);
 }
 
-  min-width: 0;
-}
-
-.manuscript-importing-name {
 .history-days {
   display: flex;
   flex-direction: column;
@@ -8923,19 +8991,6 @@ button.branch-group-head:focus-visible {
 
 .history-day-label {
   margin: 0;
-.manuscript-importing-reason:empty {
-  display: none;
-}
-
-/* A failed import is the only row whose × must be visible without hovering:
-   the reason is on this row, so the way to clear it is too. The row's data
-   moves over the way it does on hover, so the × never sits on the project. */
-.manuscript-importing[data-import-state='failed'] .library-row-acts {
-  opacity: 1;
-}
-.manuscript-importing[data-import-state='failed'] .library-projects {
-  transform: translateX(-32px);
-}
   padding: 6px 8px 2px;
   font-family: var(--ui);
   font-size: var(--fs-2xs);
@@ -8953,11 +9008,6 @@ button.branch-group-head:focus-visible {
   padding: 4px 8px;
   border-radius: var(--r-sm);
   font-family: var(--ui);
-/* 导入 Word sits beside 新建文稿; both are quiet until looked at. */
-.manuscript-import-button {
-  flex: 0 0 auto;
-}
-
   font-size: var(--fs-2xs);
   color: var(--ink-2);
   text-align: left;
@@ -8968,6 +9018,12 @@ button.branch-group-head:focus-visible {
 .history-row:focus-visible {
   background: var(--fill-hover);
   color: var(--ink);
+}
+
+.history-row-when {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
 }
 
 .history-row-time {
@@ -8982,7 +9038,9 @@ button.branch-group-head:focus-visible {
 /* The change since the version below: data, and only the direction carries
    meaning, so the colour is the smallest possible signal. */
 .history-row-delta {
+  justify-self: end;
   font-variant-numeric: tabular-nums;
+  text-align: right;
   color: var(--ink-3);
 }
 .history-row-delta[data-delta='up'] {
@@ -9020,12 +9078,6 @@ button.branch-group-head:focus-visible {
   margin: 0 auto;
   padding: 8px 0 4px;
 }
-.history-row-when {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
 
 .history-back {
   display: flex;
@@ -9038,9 +9090,7 @@ button.branch-group-head:focus-visible {
   font-size: var(--fs-2xs);
   color: var(--ink-2);
   transition: background var(--motion-instant) var(--ease-out),
-  justify-self: end;
     color var(--motion-instant) var(--ease-out);
-  text-align: right;
 }
 .history-back:hover {
   background: var(--fill-active);
@@ -9050,12 +9100,19 @@ button.branch-group-head:focus-visible {
 .history-compare-when {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   overflow: hidden;
   white-space: nowrap;
   font-family: var(--ui);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-xs);
   color: var(--ink-2);
+}
+
+.history-compare-reason {
+  color: var(--ink-3);
 }
 
 .history-restore {
@@ -9100,9 +9157,6 @@ button.branch-group-head:focus-visible {
 .history-block-ins {
   background: var(--accent-wash);
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
   padding-left: 8px;
 }
 
@@ -9111,10 +9165,6 @@ button.branch-group-head:focus-visible {
   text-decoration: line-through;
   text-decoration-thickness: 1px;
   background: var(--danger-wash);
-.history-compare-reason {
-  color: var(--ink-3);
-}
-
   padding-left: 8px;
 }
 
@@ -9126,27 +9176,6 @@ button.branch-group-head:focus-visible {
   text-indent: 0;
 }
 
-/* --- calm ----------------------------------------------------------------
-   The one place reduced motion is decided, declared last so nothing above can
-   out-order it. Calm is not stillness: travel, scale, height and every loop
-   are dropped, and what remains is the short fade that still tells a reader
-   something changed. `transition-property` is narrowed rather than the
-   duration zeroed, because a zeroed duration would take that fade with it.
-   An element that must keep its own reduced-motion form says so above; these
-   rules only add to it.
--------------------------------------------------------------------------- */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-property: opacity, background-color, color, border-color, box-shadow,
-      outline-color, fill, stroke, stroke-width !important;
-    transition-duration: var(--motion-content) !important;
-    transition-timing-function: var(--ease-out) !important;
-  }
-}
 /* 改写 ─────────────────────────────────────────────────────────────────────
    The request row over a selected passage, and the states a rewrite reports at
    the same place. It is a surface raised off the page, not a line drawn on it:
@@ -9233,3 +9262,24 @@ button.branch-group-head:focus-visible {
   color: var(--danger);
 }
 
+/* --- calm ----------------------------------------------------------------
+   The one place reduced motion is decided, declared last so nothing above can
+   out-order it. Calm is not stillness: travel, scale, height and every loop
+   are dropped, and what remains is the short fade that still tells a reader
+   something changed. `transition-property` is narrowed rather than the
+   duration zeroed, because a zeroed duration would take that fade with it.
+   An element that must keep its own reduced-motion form says so above; these
+   rules only add to it.
+-------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-property: opacity, background-color, color, border-color, box-shadow,
+      outline-color, fill, stroke, stroke-width !important;
+    transition-duration: var(--motion-content) !important;
+    transition-timing-function: var(--ease-out) !important;
+  }
+}

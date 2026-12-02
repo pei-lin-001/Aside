@@ -171,6 +171,7 @@ export function PresetsPage() {
                       providerId={preset.providerId}
                       value={preset.model}
                       ariaLabel={`${preset.name} 的模型 id`}
+                      autoPick
                       onChange={(model) => setPreset(preset.id, { model })}
                     />
                   </Field>

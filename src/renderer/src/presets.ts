@@ -1,6 +1,9 @@
 import type { ErrorAction } from '../../shared/errors'
 import type { Notice } from '../../shared/notice'
-import type { Preset, Session, Settings, Thread } from '../../shared/types'
+import type { KeyStatus, Preset, Provider, Session, Settings, Thread } from '../../shared/types'
+// The suffix is what Node needs to load this module in a test; `providerView`
+// is pure (no React), so a pure module may depend on it.
+import { keyRequired } from './settings/providerView.ts'
 
 /**
  * Which preset a thread uses, from its own row alone.
@@ -42,6 +45,45 @@ export function resolveThinking(
 ): string {
   const thread = session.threads[threadId]
   return thread?.thinking ?? resolvePreset(session, settings, threadId)?.thinking ?? ''
+}
+
+/**
+ * Why the preset in this composer cannot send yet, or null when it can. These
+ * are the two things the composer's foot can point at — a key that is not
+ * there, or a model id that was never chosen — and each has one page that
+ * fixes it.
+ *
+ * A loopback endpoint answers without a key (`keyStatus` marks it usable), so
+ * it is not a gap even for a protocol that normally takes one — including a
+ * provider that was just added and has no stored status yet.
+ */
+export type PresetGap = { kind: 'key'; providerId: string } | { kind: 'model' }
+
+export function presetGap(
+  preset: Preset | undefined,
+  provider: Provider | undefined,
+  status: KeyStatus | undefined
+): PresetGap | null {
+  if (!preset) return null
+  if (!provider) return { kind: 'model' }
+  if (!preset.model.trim()) return { kind: 'model' }
+  if (keyRequired(provider) && !status?.usable)
+    return { kind: 'key', providerId: provider.id }
+  return null
+}
+
+/**
+ * The model a field saves once its provider's list has answered: the id the
+ * reader already chose, or the first known one. The field shows that first row,
+ * so the preset has to store it too — a control may never display a model the
+ * request does not use.
+ *
+ * Null means "nothing to change": the list is empty, or the field already has
+ * a value of its own.
+ */
+export function defaultModelId(known: readonly { id: string }[], value: string): string | null {
+  if (value.trim() || !known.length) return null
+  return known[0].id
 }
 
 /**

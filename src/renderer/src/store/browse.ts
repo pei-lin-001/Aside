@@ -34,6 +34,20 @@ export function initialMarginOpen(): boolean {
 }
 
 /**
+ * The bar's remembered state, written by every path that opens or closes it.
+ * The header toggle is not the only door — an answer's ⑂, a passage's aside and
+ * a branch row all open the same column — and a reader who quit with it open
+ * meant to find it open again, whichever door they used.
+ */
+export function rememberMargin(open: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(MARGIN_KEY, open ? 'open' : 'closed')
+  } catch {
+    // The bar still works for this window; only the memory is lost.
+  }
+}
+
+/**
  * The two overlays over the rail and the page, and the rail's own fold.
  *
  * They live in the store rather than in a component because a path click can
@@ -99,11 +113,7 @@ export const browseSlice: SliceCreator<BrowseSlice> = (set, get) => ({
     // cannot disagree about an empty box.
     if (!open && get().focusThreadId) get().focus(null)
     set({ marginOpen: open, ...(open ? {} : { focusThreadId: null }) })
-    try {
-      globalThis.localStorage?.setItem(MARGIN_KEY, open ? 'open' : 'closed')
-    } catch {
-      // Still works for this window; only the memory is lost.
-    }
+    rememberMargin(open)
   },
 
   toggleMargin() {

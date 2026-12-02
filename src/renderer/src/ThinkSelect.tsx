@@ -73,13 +73,21 @@ export function ThinkSelect({
   }, [meta, value, onChange])
 
   let control = null
+  // The composer's glyph belongs inside the button, so a narrow column can
+  // drop the level's word and keep one control — not a glyph beside an empty
+  // pill. The settings rows keep their label outside, where there is room.
+  let glyphInside = false
   if (meta?.values) {
     const values = ['', ...meta.values]
+    const level = value === '' ? '默认' : (LABELS[value] ?? value)
+    glyphInside = Boolean(icon)
     control = (
       <div className="think-control">
         <Select
           variant={variant}
           ariaLabel={ariaLabel ?? label ?? '思考等级'}
+          {...(icon ? { icon } : {})}
+          {...(icon ? { title: `${ariaLabel ?? label ?? '思考'}：${level}` } : {})}
           value={value}
           options={values.map((item) => ({
             value: item,
@@ -143,7 +151,7 @@ export function ThinkSelect({
 
   if (!control) return null
 
-  if (icon)
+  if (icon && !glyphInside)
     return (
       <div className="think-pick">
         <span className="think-glyph" aria-hidden="true">
@@ -152,6 +160,8 @@ export function ThinkSelect({
         {control}
       </div>
     )
+
+  if (glyphInside) return <div className="think-pick">{control}</div>
 
   return label ? (
     <div className="think-pick">

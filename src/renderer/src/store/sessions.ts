@@ -1,5 +1,6 @@
 import { docKey, sessionProjectId } from '../../../shared/docRef'
-import type { DocRef } from '../../../shared/types'
+import type { DocRef, NoteSummary, Session } from '../../../shared/types'
+import { hasDraftForSession } from '../composerDraft'
 import * as tree from '../session'
 import { forgetSession, parkSession, runsOfSession, writeRunSession } from '../streamRuns'
 import { openFirst } from './boot'
@@ -19,6 +20,99 @@ const cancelledLoads = new Set<string>()
 /** A delete won the race against an in-flight open of the same conversation. */
 export function cancelPendingOpen(id: string): void {
   cancelledLoads.add(id)
+}
+
+/**
+ * The blank conversation this scope already has, if any: pressing 新对话 twice
+ * means "the empty conversation", not two of them.
+ *
+ * Emptiness is read from the session itself, never guessed from the rail's
+ * metadata — a title says nothing about messages. Only the same scope counts:
+ * a project's blank conversation is not the loose one's. A draft, a quote or a
+ * note naming the conversation makes it non-empty: there are the reader's own
+ * words or a way back to them in it.
+ */
+async function blankConversation(
+  get: StoreGet,
+  projectId: string | undefined
+): Promise<string | null> {
+  const state = get()
+  const inScope = (scope: string | undefined) => scope === projectId
+  const listed = new Set(state.sessions.map((meta) => meta.id))
+  const order = state.sessions
+    .filter((meta) => inScope(meta.projectId) && !meta.doc)
+    .map((meta) => meta.id)
+  const open = state.session
+  // The open slot can name a conversation that was just deleted (the last row
+  // removed, a project removed under it): only a listed one is a candidate.
+  if (open && listed.has(open.id) && inScope(sessionProjectId(open)) && !open.doc)
+    order.unshift(open.id)
+
+  let notes: NoteSummary[] | null = null
+  for (const id of new Set(order)) {
+    if (hasDraftForSession(id)) continue
+    if (runsOfSession(state.runs, id).length) continue
+    let session = state.session?.id === id ? state.session : null
+    if (!session) {
+      try {
+        session = await window.api.loadSession(id)
+      } catch {
+        // A file that cannot be read is not a known-empty conversation.
+        continue
+      }
+    }
+    if (!session || !tree.isEmptyConversation(session)) continue
+    if (!notes) {
+      try {
+        notes = await window.api.listNotes()
+      } catch {
+        // Cannot prove the note list does not name it: treat as "not blank".
+        return null
+      }
+    }
+    if (notes.some((note) => note.sessionId === id)) continue
+    return id
+  }
+  return null
+}
+
+/**
+ * The conversation a switch left behind, when it was only its own file: no
+ * message, no aside, no draft, no note naming it. Starting a project from the
+ * blank conversation the app opened with must not leave that blank row on the
+ * rail — it is not a place the reader can come back to.
+ *
+ * Read once more before deleting: the reader may have switched back while the
+ * note list was being read.
+ */
+async function dropLeftBehind(
+  set: StoreSet,
+  get: StoreGet,
+  previous: Session | null
+): Promise<void> {
+  if (!previous) return
+  if (get().session?.id === previous.id) return
+  if (!tree.isEmptyConversation(previous)) return
+  if (hasDraftForSession(previous.id)) return
+  if (runsOfSession(get().runs, previous.id).length) return
+  try {
+    const notes = await window.api.listNotes()
+    if (notes.some((note) => note.sessionId === previous.id)) return
+  } catch {
+    // Without the note list there is no proof it is empty: keep it.
+    return
+  }
+  if (get().session?.id === previous.id) return
+  // A save still queued would write the file back after the delete.
+  cancelPendingOpen(previous.id)
+  cancelSessionSave(previous.id)
+  try {
+    await savesSettled()
+    await window.api.deleteSession(previous.id)
+    set({ sessions: await window.api.listSessions() })
+  } catch (error) {
+    reportError(error, { what: '删除空对话' })
+  }
 }
 
 /**
@@ -140,6 +234,14 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
   },
 
   async newSession(projectId, options) {
+    // Same scope, already blank: 新对话 is a request to be in that conversation,
+    // and it already is. Switching back to it is the whole action.
+    const blank = await blankConversation(get, projectId)
+    if (blank) {
+      if (get().session?.id !== blank) await get().openSession(blank, { quiet: true })
+      return
+    }
+    const previous = get().session
     // A running conversation is parked, never stopped: it keeps streaming in
     // the background and the reader can come back to it.
     switchSeq += 1
@@ -165,6 +267,9 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       reportError(error, { what: '读取对话列表' })
     }
     get().updateSettings({ activeSessionId: session.id })
+    // The conversation this one replaced may have been a blank start of its
+    // own (a project opened from it, for example): let it go.
+    await dropLeftBehind(set, get, previous)
   },
 
   async openSession(id, options) {

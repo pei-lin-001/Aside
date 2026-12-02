@@ -327,18 +327,24 @@ export function describeError(input: unknown, context: ErrorContext = {}): Descr
   // when the envelope did not carry one. undici keeps the reason in `cause`.
   const detail = detected.message ?? causeDetail(input) ?? text
 
-  // fs first: an ENOENT with an HTTP-looking path is still a file error.
+  // A connection that never left the machine is a network fact, whatever code
+  // its cause carries: a sandboxed `fetch failed` reports EPERM/EACCES, and
+  // reading that as a file permission sends the reader to fix the wrong thing.
+  const connectFailure =
+    NETWORK_TEXT.test(text) ||
+    (detected.code !== undefined && NETWORK_CODES.includes(detected.code))
+  if (connectFailure) {
+    if (TIMEOUT.test(text) || /^ETIMEDOUT$/.test(detected.code ?? ''))
+      return withDetail({ text: `${name} 响应超时` }, detail)
+    return withDetail({ text: `连不上 ${name}，检查网络或地址` }, detail)
+  }
+
+  // fs next: an ENOENT with an HTTP-looking path is still a file error.
   if (detected.code && FS_TEXT[detected.code])
     return withDetail({ text: FS_TEXT[detected.code] }, text)
 
-  if (detected.code && NETWORK_CODES.includes(detected.code)) {
-    if (TIMEOUT.test(detected.code)) return withDetail({ text: `${name} 响应超时` }, detail)
-    return withDetail({ text: `连不上 ${name}，检查网络或地址` }, detail)
-  }
   if (TIMEOUT.test(text) || /^ETIMEDOUT$/.test(detected.code ?? ''))
     return withDetail({ text: `${name} 响应超时` }, detail)
-  if (NETWORK_TEXT.test(text))
-    return withDetail({ text: `连不上 ${name}，检查网络或地址` }, detail)
 
   // Advice the status alone cannot give: the message names the real problem.
   if (CONTEXT_LENGTH.test(text))

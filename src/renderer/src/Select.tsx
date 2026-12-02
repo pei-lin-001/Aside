@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
 import { MOTION } from './motion'
@@ -24,6 +24,14 @@ interface Props {
    * (a catalog with hundreds of models); typing picks, arrows still walk.
    */
   searchable?: boolean
+  /**
+   * A glyph before the label. The composer passes one so a narrow column can
+   * keep the button and drop only the word; a control with no icon never
+   * collapses (a bare chevron would say nothing).
+   */
+  icon?: ReactNode
+  /** The hover name; the aria-label stays the control's own name. */
+  title?: string
 }
 
 interface Anchor {
@@ -79,7 +87,9 @@ export function Select({
   onChange,
   ariaLabel,
   variant = 'field',
-  searchable = false
+  searchable = false,
+  icon,
+  title
 }: Props) {
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -203,6 +213,7 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}
+        {...(title ? { title } : {})}
         // One click, both halves: an open popup closes, a closed one opens. The
         // press that preceded it was inside the trigger, so nothing closed it
         // first and this click is the only thing that changes the state.
@@ -213,6 +224,11 @@ export function Select({
           openMenu()
         }}
       >
+        {icon && (
+          <span className="select-icon" aria-hidden="true">
+            {icon}
+          </span>
+        )}
         <SelectValue label={selected?.label ?? '—'} />
         <Icon name="chevron" size="sm" className="select-chevron" />
       </button>
