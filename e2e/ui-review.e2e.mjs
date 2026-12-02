@@ -16,7 +16,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { frames, launchApp, settled, switchTo } from './harness.mjs'
+import { act, launchApp, settle, switchTo } from './harness.mjs'
 import { seedTour, TOUR } from './tourFixtures.mjs'
 
 /** A launch on the tour's own library, in the light theme. */
@@ -36,8 +36,9 @@ async function atSize(page, width, height) {
   await page.waitForFunction(([w, h]) => window.innerWidth === w && window.innerHeight === h, [width, height], {
     timeout: 10000
   })
-  await frames(page, 3)
-  await page.waitForTimeout(250)
+  // A resize re-lays the rail, the columns and the paper out; settle waits for
+  // that layout and the springs it starts, instead of for a guess.
+  await settle(page)
 }
 
 /** The conversation with two branches: enough rounds for the rail, a title, prose. */
@@ -49,27 +50,27 @@ async function openBranch(page) {
     const scroller = document.querySelector('.pane-scroll')
     if (scroller) scroller.scrollTop = 0
   })
-  await frames(page, 2)
+  // The pointer into the conversation is what reveals the jump rail; settle
+  // waits for the fade once the pointer is there.
   await page.mouse.move(700, 320)
-  await page.waitForTimeout(250)
+  await settle(page)
 }
 
 async function openMargin(page) {
   if (await page.locator('.margin').count()) return
-  await page.locator('.branch-bar-toggle').click({ timeout: 5000 })
+  await page.waitForSelector('.branch-bar-toggle', { timeout: 5000 })
+  await act(page, 'click:page-head control=分支栏')
   await page.waitForSelector('.margin .branch-list', { timeout: 5000 })
   // The columns hand their width over in an animation; a measurement taken in
   // it reads a place the prose is about to leave.
-  await settled(page)
-  await page.waitForTimeout(300)
+  await settle(page)
 }
 
 async function closeMargin(page) {
   if (!(await page.locator('.margin').count())) return
-  await page.locator('.branch-bar-toggle').click({ timeout: 5000 })
+  await act(page, 'click:page-head control=分支栏')
   await page.waitForFunction(() => !document.querySelector('.margin'), undefined, { timeout: 5000 })
-  await settled(page)
-  await page.waitForTimeout(300)
+  await settle(page)
 }
 
 /** The three left edges, from boxes, so glyph bearings cannot blur the rule. */
@@ -148,14 +149,22 @@ function assertApart(name, one, other) {
 
 /** The manuscript page the tour photographs, opened from the rail. */
 async function openManuscript(page) {
-  await page.locator('.rail-entry[aria-label="文稿"]').click({ timeout: 10000 })
+  await page.waitForSelector('.rail-entry[aria-label="文稿"]', { timeout: 10000 })
+  await act(page, 'click:rail-entry[1]')
   await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-  await page
-    .locator(`.manuscript-row[data-manuscript-folder="${TOUR.manuscript}"] .library-main`)
-    .click({ timeout: 10000 })
+  // The row is addressed by its folder (its title is the document's own, not
+  // the folder the list groups by), so the index and the button's own name are
+  // read from the page.
+  const target = await page.evaluate((folder) => {
+    const rows = [...document.querySelectorAll('[data-landmark="manuscript-row"]')]
+    const index = rows.findIndex((node) => node.dataset.manuscriptFolder === folder)
+    const label = index < 0 ? null : rows[index].querySelector('.library-main')?.getAttribute('aria-label')
+    return { index, label }
+  }, TOUR.manuscript)
+  assert.ok(target.index >= 0 && target.label, `文稿列表里没有「${TOUR.manuscript}」`)
+  await act(page, `click:manuscript-row[${target.index}] control=${target.label}`)
   await page.waitForSelector('.we-prose h1', { timeout: 20000 })
-  await settled(page)
-  await page.waitForTimeout(600)
+  await settle(page)
 }
 
 /** The right column beside a document, open (`true`) or closed. */
@@ -172,8 +181,7 @@ async function rightColumn(page, want) {
   }
   // The columns hand their width over in an animation; a measurement taken in
   // it reads a place the paper is about to leave.
-  await settled(page)
-  await page.waitForTimeout(400)
+  await settle(page)
 }
 
 /** The project Markdown file the tour opens, and its paper. */
@@ -186,8 +194,7 @@ async function openReadingFile(page) {
     .first()
     .click({ timeout: 10000 })
   await page.waitForSelector('.file-sheet [data-src]', { timeout: 15000 })
-  await settled(page)
-  await page.waitForTimeout(400)
+  await settle(page)
 }
 
 /** A scroller taken to its end, without waiting on the smooth scroll. */
@@ -204,8 +211,7 @@ async function scrollToEnd(page, selector) {
     selector,
     { timeout: 5000 }
   )
-  await frames(page, 2)
-  await page.waitForTimeout(250)
+  await settle(page)
 }
 
 /**
@@ -219,7 +225,7 @@ async function selectLineEnd(page) {
   const paragraph = page.locator('.file-sheet p', { hasText: '未知数多于方程' }).first()
   if (!(await paragraph.count())) return false
   await paragraph.scrollIntoViewIfNeeded()
-  await settled(page)
+  await settle(page)
   const box = await paragraph.boundingBox()
   if (!box) return false
   const y = box.y + Math.min(10, box.height / 2)
@@ -319,12 +325,13 @@ test('对话页：页头是不透明的纸，滚动的消息不从标题行里�
     const scroller = document.querySelector('.pane-scroll')
     if (scroller) scroller.scrollTop = Math.round((scroller.scrollHeight - scroller.clientHeight) / 2)
   })
-  await frames(page, 3)
-  await page.waitForTimeout(300)
+  // A scroll lays messages out and schedules the jump rail's stand-down; settle
+  // waits for both.
+  await settle(page)
   // The pointer is the other thing that can put marks over the head; out of the
   // conversation it cannot.
   await page.mouse.move(100, 400)
-  await page.waitForTimeout(900)
+  await settle(page)
 
   const head = await page.evaluate(() => {
     const node = document.querySelector('.page-head')
@@ -419,10 +426,11 @@ test('对话页：位置标记只在悬停或滚动时出现，且不压正文',
       }
     })
 
-  // Rest: the pointer outside the conversation, long enough for the fade and a
-  // whole idle stretch.
+  // Rest: the pointer outside the conversation. The fade is a transition and
+  // the stand-down is a pending timer, so `settle` returns only once both have
+  // run — that is the "idle stretch" this case means.
   await page.mouse.move(100, 400)
-  await page.waitForTimeout(1200)
+  await settle(page)
   const rest = await railState()
   assert.ok(rest, '快速定位栏在')
   assert.equal(rest.opacity, '0', '静止时位置标记不可见')
@@ -457,29 +465,39 @@ test('对话页：位置标记只在悬停或滚动时出现，且不压正文',
   // The pane may already be at one end (opening the branch bar keeps the answer
   // in view), so the move is toward the other end, not always "down".
   await page.mouse.move(100, 400)
-  await page.waitForTimeout(1200)
+  await settle(page)
   assert.equal((await railState()).opacity, '0', '离开并静止后收起')
   await page.evaluate(() => {
     const scroller = document.querySelector('.pane-scroll')
     if (!scroller) return
     scroller.scrollTop = scroller.scrollTop > 0 ? 0 : scroller.scrollHeight
   })
-  await page.waitForTimeout(150)
+  // The reveal is the rail's own reaction to the scroll; the fade it starts is
+  // what makes the rail visible to the reader.
+  await page.waitForFunction(
+    () => getComputedStyle(document.querySelector('.jump-rail')).opacity === '1',
+    undefined,
+    { timeout: 3000 }
+  )
   assert.equal((await railState()).opacity, '1', '滚动时出现')
-  await page.waitForTimeout(1100)
+  // The stand-down is a 700ms timer the rail schedules itself; `settle` waits
+  // for a pending timer to run, so this is the rail's own idle stretch, not a
+  // guess at it.
+  await settle(page)
   assert.equal((await railState()).opacity, '0', '滚动停下 1 秒后不可见')
 
   // The narrowest column the app allows: the column gives the pen its strip on
   // both sides (U4), so the ticks always have their 24px beside the prose — and
   // the pen and the marks share that strip without touching.
   await atSize(page, 900, 800)
-  await settled(page)
   await openMargin(page)
   const narrow = await railState()
   const slot = narrow.frame.right - narrow.column.right
   assert.ok(slot >= 24, `900px 布局的槽只有 ${slot.toFixed(1)}px，位置标记没有落脚处`)
   await page.mouse.move((narrow.frame.left + narrow.frame.right) / 2, 300)
-  await page.waitForTimeout(400)
+  // The pointer stays in the pane, so nothing stands the marks down: the fade
+  // is the only thing running.
+  await settle(page)
   const atNarrow = await railState()
   assert.equal(atNarrow.display, 'flex', '900px 时位置标记仍在布局里')
   assert.ok(
@@ -677,8 +695,7 @@ test('文件页：「引用」浮钮完全落在纸内', { timeout: 120_000 }, a
   ]) {
     await atSize(page, layout.width, layout.height)
     await page.waitForSelector('.file-sheet [data-src]', { timeout: 15000 })
-    await settled(page)
-    await page.waitForTimeout(300)
+    await settle(page)
     picked = await selectLineEnd(page)
     t.diagnostic(`${layout.name}：选中了一段靠右的文字 ${picked}`)
     if (!picked) continue
@@ -709,10 +726,11 @@ test('文件页：「引用」浮钮完全落在纸内', { timeout: 120_000 }, a
     // The passage is released before the next layout: clearing the selection is
     // what takes the chip away (Escape here would close the file as well).
     await page.evaluate(() => window.getSelection()?.removeAllRanges())
+    // Waiting for the chip to leave is the exit animation's own end, so there is
+    // nothing left to wait for.
     await page.waitForFunction(() => !document.querySelector('.quote-pick'), undefined, {
       timeout: 3000
     })
-    await page.waitForTimeout(200)
   }
   assert.ok(picked, '文件页里选中了一段靠右的文字')
 })
@@ -789,13 +807,15 @@ function assertPickerNames(state, label) {
 async function openBranchColumn(page) {
   await switchTo(page, TOUR.session.branch)
   await page.waitForSelector('.msg-reply', { timeout: 10000 })
-  await page.locator('.branch-bar-toggle').click({ timeout: 5000 })
+  await page.waitForSelector('.branch-bar-toggle', { timeout: 5000 })
+  await act(page, 'click:page-head control=分支栏')
   await page.waitForSelector('.margin', { timeout: 5000 })
-  await settled(page)
+  await settle(page)
   await page.locator('.page .msg-reply .fork-glyph').last().click({ timeout: 5000 })
   await page.waitForSelector('.margin .composer-margin textarea', { timeout: 5000 })
-  await settled(page)
-  await page.waitForTimeout(400)
+  // The aside slides in over the conversation; the picks row's narrow state is
+  // decided from that width, so the measurement waits for the column to stop.
+  await settle(page)
 }
 
 test('右栏输入框：预设与权限要么是完整名称，要么只剩图标', { timeout: 180_000 }, async (t) => {
@@ -820,7 +840,8 @@ test('右栏输入框：预设与权限要么是完整名称，要么只剩图�
   await page.waitForFunction(() => !document.querySelector('.file-head'), undefined, {
     timeout: 10000
   })
-  await settled(page)
+  // Closing the file hands the column back through an animation.
+  await settle(page)
 
   // The same column at its narrow end, with a branch's three pickers: there
   // the names leave and the glyphs alone stay.
@@ -834,7 +855,9 @@ test('右栏输入框：预设与权限要么是完整名称，要么只剩图�
     undefined,
     { timeout: 5000 }
   )
-  await page.waitForTimeout(200)
+  // The narrow state swaps the names for glyphs; settling waits for that swap
+  // and the boxes it moves.
+  await settle(page)
   const icons = assertPickerNames(await picksOf(page, '.margin .composer-margin'), '分支右栏 330px')
   assert.equal(icons.narrow, 'true', '分支右栏的选择条没有进入窄态')
   icons.chips.forEach((chip, index) => {
@@ -855,10 +878,12 @@ test('历史面板：每行单行，数字列右沿对齐', { timeout: 120_000 }
   const { page } = await boot(t, 'ui-review-history')
   await atSize(page, 1280, 800)
   await openManuscript(page)
-  await page.locator('.manuscript-history').click({ timeout: 5000 })
+  await act(page, 'click:page-head control=历史')
   await page.waitForSelector('.history-panel', { timeout: 5000 })
   await page.waitForSelector('.history-row', { timeout: 5000 })
-  await page.waitForTimeout(400)
+  // The panel opens with its own medium ease; measuring during it reads a
+  // half-open panel, so the rows are measured once it has stopped.
+  await settle(page)
 
   const panel = await page.evaluate(() => {
     const node = document.querySelector('.history-panel')
@@ -977,16 +1002,18 @@ test('笔记面板：搜索框与悬停行不是同一种灰，筛选项文字�
   await atSize(page, 1280, 800)
   await switchTo(page, TOUR.session.long)
   await page.waitForSelector('.note-launch', { timeout: 10000 })
-  await page.locator('.note-launch').click({ timeout: 5000 })
+  await act(page, 'click:note-button')
   await page.waitForSelector('.note-panel.is-open', { timeout: 5000 })
   await page.locator('.note-scope button', { hasText: '全部' }).click({ timeout: 5000 })
   await page.waitForSelector('.note-panel .note-row', { timeout: 10000 })
-  await page.waitForTimeout(300)
+  // The scope switch cross-fades the list (search field in, the 本对话 rows out).
+  await settle(page)
 
   // Hover a row first: the comparison the defect was about is a resting field
   // against the row under the pointer.
   await page.locator('.note-row').first().hover()
-  await page.waitForTimeout(250)
+  // The hover tone is a transition; settling puts it at its end colour.
+  await settle(page)
   const fills = await page.evaluate(() => {
     const style = (selector) => {
       const node = document.querySelector(selector)
@@ -1029,10 +1056,11 @@ test('论文库与文稿：筛选项文字等距，选中底色只向外出血',
     ['论文库', '论文库'],
     ['文稿', '文稿']
   ]) {
-    await page.locator(`.rail-entry[aria-label="${entry}"]`).click({ timeout: 10000 })
+    await act(page, `click:rail-entry[${entry === '论文库' ? 0 : 1}]`)
     await page.waitForSelector('.library-sheet', { timeout: 10000 })
     await page.waitForSelector('.library-filter button', { timeout: 10000 })
-    await page.waitForTimeout(250)
+    // The chip's fill fades in; the ink is measured at rest.
+    await settle(page)
     const items = await filterInk(page, '.library-filter button')
     assertEvenGaps(label, items, t)
     // The chosen chip's fill reaches past its word by its own 8px padding on
@@ -1101,17 +1129,18 @@ test('页头动作按钮：同一种形状、高度、内边距与边框', { tim
     t.diagnostic(`${label}：高 ${round(one.height)}，边框 ${one.border}，内边距 ${one.padding}`)
   }
 
-  await page.locator('.rail-entry[aria-label="文稿"]').click({ timeout: 10000 })
+  await page.waitForSelector('.rail-entry[aria-label="文稿"]', { timeout: 10000 })
+  await act(page, 'click:rail-entry[1]')
   await page.waitForSelector('.manuscript-row', { timeout: 10000 })
   await page.waitForSelector('.library-import', { timeout: 10000 })
-  await page.waitForTimeout(250)
+  await settle(page)
   compare('文稿 新建文稿 / 导入 Word', await shape('.library-import'), await shape('.manuscript-import-button'))
   const manuscript = await shape('.library-import')
 
-  await page.locator('.rail-entry[aria-label="论文库"]').click({ timeout: 10000 })
+  await act(page, 'click:rail-entry[0]')
   await page.waitForSelector('.library-sheet', { timeout: 10000 })
   await page.waitForSelector('.library-import', { timeout: 10000 })
-  await page.waitForTimeout(250)
+  await settle(page)
   const library = await shape('.library-import')
   assert.ok(library, '论文库：没有量到 导入')
   for (const [name, a, b] of [
@@ -1168,9 +1197,10 @@ test('左栏：只有一处实心选中，属于中栏当前显示的东西', { 
 
   // The library: the middle column is a list, so the rail's one fill is the
   // library's own entry — even though the right column is using a conversation.
-  await page.locator('.rail-entry[aria-label="论文库"]').click({ timeout: 10000 })
+  await act(page, 'click:rail-entry[0]')
   await page.waitForSelector('.library-sheet', { timeout: 10000 })
-  await page.waitForTimeout(300)
+  // The fill crosses from one rail row to another through a transition.
+  await settle(page)
   const library = await state()
   t.diagnostic(`论文库页：实心 ${library.filled.map((row) => row.label).join(' / ') || '无'}`)
   assert.equal(library.filled.length, 1, `论文库页左栏有 ${library.filled.length} 处实心底色`)
@@ -1180,7 +1210,7 @@ test('左栏：只有一处实心选中，属于中栏当前显示的东西', { 
   // library entry gives it up.
   await switchTo(page, TOUR.session.long)
   await page.waitForSelector('.composer-page', { timeout: 10000 })
-  await page.waitForTimeout(300)
+  await settle(page)
   const conversation = await state()
   t.diagnostic(
     `对话页：实心 ${conversation.filled.map((row) => row.label).join(' / ') || '无'}，加粗 ${conversation.bold.map((row) => row.id).join(' / ') || '无'}`
@@ -1197,7 +1227,6 @@ test('左栏：只有一处实心选中，属于中栏当前显示的东西', { 
   // opens beside its own project's conversation, which the rail does list.
   await openManuscript(page)
   await rightColumn(page, true)
-  await page.waitForTimeout(400)
   const beside = await state()
   t.diagnostic(
     `文稿页：实心 ${beside.filled.map((row) => row.label).join(' / ') || '无'}，加粗 ${beside.bold.map((row) => row.id).join(' / ') || '无'}`
@@ -1213,7 +1242,6 @@ test('左栏：只有一处实心选中，属于中栏当前显示的东西', { 
   // to its conversation, so that conversation takes the fill and the list
   // entries keep none.
   await openReadingFile(page)
-  await page.waitForTimeout(300)
   const file = await state()
   t.diagnostic(
     `文件页：实心 ${file.filled.map((row) => row.label).join(' / ') || '无'}，加粗 ${file.bold.map((row) => row.id).join(' / ') || '无'}`
@@ -1282,9 +1310,11 @@ test('中栏滚动容器与中栏同宽', { timeout: 120_000 }, async (t) => {
   await openReadingFile(page)
   assertSame('文件页', await measure())
 
-  await page.locator('.rail-entry[aria-label="论文库"]').click({ timeout: 10000 })
+  await act(page, 'click:rail-entry[0]')
   await page.waitForSelector('.library-sheet', { timeout: 10000 })
-  await page.waitForTimeout(300)
+  // The rail and the pane swap places over a transition; the pane's width is
+  // what this case measures.
+  await settle(page)
   assertSame('论文库', await measure())
 
   await openManuscript(page)

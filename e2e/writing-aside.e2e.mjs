@@ -5,7 +5,7 @@ import test from 'node:test'
 
 import { makeSession, projectRow, settingsFor, writeProject, writeSession, writeSettings } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { launchApp } from './harness.mjs'
+import { act, goto, launchApp, settle, waitUntil } from './harness.mjs'
 
 /**
  * 文稿旁问, end to end: the selection chips on the sheet, 改写 landing suggestions
@@ -83,14 +83,35 @@ async function boot(t, label, { document = manuscript('开题报告', PARAGRAPH)
   return { app, page }
 }
 
-async function openManuscript(page) {
-  await page.locator('.rail-entry[aria-label="文稿"]').click()
-  await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-  await page.locator('.manuscript-row[data-manuscript-folder="开题报告"] .library-main').click()
+/**
+ * The list, then one of its rows — the reader's way in.
+ *
+ * The row is waited for by name before the manuscript is opened: a list read
+ * before its rows have landed would be an empty one, and the scenario's own
+ * seed puts two manuscripts in it.
+ */
+async function openManuscript(page, folder = '开题报告') {
+  await goto(page, 'manuscripts')
+  await page.waitForFunction(
+    (name) => Boolean(document.querySelector(`.manuscript-row[data-manuscript-folder="${name}"]`)),
+    folder,
+    { timeout: 15000 }
+  )
+  await goto(page, { kind: 'manuscript', projectId: 'p1', folder })
   await page.waitForSelector('.we-page', { timeout: 10000 })
   await page.waitForFunction(() => Boolean(document.querySelector('.we-page p')), undefined, {
     timeout: 10000
   })
+}
+
+/** 文稿: what the back button and the rail entry both go back to. */
+async function openList(page, rows) {
+  await act(page, 'click:page-head control=文稿')
+  await page.waitForFunction(
+    (count) => document.querySelectorAll('.manuscript-row').length === count,
+    rows,
+    { timeout: 10000 }
+  )
 }
 
 /** Selects a paragraph with a real drag: `mouseup` is what asks for the chip. */
@@ -105,19 +126,31 @@ async function selectParagraph(page, index = 0, from = 0.02, to = 0.98) {
   await page.mouse.move(box.x + box.width * to, y, { steps: 12 })
   await page.mouse.up()
   await page.waitForSelector('.chip-anchor .pick-acts', { timeout: 5000 })
+  // The chip's entrance is part of the selection landing: the next press is on
+  // a control that is still moving until the page says it is quiet.
+  await settle(page)
 }
 
-/** Waits until `document.json` matches, or fails with what it holds. */
+/**
+ * Waits until `document.json` matches, or fails with what it holds.
+ *
+ * The file is the fact: the page looks still while the save is still queued, so
+ * this polls the disk the app writes rather than a timer.
+ */
 async function documentSays(page, path, needle, timeout = 8000) {
-  const deadline = Date.now() + timeout
   let last = ''
-  for (;;) {
-    last = await page.evaluate((file) => window.api.e2e.readFile(file), path).catch(() => '')
-    if (last.includes(needle)) return last
-    if (Date.now() > deadline)
-      throw new Error(`document.json 里没有「${needle}」，现在是：${last.slice(0, 600)}`)
-    await page.waitForTimeout(100)
+  try {
+    await waitUntil(
+      async () => {
+        last = await page.evaluate((file) => window.api.e2e.readFile(file), path).catch(() => '')
+        return last.includes(needle)
+      },
+      { timeoutMs: timeout, what: `document.json 里出现「${needle}」` }
+    )
+  } catch {
+    throw new Error(`document.json 里没有「${needle}」，现在是：${last.slice(0, 600)}`)
   }
+  return last
 }
 
 /**
@@ -146,14 +179,19 @@ async function readDocument(dir) {
   }
 }
 
-/** Polls a file until `done` accepts it; answers the text it settled on. */
+/** Waits until a file on disk `done` accepts; answers the text it settled on. */
 async function eventually(page, path, done, timeout = 8000) {
-  const deadline = Date.now() + timeout
-  for (;;) {
-    const text = await page.evaluate((file) => window.api.e2e.readFile(file), path)
-    if (done(text)) return text
-    if (Date.now() > deadline) throw new Error(`文件没有变成期待的样子：${text.slice(0, 400)}`)
-    await page.waitForTimeout(80)
+  let last = ''
+  try {
+    return await waitUntil(
+      async () => {
+        last = await page.evaluate((file) => window.api.e2e.readFile(file), path)
+        return done(last) ? last : false
+      },
+      { timeoutMs: timeout, what: '文件变成期待的样子' }
+    )
+  } catch {
+    throw new Error(`文件没有变成期待的样子：${last.slice(0, 400)}`)
   }
 }
 
@@ -259,8 +297,10 @@ test(
       assert.ok(saved.includes('的方法用于目标检测'), '原文丢了')
       assert.ok(saved.includes('改进'), '改写没有落进文稿')
 
-      // One press takes the whole batch away: a proposal is one decision.
-      await page.locator('.we-page p').first().click()
+      // One press takes the whole batch away: a proposal is one decision. The
+      // editor has to be focused for the key to reach it, and `act` is the
+      // press that would name a covered sheet instead of clicking through one.
+      await act(page, 'click:sheet-text')
       await page.keyboard.press('Meta+z')
       const undone = await eventually(
         page,
@@ -297,16 +337,17 @@ test(
 
       // The manuscript travels with the question, in the note layer: the
       // scenario's prompt, then the draft with the passage marked, then the
-      // reader's words.
-      await page.waitForFunction(() => true, undefined, { timeout: 50 })
-      const deadline = Date.now() + 15000
-      let turn
-      while (Date.now() < deadline) {
-        turn = fake.turns().at(-1)
-        if (turn?.body.messages?.some((message) => /写作顾问/.test(message.content ?? ''))) break
-        await page.waitForTimeout(100)
-      }
-      assert.ok(turn, '没有发出请求')
+      // reader's words. The fake's own record of the turn is the fact that the
+      // question left the app.
+      const turn = await waitUntil(
+        () =>
+          fake
+            .turns()
+            .findLast((sent) =>
+              sent.body.messages?.some((message) => /写作顾问/.test(message.content ?? ''))
+            ),
+        { timeoutMs: 15000, what: '带写作顾问提示词的请求' }
+      )
       const sent = turn.body.messages.map((message) => message.content).join('\n')
       assert.match(sent, /你是这篇文稿的写作顾问/)
       assert.match(sent, /语体是学位论文/)
@@ -331,11 +372,8 @@ test(
       // Each manuscript keeps its own conversation: opening another draft does
       // not carry 开题报告's question over, and coming back brings the quote
       // with it.
-      await page.locator('.manuscript-back').click()
-      await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-      await page
-        .locator('.manuscript-row[data-manuscript-folder="另一篇"] .library-main')
-        .click()
+      await openList(page, 2)
+      await openManuscript(page, '另一篇')
       await page.waitForFunction(
         () => document.querySelector('.manuscript-head-title')?.textContent?.includes('另一篇'),
         undefined,
@@ -346,11 +384,8 @@ test(
         0,
         '另一篇的对话里带着别篇的引文'
       )
-      await page.locator('.manuscript-back').click()
-      await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-      await page
-        .locator('.manuscript-row[data-manuscript-folder="开题报告"] .library-main')
-        .click()
+      await openList(page, 2)
+      await openManuscript(page, '开题报告')
       await page.waitForFunction(
         () => document.querySelector('.manuscript-head-title')?.textContent?.includes('开题报告'),
         undefined,
@@ -379,12 +414,12 @@ test('中途取消：Esc 停掉改写，没有建议落进文稿', { timeout: 90
     await selectParagraph(page)
     await rewriteWith(page, '润色')
     await page.waitForSelector('.rewrite-run', { timeout: 5000 })
-    await page.keyboard.press('Escape')
-    await page.waitForFunction(() => !document.querySelector('.rewrite-run'), undefined, {
-      timeout: 5000
-    })
-    // The answer may still be in flight; nothing may land after the cancel.
-    await page.waitForTimeout(1200)
+    // Esc cancels the run, and `act` settles: the rewrite is one IPC call, and
+    // the bridge counts calls in flight, so this returns only after main has
+    // answered the cancel. Nothing can land after that — the reply is planned
+    // against the page in the same task that awaited it.
+    await act(page, 'key:Escape')
+    assert.equal(await page.locator('.rewrite-run').count(), 0, 'Esc 之后请求行还在')
     const saved = await documentHas(page, filePath)
     assert.equal(saved.includes('suggestion_insert'), false, '取消之后仍落了建议')
   } catch (error) {
@@ -504,10 +539,11 @@ test('切换文稿：正在改写的请求随页面离开而取消', { timeout: 
     await rewriteWith(page, '润色')
     await page.waitForSelector('.rewrite-run', { timeout: 5000 })
 
-    // Leave the page while the model is still streaming.
-    await page.locator('.manuscript-back').click()
+    // Leave the page while the model is still streaming. `act` settles, and a
+    // rewrite is one IPC call: the call in flight is one of the signals, so
+    // this returns only after the cancel has been answered.
+    await act(page, 'click:page-head control=文稿')
     await page.waitForSelector('.manuscript-row', { timeout: 10000 })
-    await page.waitForTimeout(1500)
     const saved = await documentHas(page, filePath)
     assert.equal(saved.includes('suggestion_insert'), false, '离开页面后仍落了建议')
   } catch (error) {
@@ -521,6 +557,7 @@ test(
   { timeout: 90_000 },
   async (t) => {
     const { app, page } = await boot(t, 'aside-lost')
+    const filePath = app.seed.dir + '/document.json'
     try {
       app.fake.plan({ text: '这段成立。', chunks: 3 })
       await selectParagraph(page)
@@ -540,7 +577,15 @@ test(
       await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2, { steps: 8 })
       await page.mouse.up()
       await page.keyboard.press('Backspace')
-      await page.waitForTimeout(400)
+      // The paragraph is gone from the page; the save that carries the deletion
+      // is the fact the next click is read against, so this waits for the file
+      // rather than for a pause.
+      await eventually(
+        page,
+        filePath,
+        (text) => text !== '' && !text.includes('本文提出了一种新的方法'),
+        8000
+      )
 
       await page.locator('.msg-quotes .quote-jump').first().click()
       await page.waitForFunction(

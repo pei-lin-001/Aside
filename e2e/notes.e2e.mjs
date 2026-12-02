@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
-import { launchApp } from './harness.mjs'
+import { launchApp, settle, waitUntil } from './harness.mjs'
 
 /**
  * Typing in a note must not move the text under the caret.
@@ -63,24 +63,34 @@ test('笔记自动保存不会让正文跳动', async (t) => {
 
     assert.ok((await geometry(page)).scrollTop > 0, '编辑器已经滚动')
 
-    // Type in bursts, each one followed by the autosave's own quiet period, so
-    // several saves land while the reader is still in the note. Each burst is
-    // measured right after the last keystroke and again after the save; nothing
-    // is typed in between, so any change is the save's doing.
+    // Type in bursts, each one followed until it has landed on disk, so several
+    // saves happen while the reader is still in the note. Each burst is measured
+    // right after the last keystroke and again after the save; nothing is typed
+    // in between, so any change is the save's doing. The debounce is invisible
+    // to the page (it looks still for 400 ms before it writes), so the note's
+    // own file is the fact that the save happened — not a guessed duration.
+    const notesDir = join(app.userData, 'notes')
     for (const burst of BURSTS) {
       await page.keyboard.type(burst)
       const before = await geometry(page)
-      await page.waitForTimeout(900)
+      await waitUntil(
+        async () => {
+          const names = (await readdir(notesDir)).filter((name) => name.endsWith('.json'))
+          if (names.length !== 1) return false
+          return (await readFile(join(notesDir, names[0]), 'utf8')).includes(burst)
+        },
+        { timeoutMs: 5000, what: `「${burst}」落盘` }
+      )
+      await settle(page)
       const after = await geometry(page)
       for (const key of ['editorTop', 'editorHeight', 'scrollTop', 'caretTop', 'contentHeight'])
         assert.equal(after[key], before[key], `「${burst}」自动保存后 ${key} 没有变化`)
     }
 
     // The save actually happened: the note is on disk with every burst in it.
-    const dir = join(app.userData, 'notes')
-    const files = await import('node:fs/promises').then((fs) => fs.readdir(dir))
+    const files = await readdir(notesDir)
     assert.equal(files.filter((name) => name.endsWith('.json')).length, 1, '写出了一个笔记文件')
-    const stored = JSON.parse(await readFile(join(dir, files[0]), 'utf8'))
+    const stored = JSON.parse(await readFile(join(notesDir, files[0]), 'utf8'))
     for (const burst of BURSTS) assert.match(stored.text, new RegExp(burst), `保存了「${burst}」`)
   } catch (error) {
     console.log(await app.screenshot('note-save-fail'))
@@ -130,7 +140,7 @@ async function writeNote(userData, note) {
 /** The note's stored body, read back from its own file. */
 async function storedNote(app, id) {
   const dir = join(app.userData, 'notes')
-  const files = await import('node:fs/promises').then((fs) => fs.readdir(dir))
+  const files = await readdir(dir)
   const name = files.find((entry) => entry === `${id}.json`)
   assert.ok(name, '笔记文件存在')
   return JSON.parse(await readFile(join(dir, name), 'utf8'))
@@ -145,7 +155,7 @@ async function openNote(page) {
   await page.waitForSelector('.note-panel .cm-content', { timeout: 5000 })
   // A sheet without the caret reads as a page: every block is drawn.
   await page.locator('.note-panel .note-head').click()
-  await page.waitForTimeout(700)
+  await settle(page)
 }
 
 test('笔记里的围栏、表格、公式、图示和 widget 与对话用同一套渲染', async (t) => {
@@ -219,7 +229,7 @@ test('笔记里的围栏、表格、公式、图示和 widget 与对话用同一
 
     // A caret on a block puts its source back, so it can be edited.
     await page.locator('.note-panel .cm-note-block .code-lang').first().click()
-    await page.waitForTimeout(300)
+    await settle(page)
     assert.equal(
       await page.evaluate(() => document.querySelectorAll('.note-panel .cm-note-block').length),
       4,
@@ -261,7 +271,7 @@ test('拖动笔记：整条标题栏都能拖，⌥ 时正文里的任意位置�
     // Hovering the strip paints nothing: an empty filled square reads as a
     // broken button in both themes.
     await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
-    await page.waitForTimeout(200)
+    await settle(page)
     assert.equal(
       await page.evaluate(() =>
         getComputedStyle(document.querySelector('.note-panel .note-head-grip')).backgroundColor
@@ -328,6 +338,16 @@ test('马克笔与字色：源码是可移植的 HTML，重开笔记仍然显示
     await page.locator('.note-panel .cm-content').click()
     await page.keyboard.type('这一段要标出来')
 
+    // The new note's own id, so each save below is read from the file it went
+    // to rather than from whichever note the list happens to show first. A note
+    // gets its file on its first save, so the list is waited for the same way
+    // the marks are (the debounce is invisible to the page).
+    const listed = await waitUntil(
+      async () => (await page.evaluate(() => window.api.listNotes()))[0] ?? null,
+      { timeoutMs: 5000, what: '新建笔记落盘' }
+    )
+    const noteId = listed.id
+
     // A whole line is selected with the keyboard: End first collapses whatever
     // was selected into a caret at the line's end, then Shift+Home selects the
     // line itself. The bar appears beside the selection a frame later.
@@ -350,35 +370,48 @@ test('马克笔与字色：源码是可移植的 HTML，重开笔记仍然显示
     // The highlighter's button applies the last colour (yellow, the default).
     // The words stay selected afterwards, and a selection never opens a label
     // (the reader is marking words, not editing source), so the stored form is
-    // read from the note's own file rather than from the DOM.
+    // read from the note's own file rather than from the DOM. Autosave is a
+    // debounce the page cannot show, so each press is followed until its own
+    // mark is in the file.
     await pickLine()
     await page.locator('.note-format-btn').first().click()
-    await page.waitForTimeout(700)
-    let [listed] = await page.evaluate(() => window.api.listNotes())
-    let stored = await storedNote(app, listed.id)
+    await waitUntil(
+      async () => (await storedNote(app, noteId)).text.includes('<mark data-c="yellow">这一段要标出来</mark>'),
+      { timeoutMs: 5000, what: '马克笔落盘' }
+    )
+    let stored = await storedNote(app, noteId)
     assert.match(stored.text, /<mark data-c="yellow">这一段要标出来<\/mark>/, '马克笔写成约定的 HTML')
 
     // A palette colour recolours the same words rather than nesting a mark.
     await pickLine()
     await page.locator('.note-format-more').first().click()
     await page.locator('.note-format-dot[data-color="green"]').click()
-    await page.waitForTimeout(700)
-    stored = await storedNote(app, listed.id)
+    await waitUntil(
+      async () => (await storedNote(app, noteId)).text.includes('<mark data-c="green">这一段要标出来</mark>'),
+      { timeoutMs: 5000, what: '换色落盘' }
+    )
+    stored = await storedNote(app, noteId)
     assert.equal((stored.text.match(/<mark/g) ?? []).length, 1, '只有一层标记')
     assert.match(stored.text, /<mark data-c="green">这一段要标出来<\/mark>/)
 
     // ⌘⇧H repeats the last highlighter colour; the same press lifts it again.
     await pickLine()
     await page.keyboard.press('Meta+Shift+H')
-    await page.waitForTimeout(700)
-    stored = await storedNote(app, listed.id)
+    await waitUntil(
+      async () => !(await storedNote(app, noteId)).text.includes('<mark'),
+      { timeoutMs: 5000, what: '撤掉马克笔落盘' }
+    )
+    stored = await storedNote(app, noteId)
     assert.equal((stored.text.match(/<mark/g) ?? []).length, 0, '再按一次去掉')
 
     // Text ink is its own format, saved to disk in the agreed shape.
     await pickLine()
     await page.locator('.note-format-btn').nth(1).click()
-    await page.waitForTimeout(700)
-    stored = await storedNote(app, listed.id)
+    await waitUntil(
+      async () => (await storedNote(app, noteId)).text.includes('<span data-c="red">这一段要标出来</span>'),
+      { timeoutMs: 5000, what: '字色落盘' }
+    )
+    stored = await storedNote(app, noteId)
     assert.match(stored.text, /<span data-c="red">这一段要标出来<\/span>/, '字色写成约定的 HTML')
 
     // Reopened: the mark is shown, and the stored form is hidden, like any
@@ -386,12 +419,12 @@ test('马克笔与字色：源码是可移植的 HTML，重开笔记仍然显示
     // bar first drops the selection, which folds the format bar — otherwise it
     // floats over the note's own buttons.
     await page.locator('.note-panel .note-title').click()
-    await page.waitForTimeout(300)
+    await settle(page)
     await page.locator('.note-act[aria-label="返回笔记列表"]').click()
     await page.locator('.note-row').first().click()
     await page.waitForSelector('.note-panel .cm-content', { timeout: 5000 })
     await page.locator('.note-panel .note-head').click()
-    await page.waitForTimeout(500)
+    await settle(page)
     assert.equal(
       await page.locator('.note-panel .cm-line .cm-note-fg-red').count(),
       1,
@@ -444,16 +477,15 @@ test('标记标签只在光标所在的那一个里露出；格式浮层不遮�
     await page.locator('.note-panel .cm-line').first().click()
     await page.keyboard.press('Home')
     for (let i = 0; i < 16; i += 1) await page.keyboard.press('ArrowRight')
-    await page.waitForTimeout(400)
+    await settle(page)
     assert.match(
       (await lines()).join('\n'),
       /==黄色标出==/,
       '光标所在的标记露出标签'
     )
     assert.doesNotMatch((await lines()).join('\n'), /data-c=/, '同一段的其它标记仍然藏着')
-    // The bar fades in over 0.12s; shoot the settled panel, not the fade.
+    // The bar fades in over its preset; shoot the settled panel, not the fade.
     const panelBox = await page.locator('.note-panel').boundingBox()
-    await page.waitForTimeout(400)
     await page.screenshot({
       path: '/tmp/notes-shots/note-label-open.png',
       clip: panelBox
@@ -461,7 +493,7 @@ test('标记标签只在光标所在的那一个里露出；格式浮层不遮�
 
     // Leaving it folds the label away again.
     await page.keyboard.press('Home')
-    await page.waitForTimeout(400)
+    await settle(page)
     assert.doesNotMatch((await lines()).join('\n'), /==/, '光标离开后标签藏回去')
 
     // Selecting words and opening the bar: labels stay hidden, and the bar sits
@@ -472,7 +504,7 @@ test('标记标签只在光标所在的那一个里露出；格式浮层不遮�
     for (let i = 0; i < 12; i += 1) await page.keyboard.press('ArrowRight')
     await page.keyboard.up('Shift')
     await page.waitForSelector('.note-format', { timeout: 3000 })
-    await page.waitForTimeout(300)
+    await settle(page)
     for (const line of await lines()) assert.doesNotMatch(line ?? '', /data-c=/, '选中时不露标签')
 
     // The colours are a second panel hanging outside the row's box, so the
@@ -500,7 +532,7 @@ test('标记标签只在光标所在的那一个里露出；格式浮层不遮�
 
     // The palette grows upward from the row; the selection stays clear.
     await page.locator('.note-format-more').first().click()
-    await page.waitForTimeout(300)
+    await settle(page)
     at = await box()
     assert.ok(
       at.bar.bottom <= at.sel.top || at.bar.top >= at.sel.bottom,
@@ -526,7 +558,7 @@ test('标记标签只在光标所在的那一个里露出；格式浮层不遮�
     for (const value of [skin.dotGap, skin.pad]) assert.equal(value % 4, 0, '间距落在 4px 网格上')
     assert.ok(skin.paletteRadius < skin.rowRadius, '内层圆角小于外层，同心')
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(200)
+    await settle(page)
   } catch (error) {
     console.log(await app.screenshot('note-labels-fail'))
     throw error

@@ -27,7 +27,7 @@ import {
   writeSettings
 } from './fixtures.mjs'
 import { makeFolder } from '../scripts/e2eWriting.mjs'
-import { launchApp } from './harness.mjs'
+import { act, goto, launchApp, settle, waitUntil } from './harness.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
 const SPIKE = join(ROOT, 'experiments', 'docx-spike', 'fixtures')
@@ -51,10 +51,9 @@ async function boot(t, label, { seed, project = true } = {}) {
   return { app, page }
 }
 
-const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
-
+/** 文稿列表: `goto` is the store action behind the rail entry. */
 async function openList(page, rows = 0) {
-  await entry(page, '文稿').click({ timeout: 5000 })
+  await goto(page, 'manuscripts')
   await page.waitForSelector('.library-sheet', { timeout: 5000 })
   if (rows > 0)
     await page.waitForFunction(
@@ -77,15 +76,11 @@ async function manuscriptFolders(root) {
 
 /** Waits for a file the app writes, then answers its text. */
 async function waitForFile(path, timeout = 15000) {
-  const deadline = Date.now() + timeout
-  for (;;) {
-    try {
-      return await readFile(path, 'utf8')
-    } catch {
-      if (Date.now() > deadline) throw new Error(`${timeout} ms 内没有写出 ${path}`)
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-  }
+  return waitUntil(() => readFile(path, 'utf8').catch(() => null), {
+    timeoutMs: timeout,
+    intervalMs: 100,
+    what: `写出 ${path}`
+  })
 }
 
 /** The document text of a manuscript folder on disk. */
@@ -159,7 +154,7 @@ test('导入 Word：选一个 .docx，文稿落到磁盘并直接打开，图片
     assert.ok(Array.isArray(references))
 
     // The list's row says the draft's title, and it is a real row now.
-    await page.locator('.manuscript-back').click({ timeout: 5000 })
+    await act(page, 'click:page-head control=文稿')
     await page.waitForSelector('.library-sheet', { timeout: 5000 })
     await page.waitForFunction(
       (name) =>
@@ -296,7 +291,7 @@ test('两次导入同一份文件：两份文稿，两个文件夹，各自能�
       await page.locator('.manuscript-import-button').click({ timeout: 5000 })
       await page.waitForSelector('.we-prose', { timeout: 30000 })
       // Back to the list for the second import.
-      await page.locator('.manuscript-back').click({ timeout: 5000 })
+      await act(page, 'click:page-head control=文稿')
       await page.waitForSelector('.library-sheet', { timeout: 5000 })
       await page.waitForFunction(
         (count) => document.querySelectorAll('.manuscript-row').length === count,
@@ -361,21 +356,26 @@ test('导入中切走再回来：导入照常完成，不会被拉回文稿页',
     // The reader leaves the list while the draft is being read. The import
     // belongs to the project, not to this screen: it finishes, but it must not
     // pull the reader back.
-    await entry(page, '论文库').click({ timeout: 5000 })
+    //
+    // A plain press, not `goto`/`act`: both of them settle, and `settle` counts
+    // an import in flight as work — it would wait for the very import this
+    // scenario has to leave running. The press is followed by the condition it
+    // is about (the library on screen), not by quiet.
+    await page.locator('.rail-entry[aria-label="论文库"]').click({ timeout: 5000 })
     await page.waitForFunction(
       () => document.querySelector('.library-title')?.textContent === '论文库',
       undefined,
       { timeout: 10000 }
     )
-    // The folder appears on disk while the reader is elsewhere.
-    const deadline = Date.now() + 30000
-    let folders = []
-    for (;;) {
-      folders = await manuscriptFolders(app.seed.root)
-      if (folders.length) break
-      if (Date.now() > deadline) throw new Error('导入没有完成')
-      await page.waitForTimeout(100)
-    }
+    // The folder appears on disk while the reader is elsewhere: the folder is
+    // the fact, and the page being still is not (it is somewhere else).
+    const folders = await waitUntil(
+      async () => {
+        const found = await manuscriptFolders(app.seed.root)
+        return found.length ? found : false
+      },
+      { timeoutMs: 30000, intervalMs: 100, what: '导入的文稿文件夹落在磁盘上' }
+    )
     assert.equal(folders.length, 1)
     assert.equal(
       await page.locator('.library-title').innerText({ timeout: 5000 }),
@@ -461,8 +461,10 @@ test('对话框没有选中文件：什么都不发生，列表照常可用', { 
     // The stand-in's empty answer is the cancel the real dialog gives with 取消.
     await page.evaluate(() => window.api.e2e.dialog({ paths: [] }))
     await page.locator('.manuscript-import-button').click({ timeout: 5000 })
-    // Nothing was written and no placeholder was left behind.
-    await page.waitForTimeout(300)
+    // A cancel starts nothing, so the page is the proof that nothing started:
+    // `settle` waits out whatever the press scheduled — the read, the row — and
+    // a placeholder that was going to appear is one of those things.
+    await settle(page)
     assert.deepEqual(await manuscriptFolders(app.seed.root), [])
     assert.equal(await page.locator('.manuscript-importing').count(), 0)
     // The button still works afterwards.

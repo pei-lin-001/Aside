@@ -18,7 +18,7 @@ import { strFromU8, unzipSync } from 'fflate'
 
 import { makeSession, projectRow, settingsFor, writeProject, writeSession, writeSettings } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { launchApp } from './harness.mjs'
+import { act, goto, launchApp, settle, waitUntil } from './harness.mjs'
 
 async function boot(t, label, seed) {
   const app = await launchApp({
@@ -37,10 +37,9 @@ async function boot(t, label, seed) {
   return { app, page }
 }
 
-const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
-
+/** 文稿列表, then one of its rows: `goto` is the store action behind both. */
 async function openList(page, rows) {
-  await entry(page, '文稿').click()
+  await goto(page, 'manuscripts')
   await page.waitForSelector('.library-sheet', { timeout: 5000 })
   await page.waitForFunction(
     (count) => document.querySelectorAll('.manuscript-row').length === count,
@@ -50,25 +49,35 @@ async function openList(page, rows) {
 }
 
 async function openManuscript(page, folder) {
-  await page.locator(`.manuscript-row[data-manuscript-folder="${folder}"] .library-main`).click()
+  await goto(page, { kind: 'manuscript', projectId: 'p1', folder })
   await page.waitForSelector('.we-prose', { timeout: 10000 })
 }
 
-/** Waits until `document.json` satisfies `check`, then returns the parsed file. */
+/**
+ * Waits until `document.json` satisfies `check`, then returns the parsed file.
+ *
+ * The file is the fact: a save is debounced, and the page is still while it is
+ * queued. A half-written file is re-read, not treated as an answer.
+ */
 async function documentSays(app, folder, check, timeout = 10000) {
   const path = join(app.seed.project, '文稿', folder, 'document.json')
-  const deadline = Date.now() + timeout
   let last = ''
-  for (;;) {
-    try {
-      last = await readFile(path, 'utf8')
-      const file = JSON.parse(last)
-      if (check(file)) return file
-    } catch {
-      // A save in flight can leave the file unreadable for a moment.
-    }
-    if (Date.now() > deadline) throw new Error(`document.json 不符合预期：${last.slice(0, 600)}`)
-    await new Promise((resolve) => setTimeout(resolve, 100))
+  try {
+    return await waitUntil(
+      async () => {
+        try {
+          last = await readFile(path, 'utf8')
+          const file = JSON.parse(last)
+          return check(file) ? file : false
+        } catch {
+          // A save in flight can leave the file unreadable for a moment.
+          return false
+        }
+      },
+      { timeoutMs: timeout, intervalMs: 100, what: 'document.json 符合预期' }
+    )
+  } catch {
+    throw new Error(`document.json 不符合预期：${last.slice(0, 600)}`)
   }
 }
 
@@ -130,10 +139,13 @@ async function settledFold(page, name) {
 async function barAction(page, name) {
   const { onRow } = await settledFold(page, name)
   if (onRow) {
-    await page.locator(`.we-bar-button[aria-label="${name}"]`).click({ timeout: 5000 })
+    // `act` checks the press would land before it sends it: the fold moved a
+    // moment ago, and a button that is `display: none` by the time the press
+    // arrives is the failure this whole wait exists for.
+    await act(page, `click:toolbar control=${name}`)
     return
   }
-  await page.locator('.we-bar-more button').click({ timeout: 5000 })
+  await act(page, 'click:toolbar control=更多')
   await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
   await page.locator('.we-menu-more .we-menu-item', { hasText: name }).click({ timeout: 5000 })
 }
@@ -142,6 +154,23 @@ async function barAction(page, name) {
 async function openStyleMenu(page) {
   await page.locator('.we-bar-style-button').click({ timeout: 5000 })
   await page.waitForSelector('.we-menu:not(.we-menu-more):not([hidden])', { timeout: 5000 })
+  // What the menu says is read right after this: a panel still sliding into
+  // place would be read at the position it is about to leave.
+  await settle(page)
+}
+
+/**
+ * Waits for a file an export writes and answers it: text, or bytes.
+ *
+ * The file is the assertion here, and it appears a whole write after the press;
+ * polling the disk says what is being waited for, where a pause would only say
+ * how long.
+ */
+async function waitForWrittenFile(path, { binary = false, timeout = 30000 } = {}) {
+  return waitUntil(
+    () => (binary ? readFile(path) : readFile(path, 'utf8')).catch(() => null),
+    { timeoutMs: timeout, what: `写出 ${path}` }
+  )
 }
 
 const styleMenu = '.we-menu:not(.we-menu-more):not(.we-menu-list)'
@@ -186,7 +215,7 @@ test('新建：空标题行带占位符，输入标题后页眉和列表都跟�
     assert.equal(file.doc.content[1].type, 'paragraph', '标题下面没有正文段落')
 
     // The list reads the same file: the row is the title, not the folder.
-    await page.locator('.manuscript-back').click({ timeout: 5000 })
+    await act(page, 'click:page-head control=文稿')
     await page.waitForSelector('.library-sheet', { timeout: 5000 })
     await page.waitForFunction(
       () =>
@@ -333,30 +362,19 @@ test('编号关掉：标题不带号，导出的 Markdown 与 Word 也不再带'
     ]) {
       const target = join(out, name)
       await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
-      await page.locator('.manuscript-export').click({ timeout: 5000 })
+      await act(page, 'click:page-head control=导出')
       await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
       await page
         .locator('.manuscript-export-menu .library-menu-row', { hasText: label })
         .click({ timeout: 5000 })
       if (label === 'Markdown') {
-        const text = await readFile(target, 'utf8').catch(() => '')
-        const deadline = Date.now() + 20000
-        let read = text
-        while (!read && Date.now() < deadline) {
-          await page.waitForTimeout(100)
-          read = await readFile(target, 'utf8').catch(() => '')
-        }
+        const read = await waitForWrittenFile(target, { timeout: 20000 })
         assert.ok(read, `${label} 没有写出文件`)
         assert.equal(read.includes('# 1 摘要'), false, '摘要带了编号')
         assert.match(read, /# 摘要/, '摘要的标题不见了')
         assert.match(read, /# 1 研究背景/, '下一个标题没有从 1 开始')
       } else {
-        const deadline = Date.now() + 30000
-        let bytes = null
-        while (!bytes && Date.now() < deadline) {
-          bytes = await readFile(target).catch(() => null)
-          if (!bytes) await page.waitForTimeout(100)
-        }
+        const bytes = await waitForWrittenFile(target, { binary: true })
         assert.ok(bytes, `${label} 没有写出文件`)
         const xml = strFromU8(unzipSync(new Uint8Array(bytes))['word/document.xml'])
         const text = [...xml.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('')
@@ -466,7 +484,7 @@ test('导出菜单：有未处理建议时写「N 处建议」，Word 仍是修�
       { timeout: 5000 }
     )
 
-    await page.locator('.manuscript-export').click({ timeout: 5000 })
+    await act(page, 'click:page-head control=导出')
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
     const status = await page.locator('.manuscript-export-pending').innerText({ timeout: 5000 })
     assert.equal(status, '1 处建议')
@@ -476,12 +494,7 @@ test('导出菜单：有未处理建议时写「N 处建议」，Word 仍是修�
     await page
       .locator('.manuscript-export-menu .library-menu-row', { hasText: 'Word' })
       .click({ timeout: 5000 })
-    const deadline = Date.now() + 30000
-    let bytes = null
-    while (!bytes && Date.now() < deadline) {
-      bytes = await readFile(target).catch(() => null)
-      if (!bytes) await page.waitForTimeout(100)
-    }
+    const bytes = await waitForWrittenFile(target, { binary: true })
     assert.ok(bytes, 'Word 没有写出文件')
     const xml = strFromU8(unzipSync(new Uint8Array(bytes))['word/document.xml'])
     assert.match(xml, /<w:ins [^>]*w:author="/, 'Word 里没有修订插入')
@@ -505,17 +518,12 @@ test('空标题导出：文件按文件夹名，正文照常；清空标题后�
     await page.keyboard.type('没有题目的正文。')
     const target = join(app.userData, 'exports', '未命名文稿.md')
     await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
-    await page.locator('.manuscript-export').click({ timeout: 5000 })
+    await act(page, 'click:page-head control=导出')
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
     await page.locator('.manuscript-export-menu .library-menu-row', { hasText: 'Markdown' }).click({
       timeout: 5000
     })
-    const deadline = Date.now() + 30000
-    let written = ''
-    while (!written && Date.now() < deadline) {
-      written = await readFile(target, 'utf8').catch(() => '')
-      if (!written) await page.waitForTimeout(100)
-    }
+    const written = await waitForWrittenFile(target)
     assert.ok(written, '空标题的导出没有写出文件')
     assert.match(written, /没有题目的正文/)
     // No empty heading at the top: the placeholder is a screen-only affordance.
