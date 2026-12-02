@@ -100,7 +100,7 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 | `tour` 180000 | 只有 `scripts/debug/tour.mjs`（`pnpm dbg tour` 超预算 `exitCode=1`） | 无，且**没有任何测试**覆盖这条路径 | 未运行（跑整轮导览需 3 分钟预算 + 分片，超出本任务范围） |
 | `e2eFileMedian` 30000 / `e2eAll` 480000 | `tests/testStats.test.mjs`、`tests/harnessHelpers.test.mjs` | **有**（构造超预算 run） | 绿 |
 | `diagSummary` 3000 | `tests/diagSummary.test.mjs` | 无 | 绿（366.9ms） |
-| `SETTLE_LAG_FRAMES` 2 | **没有消费者**：`grep -rn SETTLE_LAG_FRAMES src scripts e2e tests` 只有定义与一句注释 | 无 | 未运行（无可运行的东西） |
+| `SETTLE_LAG_FRAMES` 2 | `e2e/settle-lag.e2e.mjs`：页面内独立计帧，动画 / 布局 / 定时器三种变化各 5 次 | `ASIDE_SETTLE_NEGATIVE=1`（测试侧多等 4 帧） | 正常三种都是 2 帧（恰好用满）；注入后 6 帧，红 |
 
 ---
 
@@ -108,7 +108,8 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 
 按「像 dragRegions 那样看着在量、其实量不到」的严重度排序，每条附我看到的证据。
 
-1. **`SETTLE_LAG_FRAMES` 是一条没人执行的预算。** 计划写「`settle()` 在界面真正静止之后返回的延迟 ≤ 2 帧」，常量在 `src/shared/debug.ts:385`，除 `settle.ts:28` 的一句注释外没有任何导入者、没有断言。这条规则今天是零覆盖。
+1. ~~**`SETTLE_LAG_FRAMES` 是一条没人执行的预算。**~~ **已补上：`e2e/settle-lag.e2e.mjs`。** 计划写「`settle()` 在界面真正静止之后返回的延迟 ≤ 2 帧」，常量在 `src/shared/debug.ts:385`，此前除 `settle.ts` 的一句注释外没有任何导入者。新文件在真实页面里用**自己的一套 rAF 计帧**（不读 settle 的账：每帧记 `document.timeline.currentTime`，把「变化上屏的那一帧」与「settle 的 promise 解决的那一帧」都换算成帧号），量三种已知结束时刻的变化，每种 5 次，断言帧差 ≤ `SETTLE_LAG_FRAMES`（从 `src/shared/debug.ts` 导入，测试里不另写 2）：300ms 的 CSS transition（可见 = 首次没有运行中的动画；事件 = `transitionend`）、不带动画的布局变化（在帧回调里改一个 `data-landmark` 盒子的宽度，那一帧即上屏帧）、400ms 的 `setTimeout` 改 DOM（可见 = 首次读到新宽度）。每种还断言这次变化确实进了 settle 的 `waitedFor`（`animations` / `layout` / `timers`），否则「没看见变化」会伪装成「很快返回」。
+   实测（`out-e2e-main`，`motion: 'real'`）：三种各 5 次帧差全部为 **2**（预算 2 帧，无余量），settle 自报帧数分别 38 / 3 / 51 帧；`settle.ts` 未改（现状「静止两帧后立刻返回」正好用满预算，语义不需要放松）。反向自证 `ASIDE_SETTLE_NEGATIVE=1`（只在测试侧给 settle 包一层「返回前多等 4 帧」）：三种各 2 次全红，帧差均为 6（2+4），失败信息逐次给出可见帧、事件帧、返回帧与 settle 自报帧数。
 2. **审计的 `name` 检查实际上被 `KNOWN` 白名单包住了 19 处。** `KNOWN` 共 21 条：`name` 19、`alignment` 1、`overflow` 1。匹配规则是「地方相同 + 检查相同 + 目标前缀」（`audit-selfcheck.e2e.mjs:105-115`，单测 `tests/harnessHelpers.test.mjs:110` 明确「前缀是开头，不是包含」）。后果：`rail-row` 前缀会吸收**任意**对话行的任何 `name` 违例——新增一行带原生 `title` 的对话行仍然全绿。这不是误报，是覆盖率的洞；`audit` 的命名规则今天只在「注入到「新对话」按钮」那一个点上被证明会红。
 3. **观察器开销的判据分辨不出 2% 的回归。** 实测 开 8.40ms / 关 8.60ms，开销 **-2.33%**（断言只查 `overhead <= 2`）。中位帧时间的噪声本身就有 ±2–3% 的量级，所以注入一个真实的 2% 开销也很可能仍绿。要变成真守门，得先固定比较对象（例如同一窗口前后两段、或按帧预算而不是相对百分比）。
 4. **`hitTargets` 的「引用卡与附件托盘的 ×」没有注入。** 测试自己的注释写明「Nothing is put back in the page here」。它断言的是 `drawnInside`（悬停后 × 真的画出来了）+ 那一扫零违例；它证明的是「这一扫走到了按钮」，不是「按钮被盖住时会红」。若把 `.attach-remove`/`.quote-remove` 盖住，它会红——但没有证据，只能算推断。
@@ -157,7 +158,7 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 （只登记，不实现。）
 
 - **覆盖率**：「状态矩阵…到不了的格子必须列出原因，不许悄悄跳过」。`scripts/debug/tour.mjs`、`matrix.mjs` 里没有 `skip`/`coverage` 相关逻辑，也没有测试。
-- **`settle()` 的 2 帧延迟**（见第四节第 1 条）。
+- ~~**`settle()` 的 2 帧延迟**~~（见第四节第 1 条）：已由 `e2e/settle-lag.e2e.mjs` 守门（正例 3 种 × 5 次，反向自证 3 种 × 2 次）。
 - **`BUDGET_MS.tour`**（只有 `pnpm dbg tour` 的出口码，无测试）。
 - **`dbg act --os`（cliclick 系统级点击）**：计划要求「自检测试里要有一个它能抓到、而 Playwright 抓不到的缺陷」。`grep -rn "cliclick" e2e tests scripts` 只命中 `scripts/debug/commands.mjs:64`，原文是「`--os` (system-level cliclick) is reserved and not built」——这一层根本还没实现，自然也没有自检。
 
