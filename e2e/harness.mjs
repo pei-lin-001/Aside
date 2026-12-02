@@ -350,11 +350,18 @@ export async function launchApp({
       // dialog nobody answered, a window whose close handshake never finished.
       // Waiting forever makes the run look idle with no clue, so the child is
       // killed after a moment and the scenario keeps the console it collected.
+      // The deadline timer is cleared once the race is decided: left pending, it
+      // keeps the test process alive for the rest of its 8 s after the last app
+      // has closed, and every e2e file paid that at exit (measured 12-03: a file
+      // that finished at 1.1 s exited at 9.0 s).
       const closing = child.close().catch(() => undefined)
+      let deadline
       const settled = await Promise.race([
         closing.then(() => true),
-        new Promise((resolve) => setTimeout(() => resolve(false), 8000)) // time-is-the-subject: 关闭的期限，过了就杀进程，不是等页面
-      ])
+        new Promise((resolve) => {
+          deadline = setTimeout(() => resolve(false), 8000) // time-is-the-subject: 关闭的期限，过了就杀进程，不是等页面
+        })
+      ]).finally(() => clearTimeout(deadline))
       if (!settled) {
         console.log(`[harness] ${label}: 关闭没有返回，杀掉进程`)
         child.process().kill('SIGKILL')
