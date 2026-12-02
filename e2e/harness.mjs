@@ -15,7 +15,7 @@ import { startFakeModel } from './fakeModel.mjs'
 import { startFakeMineru } from './fakeMineru.mjs'
 import { startFakeDoi } from './fakeDoi.mjs'
 import { resolveSeed } from './seeds/index.mjs'
-import { waitUntil } from '../scripts/debug/harnessHelpers.mjs'
+import { speedMotion, waitUntil } from '../scripts/debug/harnessHelpers.mjs'
 import { registerApp } from '../scripts/debug/testHook.mjs'
 
 /**
@@ -40,6 +40,7 @@ export {
   settleCallsOf,
   settleMsOf,
   snapshot,
+  speedMotion,
   unexpectedViolations,
   waitUntil
 } from '../scripts/debug/harnessHelpers.mjs'
@@ -185,8 +186,24 @@ async function electronPath() {
  * on the handle. A seed's `launch` (width, height, theme) is applied to the
  * window before the first assertion, so the same seed looks the same here and
  * in a standing `pnpm dbg` session. `env` adds to the app's environment.
+ *
+ * `motion` is the page's motion, not the scenario's subject: `'fast'` (the
+ * default) plays it ten times faster before anything else runs, `'real'` leaves
+ * it at the reader's speed for the files that assert a frame or a duration.
+ * `ASIDE_E2E_MOTION=real` forces every launch to `'real'`, for chasing a failure
+ * that only happens at speed; it never forces `'fast'`.
  */
-export async function launchApp({ seed, env = {}, label = 'app', mineru = true, dataDir } = {}) {
+export async function launchApp({
+  seed,
+  env = {},
+  label = 'app',
+  mineru = true,
+  dataDir,
+  motion
+} = {}) {
+  if (motion !== undefined && motion !== 'fast' && motion !== 'real')
+    throw new Error(`launchApp：motion 只能是 'fast' 或 'real'，收到 ${String(motion)}`)
+  const motionMode = process.env.ASIDE_E2E_MOTION === 'real' ? 'real' : motion ?? 'fast'
   if (!existsSync(OUT))
     throw new Error(`没有找到 ${OUT}，先运行 pnpm e2e:build（out-e2e 是 e2e 专用的构建）`)
   // Resolved before anything is spawned: a misspelled seed name must not leave
@@ -279,6 +296,7 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
     const launch = seedSpec?.launch ?? {}
     if (launch.width || launch.height)
       await setWindowSize(page, launch.width ?? 1280, launch.height ?? 860)
+    if (motionMode === 'fast') await speedUpMotion(page)
   } catch (error) {
     // A launch that dies halfway still owns a process and a server; leaving
     // either behind would make the next run fight it for the machine.
@@ -299,6 +317,8 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
     folder,
     seed: seeded,
     root,
+    /** The motion mode this launch actually used (`'fast'` | `'real'`). */
+    motion: motionMode,
     consoleLines,
     mainLines,
     /** Set by `close()`; the record hook must not screenshot a page that is gone. */
@@ -347,6 +367,36 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
 }
 
 // --- page helpers ---------------------------------------------------------
+
+/**
+ * The page's motion at ten times the reader's speed, before any scenario runs:
+ * both halves at once (CSS/WAAPI through CDP, Motion's springs through the
+ * bridge — `speedMotion` in `scripts/debug/harnessHelpers.mjs`).
+ *
+ * A launch that silently stayed at normal speed would be invisible and would
+ * cost every run the seconds this is for, so either half missing is a failed
+ * launch rather than a slow test. The bridge installs after the page's own
+ * `main.tsx` asks main for permission, which is later than `firstWindow()`;
+ * waiting for `instantMotion` — not just `__asideDebug` — also covers a build
+ * whose bridge predates the method.
+ */
+async function speedUpMotion(page, timeout = 20_000) {
+  try {
+    await page.waitForFunction(
+      () => typeof window.__asideDebug?.instantMotion === 'function',
+      undefined,
+      { timeout }
+    )
+    const speed = await speedMotion(page, 10)
+    if (speed.cdp !== 'ok' || speed.motion !== 'on')
+      throw new Error(`cdp: ${speed.cdp}, motion: ${speed.motion}`)
+  } catch (error) {
+    throw new Error(
+      `launchApp：motion 'fast' 没有生效（${error instanceof Error ? error.message : String(error)}）；` +
+        '这个文件要常速就传 motion: \'real\''
+    )
+  }
+}
 
 /**
  * The window's content size, checked against the page's own `innerWidth`: the

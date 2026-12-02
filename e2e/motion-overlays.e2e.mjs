@@ -42,8 +42,10 @@ const MODEL_POP = '.composer-page .select-pop'
 
 async function boot(t, { label = 'motion-overlays' } = {}) {
   const folder = await makeProjectFolder('overlays')
+  // Real motion: this file reads the overlays' entrances in frames.
   const app = await launchApp({
     label,
+    motion: 'real',
     seed: async ({ userData, fake }) => {
       await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
       await writeProject(userData, projectRow({ id: 'p1', name: 'p1', root: folder }))

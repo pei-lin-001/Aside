@@ -457,7 +457,9 @@ async function prove(page, name) {
 }
 
 test('审计自检：六个地方干净，注入的缺陷逐一被报出', { timeout: 240_000 }, async (t) => {
-  const app = await launchApp({ seed: seedTour, label: 'audit-selfcheck' })
+  // Real motion: the audit and the overhead check read frames, so the page
+  // keeps the reader's speed.
+  const app = await launchApp({ seed: seedTour, label: 'audit-selfcheck', motion: 'real' })
   t.after(() => app.close())
   const page = app.page
   try {
@@ -676,7 +678,7 @@ function median(values) {
 }
 
 test('审计自检：观察器的开销——渲染次数相同，帧时间报告', { timeout: 240_000 }, async (t) => {
-  const app = await launchApp({ seed: seedTour, label: 'audit-overhead' })
+  const app = await launchApp({ seed: seedTour, label: 'audit-overhead', motion: 'real' })
   t.after(() => app.close())
   const page = app.page
   try {

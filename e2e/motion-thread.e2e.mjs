@@ -24,8 +24,10 @@ const ANSWER =
   '一段回答，用来让右栏有东西可显示。第二句稍长一些，好让页面里有可以点击的位置，也够排到几行。'
 
 async function boot(t, { label = 'motion-thread' } = {}) {
+  // Real motion: this file reads the animation in frames and durations.
   const app = await launchApp({
     label,
+    motion: 'real',
     seed: async ({ userData, fake }) => {
       await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
       await writeSession(userData, makeSession({ id: 'conv-m', title: '动效' }))

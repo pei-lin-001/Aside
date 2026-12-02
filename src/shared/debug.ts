@@ -301,6 +301,14 @@ export interface AsideDebug {
   /** Pointer input is sent by the driver (Playwright / cliclick) at `at`; the
    *  bridge only plans and checks it. */
   planAct(act: Act): { at: { x: number; y: number }; violation?: Violation }
+  /**
+   * Motion's main-thread animations at their final value instead of animating
+   * (`MotionGlobalConfig.instantAnimations`). CDP's playback rate cannot reach
+   * them: the right column's open writes `marginRight` frame by frame with no
+   * `Animation` object. Returns whether they are instant now; the value survives
+   * a reload, which a CDP rate does and a module-level flag does not.
+   */
+  instantMotion(on: boolean): boolean
   events(since?: number): DebugEvent[]
 }
 

@@ -39,8 +39,11 @@ async function boot(
   if (folder) {
     await writeFile(join(folder, 'notes.md'), '# 笔记\n\n一段正文，用来打开一个文件。\n')
   }
+  // Real motion: the subject of this file *is* the animation (its frames, its
+  // length), so the page keeps the reader's speed.
   const app = await launchApp({
     label,
+    motion: 'real',
     seed: async ({ userData, fake }) => {
       await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
       if (folder) {
@@ -299,6 +302,7 @@ test('文件：后退回上一个文件时，第一帧就在原来的位置', as
 
   const app = await launchApp({
     label: 'motion-file',
+    motion: 'real',
     seed: async ({ userData, fake }) => {
       await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
       await writeProject(userData, projectRow({ id: 'p1', name: 'p1', root: folder }))

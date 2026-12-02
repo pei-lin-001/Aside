@@ -15,6 +15,7 @@ import { audit } from './audit'
 import { planAct } from './act'
 import { events, record } from './events'
 import { goto } from './goto'
+import { instantMotion, restoreInstantMotion } from './motion'
 import { settle } from './settle'
 import { snapshot } from './snapshot'
 import { watchStore } from './storeWatch'
@@ -102,6 +103,10 @@ function watchPerformance(): void {
 
 function install(): AsideDebug {
   const observers = window.__asideDebugObservers !== false
+  // Not an observer: the switch a previous document left on, put back before the
+  // bridge answers. This is what makes the harness's speed-up survive a reload
+  // (see `motion.ts`).
+  restoreInstantMotion()
   // Recording starts here: until this call the preload's wrapper buffers nothing,
   // so the reader's app (and a test's first paint) is recorded from this moment.
   if (observers) window.api.debug?.ipc?.start()
@@ -121,6 +126,7 @@ function install(): AsideDebug {
     snapshot: () => snapshot(),
     audit: (options) => audit(options),
     planAct: (act) => planAct(act),
+    instantMotion: (on: boolean) => instantMotion(on),
     events: (since?: number): DebugEvent[] => events(since)
   }
 }

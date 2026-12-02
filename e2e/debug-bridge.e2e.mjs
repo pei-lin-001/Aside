@@ -197,7 +197,9 @@ function stable(snapshot) {
 }
 
 test('调试桥：每个地方都走到表里的那一行', { timeout: 240_000 }, async (t) => {
-  const app = await launchApp({ seed: seedTour, label: 'debug-bridge' })
+  // Real motion: this file walks every place and audits it; the page keeps the
+  // reader's speed so what it snapshots is what the reader sees.
+  const app = await launchApp({ seed: seedTour, label: 'debug-bridge', motion: 'real' })
   t.after(() => app.close())
   const page = app.page
 
