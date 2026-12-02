@@ -38,7 +38,7 @@ import {
   writeSettings
 } from '../fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../../scripts/e2eWriting.mjs'
-import { launchApp } from '../harness.mjs'
+import { act, launchApp, settle } from '../harness.mjs'
 
 const FOLDER = '开题报告'
 const SECOND = '第二篇'
@@ -340,6 +340,30 @@ test('每种操作停手 2 秒内回到已保存，静止期间不再触发 onCh
     await expectSettled('打开文稿')
   }
 
+  /**
+   * One toolbar action by name, whether the button is on the row or folded into
+   * 更多.
+   *
+   * The bar is one row by rule (`docs/ui-assets.md`: 工具条始终只有一行，放不下的
+   * 分组从右往左整组收进「更多」), so which buttons are on it depends on the pane's
+   * width — at 1280 with a manuscript open 引用文献 is already in the menu. A
+   * press on the row's hidden copy would hang until its timeout and measure
+   * nothing. The fold follows the pane's width, so it is read once the page is
+   * quiet, and the press itself goes through `act`, which checks it would land
+   * before it sends anything.
+   */
+  async function barAction(name) {
+    await settle(page)
+    const onRow = await page.evaluate(
+      (label) => Boolean(document.querySelector(`.we-bar-button[aria-label="${label}"]`)?.offsetParent),
+      name
+    )
+    if (onRow) return act(page, `click:toolbar control=${name}`)
+    await act(page, 'click:toolbar control=更多')
+    await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+    return page.locator('.we-menu-more .we-menu-item', { hasText: name }).click({ timeout: 5000 })
+  }
+
   try {
     await page.setViewportSize({ width: 1280, height: 900 })
     await page.waitForFunction(() => window.innerWidth === 1280, undefined, { timeout: 10_000 })
@@ -356,7 +380,7 @@ test('每种操作停手 2 秒内回到已保存，静止期间不再触发 onCh
     // it is one `onChange`, and the 800 ms debounce turns it into one write.
     await actionSettles('引用论文库的一篇', async () => {
       await page.locator('.we-prose p').first().click({ timeout: 5000 })
-      await page.locator('.we-bar-button[aria-label="引用文献"]').click({ timeout: 5000 })
+      await barAction('引用文献')
       await page.waitForSelector('.reference-sheet', { timeout: 5000 })
       await page.waitForFunction(
         (title) =>

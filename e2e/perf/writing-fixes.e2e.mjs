@@ -384,14 +384,20 @@ test('全部接受与逐条接受结果相同，一次撤销回到整条建议',
   try {
     await openManuscript(page, '改写')
 
-    // Select the paragraph, as the reader does, then ask for a rewrite.
+    // Select the paragraph, as the reader does. A triple click is that gesture and
+    // the whole block is its unit: a drag at the paragraph's mid height stops at
+    // the line it starts on, so at this measure a two-line paragraph would be
+    // half selected — and the rewrite would then replace half of it correctly.
     const paragraph = page.locator('.we-prose p').first()
-    const box = await paragraph.boundingBox()
-    await page.mouse.move(box.x + box.width * 0.02, box.y + box.height / 2)
-    await page.mouse.down()
-    await page.mouse.move(box.x + box.width * 0.97, box.y + box.height / 2, { steps: 12 })
-    await page.mouse.up()
+    await paragraph.click({ clickCount: 3, timeout: 5000 })
     await page.waitForSelector('.chip-anchor .pick-acts', { timeout: 5000 })
+    // The selection the rewrite is asked for is the whole paragraph: what the
+    // last assertions compare against depends on it.
+    assert.equal(
+      (await page.evaluate(() => window.getSelection()?.toString() ?? '')).replace(/\s+/g, ''),
+      (await paragraph.innerText()).replace(/\s+/g, ''),
+      '选中的不是整段，改写只会换掉选中的部分'
+    )
     await page.locator('.chip-anchor .pick-acts .fork-pick', { hasText: '改写' }).click()
     await page.waitForSelector('.rewrite-bar', { timeout: 5000 })
     await page.locator('.rewrite-preset', { hasText: '润色' }).click()
