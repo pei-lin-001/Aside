@@ -9,7 +9,7 @@ import {
   writeSession,
   writeSettings
 } from './fixtures.mjs'
-import { ask, frames, launchApp, waitForIdle } from './harness.mjs'
+import { ask, frames, launchApp, settle, waitForIdle, waitUntil } from './harness.mjs'
 
 /**
  * The floating surfaces, as the reader leaves them.
@@ -119,23 +119,27 @@ async function escapeAndWatch(page, selector, label) {
     const out = []
     const t0 = performance.now()
     const container = document.querySelector(query)
-    const watch = () => {
-      // Both boxes are read: a surface that contains a panel is drawn by its
-      // outer layer (a scrim, a placed anchor) and the inner box is what sits
-      // on it, so whichever one carries the fade, the frame is truthful.
-      const nodes = [...document.querySelectorAll(query)]
-      out.push({
-        ms: performance.now() - t0,
-        opacity: nodes.length
-          ? Math.min(...nodes.map((node) => Number(getComputedStyle(node).opacity)))
-          : null
-      })
-      if (nodes.length && performance.now() - t0 < 400) requestAnimationFrame(watch)
-    }
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    requestAnimationFrame(watch)
-    // Let the loop above run to its end before this promise resolves.
-    await new Promise((done) => setTimeout(done, 420))
+    // The loop ends itself: the surface is gone, or the 400 ms window closed.
+    // Waiting for that end — not for a duration long enough for it — is what
+    // makes the readings below complete when they are read.
+    await new Promise((done) => {
+      const step = () => {
+        // Both boxes are read: a surface that contains a panel is drawn by its
+        // outer layer (a scrim, a placed anchor) and the inner box is what sits
+        // on it, so whichever one carries the fade, the frame is truthful.
+        const nodes = [...document.querySelectorAll(query)]
+        out.push({
+          ms: performance.now() - t0,
+          opacity: nodes.length
+            ? Math.min(...nodes.map((node) => Number(getComputedStyle(node).opacity)))
+            : null
+        })
+        if (nodes.length && performance.now() - t0 < 400) requestAnimationFrame(step)
+        else done()
+      }
+      requestAnimationFrame(step)
+    })
     return { readings: out, was: Boolean(container) }
   }, selector)
 
@@ -180,7 +184,9 @@ test('模型下拉：Esc 关闭有退场，连点五次不留残影', async (t) 
   // appearing.
   const entering = await page.$eval(MODEL_POP, shape)
   assert.equal(still(entering), false, '入场时应当在缩放或位移')
-  await page.waitForTimeout(500)
+  // The entrance was read in flight above; the rest of the page — the panel
+  // included — is waited out by the bridge rather than by a guess at its length.
+  await settle(page)
   const settled = await page.$eval(MODEL_POP, shape)
   assert.equal(settled.opacity, 1, '入场终态完全不透明')
 
@@ -338,7 +344,9 @@ test('悬停名字：移开后淡出，最终卸载', async (t) => {
   const button = page.locator('.rail-new')
   await button.hover()
   await page.waitForSelector('.name-tip', { timeout: 3000 })
-  await page.waitForTimeout(300)
+  // Let the tip finish arriving, so the fade read after moving off starts from
+  // the resting state.
+  await settle(page)
   // Moving off ends the name; the node stays for the fade and then goes.
   await page.mouse.move(8, 400)
   await frames(page, 2)
@@ -363,7 +371,13 @@ test('减少动态效果：浮层不位移不缩放，只有不透明度在变',
     true,
     `入场不应有位移或缩放（读到 ${JSON.stringify(entering)}）`
   )
-  await page.waitForTimeout(400)
+  // Under calm the entrance is a fade, so "fully opaque" is the resting state;
+  // waiting for it is what makes the readings below terminal rather than taken
+  // part-way through the fade.
+  await waitUntil(
+    () => page.$eval(MODEL_POP, (node) => Number(getComputedStyle(node).opacity) === 1),
+    { timeoutMs: 3000, intervalMs: 10, what: '减少动态效果：模型下拉淡入到完全不透明' }
+  )
   const settled = await page.$eval(MODEL_POP, shape)
   assert.equal(still(settled), true, '终态没有位移或缩放')
   assert.equal(settled.opacity, 1, '终态完全不透明')
@@ -401,6 +415,9 @@ test('错误块与提示：出现时升起，消失时淡出', async (t) => {
   // page, so the reading does not depend on when the harness gets to look.
   await page.evaluate(() => {
     window.__frames = {}
+    // The recorder's own "I am done" flag: what the test waits for below is a
+    // finished recording, not a duration long enough to have made one.
+    window.__framesDone = {}
     const watch = (selector) => {
       const observer = new MutationObserver(() => {
         for (const node of document.querySelectorAll(selector)) {
@@ -414,7 +431,10 @@ test('错误块与提示：出现时升起，消失时淡出', async (t) => {
               opacity: Number(style.opacity),
               transform: style.transform
             })
-            if (i++ > 5 || !node.isConnected) return
+            if (i++ > 5 || !node.isConnected) {
+              window.__framesDone[selector] = true
+              return
+            }
             requestAnimationFrame(tick)
           }
           requestAnimationFrame(tick)
@@ -430,7 +450,11 @@ test('错误块与提示：出现时升起，消失时淡出', async (t) => {
   app.fake.plan({ error: { status: 500, body: '{"error":{"message":"boom"}}' } })
   await ask(page, '会失败的问题')
   await page.waitForSelector('.msg-error', { timeout: 15000 })
-  await page.waitForTimeout(500)
+  await waitUntil(() => page.evaluate(() => window.__framesDone?.['.msg-error'] === true), {
+    timeoutMs: 5000,
+    intervalMs: 10,
+    what: '错误块的入场帧记录完（页面里的 rAF 采样已经停下）'
+  })
   const errorFrames = await page.evaluate(() => window.__frames['.msg-error'] ?? [])
   assert.ok(errorFrames.length > 1, `错误块应当有入场的帧（读到 ${errorFrames.length}）`)
   assert.ok(
@@ -445,7 +469,11 @@ test('错误块与提示：出现时升起，消失时淡出', async (t) => {
   // A state line arrives the same way: a notice is content, not an overlay.
   await page.locator('.msg-reply .msg-acts .msg-act[aria-label="存入笔记"]').last().click()
   await page.waitForSelector('.notice', { timeout: 8000 })
-  await page.waitForTimeout(500)
+  await waitUntil(() => page.evaluate(() => window.__framesDone?.['.notice'] === true), {
+    timeoutMs: 5000,
+    intervalMs: 10,
+    what: '提示的入场帧记录完（页面里的 rAF 采样已经停下）'
+  })
   const noticeFrames = await page.evaluate(() => window.__frames['.notice'] ?? [])
   assert.ok(noticeFrames.some((frame) => frame.opacity < 1), '提示应当淡入')
   assert.ok(
@@ -482,13 +510,31 @@ test('按下反馈：按钮缩放 0.97，松开回到 1', async (t) => {
   const box = await button.boundingBox()
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.down()
-  await page.waitForTimeout(120)
-  const pressed = await page.$eval('.attach-button', (node) => getComputedStyle(node).scale)
-  assert.notEqual(pressed, 'none', '按下时应当有缩放')
+  // Held down, the disc lands on 0.97 — its `:active` shape after a quick press
+  // animation. The fact waited for is that shape, not a guess at how long the
+  // animation takes; a disc that never scales never yields it.
+  const pressed = await waitUntil(
+    () =>
+      page.$eval('.attach-button', (node) => {
+        const scale = getComputedStyle(node).scale
+        if (scale === 'none') return null
+        return Math.abs(Number(scale.split(' ')[0]) - 0.97) < 0.02 ? scale : null
+      }),
+    { timeoutMs: 3000, intervalMs: 10, what: '按住时按钮缩到 0.97（scale 不是 none）' }
+  )
   assert.ok(Math.abs(Number(pressed.split(' ')[0]) - 0.97) < 0.02, `按下应当缩到 0.97（读到 ${pressed}）`)
   await page.mouse.up()
-  await page.waitForTimeout(300)
-  const released = await page.$eval('.attach-button', (node) => getComputedStyle(node).scale)
+  // Let go in one step: the shape is back to 1 (or to no scale at all) at once,
+  // so that is the fact to wait for.
+  const released = await waitUntil(
+    () =>
+      page.$eval('.attach-button', (node) => {
+        const scale = getComputedStyle(node).scale
+        if (scale === 'none') return scale
+        return Math.abs(Number(scale.split(' ')[0]) - 1) < 0.001 ? scale : null
+      }),
+    { timeoutMs: 3000, intervalMs: 10, what: '松开后按钮回到 1（scale 为 none 或 1）' }
+  )
   assert.ok(
     released === 'none' || Math.abs(Number(released.split(' ')[0]) - 1) < 0.001,
     `松开应当回到 1（读到 ${released}）`
@@ -519,7 +565,9 @@ test('选择器取值变化：文字交叉淡化，不停在半透明', async (t
     frames.some((opacity) => opacity < 1),
     `旧文字应当淡出（读到 ${frames.map((n) => n.toFixed(2)).join(', ')}）`
   )
-  await page.waitForTimeout(300)
+  // The outgoing word is unmounted when its fade ends: waiting for it to be gone
+  // is the fact the assertion names.
+  await page.locator('.select-value .swap-text-out').waitFor({ state: 'detached', timeout: 3000 })
   assert.equal(
     await count(page, '.select-value .swap-text-out'),
     0,

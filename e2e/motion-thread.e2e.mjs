@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
-import { ask, frames, launchApp, railRow, switchTo, waitForIdle, waitUntil } from './harness.mjs'
+import { ask, frames, launchApp, railRow, settle, switchTo, waitForIdle, waitUntil } from './harness.mjs'
 
 /**
  * The motion of the middle and right columns, as the reader experiences it —
@@ -84,7 +84,10 @@ test('分支面板连开连关五次，结束时干净：一个节点、不透�
   for (let i = 0; i < 5; i += 1) {
     await page.locator('.margin .close').click()
     await page.locator('.fork-chip').first().click()
-    await page.waitForTimeout(60)
+    // The cycle's beat: the reopen lands inside the 0.24 s departure, the next
+    // close inside the 0.36 s arrival, and this interval is what puts them
+    // there. Waiting for either to finish is a different scenario.
+    await page.waitForTimeout(60) // time-is-the-subject: 60ms 是节拍：下一轮的关闭落在 0.36s 入场途中
   }
 
   // Leave it closed, then let the last exit finish.
@@ -92,7 +95,33 @@ test('分支面板连开连关五次，结束时干净：一个节点、不透�
   await page.waitForFunction(() => document.querySelectorAll('.margin').length <= 1, undefined, {
     timeout: 5000
   })
-  await page.waitForTimeout(900)
+  // Two facts, in order: the pane is leaving, and then it is either gone or back
+  // at rest. The first is what keeps the second from being satisfied by a pane
+  // that has not started to move yet — a still pane is exactly the clean state
+  // the reading below is looking for, so it cannot be read before the exit runs.
+  await waitUntil(
+    () =>
+      page.evaluate(() => {
+        const node = document.querySelector('.margin')
+        if (!node) return false
+        const style = getComputedStyle(node)
+        return Number(style.opacity) < 1 || parseFloat(style.marginRight) < -0.5
+      }),
+    { timeoutMs: 5000, intervalMs: 5, what: '最后一次关闭开始退场（半透明 / 正在让出宽度）' }
+  )
+  await waitUntil(
+    () =>
+      page.evaluate(() => {
+        const nodes = document.querySelectorAll('.margin')
+        if (nodes.length === 0) return 'gone'
+        if (nodes.length > 1) return false
+        const node = nodes[0]
+        const style = getComputedStyle(node)
+        const moving = node.getAnimations().some((item) => item.playState === 'running')
+        return !moving && Number(style.opacity) === 1 && style.marginRight === '0px' ? 'at rest' : false
+      }),
+    { timeoutMs: 5000, intervalMs: 10, what: '退场跑完：右栏已经不在了，或已经停在不透明的位置' }
+  )
 
   // One column or none, never two, and never one stuck half faded. Which of the
   // two it is depends on whether the last exit had finished by the last click;
@@ -108,7 +137,16 @@ test('分支面板连开连关五次，结束时干净：一个节点、不透�
   // And it still opens: the interruptions did not leave the column wedged.
   await page.locator('.fork-chip').first().click()
   await page.waitForSelector('.margin', { timeout: 5000 })
-  await page.waitForTimeout(700)
+  // Fully opaque is the fact, and a pane stuck part-way through its arrival never
+  // gives it.
+  await waitUntil(
+    () =>
+      page.evaluate(() => {
+        const node = document.querySelector('.margin')
+        return node ? Number(getComputedStyle(node).opacity) === 1 : false
+      }),
+    { timeoutMs: 5000, intervalMs: 10, what: '重开的右栏完全不透明' }
+  )
   assert.equal(await opacityOf(page, '.margin'), 1, '再次打开后是完全不透明的')
 })
 
@@ -160,7 +198,25 @@ test('切换对话：位置还原好，淡入发生过且全程不动', async (t
     node.scrollTop = Math.floor((node.scrollHeight - node.clientHeight) / 2)
     node.dispatchEvent(new Event('scroll'))
   })
-  await page.waitForTimeout(150)
+  // The place is recorded on the scroller's own scroll event — one frame later,
+  // and mirrored into the window's scroll memory (`localStorage` `study-scroll`)
+  // 400 ms after that. Leaving before the record is written would record the
+  // tail, and the restore below would be measuring nothing; so what is waited
+  // for is the record itself: an anchor for this conversation that is not the
+  // end of the thread.
+  await waitUntil(
+    () =>
+      page.evaluate(() => {
+        try {
+          const spots = JSON.parse(localStorage.getItem('study-scroll') ?? '{}')
+          const spot = Object.entries(spots).find(([key]) => key.startsWith('conv-m:'))?.[1]
+          return Boolean(spot && spot.atBottom === false && spot.anchor?.nodeId)
+        } catch {
+          return false
+        }
+      }),
+    { timeoutMs: 5000, intervalMs: 25, what: '离开的位置写进了滚动记忆（不是页尾，带锚点）' }
+  )
   const anchor = await anchorOf()
   assert.ok(anchor, '记下离开时顶部那条消息')
 
@@ -265,7 +321,7 @@ test('切换对话：位置还原好，淡入发生过且全程不动', async (t
 test('删除分支：右栏留在列表里，列表是淡入上来的', async (t) => {
   const { page } = await boot(t)
   await openBranch(page)
-  await page.waitForTimeout(900)
+  await settle(page)
   assert.equal(await page.locator('.fork-chip').count(), 1, '回答下面有一个分支 chip')
 
   // The branch list closes on its own when the confirm takes the transient
@@ -356,8 +412,16 @@ test('减少动态效果：面板、列表、消息都不再有位移，只有�
 
   await openBranch(page)
   // The spring's tail is short but not zero; a settled panel is what is being
-  // measured, not one still arriving.
-  await page.waitForTimeout(1200)
+  // measured, not one still arriving. Under calm the arrival is a fade, so
+  // "fully opaque" is the resting state that says it is done.
+  await waitUntil(
+    () =>
+      page.evaluate(() => {
+        const node = document.querySelector('.margin')
+        return node ? Number(getComputedStyle(node).opacity) === 1 : false
+      }),
+    { timeoutMs: 5000, intervalMs: 10, what: '减少动态效果：右栏淡入到完全不透明' }
+  )
 
   const panel = await page.$eval('.margin', (node) => {
     const style = getComputedStyle(node)
@@ -370,7 +434,16 @@ test('减少动态效果：面板、列表、消息都不再有位移，只有�
   // calm they may only fade. Checked on the list that is actually open.
   await page.locator('.tree-btn').click()
   await page.waitForSelector('.thread-tree', { timeout: 3000 })
-  await page.waitForTimeout(700)
+  // The list's resting state is fully opaque; under calm it only fades, so that
+  // is the fact to wait for rather than the length of the fade.
+  await waitUntil(
+    () =>
+      page.evaluate(() => {
+        const node = document.querySelector('.thread-tree')
+        return node ? Number(getComputedStyle(node).opacity) === 1 : false
+      }),
+    { timeoutMs: 3000, intervalMs: 10, what: '减少动态效果：分支列表完全不透明' }
+  )
   const tree = await page.$eval('.thread-tree', (node) => {
     const style = getComputedStyle(node)
     return {

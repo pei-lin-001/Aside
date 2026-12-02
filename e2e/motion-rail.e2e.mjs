@@ -98,9 +98,12 @@ test('设置面板连开连关五次，结束时关着且底下能按', async (t
 
   for (let i = 0; i < 5; i += 1) {
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(40)
+    // The next press has to land while the departure is still playing, so the
+    // interval between the two is the thing being chosen here.
+    await page.waitForTimeout(40) // time-is-the-subject: 遮罩的退场只有 0.16s，40ms 落在它途中
     await page.locator(settings).click()
-    await page.waitForTimeout(40)
+    // And the sheet is closed again while it is still arriving.
+    await page.waitForTimeout(40) // time-is-the-subject: 入场 0.36s 途中就再按 Esc，这才是连点要覆盖的情形
   }
   await page.keyboard.press('Escape')
   // One node, fully gone, and the veil took the pointer with it: a press on the
