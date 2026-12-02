@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PaperMeta } from '../../../shared/paper'
+import { cleanAuthorLines } from '../../../shared/paper.ts'
 import type { Reference } from '../../../shared/writing/schema/json'
 import { paperToReference } from '../../../shared/writing/citations/fromPaper'
 import { paperTitle, byline } from '../papersList'
@@ -29,7 +30,7 @@ export function ReferencePicker({
 }: {
   open: boolean
   onClose: () => void
-  onPick: (reference: Reference | null) => void
+  onPick: (reference: Reference | null, paperId?: string) => void
 }) {
   const papers = useChat((s) => s.papers)
   const [query, setQuery] = useState('')
@@ -124,7 +125,7 @@ export function ReferencePicker({
                 type="button"
                 role="listitem"
                 className="reference-row"
-                onClick={() => onPick(paperToReference(paper))}
+                onClick={() => onPick(paperToReference(paper), paper.id)}
               >
                 <span className="reference-row-title">
                   <InlineText text={paperTitle(paper)} max={120} />
@@ -175,7 +176,9 @@ function filterPapers(papers: readonly PaperMeta[], query: string): readonly Pap
   if (!needle) return papers
   return papers.filter((paper) => {
     const title = paperTitle(paper).toLowerCase()
-    const authors = paper.authors.join(' ').toLowerCase()
+    // The stored line carries the affiliation superscripts; the reader types a
+    // name, so the marks are not part of what is searched.
+    const authors = cleanAuthorLines(paper.authors).join(' ').toLowerCase()
     return title.includes(needle) || authors.includes(needle) || String(paper.year ?? '').includes(needle)
   })
 }

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright-core'
@@ -13,6 +13,7 @@ import {
 } from './fixtures.mjs'
 import { startFakeModel } from './fakeModel.mjs'
 import { startFakeMineru } from './fakeMineru.mjs'
+import { startFakeDoi } from './fakeDoi.mjs'
 
 /**
  * Launching the app the harness drives.
@@ -36,25 +37,82 @@ const OUT = join(ROOT, process.env.ASIDE_E2E_OUT || 'out-e2e', 'main', 'index.js
 const SHOTS = join(E2E_DIR, 'shots')
 
 /**
- * The PIDs a `ps -x -o pid=,command=` listing says belong to a leftover harness
- * run.
+ * The PIDs a listing of `pid ppid command` lines says are leftovers of a
+ * harness run whose test process has died.
  *
- * Pure, so the rule can be read (and checked) without a process table: a line
- * has to be an Electron binary and has to carry a profile path under
- * /tmp/aside-e2e. Nothing else is ever a candidate — in particular not the
- * reader's own app, whose command line has neither.
+ * Pure, so the rule can be read (and checked) without a process table. An
+ * Electron main process is a leftover only when its parent is gone, and a dead
+ * parent shows up as ppid 1: launchd adopts the orphan. A parent that is still
+ * there means another worker's test is running right now — that is the case
+ * this rule must leave alone, because killing it made two runs side by side
+ * fail at random. A Helper follows its main process (same profile, whose main
+ * is a leftover) or is itself adopted; a Helper with a live main is not ours.
+ *
+ * Every line also has to carry a profile path under /tmp/aside-e2e, so nothing
+ * else on the machine is ever a candidate — in particular not the reader's own
+ * app, whose command line has neither that path nor an orphaned parent.
  */
 export function leftoverTargets(listing, { dir = E2E_DIR, self = process.pid } = {}) {
-  const out = []
+  const rows = []
   for (const line of listing.split('\n')) {
-    const [pid, ...rest] = line.trim().split(/\s+/)
+    const [pid, ppid, ...rest] = line.trim().split(/\s+/)
     const command = rest.join(' ')
-    if (!pid || !/^\d+$/.test(pid) || Number(pid) === self) continue
+    if (!pid || !ppid || !/^\d+$/.test(pid) || !/^\d+$/.test(ppid)) continue
     if (!command.includes(dir)) continue
-    if (!/(^|\/)Electron(\s|$)/.test(command) && !command.includes('Electron Helper')) continue
-    out.push(Number(pid))
+    rows.push({ pid: Number(pid), ppid: Number(ppid), command })
   }
-  return out
+  const helper = (command) => command.includes('Electron Helper')
+  const electron = (command) => !helper(command) && /(^|\/)Electron(\s|$)/.test(command)
+  const leftovers = new Set()
+  for (const row of rows) {
+    if (row.pid !== self && electron(row.command) && row.ppid === 1) leftovers.add(row.pid)
+  }
+  for (const row of rows) {
+    if (row.pid === self || !helper(row.command)) continue
+    if (row.ppid === 1 || leftovers.has(row.ppid)) leftovers.add(row.pid)
+  }
+  return [...leftovers].sort((a, b) => a - b)
+}
+
+/** One `pgrep` query, as its `pid command` lines; nothing when it cannot run. */
+function pgrepLines(args) {
+  const result = spawnSync('pgrep', args, { encoding: 'utf8', timeout: 5000 })
+  // A sandbox that forbids pgrep (EPERM) or lacks the binary is not an error
+  // here: the reaper then simply has nothing it is allowed to kill.
+  if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return []
+  return result.stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+}
+
+/**
+ * The `/tmp/aside-e2e` processes whose parent is gone, as `pid ppid command`.
+ *
+ * `pgrep -P 1` is how to ask "who has no parent left" without a process table
+ * (`ps` is refused in the sandbox), because a process whose launcher died is
+ * reparented to launchd. Helpers are then looked up by pid under the orphan we
+ * already know: that keeps them tied to the dead run, not to a live one. Three
+ * levels is more than Electron's own tree needs (main → helper → utility) and
+ * bounds the walk if the tree changes underneath.
+ */
+function orphanListing() {
+  const rows = []
+  const seen = new Set()
+  let level = pgrepLines(['-P', '1', '-lf', E2E_DIR]).map((line) => ({ line, ppid: 1 }))
+  for (let depth = 0; depth < 3 && level.length > 0; depth++) {
+    const next = []
+    for (const { line, ppid } of level) {
+      const [pid, ...rest] = line.split(/\s+/)
+      if (!pid || !/^\d+$/.test(pid) || seen.has(Number(pid))) continue
+      seen.add(Number(pid))
+      rows.push(`${pid} ${ppid} ${rest.join(' ')}`)
+      for (const child of pgrepLines(['-P', pid, '-lf', E2E_DIR]))
+        next.push({ line: child, ppid: Number(pid) })
+    }
+    level = next
+  }
+  return rows.join('\n')
 }
 
 /**
@@ -63,17 +121,11 @@ export function leftoverTargets(listing, { dir = E2E_DIR, self = process.pid } =
  * A launch that throws between `electron.launch` and the test's own `finally`
  * leaves a hidden Electron running, and the next run would then share the
  * machine with it. `leftoverTargets` decides what is ours; this only sends the
- * signal. A sandbox that forbids `ps` simply yields nothing to kill.
+ * signal. A sandbox that forbids `pgrep` simply yields nothing to kill.
  */
 function reapLeftovers() {
-  let listing = ''
-  try {
-    listing = execFileSync('ps', ['-x', '-o', 'pid=,command='], { encoding: 'utf8' })
-  } catch {
-    return []
-  }
   const killed = []
-  for (const pid of leftoverTargets(listing)) {
+  for (const pid of leftoverTargets(orphanListing())) {
     try {
       process.kill(pid, 'SIGKILL')
       killed.push(pid)
@@ -81,6 +133,9 @@ function reapLeftovers() {
       // Already gone.
     }
   }
+  // Worth a line: a reap means a run died without its `finally`, and two runs
+  // side by side otherwise look like a mystery failure of somebody's test.
+  if (killed.length) console.log(`[harness] 清掉遗孤 Electron：${killed.join('、')}`)
   return killed
 }
 
@@ -111,6 +166,10 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
   // must never reach the real service, and the address is only honoured under
   // ASIDE_E2E anyway.
   const mineruServer = mineru ? await startFakeMineru() : null
+  // The reference lookups are always answered locally: a scenario that cites a
+  // paper must never reach doi.org, and the addresses are honoured only under
+  // ASIDE_E2E anyway.
+  const doiServer = await startFakeDoi()
   const root = await tempRoot(label)
   // A scenario that relaunches the app passes the first run's folder: the
   // point of the second launch is what the first one left on disk.
@@ -153,6 +212,8 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
         ASIDE_E2E_MINERU_KEY: 'e2e-mineru-key',
         ASIDE_USER_DATA: userData,
         ASIDE_PROJECT_ROOT: ROOT,
+        ASIDE_DOI_BASE: doiServer.baseUrl,
+        ASIDE_CROSSREF_BASE: doiServer.baseUrl,
         ...(mineruServer
           ? {
               ASIDE_MINERU_API: `${mineruServer.baseUrl}/api/v4`,
@@ -171,6 +232,7 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
     await child?.close().catch(() => undefined)
     await fake.close().catch(() => undefined)
     await mineruServer?.close().catch(() => undefined)
+    await doiServer.close().catch(() => undefined)
     throw error
   }
 
@@ -179,6 +241,7 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
     page,
     fake,
     mineru: mineruServer,
+    doi: doiServer,
     userData,
     folder,
     seed: seeded,
@@ -205,6 +268,7 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
       }
       await fake.close().catch(() => undefined)
       await mineruServer?.close().catch(() => undefined)
+      await doiServer.close().catch(() => undefined)
     },
     /** A screenshot into /tmp/aside-e2e/shots, for a failure's evidence. */
     async screenshot(name) {

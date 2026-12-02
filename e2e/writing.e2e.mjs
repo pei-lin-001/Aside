@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 
@@ -54,43 +54,31 @@ async function boot(t, label, { seed, session = true } = {}) {
   return { app, page }
 }
 
-/** The session file a just-started conversation writes, once it is on disk. */
-async function sessionFile(userData, id, timeout = 8000) {
-  const path = join(userData, 'sessions', `${id}.json`)
+/** Every conversation on disk that a manuscript owns, read from its files. */
+async function manuscriptSessions(userData) {
+  const dir = join(userData, 'sessions')
+  const names = (await readdir(dir)).filter(
+    (name) => name.endsWith('.json') && name !== 'index.json'
+  )
+  const sessions = []
+  for (const name of names) {
+    const session = JSON.parse(await readFile(join(dir, name), 'utf8'))
+    if (session.manuscript) sessions.push(session)
+  }
+  return sessions
+}
+
+/** Waits for the conversation a question under `folder` wrote, and answers it. */
+async function manuscriptSession(userData, folder, timeout = 8000) {
   const deadline = Date.now() + timeout
   for (;;) {
-    try {
-      return JSON.parse(await readFile(path, 'utf8'))
-    } catch (error) {
-      if (Date.now() > deadline) throw error
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
+    const found = (await manuscriptSessions(userData)).find(
+      (session) => session.manuscript.folder === folder
+    )
+    if (found) return found
+    if (Date.now() > deadline) throw new Error(`没有找到「${folder}」的会话文件`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
   }
-}
-
-/** Waits until the rail's active conversation is `id`; the row follows the store. */
-async function waitForSession(page, id) {
-  await page.waitForFunction(
-    (sessionId) =>
-      document.querySelector('.rail-item.is-active')?.getAttribute('data-session-id') === sessionId,
-    id,
-    { timeout: 10000 }
-  )
-  return id
-}
-
-/** Waits until a conversation other than `id` is active, and names it. */
-async function waitForOtherSession(page, id) {
-  await page.waitForFunction(
-    (sessionId) => {
-      const active = document.querySelector('.rail-item.is-active')
-      const current = active?.getAttribute('data-session-id')
-      return Boolean(current) && current !== sessionId
-    },
-    id,
-    { timeout: 10000 }
-  )
-  return page.locator('.rail-item.is-active').getAttribute('data-session-id')
 }
 
 const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
@@ -115,10 +103,11 @@ test('左栏进文稿列表：一行是标题、项目、字数、时间；空�
   })
   try {
     // The entry is a place with a count, like 论文库, and the count is read
-    // with the boot rather than with the first click.
+    // with the boot rather than with the first click. Two type entries: notes
+    // are opened from the floating launcher, not from here.
     await page.waitForFunction(
       () =>
-        document.querySelectorAll('.rail-entry').length === 3 &&
+        document.querySelectorAll('.rail-entry').length === 2 &&
         document.querySelector('.rail-entry[aria-label="文稿"]')?.textContent?.includes('1'),
       undefined,
       { timeout: 10000 }
@@ -346,7 +335,9 @@ test('Esc：文稿视图里不关视图，浮层里的 Esc 只关浮层', { time
  * 文稿 is a place of the left rail, beside the paper library: opening one is
  * the list's to decide, not the conversation that happens to be on screen.
  * These three scenarios are the reader's report — a click that did nothing
- * whenever no conversation, or another project's conversation, was open.
+ * whenever no conversation, or another project's conversation, was open. The
+ * conversation beside the manuscript is the manuscript's own: not the one that
+ * was open, and not its project's either.
  */
 
 test('没有打开的对话：新建文稿直接进编辑器，能写字', { timeout: 60_000 }, async (t) => {
@@ -358,8 +349,8 @@ test('没有打开的对话：新建文稿直接进编辑器，能写字', { tim
     await page.locator('.library-import').click()
     await page.waitForSelector('.we-page', { timeout: 10000 })
 
-    // The conversation beside the manuscript belongs to the manuscript's
-    // project now: its blank input box, and a row inside that project.
+    // The right column is the new manuscript's own conversation: its blank
+    // input box. It belongs to the manuscript, so the rail shows no row for it.
     await page.waitForFunction(
       () =>
         document.querySelector('.margin textarea.composer-input')?.getAttribute('placeholder') ===
@@ -367,18 +358,8 @@ test('没有打开的对话：新建文稿直接进编辑器，能写字', { tim
       undefined,
       { timeout: 10000 }
     )
-    await page.waitForFunction(
-      () => document.querySelector('.rail-item.is-active')?.classList.contains('rail-item-nested'),
-      undefined,
-      { timeout: 10000 }
-    )
-    assert.equal(
-      await page
-        .locator('.rail-item.is-active')
-        .evaluate((row) => row.classList.contains('rail-item-nested')),
-      true,
-      '新对话不在文稿的项目里'
-    )
+    assert.equal(await page.locator('.rail-item.is-active').count(), 0, '文稿的对话不在左栏')
+    assert.equal(await page.locator('.rail-item').count(), 1, '左栏还是启动时那一场空对话')
 
     await page.locator('.we-page p').last().click()
     await page.keyboard.press('End')
@@ -390,7 +371,7 @@ test('没有打开的对话：新建文稿直接进编辑器，能写字', { tim
   }
 })
 
-test('对话在项目 A：打开项目 B 的文稿，右侧是 B 最近的对话', { timeout: 60_000 }, async (t) => {
+test('对话在项目 A：打开项目 B 的文稿，右侧是这篇文稿自己的对话', { timeout: 60_000 }, async (t) => {
   const { app, page } = await boot(t, 'writing-other-project', {
     seed: async ({ userData, root, folder }) => {
       const other = await makeFolder(folder, 'manuscripts-b')
@@ -399,7 +380,8 @@ test('对话在项目 A：打开项目 B 的文稿，右侧是 B 最近的对话
         projectRow({ id: 'p2', name: 'HSISR', root: other })
       ])
       await writeManuscript(other, 'B 的文稿', manuscript('B 的文稿', 'B 的正文'))
-      // Two conversations in B: opening its manuscript must pick the latest.
+      // Two conversations in B: they stay in the rail and keep what they hold;
+      // the manuscript has a conversation of its own.
       await writeSession(
         userData,
         makeSession({
@@ -438,25 +420,42 @@ test('对话在项目 A：打开项目 B 的文稿，右侧是 B 最近的对话
       .click()
     await page.waitForSelector('.we-page', { timeout: 10000 })
 
-    assert.equal(await waitForSession(page, 'conv-new'), 'conv-new', '右侧不是 B 最近的对话')
-    await page.waitForFunction(
-      () => document.querySelector('.margin')?.textContent?.includes('B 最近的一问'),
-      undefined,
-      { timeout: 10000 }
-    )
+    assert.equal(await page.locator('.rail-item.is-active').count(), 0, '文稿的对话不在左栏')
+    assert.equal(await page.locator('.rail-item').count(), 3, 'A 和 B 的三场普通对话还在')
     const margin = await page.locator('.margin').innerText()
-    assert.equal(margin.includes('B 较早的一问'), false, '右侧开的是 B 较早的对话')
+    assert.equal(margin.includes('B 最近的一问'), false, '右侧开的是 B 的对话')
+    assert.equal(margin.includes('B 较早的一问'), false, '右侧开的是 B 的对话')
     assert.equal(
       await page.locator('.margin textarea.composer-input').getAttribute('placeholder'),
       '问点什么…'
     )
+
+    // A question here lands in the manuscript's own conversation. It keeps B's
+    // project, so the question still sees the draft's files, and B's own
+    // conversations are left as they were.
+    const box = page.locator('.margin textarea.composer-input')
+    await box.fill('B 的文稿第二段靠谱吗')
+    await box.press('Enter')
+    await page.waitForSelector('.margin .msg-reply .prose', { timeout: 15000 })
+    const session = await manuscriptSession(app.userData, 'B 的文稿')
+    assert.equal(session.projectId, 'p2', '文稿的对话不在文稿的项目里')
+    assert.ok(
+      Object.values(session.nodes).some((node) =>
+        node.content?.includes('B 的文稿第二段靠谱吗')
+      ),
+      '问题没有落在文稿自己的对话里'
+    )
+    const untouched = JSON.parse(
+      await readFile(join(app.userData, 'sessions', 'conv-new.json'), 'utf8')
+    )
+    assert.deepEqual(Object.keys(untouched.nodes), ['v'], 'B 的对话被写进了问题')
   } catch (error) {
     console.log(await app.screenshot('writing-other-project-fail'))
     throw error
   }
 })
 
-test('项目 B 没有对话：右侧是 B 的新对话空白输入框', { timeout: 60_000 }, async (t) => {
+test('文稿自己的对话：空白输入框，提问后才落盘', { timeout: 60_000 }, async (t) => {
   const { app, page } = await boot(t, 'writing-new-project-convo', {
     seed: async ({ userData, root, folder }) => {
       const other = await makeFolder(folder, 'manuscripts-b')
@@ -475,8 +474,8 @@ test('项目 B 没有对话：右侧是 B 的新对话空白输入框', { timeou
       .click()
     await page.waitForSelector('.we-page', { timeout: 10000 })
 
-    // A blank conversation for B, with the input box the reader types into.
-    const id = await waitForOtherSession(page, 'conv-a')
+    // Blank, and nothing is on disk yet: an unwritten conversation that never
+    // gets a question must leave no trace.
     await page.waitForFunction(
       () =>
         document.querySelector('.margin textarea.composer-input')?.getAttribute('placeholder') ===
@@ -484,26 +483,31 @@ test('项目 B 没有对话：右侧是 B 的新对话空白输入框', { timeou
       undefined,
       { timeout: 10000 }
     )
-    const session = await sessionFile(app.userData, id)
-    assert.equal(session.projectId, 'p2', '新对话不在文稿的项目里')
-    assert.deepEqual(session.nodes, {}, '新对话不该带着消息')
+    assert.equal(await page.locator('.rail-item.is-active').count(), 0, '文稿的对话不在左栏')
+    assert.deepEqual(await manuscriptSessions(app.userData), [], '提问前不写盘')
 
-    // A closed layer comes back from the head's 对话, exactly as on a file.
+    // The first question writes it, with the manuscript's own address.
+    const box = page.locator('.margin textarea.composer-input')
+    await box.fill('这段结论成立吗')
+    await box.press('Enter')
+    await page.waitForSelector('.margin .msg-reply .prose', { timeout: 15000 })
+    const session = await manuscriptSession(app.userData, 'B 的文稿')
+    assert.deepEqual(session.manuscript, { projectId: 'p2', folder: 'B 的文稿' })
+    assert.equal(session.projectId, 'p2', '文稿的对话不在文稿的项目里')
+
+    // A closed layer comes back from the head's 对话, exactly as on a file, and
+    // it is the same conversation.
     await page.locator('.margin .close[aria-label="关闭对话"]').click()
     const talk = page.locator('.manuscript-head .file-act')
     await talk.waitFor({ timeout: 5000 })
     await talk.click()
     await page.waitForFunction(
       () =>
-        document.querySelector('.margin textarea.composer-input')?.getAttribute('placeholder') ===
-        '问点什么…',
+        document
+          .querySelector('.margin .msg-ask .ask-text')
+          ?.textContent?.includes('这段结论成立吗'),
       undefined,
       { timeout: 10000 }
-    )
-    assert.equal(
-      await page.locator('.rail-item.is-active').getAttribute('data-session-id'),
-      id,
-      '叫回右栏换了对话'
     )
   } catch (error) {
     console.log(await app.screenshot('writing-new-project-convo-fail'))
@@ -556,7 +560,15 @@ async function settledLayout(page) {
         oneRow: tops.every((top) => Math.abs(top - tops[0]) <= 1),
         barHeight: bar.clientHeight,
         barOneLine: parseFloat(barStyle.paddingTop) + parseFloat(barStyle.paddingBottom) + 26,
-        overflow: bar.scrollWidth - bar.clientWidth,
+// What the reader would see overflow: a control past the bar's right edge,
+        // or the pane growing a horizontal scroll. The bar's full-bleed fade
+        // (::after, ±100vmax) inflates bar.scrollWidth but is clipped by the pane.
+        overflow: Math.max(
+          ...[...bar.querySelectorAll('.we-bar-group, .we-bar-more')]
+            .filter((node) => node.offsetParent !== null)
+            .map((node) => node.getBoundingClientRect().right - bar.getBoundingClientRect().right),
+          document.querySelector('.we-scroll').scrollWidth - document.querySelector('.we-scroll').clientWidth
+        ),
         prose: document.querySelector('.we-prose').getBoundingClientRect().width,
         // The measure the request guarantees: the printed 16cm, or the paper
         // minus the 24px floor of its two side margins.
@@ -731,7 +743,15 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
       return {
         oneRow: tops.every((top) => Math.abs(top - tops[0]) <= 1),
         height: bar.clientHeight,
-        overflow: bar.scrollWidth - bar.clientWidth
+        // What the reader would see overflow: a control past the bar's right edge,
+        // or the pane growing a horizontal scroll. The bar's full-bleed fade
+        // (::after, ±100vmax) inflates bar.scrollWidth but is clipped by the pane.
+        overflow: Math.max(
+          ...[...bar.querySelectorAll('.we-bar-group, .we-bar-more')]
+            .filter((node) => node.offsetParent !== null)
+            .map((node) => node.getBoundingClientRect().right - bar.getBoundingClientRect().right),
+          document.querySelector('.we-scroll').scrollWidth - document.querySelector('.we-scroll').clientWidth
+        )
       }
     })
     assert.equal(afterMenu.oneRow, true, '点过「更多」之后工具条折行了')

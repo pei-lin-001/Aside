@@ -468,6 +468,44 @@ test('a paper in the library becomes a reference with a stable id', () => {
   assert.equal(paperToReference(meta).id, ref.id)
 })
 
+test('a library author line with affiliation marks becomes plain names', () => {
+  // What MinerU writes for a real author row: each name carries the
+  // superscript the PDF used for its affiliation. A reference's author is a
+  // name — GB/T prints it, and an exported .docx or .tex has no <sup> to put it
+  // in — so the marks are gone from the CSL item itself.
+  const ref = paperToReference({
+    id: 'fedcba9876543210',
+    title: 'Advancing Image Super-resolution Techniques in Remote Sensing',
+    authors: [
+      'Yunliang Qi<sup>a,1</sup>, Meng Lou<sup>b,1</sup>, Yimin Liu<sup>a,∗</sup>, Zhen Yang<sup>a</sup>'
+    ],
+    year: 2024,
+    status: 'ready',
+    projectIds: [],
+    addedAt: 0
+  })
+  assert.deepEqual(ref.author, [
+    { family: 'Qi', given: 'Yunliang' },
+    { family: 'Lou', given: 'Meng' },
+    { family: 'Liu', given: 'Yimin' },
+    { family: 'Yang', given: 'Zhen' }
+  ])
+  assert.equal(JSON.stringify(ref).includes('<sup>'), false, '引用里没有 HTML')
+  assert.equal(JSON.stringify(ref).includes('∗'), false, '引用里没有 U+2217')
+
+  // A Chinese author with an affiliation number comes through whole.
+  const zh = paperToReference({
+    id: '0000000000000001',
+    title: '中文标题',
+    authors: ['张三<sup>1</sup>', '李 明†'],
+    year: 2020,
+    status: 'ready',
+    projectIds: [],
+    addedAt: 0
+  })
+  assert.deepEqual(zh.author, [{ family: '张三' }, { family: '李 明' }])
+})
+
 test('a paper without authors keeps only the title; a missing title falls back to its file name', () => {
   const noAuthors = paperToReference({
     id: 'a',

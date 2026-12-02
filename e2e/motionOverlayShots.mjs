@@ -151,6 +151,7 @@ async function shoot(reducedMotion, suffix) {
 
     // The confirmation, from the rail's delete on a conversation with content.
     await page.locator('.rail-item[data-session-id="conv-m"]').hover()
+    await page.locator('.rail-item[data-session-id="conv-m"]').hover()
     await page.locator('.rail-item[data-session-id="conv-m"] .rail-del').click()
     await page.waitForSelector('.confirm', { timeout: 5000 })
     await frames(page, 1)

@@ -152,6 +152,8 @@ test('删除对话：那一行先塌下去，再没有了', async (t) => {
     requestAnimationFrame(tick)
   }, 'conv-0')
 
+  // Hovered first: the disc is not drawn, and takes no click, until then.
+  await row.hover()
   await row.locator('.rail-del').click()
   await gone(page, '.rail-item[data-session-id="conv-0"]')
 

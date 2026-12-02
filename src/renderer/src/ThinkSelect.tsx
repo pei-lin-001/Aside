@@ -20,8 +20,6 @@ interface Props {
   label?: string
   /** Composer: a glyph in place of the label, so the picker stays compact. */
   icon?: ReactNode
-  /** Composer, narrowest: one character in place of the glyph (默 / 高 / 关). */
-  initial?: string
   /** Names the control when no visible label is rendered. */
   ariaLabel?: string
   /** Composer: disappear entirely instead of showing a placeholder. */
@@ -42,7 +40,6 @@ export function ThinkSelect({
   variant = 'field',
   label,
   icon,
-  initial,
   ariaLabel,
   hideWhenUnavailable,
   hideMissingKeyHint
@@ -90,8 +87,9 @@ export function ThinkSelect({
           variant={variant}
           ariaLabel={ariaLabel ?? label ?? '思考等级'}
           {...(icon ? { icon } : {})}
-          {...(icon ? { title: `${ariaLabel ?? label ?? '思考'}：${level}` } : {})}
-          initial={(initial ?? level).slice(0, 1)}
+          // The level's word leaves the button in a narrow column; the name and
+          // the level go with it into the app's own hover tip.
+          {...(icon ? { name: `${ariaLabel ?? label ?? '思考'}：${level}` } : {})}
           value={value}
           options={values.map((item) => ({
             value: item,

@@ -8,9 +8,11 @@ import type {
   Session
 } from '../../../shared/types'
 import { resolveManuscriptFilter, type ManuscriptFilter } from '../../../shared/writing/manuscripts'
-import { followProject } from '../manuscriptOpen'
+import { createSession } from '../session'
+import { parkSession } from '../streamRuns'
 import { flushAutosave } from '../writing/autosave'
 import { reportError } from './notice'
+import { returnFrom, returnTarget, sessionOfManuscript } from './ownedConversation'
 import type { ManuscriptSlice, SliceCreator } from './types'
 
 /** The first read of the list once per window; a filter change re-reads it. */
@@ -48,6 +50,7 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
     // Leaving an open manuscript is a leave: its last keystroke is written
     // before the list takes the column, exactly as closing the view does.
     if (get().manuscriptDoc) void get().flushManuscript()
+    const back = returnFrom(get())
     set({
       view: { kind: 'manuscripts' },
       manuscriptDoc: null,
@@ -58,6 +61,9 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
       openDoc: null
     })
     if (!listing) void get().loadManuscripts()
+    // The list is not a manuscript's conversation: the screen comes back to
+    // the conversation the manuscript took it from.
+    if (back) void get().openSession(back.id, { quiet: true, keepMiddle: true })
   },
 
   /**
@@ -82,9 +88,9 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
 
   /**
    * 文稿 is a place of its own, like the library: opening one from the list
-   * must not depend on which conversation happens to be open. The window
-   * follows the manuscript's project first — the conversation already there,
-   * that project's latest one, or a new one when the project has none.
+   * must not depend on which conversation happens to be open. The right column
+   * is this manuscript's own conversation, listed or still only on screen — not
+   * the conversation of its project.
    */
   async openManuscript(ref, record) {
     const key = `manuscript:${ref.projectId}:${ref.folder}`
@@ -93,20 +99,33 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
     // A save still queued for the manuscript being left has to land before the
     // next one takes the screen; the debounce is owned by `autosave.ts`.
     if (!same) await get().flushManuscript()
-    // A row whose project is gone has no conversation to show either; the read
-    // below reports what happened to the folder, and no conversation is made
-    // for a project that is not in the list anymore.
-    if (get().projects.some((project) => project.id === ref.projectId))
-      await followProject(
-        { session: get().session, projectId: ref.projectId, conversations: get().sessions },
-        {
-          // The middle column is the manuscript's in a moment: the switch must
-          // not put the project's last file there on the way, and a quiet read
-          // failure becomes a new conversation rather than a notice about one.
-          open: (id) => get().openSession(id, { quiet: true, keepMiddle: true }),
-          start: (projectId) => get().newSession(projectId, { keepMiddle: true })
+    // A row whose project is gone has no conversation of its own to show; the
+    // read below reports what happened to the folder.
+    const state = get()
+    if (state.projects.some((project) => project.id === ref.projectId)) {
+      // The conversation this manuscript takes the screen from: never another
+      // document's, and never the project's own by default.
+      const leaving = returnTarget(state)
+      const listed = sessionOfManuscript(state.sessions, ref)
+      if (listed) await get().openSession(listed.id, { quiet: true, keepMiddle: true })
+      else {
+        const blank: Session = {
+          ...createSession(ref.projectId),
+          manuscript: { projectId: ref.projectId, folder: ref.folder }
         }
-      )
+        // An unwritten blank conversation replaces the one on screen. It parks
+        // the runs of the conversation being left exactly as any switch does.
+        if (get().session?.id !== blank.id)
+          set({
+            ...parkSession(get()),
+            session: blank,
+            focusThreadId: null,
+            quickOpen: false,
+            browser: null
+          })
+      }
+      set({ ownerReturn: leaving })
+    }
     if (same) {
       const live = get().openDoc?.manuscript
       set({
@@ -183,7 +202,16 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
   closeManuscript() {
     // Leaving the column must not lose the last keystroke: flush, then leave.
     void get().flushManuscript()
-    set({ view: { kind: 'conversation' }, manuscriptDoc: null, manuscriptSave: { state: 'idle' }, openDoc: null })
+    const back = returnFrom(get())
+    set({
+      view: { kind: 'conversation' },
+      manuscriptDoc: null,
+      manuscriptSave: { state: 'idle' },
+      openDoc: null
+    })
+    // A manuscript's conversation has no row in the rail, so closing the view
+    // is leaving it: the conversation it took the screen from comes back.
+    if (back) void get().openSession(back.id, { quiet: true, keepMiddle: true })
   },
 
   async flushManuscript() {
@@ -218,13 +246,28 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
     }
     const open = get().manuscriptDoc
     if (open?.ref.projectId === row.projectId && open.ref.folder === row.folder) {
-      set({ view: { kind: 'manuscripts' }, manuscriptDoc: null, manuscriptSave: { state: 'idle' }, openDoc: null })
+      set({
+        view: { kind: 'manuscripts' },
+        manuscriptDoc: null,
+        manuscriptSave: { state: 'idle' },
+        openDoc: null
+      })
     }
     set((state) => ({
       manuscripts: state.manuscripts.filter(
         (item) => !(item.projectId === row.projectId && item.folder === row.folder)
       )
     }))
+    // The conversation belongs to the manuscript: deleting the manuscript
+    // deletes it, by the same store path the rail's row takes, so a run in it
+    // is stopped and a queued save cannot write the file back. The document's
+    // own return takes the screen first, or the delete would fall back to
+    // another conversation.
+    const own = sessionOfManuscript(get().sessions, row)
+    if (!own) return
+    const back = returnFrom(get())
+    if (back) await get().openSession(back.id, { quiet: true, keepMiddle: true })
+    await get().removeSession(own.id)
   },
 
   revealManuscript(row) {

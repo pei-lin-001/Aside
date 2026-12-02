@@ -73,14 +73,62 @@ async function documentSays(app, folder, check, timeout = 10000) {
 }
 
 /**
+ * The toolbar's fold, read once the column it measures against has held still
+ * for two frames.
+ *
+ * `offsetParent` alone is not a state that can be waited for: it answers where
+ * the button is *now*, and the bar moves after it answers. Opening a manuscript
+ * from the list lets the right pane's entrance widen the middle column, and the
+ * bar follows it from the A4 width down to the pane's own — 793.7px → 536px in
+ * ~150ms here. Part of that travel is invisible to the bar's width, because it
+ * is pinned at `min(100% - 2 * --page-pad, 21cm)` and only narrows once the
+ * pane drops under 21cm: at 7ms the bar still reads 648px with the insert
+ * group on the row, and that group stays on the row for the first ~60ms of the
+ * slide before `fit()` folds it into 更多. A read taken in there answers `on
+ * the row`; the press is then aimed at a button that is `display: none` by the
+ * time it lands, and Playwright waits out its timeout retrying it — eight of
+ * ten opens in the probe this was found with. The pane's width is the input
+ * that moves through the whole entrance, so it is what both the wait and the
+ * read use.
+ */
+async function settledFold(page, name) {
+  return page.evaluate(async (label) => {
+    const read = () => {
+      const pane = document.querySelector('.page')
+      return {
+        // The pane is what `fit()` measures the bar against, and the only
+        // width that is still changing when the bar has already hit its cap.
+        pane: pane ? Math.round(pane.getBoundingClientRect().width * 10) / 10 : -1,
+        folded: [...document.querySelectorAll('.we-bar-group')]
+          .map((group) => (group.classList.contains('is-folded') ? '1' : '0'))
+          .join(''),
+        onRow: Boolean(document.querySelector(`.we-bar-button[aria-label="${label}"]`)?.offsetParent)
+      }
+    }
+    // A pane that never holds still is a finding of its own, not something to
+    // paper over with a longer timeout: say what it kept doing. `pane > 0`
+    // keeps a missing column from reading as a stable one.
+    const same = (a, b) => a.pane > 0 && a.pane === b.pane && a.folded === b.folded
+    let state = read()
+    let still = 0
+    const deadline = performance.now() + 5000
+    while (still < 2 && performance.now() < deadline) {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve()))
+      const next = read()
+      still = same(next, state) ? still + 1 : 0
+      state = next
+    }
+    if (still < 2) throw new Error(`工具条所在的栏没有稳定：${JSON.stringify(state)}`)
+    return state
+  }, name)
+}
+
+/**
  * One toolbar action by name, whether the button is on the row or folded into
  * 更多. Both are the reader's own paths and a narrow window takes the second.
  */
 async function barAction(page, name) {
-  const onRow = await page.evaluate(
-    (label) => Boolean(document.querySelector(`.we-bar-button[aria-label="${label}"]`)?.offsetParent),
-    name
-  )
+  const { onRow } = await settledFold(page, name)
   if (onRow) {
     await page.locator(`.we-bar-button[aria-label="${name}"]`).click({ timeout: 5000 })
     return
@@ -381,15 +429,15 @@ test('目录：只能有一处，插在光标所在的块后面，屏幕上跟�
       '2　新的小节'
     ])
 
-    const disabled = await page.evaluate(() => {
-      const direct = document.querySelector('.we-bar-button[aria-label="目录"]')
-      if (direct?.offsetParent) return direct.disabled
-      return null
-    })
+    const { onRow: tocOnRow } = await settledFold(page, '目录')
+    const disabled = tocOnRow
+      ? await page.evaluate(() => document.querySelector('.we-bar-button[aria-label="目录"]').disabled)
+      : null
     if (disabled !== null) assert.equal(disabled, true, '已有目录时「目录」仍可点击')
 
-    // Selecting the block as a whole and pressing Delete removes it.
-    await page.locator('.we-prose .toc-atom').click({ timeout: 5000 })
+    // The 「目录」 label selects the block as a whole (entries jump to their
+    // heading instead); Delete then removes it.
+    await page.locator('.we-prose .toc-atom .toc-label').click({ timeout: 5000 })
     await page.keyboard.press('Delete')
     await documentSays(app, '开题报告', (json) => !json.doc.content.some((node) => node.type === 'toc'))
   } catch (error) {
@@ -520,9 +568,7 @@ test('窄窗口：目录在「更多」里，样式菜单里也有编号', { tim
     // folds into 更多, and that path has to reach the new item.
     await openList(page, 1)
     await openManuscript(page, '开题报告')
-    const folded = await page.evaluate(
-      () => !document.querySelector('.we-bar-button[aria-label="目录"]')?.offsetParent
-    )
+    const folded = !(await settledFold(page, '目录')).onRow
     if (folded) {
       // In 更多, not only in the row it stands for.
       await page.locator('.we-bar-more button').click({ timeout: 5000 })
@@ -538,9 +584,7 @@ test('窄窗口：目录在「更多」里，样式菜单里也有编号', { tim
     await page.waitForSelector('.we-prose .toc-atom', { timeout: 5000 })
 
     // A second 目录 is not offered, through either door.
-    const secondFolded = await page.evaluate(
-      () => !document.querySelector('.we-bar-button[aria-label="目录"]')?.offsetParent
-    )
+    const secondFolded = !(await settledFold(page, '目录')).onRow
     if (secondFolded) {
       await page.locator('.we-bar-more button').click({ timeout: 5000 })
       await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })

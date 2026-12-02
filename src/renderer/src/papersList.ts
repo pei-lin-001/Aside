@@ -1,4 +1,5 @@
 import type { PaperEvent, PaperMeta, PaperProgress } from '../../shared/paper'
+import { cleanAuthorLines } from '../../shared/paper.ts'
 import type { Project } from '../../shared/types'
 
 /**
@@ -103,9 +104,15 @@ export function yearOf(meta: PaperMeta): string {
   return meta.year && meta.year > 0 ? String(meta.year) : ''
 }
 
-/** `Ada Lovelace, Alan Turing · 1998`: authors and year, one quiet line. */
+/**
+ * `Ada Lovelace, Alan Turing · 1998`: authors and year, one quiet line.
+ *
+ * The names are cleaned on the way out, never on disk: a row written before
+ * `cleanAuthorName` existed carries the PDF's own superscripts, and a read is
+ * the only place they can be taken out without rewriting the reader's library.
+ */
 export function byline(meta: PaperMeta): string {
-  const authors = meta.authors.join(', ').trim()
+  const authors = cleanAuthorLines(meta.authors).join(', ').trim()
   return [authors, yearOf(meta)].filter(Boolean).join(' · ')
 }
 

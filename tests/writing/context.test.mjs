@@ -108,7 +108,7 @@ test('citations are numeric markers and the cited entries follow in GB/T form', 
   const context = manuscriptContext(doc, references, range)
   assert.ok(/\[\d+(,\d+)*\]/.test(context.markdown), 'a bracket marker')
   assert.ok(context.markdown.includes('参考文献'))
-  assert.ok(context.markdown.includes('李明, 王芳. 面向长文档的增量排版方法[J/OL]'))
+  assert.ok(context.markdown.includes('李明, 王芳. 面向长文档的增量排版方法[J]'))
   // Only what the included text cites: the stress fixture's other entries stay out.
   assert.ok(!context.markdown.includes('KANAMORI'))
 })

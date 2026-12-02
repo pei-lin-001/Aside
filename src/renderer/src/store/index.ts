@@ -22,6 +22,7 @@ const initialState = {
   sessions: [],
   projects: [],
   session: null,
+  ownerReturn: null,
   focusThreadId: null,
   view: { kind: 'conversation' } as const,
   openDoc: null,

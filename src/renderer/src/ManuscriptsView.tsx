@@ -10,6 +10,7 @@ import { relativeStamp } from '../../shared/notes'
 import { askConfirm } from './Confirm'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
+import { DragStrip } from './DragStrip'
 import { duplicateTitles, rowMeta, rowStamp } from './manuscriptList'
 import { MOTION } from './motion'
 import { useHeld } from './pop'
@@ -97,6 +98,7 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
   return (
     <>
       <header className="page-head library-head">
+        <DragStrip />
         {!rail && (
           <button
             type="button"
@@ -195,6 +197,7 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
                   <div
                     className="library-row manuscript-row manuscript-importing"
                     data-import-state={importRowText(importing).state}
+                    data-acts={importRowText(importing).state === 'failed' ? 'shown' : undefined}
                   >
                     <div className="library-main manuscript-importing-main">
                       <span className="library-paper-title manuscript-importing-name">
@@ -217,18 +220,23 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
                     <span className="library-projects manuscript-meta">
                       {projectName(importing.projectId)}
                     </span>
-                    <span className="library-row-acts">
-                      {importRowText(importing).state === 'failed' ? (
-                        <button
-                          type="button"
-                          className="library-act"
-                          aria-label="关闭"
-                          data-name="关闭"
-                          onClick={() => dismissImport()}
-                        >
-                          <Icon name="close" size="sm" />
-                        </button>
-                      ) : null}
+                    {/* The × is the only way to clear a failed import, so this row
+                        shows its actions without being hovered (`data-acts`): a
+                        reason on the row with no way off it is a dead end. */}
+                    <span className="library-tail">
+                      <span className="library-row-acts">
+                        {importRowText(importing).state === 'failed' ? (
+                          <button
+                            type="button"
+                            className="library-act"
+                            aria-label="关闭"
+                            data-name="关闭"
+                            onClick={() => dismissImport()}
+                          >
+                            <Icon name="close" size="sm" />
+                          </button>
+                        ) : null}
+                      </span>
                     </span>
                   </div>
                 </Row>
@@ -245,26 +253,30 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
                     >
                       <span className="library-paper-title">{row.title}</span>
                     </button>
-                    <span className="library-projects manuscript-meta">
-                      {rowMeta(row, projectName(row.projectId), rowStamp(row, duplicates, relativeStamp(row.updatedAt, now)))}
-                    </span>
-                    <span className="library-row-acts">
-                      <button
-                        type="button"
-                        className="library-act"
-                        aria-label="更多"
-                        data-name="更多"
-                        aria-haspopup="menu"
-                        aria-expanded={menu?.row.folder === row.folder}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          const box = event.currentTarget.getBoundingClientRect()
-                          menuTrigger.current = event.currentTarget
-                          setMenu({ row, x: box.left, y: box.bottom })
-                        }}
-                      >
-                        <Icon name="chevron" size="sm" />
-                      </button>
+                    <span className="library-tail">
+                      <span className="library-tail-idle">
+                        <span className="library-projects manuscript-meta">
+                          {rowMeta(row, projectName(row.projectId), rowStamp(row, duplicates, relativeStamp(row.updatedAt, now)))}
+                        </span>
+                      </span>
+                      <span className="library-row-acts">
+                        <button
+                          type="button"
+                          className="library-act"
+                          aria-label="更多"
+                          data-name="更多"
+                          aria-haspopup="menu"
+                          aria-expanded={menu?.row.folder === row.folder}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            const box = event.currentTarget.getBoundingClientRect()
+                            menuTrigger.current = event.currentTarget
+                            setMenu({ row, x: box.left, y: box.bottom })
+                          }}
+                        >
+                          <Icon name="chevron" size="sm" />
+                        </button>
+                      </span>
                     </span>
                   </div>
                 </Row>

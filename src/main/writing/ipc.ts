@@ -31,6 +31,7 @@ import {
 } from './store.ts'
 import { runExport, type ExportRequest, type ExportResult } from './export/index.ts'
 import { registerRewriteIpc } from './rewrite.ts'
+import { registerReferenceIpc } from './references/ipc.ts'
 import { askDraftFile, askExportTarget, askReferenceFile, loadLastExportDir } from './dialogs.ts'
 import { importManuscript } from './importDocx.ts'
 import {
@@ -63,6 +64,9 @@ export function registerWritingIpc(): void {
   // rewrite: 改写 runs on the main conversation's provider; its handlers live in
   // `rewrite.ts` so this file only wires the namespace.
   registerRewriteIpc()
+  // Reference lookups (DOI, Crossref, autofill) are their own module: network
+  // addresses, cancellation and the paper scan all live under `references/`.
+  registerReferenceIpc()
 
   ipcMain.handle('writing:list', async (_e, filter: ManuscriptFilter) => {
     const projects = await listProjects()

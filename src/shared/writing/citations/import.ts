@@ -16,6 +16,7 @@
  * Pure TypeScript: no Node, DOM or Electron APIs.
  */
 import type { Reference } from '../schema/json.ts'
+import { cleanAuthorName } from '../../paper.ts'
 
 /** One CSL name. `literal` is a corporate author, spelled as one string. */
 export interface CslName {
@@ -457,7 +458,10 @@ function personName(family: string, given: string, suffix = ''): CslName {
 export function parseAuthorLines(lines: string[]): CslName[] {
   const names: CslName[] = []
   for (const line of lines) {
-    for (const chunk of splitAuthorLine(line)) {
+    // MinerU writes the PDF's own author row, affiliation superscripts and all
+    // (`Yunliang Qi<sup>a,1</sup>`). Cleaned before the line is split, because
+    // `a,1` inside a `<sup>` would otherwise look like two more names.
+    for (const chunk of splitAuthorLine(cleanAuthorName(line))) {
       const name = parsePersonText(chunk)
       if (name) names.push(name)
     }
@@ -572,8 +576,9 @@ const RIS_TYPES: Record<string, string> = {
   GEN: 'document',
   DATA: 'dataset',
   COMP: 'software',
-  // A RIS preprint is usually exported as UNPB; CSL calls that an `article`
-  // and GB/T prints it [A/OL] when there is a URL.
+  // A RIS preprint is usually exported as UNPB; CSL calls that an `article`.
+  // Whether it prints [A] or [EB/OL] is decided by the fields it carries (a
+  // preprint server in the venue, an arXiv URL): `isPreprint` in `links.ts`.
   UNPB: 'article',
   ABST: 'article'
 }

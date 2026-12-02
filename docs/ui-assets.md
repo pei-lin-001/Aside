@@ -34,6 +34,7 @@
 | `--paper-raise` | `--rail-raise` 再亮一档（浮起的面板、输入框） | `#ffffff` | `#262524` |
 | `--margin` | `--rail` / `--aside-bg`（侧栏、分支栏） | `#f4f2ef` | `#141413` |
 | `--margin-raise` | `--bubble`（选中行、提问气泡） | `#ebe9e6` | `#21201f` |
+| `--fill-field` | 无对应样张角色：由 `--ink` 9% 混出（输入框自己的底色） | `color-mix(in srgb, #1a1d1c 9%, transparent)` | `color-mix(in srgb, #eaeeed 9%, transparent)` |
 | `--ink` / `--ink-2` / `--ink-3` / `--ink-think` | `--ink` / `--ink-2` / `--ink-3` | `#1a1d1c` / `#4c504f` / `#5e6261` / `#5e6261` | `#eaeeed` / `#b4b8b7` / `#959897` / `#959897` |
 | `--accent` / `--accent-ink` / `--accent-wash` | `--accent` / `--accent-ink` / `--accent-wash` | `#304f46` / `#25443c` / `#e1e8e6` | `#a8c5bc` / `#bad1ca` / `#1d2825` |
 | `--aside` / `--aside-ink` / `--aside-wash` | `--aside` / `--aside-ink` / `--aside-wash` | `#4d667f` / `#415972` / `#e8edf1` | `#bacfe4` / `#c9d8e7` / `#262f38` |
@@ -92,7 +93,7 @@
 | 列表容器 | `src/renderer/src/PresenceList.tsx` | 只做两件事：`AnimatePresence initial={false}` 留住退场中的行；`useListSettled()` 告诉行「这是一次恢复还是一次到场」，启动时恢复的几十行不各演一遍入场 |
 | 非入场非退场的手感 | `src/renderer/src/pop.ts` | `useHeld`（退场期间留住已被清空的位置或文字）、`useSwap`（就地换字，新旧两词交叉淡化）、`exitMs`（退场时长，含减少动态效果时的取值） |
 | 图标互换 | `src/renderer/src/SwapIcon.tsx` | 复制→对勾、发送→停止这类原地换字形：两个图标同框，只换不透明度，按钮尺寸和热区不动 |
-| 选择后的浮层 | `src/renderer/src/PickChip.tsx` | 选区旁的「分支 / 存入笔记 / 引用」：外层定位不动，内层 `pop` 变体从选区长出、缩回选区 |
+| 选择后的浮层 | `src/renderer/src/PickChip.tsx` | 选区旁的「分支 / 存入笔记 / 引用」：外层落在选区末端、量过之后把盒子留在所属纸面内（右沿 ≤ 纸右沿 − 8px，放不下就往左让，永不跨纸的边沿），内层 `pop` 变体从选区长出、缩回选区 |
 | 动效库 | `motion` 14.14，MIT | 用于退场和布局动画 |
 | 统一性测试 | `tests/motionTokens.test.mjs`、`tests/motion.test.mjs`、`tests/pop.test.mjs` | 写死时长或曲线就失败；例外写在测试里，并注明原因 |
 | 截图工具 | `e2e/motionShots.mjs`、`e2e/motionOverlayShots.mjs`、`e2e/motionAreaShots.mjs` | 分别对应基础层、浮层、左栏/笔记/设置：截入场中途、终态、退场中途，以及开启「减少动态效果」时的同一组帧 |
@@ -111,7 +112,7 @@
 | 阴影 `--shadow-1/pop/sheet`、`--scrim` | 由 `--shade` 派生；纸面层次靠 `--shadow-sheet` |
 | 控件高度 `--ctl/ctl-sm/ctl-xs` | 30 / 26 / 20px |
 | 字号 `--fs-2xs..lg` | 12–16px；正文 `--fs-read` 随阅读缩放 |
-| 布局 | `--rail-w` 220px；笔记启动钮 `--note-dock-*` |
+| 布局 | `--rail-w` 220px；笔记启动钮 `--note-dock-*`（`--note-slot` 是它在中栏右侧占的槽，`--note-slot-edge` 是列窄于中栏时两侧让出的宽度；对话的标题 / 正文列 / 输入框、文稿的页眉 / 工具栏 / 纸面都从它算，纸和列因此保持居中，右侧永远留出这条槽） |
 
 ## 七、共用组件
 
@@ -129,11 +130,13 @@
 | `Presence`、`presence()` | 退场；常驻面板的展开收起 |
 | `Row`、`PresenceList` | 列表行的入场与退场；容器留住退场中的行 |
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
+| `DragStrip`（`DragStrip.tsx`） | 唯一能拖窗口的东西：没有子元素、绝对定位在每个页头顶部那条空白里的空条（`-webkit-app-region: drag`）。容器一律不拖 —— 拖窗区会继承、会盖住自己的子元素，一个渐隐带就吃掉过整排工具栏按钮（performance.md §十） |
 | `PickChip` | 选区旁的操作浮层 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |
-| `Row` 的左栏入口行（`.rail-entry`） | 论文库、笔记两个去处：图标 + 名字 + 右侧计数（`--fs-2xs`，`tabular-nums`）；当前所在的一处用 `--margin-raise` 抬起，和对话行同一种说法 |
+| `Row` 的左栏入口行（`.rail-entry`） | 论文库、文稿两个去处：图标 + 名字 + 右侧计数（`--fs-2xs`，`tabular-nums`）；中栏当前所在的这一处用 `is-here`（`--margin-raise`）实心抬起，是左栏唯一的一处实心底色 |
 | `LibraryView`（`LibraryView.tsx`） | 中栏的论文库：标题 + 篇数 + 导入，项目筛选行，一张浮起的纸上一行一篇；行内是题名 / `作者 · 年份` / 所属项目 / 状态；失败行带重试，删除走 `Confirm` |
-| `papersList.ts` | 论文库的纯逻辑：排序、筛选、状态文字、按事件更新列表；`tests/papersList.test.mjs` 守着 |
+| `papersList.ts` | 论文库的纯逻辑：排序、筛选、状态文字、按事件更新列表；`tests/papersList.test.mjs` 守着。`byline` 在这里把作者读时清洗（`cleanAuthorLines`），磁盘上的行不改 |
+| `shared/paper.ts` 的 `cleanAuthorName` / `cleanAuthorLines` | MinerU 从 PDF 抠出来的作者行带着机构上标（`Yunliang Qi<sup>a,1</sup>`）：去掉 `<sup>/<sub>` 及其内容、其余标签、脚注记号（`*` `†` `‡` `§` `¶` `#` 与 U+2217 `∗`）、粘在名字上的机构编号、两端标点与多余空白。`byline`、引用选择器、`paperToReference`（进参考文献表的作者）、`parseAuthorLines` 都用它；幂等，读时清洗，磁盘上的作者行不改写。`tests/paperAuthors.test.mjs` 守着 |
 | `ManuscriptsView`（`ManuscriptsView.tsx`） | 中栏的文稿列表：标题 + 篇数 + 新建文稿，项目筛选行（复用论文库那套），一张浮起的纸上一行一篇；行内是题名 / `项目 · 字数 · 相对时间`；行的更多菜单是 在访达中显示 和 删除 |
 | `ManuscriptView`（`ManuscriptView.tsx`） | 中栏的一份文稿：页眉一行（回列表、标题、`已保存`/`保存中`/`保存失败` + `重试`、右栏收起时的 `对话`、`导出`），下面整块交给编辑器（编辑器自带纸面与工具条）；缺失、版本不认识、读不了三种状态各是一张纸 |
 | `writing/ReferencePicker.tsx` | 「引用文献」浮层：搜索框 + 论文库行（`paperToReference`），底部 `从 .bib / .ris 导入` |
@@ -148,17 +151,19 @@
 
 ## 七之二、左栏与论文库（2026-12-01）
 
-左栏顶层从「栏分组」变成「去处」：`论文库`、`笔记` 两行在 `旁问` 之下，名字右侧是篇数 / 条数；项目、对话两个分组仍在下面，折叠、重命名、删除、拖出文件等原有行为不变。设置仍在底部，键位 `⌘,` 写在行尾，页面里也真的接了这颗键。
+左栏顶层从「栏分组」变成「去处」：`论文库`、`文稿` 两行在 `旁问` 之下，名字右侧是篇数；项目、对话两个分组仍在下面，折叠、重命名、删除、拖出文件等原有行为不变。设置仍在底部，键位 `⌘,` 写在行尾，页面里也真的接了这颗键。
+
+`笔记` 在左栏没有入口：笔记只从右下角的启动钮打开（`⌘J`），`e2e/dragRegions.e2e.mjs` 断言左栏没有这一行。
 
 论文库占据中栏，和打开一个文件同一个位置：选一个对话就回到对话，再点 `论文库` 回到列表，列表的筛选和滚动都还在。行的状态是流水线自己给的：解析 / 整理 / 翻译带阶段和计数，完成不显示状态，失败显示原因并可重试；已完成但有段落欠账的显示 `N 段未译 · N 段待译`。点一行打开原 PDF（`aside://paper/<id>/source.pdf`，支持 Range），文件头显示论文题目而不是 id。题名这一栏在 MinerU 给出标题之前用导入时的文件名（`meta.fileName`，导入那一刻存下的 `basename`）：排在解析中的行显示 `开题报告.pdf`，不是内容哈希。
 
-截图（浅 / 深）：`/tmp/aside-e2e/shots/rail/` 下的 `rail-*.png`、`library-*.png`、`library-empty-*.png`、`library-filter-*.png`、`rail-notes-*.png`，由 `e2e/railShots.mjs` 生成。
+截图（浅 / 深）：`/tmp/aside-e2e/shots/rail/` 下的 `rail-*.png`、`library-*.png`、`library-empty-*.png`、`library-filter-*.png`、`notes-panel-*.png`，由 `e2e/railShots.mjs` 生成。
 
 ## 七之三、文稿（2026-12-01）
 
 左栏第三行是 `文稿`，和 `论文库` 同样的入口行（图标 + 名字 + 篇数）。中栏的文稿列表沿用论文库那张纸的说法：抬头一行标题、篇数、`新建文稿`，同一行项目筛选，下面一行一篇。一行说清一份文稿是什么：题名（`title` 节点的文字，空则文件夹名），第二行是 `项目 · N 字 · 相对时间`；纸的高度跟着行数走，一篇不留一张空纸，底部给笔记小圆钮留出的空间放在滚动容器上而不是纸上。行的元信息在不悬停时贴齐纸的右边；悬停时它向左让出「更多」的位置（位移 32px，是 transform，不改行宽），菜单里是 `在访达中显示` 和 `删除`。
 
-一份文稿的视图：页眉只有一行——回列表的箭头、标题、保存状态、`导出`；页眉、工具条和纸面共用同一条左右边，在中栏里居中（`writing/pageLayout.ts` 的 A4 宽度、2.5cm 页边距和 16cm 行宽，测试守着它与导出版 `layout.ts` 一致）。窄栏时先缩页边距：纸面宽度是「A4 宽，或栏宽减两倍留白」里的较小者，页边距从 2.5cm 按剩余空间收到 24px，之后行宽才跟着变窄，页眉的文字内边距用同一个 `--sheet-pad`，所以头和纸上仍是同一条边。保存状态是三种字（`已保存`、`保存中` 带转圈、`保存失败` + 红色 `重试`），不是一个浮出的提示。`导出` 点开是四项菜单，菜单以右边缘对齐导出按钮，右边界不超出页眉；导出进行中按钮变成 `导出中`，不可重复按。正文和它的工具条属于编辑器（`writing/editor/editor.css` 的 `.we-*`），这一层不给纸面加样式：工具条是纸面宽的一条纸色带（比纸低一级，和文件页眉同一种语言），在编辑器滚动区里吸顶，按钮间距 4px、分组用细线分隔，悬停半秒出现名字和快捷键（`data-name`，走 `HoverNames`）。工具条始终只有一行：放不下的分组从右往左整组收进最右边三点图标的「更多」，菜单是 `--shadow-pop` 的纸面，每项是图标加名字（带快捷键的再带快捷键）；`ResizeObserver` 在绘制前量好，宽度变化不闪。表格工具条是上下文，不是一组动作：它排在最后才被收起。纸面按 A4 的比例排，打开文稿即聚焦，光标停在正文开头。编辑器里的公式面板优先放在公式下方，下方不够就翻到上方，并且不盖住光标所在的那一行（`floating.ts` 的 `avoid`）。
+一份文稿的视图：页眉只有一行——回列表的箭头、标题、保存状态、`导出`；页眉、工具条和纸面共用同一条左右边，在中栏里居中（`writing/pageLayout.ts` 的 A4 宽度、2.5cm 页边距和 16cm 行宽，测试守着它与导出版 `layout.ts` 一致）。窄栏时先缩页边距：纸面宽度是「A4 宽，或栏宽减两倍留白」里的较小者，页边距从 2.5cm 按剩余空间收到 24px，之后行宽才跟着变窄，页眉的文字内边距用同一个 `--sheet-pad`，所以头和纸上仍是同一条边。保存状态是三种字（`已保存`、`保存中` 带转圈、`保存失败` + 红色 `重试`），不是一个浮出的提示。`导出` 点开是四项菜单，菜单以右边缘对齐导出按钮，右边界不超出页眉；导出进行中按钮变成 `导出中`，不可重复按。正文和它的工具条属于编辑器（`writing/editor/editor.css` 的 `.we-*`），这一层不给纸面加样式：工具条和页眉是同一块 chrome：底色是页面的 `--paper`，工具条那一行用 `box-shadow` + `clip-path` 出血到整栏宽，看不到左右边，下沿留一条 24px 同色带（带上的 `::after` 渐隐只画在工具条自己的盒子里，不越过窗格：出血只是绘制、不是盒子，滚动区的 `scrollWidth` 与 `clientWidth` 相等，没有横向可滚动量把整栏推走）；控件仍对齐纸上的文字列。它在编辑器滚动区里吸顶，按钮间距 4px、分组用细线分隔，悬停半秒在按钮**下方**出现名字和快捷键（`data-name`，走 `HoverNames`；页头和工具条里的提示 `preferBelow`，不盖住标题）。审阅按钮的计数徽标中心落在图标框右上角，带一圈纸色描边与笔画隔开。工具条始终只有一行：放不下的分组从右往左整组收进最右边三点图标的「更多」，菜单是 `--shadow-pop` 的纸面，每项是图标加名字（带快捷键的再带快捷键）；`ResizeObserver` 在绘制前量好，宽度变化不闪。表格工具条是上下文，不是一组动作：它排在最后才被收起。纸面按 A4 的比例排，打开文稿即聚焦，光标停在正文开头。编辑器里的公式面板优先放在公式下方，下方不够就翻到上方，并且不盖住光标所在的那一行（`floating.ts` 的 `avoid`）。
 
 `引用文献` 浮层是 `--shadow-pop` 的纸面，上面一个搜索框，下面论文库的行（题名 + 作者年份），底部是 `从 .bib / .ris 导入`；导入的行带着 CSL id 附在同一个列表下面。
 
@@ -170,7 +175,7 @@
 
 列表页眉的 `新建文稿` 右边多了 `导入 Word`，用的是同一颗按钮的说法；把 `.docx` 拖到列表那张纸上也是同一条路（拖进来时纸的边缘亮起，别的后缀不接）。导入在纸上占一行，和文稿行同高：转圈 + 文件名，右边是它要落进的项目；失败的那一行把原因写成第二行（`--danger`，一行省略号），`×` 不悬停也常在，关掉这一行就回到原来的列表——错误留在读者正看着的地方，不弹提示。导入中列表不空：纸按「有这一行」的高度排，读者离开再回来，导入照常完成，不把人拉回文稿页。
 
-一份文稿的页眉里，`历史` 在 `导出` 左边，图标是 `restore`（回转箭头）。它挂出的面板是 `--shadow-pop` 的纸面、右边缘对齐按钮、`useDismiss`：一天一组（`今天` / `昨天` / `12 月 1 日`），一行是 `时间 原因 字数 增减`——`原因` 只说读者自己造成的那些（`手动`、`恢复前`、`导入`、`改写前`、`导出`），自动快照不写；`增减` 是相对下一行的字数差，最旧的一行是 `—`。选一行换上只读的比较页：同一条页眉下多一行 `返回 · 今天 15:40 恢复前 · 恢复此版本`，纸面几何和编辑器同一套（`writing/pageLayout.ts`），正文按块的增删和词级的增删两级标：新增是 `--accent-wash` 加一条下划，删除是 `--danger-wash` 加贯穿线，整段增删在行首多一条 2px 的色边。比较页替换纸面而不卸载编辑器，`返回` 回到原处（光标、撤销栈都在），`Esc` 是同一个动作。
+一份文稿的页眉里，`历史` 在 `导出` 左边，图标是 `restore`（回转箭头）。它挂出的面板是 `--shadow-pop` 的纸面、右边缘对齐按钮、`useDismiss`：一天一组（`今天` / `昨天` / `12 月 1 日`），一行是 `时间 原因 字数 增减`——`原因` 只说读者自己造成的那些（`手动`、`恢复前`、`导入`、`改写前`、`导出`），自动快照不写；`增减` 是相对下一行的字数差，最旧的一行是 `—`。选一行换上只读的比较页：同一条页眉下多一行 `返回 · 今天 15:40 恢复前 · 恢复此版本`，纸面几何和编辑器同一套（`writing/pageLayout.ts`），正文按块的增删和词级的增删两级标：新增是 `--accent-wash` 加一条下划，删除是 `--danger-wash` 加贯穿线，整段增删在行首多一条 2px 的色边。比较页替换纸面而不卸载编辑器，`返回` 回到原处（光标、撤销栈都在），`Esc` 是同一个动作。 各行同一套列：`.history-days` 定列，`.history-day` 与 `.history-row` 都是 `subgrid`，数字列 `tabular-nums` 且不折行，列宽按最宽项（评审 U7）。
 
 新增的界面资源：`ManuscriptsView` 的导入行与拖放，`ManuscriptView` 的 `历史` 按钮，`writing/HistoryPanel.tsx`（版本列表与只读比较），`writing/historyGroups.ts`（按读者自己的日子分组、字数增减、时间与原因的文字，`tests/writing/historyGroups.test.mjs` 守着），`manuscript-import-button`、`.manuscript-importing*`、`.history-*` 的样式在 `styles.css`。图标沿用 `restore`（`历史`）、`book`（`导入 Word` 和导入行）、`close`（关掉失败的那一行）。
 
@@ -190,7 +195,7 @@
 - **建议样式**：插入的下划线从 1px/45% 加到 1.5px/55%：纸上的 12pt 汉字下面，1px 的线读成了作者自己画的下划线。
 - **比较页**：标题用编辑器的 `.manuscript-title`（宋体 20pt/700 居中），章节编号来自 `numberDocument`（`data-number`，`摘要` 这类 `numbered:false` 的不带），目录按新的纸排样式渲染，整页淡入 0.16s；页眉与正文同一列，`恢复此版本` 与 `导出` 同一右沿。块间距不再有比较页自己的一套（原先把段、标题、列表压到 `0 0 0.55em`）：`.history-prose` 上的那组覆盖删掉，段 `0.55em`、标题 `1.5em`、列表 `0.5em` / 项 `0.2em` 全部来自 `.we-prose` 的同一套规则（e2e 在编辑器与比较页各量一次，差 ≤0.5px）。
 - **文稿列表**：`导入 Word` 降一级（`btn-quiet` + `file-plus`，最小宽 114px，转圈时不跳）；导入中那一行左侧 2px 的 `--accent` 竖边、文件名后 `正在读取`；失败那一行换成 `--danger` 竖边，重试/关闭仍在原处；拖放时纸的边缘亮起一层 `--accent` 40% 的环并把阴影加深一档（原来只深一档底色，等于看不出）；同一标题出现两次时，行的末段从相对时间换成 `HH:mm`（`duplicateTitles` / `rowStamp`，`tests/manuscriptList.test.mjs`）。
-- **输入框**：没有可用的模型时不再拿一块「未配置模型 / 去设置」顶掉发送盘——发送位置没有可按的东西，状态和它的门放在输入框下面那一行（`.stats-line.composer-unready`，与用量行互斥）；窄栏（≤400px）三个选择器各显示一个汉字（`主` / `默` / `只`…，`select-initial` 用 `::after` 画，按钮文字保持为空），26×26、`--r-sm`，悬停名仍是 `title`。
+- **输入框**：没有可用的模型时不再拿一块「未配置模型 / 去设置」顶掉发送盘——发送位置没有可按的东西，状态和它的门放在输入框下面那一行（`.stats-line.composer-unready`，与用量行互斥）；选择器放不下名称时只剩图标，绝不截成单字：`Composer` 量 `.composer-picks` 带名称时的自然宽度（隐藏副本、`width: max-content`），大于输入框脚部剩余宽度（脚宽减回形针、发送盘和两处 column-gap）时写 `data-narrow="true"`，没有固定阈值；窄态按钮 26×26、`--r-sm`，只留 `.select-icon`（预设 `sliders`、思考 `think`、权限 `settings`），名称在 `data-name`（`HoverNames`）和 `aria-label` 里，没有原生 `title`（评审 U5，2026-12-02）。
 - **设置**：「未填 Key」的点由空心改实心 `--ink-3`（实心＝有状态，空心＝没有），三个状态都在行的第一行基线上，离 `›` 12px。
 
 新增与改动的界面资源：`writing/ManuscriptActions.tsx` 的操作带（`.we-actions`、`.write-acts`），编辑器工具条的 `.we-menu-group` 与 `--origin-x/y`，`manuscriptList.ts` 的 `duplicateTitles` / `clockTime` / `rowStamp`，`Select.tsx` 的 `initial`，`setting` 页的 `.key-state`。没有新增令牌，也没有新增图标（沿用 `file-plus`、`quote`）。
@@ -205,7 +210,45 @@
 - **`改写中` 的转圈**：状态行里重新放进 `Spinner`（`aria-hidden`，文字是名字），截图脚本的三个 `screenshot` 都加了 `animations: 'allow'`——Playwright 默认 `disabled` 会把无限循环动画按到初始帧，静态的环看起来像没在转。
 - **比较页的块间距**：见上面「比较页」一条。
 
-两处依赖已经接上：编辑器句柄的 `pendingSuggestionCount()` / `openReview()`（导出菜单的 `先审阅` 现在打开工具条的审阅面板，三处建议数读同一个函数）和主进程 `package.ts` 的短文案（`不是有效的 Word 文档`）。仍未处理：`Margin.tsx` 的默认宽度从 360 改成 430 之后，1280 宽时工具条最后一组会折进 `更多`；折叠的判定在 `ResizeObserver` 里跑，而右侧面板的入场动画会让栏宽在头两百毫秒内变化，e2e 的「先查 `offsetParent` 再点」可能落在这段中间（`writing-structure` 的 `barAction`）。这一轮把工具条的组间距从 4px 收到 2px、分隔线两侧各收 1px，让同一宽度下最后一组仍留在行上；面板宽度本身不在这份资产里。
+两处依赖已经接上：编辑器句柄的 `pendingSuggestionCount()` / `openReview()`（导出菜单的 `先审阅` 现在打开工具条的审阅面板，三处建议数读同一个函数）和主进程 `package.ts` 的短文案（`不是有效的 Word 文档`）。`Margin.tsx` 的默认宽度从 360 改成 430 之后，1280 宽时工具条最后一组会折进 `更多`；右侧面板的入场动画让中栏在头两百毫秒内变窄，折叠在这段时间里发生一次、不回落。e2e 的 `barAction` 先等中栏宽度与各组折叠状态连续两帧不变再读、再点（栏宽停在 21cm 上限期间不动，不能当稳定信号）。这一轮把工具条的组间距从 4px 收到 2px、分隔线两侧各收 1px，让同一宽度下最后一组仍留在行上；面板宽度本身不在这份资产里。
+
+## 七之五、参考文献（2026-12-02 第三轮）
+
+参考文献列表的每一条都能编辑：条目末尾是缺字段标签 `缺 期刊 · 页码`（`--ink-3`、`--fs-2xs`，只在编辑器里，导出不带），整行悬停 `--fill-hover`、`--r-sm`，`data-id` 写文献 id。
+
+文献编辑浮层从条目长出，`Presence kind="pop"`、`--paper-raise`、`--shadow-pop`、`--r-md`，放在 `styles.css` 的 `.reference-edit*`。每一行共用同一个两列网格：标签列 64px 右对齐（`--ink-3`），输入列从同一条左边线起。`DOI` 也占标签列，输入后跟 `查找`（DOI 为空时多一个 `按标题查找`），右边线与下面字段的右边线重合；候选行紧贴顶行之下。字段是 `类型`（用现有 `Select`）、`作者`（一行一个）、`题名`、随类型变的 `期刊 / 会议录 / 出版者 / 学校 / 网站`、`出版地`（只在专著和学位论文显示）、`年 卷 期 页码`（`年` 占标签列，其后的输入在输入列里排成一条，窄了才在输入列内折成两行）、`URL` 独占一行。输入框沿用 ui-polish 的字段规则：静止 1px `--hair`，聚焦换 `--accent`，无 outline、无内阴影（`.rewrite-input` 同一条）。字段区滚到底时最后一行不贴边（底部留一个行距的内边距）。候选块、错误行、底部预览与按钮行都从浮层内边距起。底部是实时 GB/T 预览和 `取消` / `完成`，整块可滚，头和底不滚。
+
+引用页码浮层 `.citation-sheet` 是一个两层的小 popup：`页码` 输入、该条的一行打印文本（截断）、`编辑文献`。它和文献浮层都不新增颜色、图标或令牌；高亮用 `--accent-wash` 的 1.2 秒淡出。
+
+导出菜单底部沿用 `.manuscript-export-state`：有不全文献时多一行 `N 条文献不全` + `查看`（`btn-quiet`）。
+
+新增的界面资源：`writing/references/ReferenceSheet.tsx`、`CitationSheet.tsx`、`referenceFields.ts`（表单 ↔ CSL 的纯逻辑）、`referenceFill.ts`（自动补全的手工修改守卫），`editor/bibliography.ts` 的缺字段标签与 `data-id`，`styles.css` 的 `.reference-edit*` / `.citation-sheet*` / `.we-bib-missing`；主进程 `writing/references/{lookup,ipc}.ts`，假服务 `e2e/fakeDoi.mjs`。没有新增图标。
+
+截图（浅 / 深，1280 与 900）：`/tmp/aside-e2e/shots/refs/` 下的 `reference-edit-*`、`reference-candidates-*`、`citation-sheet-*`、`export-missing-*`，由 `ASIDE_REFERENCE_SHOTS=1` 时的 `e2e/writing-references.e2e.mjs` 生成。场景在同一个文件（自动补全、自动补全与手改的先后、缺字段标签与按标题查找、Crossref 排序与预印本、Esc / ⌘Enter、引用页码与 ⌘Z 与 .docx、404 / 500 / 断网、取消与换文稿、导出菜单的查看、900 宽不裁）。
+
+## 七之六、列表行与两处页眉（2026-12-02 第四轮）
+
+这一轮只动列表行与两处页眉的形状和排布，不改信息层级：
+
+- **同心圆角**：悬停 / 选中的填色必须是它在的那张纸自己的圆角——要么整张纸变色，要么填色四边等距内缩、圆角 = 纸的圆角 − 内缩。`.library-sheet` 原来 `padding: 8px 0`，行填色上下露出纸的白色圆角、左右又顶到纸边；现在纸四边都是 `--sheet-gutter`（4px），行 `padding: 4px 12px`、`border-radius: calc(var(--r-md) - 4px)`，填色四边都离纸边 4px。行的字仍在 16px 上（4 + 12），和页眉、第一行对齐同一条线。`.note-row` 的圆角改成 `--r-lg - 8px`（笔记纸 14px、列表内距 8px）；`.reference-row` 一样。菜单一族（`.library-menu-row`、`.history-row`、`.select-option`）统一成 `--r-md - 4px`——本来就对，这次写成一个式子并注明是同一条规则。
+- **行的右端一个槽位**：原来论文库把状态写在行里、操作绝对定位压在行右端，宽一点的状态（`1 段未译`）必然被按钮盖住。现在 `.library-tail` 是一个 grid 单元格，静止时放状态（`.library-tail-idle`），悬停 / `:focus-within` 时状态 `opacity: 0`、操作（`.library-row-acts`）`opacity: 1`，同一个位置交叉淡入淡出（`--motion-instant`），单元格宽度取两者较宽的一个，所以三颗按钮的失败行也不会压到字。操作在不显示时 `pointer-events: none`，不会接到看不见的点击；失败导入行用 `data-acts="shown"` 常显它的 `×`（清掉失败行的唯一入口），不再靠 `translateX(-32px)` 把项目名挪开。侧栏的对话 / 项目行同一个规则。文稿列表行的 `HSISR · 7 字 · 2 分钟前` 与 `更多` 是同一个槽位的两半，与论文库一致。标题 / 作者行 `min-width: 0` 加省略号，窗口再窄也只截字，不挤右端。
+- **页眉的一对按钮**：`新建文稿`（`btn-secondary`）与 `导入 Word` 身高 30、内边距都是 `0 12px`、`--r-sm`、1px `--rule` 边、图标与字 6px、基线相同，两者间距 8px（`.library-head-row` 的 `gap` 从 12 收到 8，`文稿` 与篇数之间的距离改由 `.library-count` 的 `margin-right: 4px` 给，所以「一对按钮」和「标题 + 数据」读成两步而不是三步）。两边只有底色不同：`新建文稿` 是 `--fill-hover` 的主动作底，`导入 Word` 静止时不着色、悬停 `--fill-hover`（见 §七之七）。
+- **筛选行的光学对齐**：`.library-filter` 的 `padding-inline` 从 16 收到 8，`全部 / HSISR` 的字与 `文稿`、行标题同一条 384px，选中块的灰底向左出血 8px 到页边（内容对齐、填色出血）。笔记面板的 `本对话 / 全部` 本来就是这一形状，没改。
+
+截图（浅 / 深，1280）：`/tmp/aside-e2e/shots/lists/`，命名 `<页>-<状态>-<before|after>-<theme>.png`，由 `e2e/listShots.mjs` 生成（`ASIDE_SHOT_PASS` 区分改动前后，`ASIDE_SHOTS_DIR` 指定目录）。场景：论文库静止 / 悬停 / 所属项目菜单、文稿列表静止 / 悬停 / 页眉 / 页眉悬停、文稿页眉、导出菜单、笔记列表、侧栏对话与项目、引用文献浮层、选择器菜单。同一脚本在控制台打印每处「行 ← 纸」的盒子与圆角，改动前后可以直接对照（论文库行：`radius 0px` → `6px`，四周内缩 0 → 4px）。
+
+## 七之七、评审 U10/U11/U15/U16（2026-12-02 第五轮）
+
+`docs/plan/ui-review-2026-12-02.md` 的四条，改的都是同一类事：一处灰色要能读出它是什么，一排按钮要读成一排，左栏要只有一个「当前」。
+
+- **输入框自己的底色（U10）**：新增 `--fill-field`（`--ink` 9%，浅深两套都由墨色混出），只用在笔记面板的搜索框（`.note-search input`）。它原来用 `--paper`，在笔记纸（`--paper-raise`）上是一块比纸还暗的洞，和悬停行（`--fill-hover`，墨 5.5%）只差一点点，读成一片连续的灰。现在搜索框 9%、悬停行 5.5%、纸 0，三级各差一档。其他输入框这一轮不动：`.rewrite-input`、`.reference-edit-input` 仍是 `--fill-hover` + 1px `--hair` 的字段规则。
+- **筛选项按字等距（U11）**：`.library-filter` 的 8px 出血本来是对的（选中块的灰底向左出血到页边，字仍在 384px 那条线上），错的只是判据——量底色盒子会把出血算成间距。现在断言量的是每一项**文字盒**的左沿与右沿：论文库与文稿的 `全部 / HSISR / 综述` 相邻字间距都是 18 / 18px，笔记面板的 `本对话 / 全部` 是 16px，都等距。样式没改。
+- **页头动作同一形状（U15）**：`导入 Word` 原来只有 `btn-quiet` 的字，`新建文稿` 有底有边，同一排读成一个按钮加一个链接。现在 `.manuscript-import-button` 补上 `1px solid var(--rule)`，两边高 30、圆角 `--r-sm`、内边距 `0 12px`、边框 1px 全部相同，只有底色不同（主动作 `--fill-hover`，次动作静止无色、悬停 `--fill-hover`）。论文库的 `导入` 本来就穿 `btn-secondary`，与这一对同一套尺寸；断言把三者放在一起量。
+- **左栏只有一处实心（U16）**：拆成两个类。`is-active` 保持原义「右栏正在用的对话」（`writing.e2e`、`harness.switchTo`、`projectFile` 等都依赖它），但只加粗文字（`--ink`、500），不再填底。新增 `is-here` 是左栏唯一的实心底色（`--margin-raise`），属于中栏正在显示的东西：论文库、文稿列表、文稿页（这三个是入口行），以及中栏开着的那场对话（文件页也算，因为文件属于它的对话）。所以论文库页左栏只有 `论文库` 一处实心，文件页只有那场对话一处，文稿页只有 `文稿` 一处。
+
+断言在 `e2e/ui-review.e2e.mjs`（真实点击与计算样式）：`笔记面板：搜索框与悬停行不是同一种灰，筛选项文字等距`、`论文库与文稿：筛选项文字等距，选中底色只向外出血`、`页头动作按钮：同一种形状、高度、内边距与边框`、`左栏：只有一处实心选中，属于中栏当前显示的东西`，以及负责人这一轮加的一条 `中栏滚动容器与中栏同宽`（给笔记钮让位的 padding 只能在滚动容器里面，容器本身与中栏左右沿对齐；对话、文件、论文库、文稿页各量一次，对话另在开分支栏时量一次）。
+
+截图：`/tmp/aside-e2e/shots/tour/` 的 `08-notes-list-*`（搜索框）、`09/10-manuscripts-*`（页头一对按钮）、`01/02-library-*`、`27/28-*-empty-*` 与 `/tmp/aside-e2e/shots/lists/` 的同名 `-after-` 对，均由 `e2e/uiTour.mjs`（`ASIDE_TOUR_ONLY=library,notes,manuscripts,empty`）与 `e2e/listShots.mjs` 生成。
 
 ## 八、样张与截图
 

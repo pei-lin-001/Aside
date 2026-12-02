@@ -1,0 +1,737 @@
+import assert from 'node:assert/strict'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+import { strFromU8, unzipSync } from 'fflate'
+
+import {
+  makeSession,
+  projectRow,
+  settingsFor,
+  writePaper,
+  writePaperIndex,
+  writeProject,
+  writeSession,
+  writeSettings
+} from './fixtures.mjs'
+import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
+import { frames, gone, launchApp } from './harness.mjs'
+
+/**
+ * 参考文献: the library's paper becomes a complete GB/T entry, or the reader
+ * fills it in by hand; a citation carries its own page; the export menu says
+ * what is still incomplete.
+ *
+ * Every network answer comes from `e2e/fakeDoi.mjs`; the disk is read back in
+ * the test process, so a notice on screen without a field in references.json
+ * cannot pass.
+ */
+
+const PAPER_FULL = {
+  id: 'aaaaaaaaaaaaaaaa',
+  title: 'A Complete Fixture',
+  authors: ['Ada Lovelace', 'Alan Turing'],
+  year: 2024,
+  doi: '10.1000/complete'
+}
+
+const PAPER_SLOW = {
+  id: 'dddddddddddddddd',
+  title: 'A Slow Fixture',
+  authors: ['Ada Lovelace'],
+  year: 2023,
+  doi: '10.1000/slow'
+}
+
+const PAPER_BARE = {
+  id: 'bbbbbbbbbbbbbbbb',
+  title: 'A Bare Fixture',
+  authors: ['Grace Hopper'],
+  year: 2022,
+  doi: ''
+}
+
+/** `paper.json`: the parsed text the autofill scans for a DOI. */
+function paperDoc(paper) {
+  return {
+    paperId: paper.id,
+    front: {
+      title: paper.title,
+      authors: paper.authors,
+      abstract: paper.doi
+        ? `A fixture abstract. The paper is available at doi:${paper.doi}.`
+        : 'A fixture abstract with no identifier in it.',
+      abstractLabel: 'Abstract',
+      indexTerms: '',
+      meta: []
+    },
+    blocks: [
+      {
+        kind: 'paragraph',
+        id: `${paper.id}-p`,
+        order: 0,
+        source: 'A body paragraph that does not change the answer.',
+        sectionPath: ['Introduction']
+      }
+    ],
+    pageSize: [612, 792],
+    columns: 1
+  }
+}
+
+async function seedPaper(userData, paper) {
+  const dir = join(userData, 'library', paper.id)
+  await writePaper(userData, paper, null)
+  await writeFile(join(dir, 'paper.json'), JSON.stringify(paperDoc(paper), null, 2))
+}
+
+async function boot(t, label, papers, { theme } = {}) {
+  const app = await launchApp({
+    label,
+    seed: async ({ userData, fake, folder }) => {
+      const settings = settingsFor({ baseURL: fake.baseURL })
+      if (theme) settings.preferences = { theme }
+      await writeSettings(userData, settings)
+      await writeSession(userData, makeSession({ id: 'conv-a', title: '写作', projectId: 'p1' }))
+      const project = await makeFolder(folder, 'manuscripts')
+      await writeProject(userData, projectRow({ id: 'p1', name: 'NOBLE', root: project }))
+      for (const paper of papers) await seedPaper(userData, paper)
+      await writePaperIndex(
+        userData,
+        papers.map((paper) => ({
+          id: paper.id,
+          title: paper.title,
+          authors: paper.authors,
+          year: paper.year,
+          status: 'ready',
+          projectIds: [],
+          addedAt: 1
+        }))
+      )
+      await writeManuscript(project, '开题报告', manuscript('开题报告', '正文一句。'))
+      await writeManuscript(project, '第二篇', manuscript('第二篇', '另一篇正文。'))
+      return { project }
+    }
+  })
+  t.after(() => app.close())
+  await app.page.waitForSelector('.rail-mark', { timeout: 20000 })
+  return { app, page: app.page }
+}
+
+const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
+
+async function openManuscript(page, folder) {
+  await entry(page, '文稿').click({ timeout: 5000 })
+  await page.waitForSelector('.library-sheet', { timeout: 5000 })
+  await page.waitForFunction(
+    (name) => Boolean(document.querySelector(`.manuscript-row[data-manuscript-folder="${name}"]`)),
+    folder,
+    { timeout: 10000 }
+  )
+  await page
+    .locator(`.manuscript-row[data-manuscript-folder="${folder}"] .library-main`)
+    .click({ timeout: 5000 })
+  await page.waitForSelector('.we-prose', { timeout: 15000 })
+}
+
+async function clickCite(page) {
+  const button = page.locator('.we-bar-button[aria-label="引用文献"]')
+  if (await button.isVisible()) return button.click({ timeout: 5000 })
+  await page.locator('.we-bar-more button').click({ timeout: 5000 })
+  await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+  await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })
+}
+
+async function citePaper(page, title) {
+  // The editor opens with the caret on the title line. A citation belongs in
+  // the prose, so the scenario puts the caret in the first paragraph first —
+  // exactly what a reader writing does before pressing 引用文献.
+  await page.locator('.we-prose p').first().click({ timeout: 5000 })
+  await clickCite(page)
+  await page.waitForSelector('.reference-sheet', { timeout: 5000 })
+  await page.waitForFunction(
+    (needle) =>
+      [...document.querySelectorAll('.reference-row')].some((row) =>
+        row.textContent?.includes(needle)
+      ),
+    title,
+    { timeout: 10000 }
+  )
+  await page.locator('.reference-row', { hasText: title }).first().click({ timeout: 5000 })
+  await gone(page, '.reference-sheet')
+}
+
+function manuscriptDir(project, folder = '开题报告') {
+  return join(project, '文稿', folder)
+}
+
+function referencesPath(project, folder = '开题报告') {
+  return join(manuscriptDir(project, folder), 'references.json')
+}
+
+async function waitForReferences(project, predicate, timeout = 12000, folder = '开题报告') {
+  const path = referencesPath(project, folder)
+  const end = Date.now() + timeout
+  let last = null
+  for (;;) {
+    try {
+      const parsed = JSON.parse(await readFile(path, 'utf8'))
+      last = parsed
+      if (predicate(parsed)) return parsed
+    } catch (error) {
+      last = error
+    }
+    if (Date.now() > end) throw new Error(`references.json 没有等到预期的内容：${JSON.stringify(last)}`)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+function docxText(xml) {
+  return [...xml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
+    .map((match) => match[1])
+    .join('')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+}
+
+async function waitForFile(path, timeout = 20000) {
+  const end = Date.now() + timeout
+  for (;;) {
+    try {
+      return await readFile(path)
+    } catch {
+      if (Date.now() > end) throw new Error(`${timeout} ms 内没有写出 ${path}`)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
+}
+
+test('论文库引用先插入，后台把 DOI 元数据补进条目和磁盘', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-autofill', [PAPER_FULL])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Complete Fixture')
+
+    await page.waitForFunction(
+      () => document.querySelector('.we-bib-item')?.textContent?.includes('Journal of Fixtures'),
+      undefined,
+      { timeout: 15000 }
+    )
+    assert.match(
+      await page.locator('.we-bib-item').first().innerText(),
+      /\[J\]\. Journal of Fixtures/,
+      'DOI 解析地址让条目印成了 [J/OL]'
+    )
+    const references = await waitForReferences(
+      app.seed.project,
+      (list) => list.some((item) => item['container-title'] === 'Journal of Fixtures')
+    )
+    const reference = references.find((item) => item.id === `paper-${PAPER_FULL.id}`)
+    assert.ok(reference, 'references.json 里没有这条文献')
+    assert.equal(reference.title, 'A Complete Fixture')
+    assert.equal(reference.volume, '12')
+    assert.equal(reference.issue, '3')
+    assert.equal(reference.page, '23-31')
+    assert.equal(reference.DOI, '10.1000/complete')
+    // The resolver address the service answers with is not the item's address:
+    // it is the DOI, and keeping it would print `[J/OL] … https://doi.org/…`.
+    assert.equal(reference.URL, undefined, 'DOI 解析地址被存进了 URL')
+    assert.equal(await page.locator('.we-bib-missing').count(), 0, '补全后仍有「缺」标签')
+  } catch (error) {
+    console.log(await app.screenshot('refs-autofill-fail'))
+    throw error
+  }
+})
+
+test('自动补全回来时读者已经改过这条：自动结果作废', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-autofill-edit', [PAPER_SLOW])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Slow Fixture')
+    // The fake answers this DOI after two seconds; the reader opens the sheet
+    // and saves a title before it does.
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await page.locator('#reference-title').fill('编辑过的题名', { timeout: 5000 })
+    await page.locator('.reference-edit-actions .btn-primary').click({ timeout: 5000 })
+    await gone(page, '.reference-edit')
+
+    await page.waitForTimeout(2600)
+    const references = JSON.parse(await readFile(referencesPath(app.seed.project), 'utf8'))
+    assert.equal(references[0].title, '编辑过的题名', '自动补全覆盖了读者改过的题名')
+    assert.equal(references[0]['container-title'], undefined, '自动补全把期刊写了回来')
+    assert.doesNotMatch(
+      await page.locator('.we-bib-item').first().innerText(),
+      /Another Complete Fixture/
+    )
+  } catch (error) {
+    console.log(await app.screenshot('refs-autofill-edit-fail'))
+    throw error
+  }
+})
+
+test('缺字段的条目带标签，按标题查找选候选后标签消失、磁盘更新', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-fill', [PAPER_BARE])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Bare Fixture')
+    await page.waitForSelector('.we-bib-missing', { timeout: 10000 })
+    const tag = await page.locator('.we-bib-missing').first().innerText()
+    assert.match(tag, /缺 期刊/)
+    assert.doesNotMatch(tag, /[。；]/, '缺字段标签不应写句子')
+
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await page.locator('.reference-edit-search').click({ timeout: 5000 })
+    await page.waitForFunction(
+      () => document.querySelectorAll('.reference-candidate').length > 0,
+      undefined,
+      { timeout: 8000 }
+    )
+    assert.ok(
+      (await page.locator('.reference-candidate').count()) <= 5,
+      '候选行超过 5 条'
+    )
+    assert.match(await page.locator('.reference-candidate').first().innerText(), /A Found Fixture/)
+    await page.locator('.reference-candidate').first().click({ timeout: 5000 })
+    await page.locator('.reference-edit-actions .btn-primary').click({ timeout: 5000 })
+    await gone(page, '.reference-edit')
+
+    await page.waitForFunction(() => !document.querySelector('.we-bib-missing'), undefined, {
+      timeout: 12000
+    })
+    const references = await waitForReferences(
+      app.seed.project,
+      (list) => list.some((item) => item['container-title'] === 'Found Journal')
+    )
+    const reference = references.find((item) => item['container-title'] === 'Found Journal')
+    assert.equal(reference.volume, '5')
+    assert.equal(reference.issue, '2')
+    assert.equal(reference.page, '10-19')
+    assert.equal(reference.DOI, '10.1000/found')
+  } catch (error) {
+    console.log(await app.screenshot('refs-fill-fail'))
+    throw error
+  }
+})
+
+test('按标题查找：Crossref 的垃圾条目被排到后面，预印本印成 [EB/OL]', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-rank', [PAPER_BARE])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Bare Fixture')
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    // The fake answers with nine 2025 entries first and the real 2017 preprint
+    // last; the sheet's own ordering must put the paper first.
+    await page.locator('#reference-title').fill('Attention is all you need', { timeout: 5000 })
+    await page.locator('.reference-edit-search').click({ timeout: 5000 })
+    await page.waitForFunction(
+      () => document.querySelectorAll('.reference-candidate').length > 0,
+      undefined,
+      { timeout: 8000 }
+    )
+    const candidates = await page.locator('.reference-candidate').allInnerTexts()
+    assert.equal(candidates.length, 5)
+    assert.match(candidates[0], /Attention Is All You Need/)
+    assert.doesNotMatch(candidates[0], /advances in/)
+
+    await page.locator('.reference-candidate').first().click({ timeout: 5000 })
+    assert.match(
+      await page.locator('.reference-field .select-button').first().innerText(),
+      /网页 EB/,
+      '预印本的类型不是「网页 EB」'
+    )
+    assert.equal(await page.locator('#reference-venue').inputValue(), '')
+    assert.equal(await page.locator('#reference-url').inputValue(), 'https://arxiv.org/abs/1706.03762')
+    await page.locator('.reference-edit-actions .btn-primary').click({ timeout: 5000 })
+    await gone(page, '.reference-edit')
+
+    await page.waitForFunction(
+      () => document.querySelector('.we-bib-item')?.textContent?.includes('Attention Is All You Need'),
+      undefined,
+      { timeout: 12000 }
+    )
+    const text = await page.locator('.we-bib-item').first().innerText()
+    assert.match(text, /\[EB\/OL\]/, '预印本没有印成 [EB/OL]')
+    assert.match(text, /arXiv\.1706\.03762/, '预印本没有 DOI')
+    assert.doesNotMatch(text, /\[A/, '预印本印成了 [A]')
+    const references = await waitForReferences(
+      app.seed.project,
+      (list) => list.some((item) => item.title === 'Attention Is All You Need')
+    )
+    const preprint = references.find((item) => item.title === 'Attention Is All You Need')
+    assert.equal(preprint.URL, 'https://arxiv.org/abs/1706.03762')
+    assert.equal(preprint.DOI, '10.48550/arXiv.1706.03762')
+  } catch (error) {
+    console.log(await app.screenshot('refs-rank-fail'))
+    throw error
+  }
+})
+
+test('文献编辑：Esc 丢弃，⌘Enter 保存并写进 references.json', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-edit', [PAPER_BARE])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Bare Fixture')
+    await waitForReferences(app.seed.project, (list) => list.length === 1)
+
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await page.locator('#reference-venue').fill('改过的刊名', { timeout: 5000 })
+    await page.keyboard.press('Escape')
+    await gone(page, '.reference-edit')
+    await page.waitForTimeout(1200)
+    const afterEscape = JSON.parse(await readFile(referencesPath(app.seed.project), 'utf8'))
+    assert.equal(afterEscape[0]['container-title'], undefined, 'Esc 之后字段仍然写进了磁盘')
+
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await page.locator('#reference-venue').fill('期刊乙', { timeout: 5000 })
+    await page.keyboard.press('Meta+Enter')
+    await gone(page, '.reference-edit')
+    const saved = await waitForReferences(
+      app.seed.project,
+      (list) => list[0]?.['container-title'] === '期刊乙'
+    )
+    assert.equal(saved[0].title, 'A Bare Fixture')
+  } catch (error) {
+    console.log(await app.screenshot('refs-edit-fail'))
+    throw error
+  }
+})
+
+test('引用页码：正文 [1]23，⌘Z 撤回，重做后导出 .docx 带上页码', { timeout: 120_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-locator', [PAPER_FULL])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Complete Fixture')
+    await page.waitForSelector('.citation-run', { timeout: 10000 })
+    // A person opens the sheet and types a page after the citation is on the
+    // page; the pause is what keeps the two edits in different undo groups.
+    await page.waitForTimeout(700)
+
+    await page.locator('.citation-run').first().click({ timeout: 5000 })
+    await page.waitForSelector('.citation-sheet', { timeout: 5000 })
+    await page.locator('#citation-locator').fill('23', { timeout: 5000 })
+    await page.keyboard.press('Enter')
+    await gone(page, '.citation-sheet')
+    await page.waitForFunction(
+      () => document.querySelector('.citation-run')?.getAttribute('data-marker') === '[1]23',
+      undefined,
+      { timeout: 5000 }
+    )
+
+    // The editor has the keyboard for its own history shortcuts.
+    await page.locator('.we-prose').click({ timeout: 5000 })
+    await page.keyboard.press('Meta+Z')
+    await page.waitForFunction(
+      () => document.querySelector('.citation-run')?.getAttribute('data-marker') === '[1]',
+      undefined,
+      { timeout: 5000 }
+    )
+    await page.keyboard.press('Meta+Shift+Z')
+    await page.waitForFunction(
+      () => document.querySelector('.citation-run')?.getAttribute('data-marker') === '[1]23',
+      undefined,
+      { timeout: 5000 }
+    )
+
+    const target = join(app.userData, 'exports', '开题报告.docx')
+    await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
+    await page.locator('.manuscript-export').click({ timeout: 5000 })
+    await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    await page
+      .locator('.manuscript-export-menu .library-menu-row', { hasText: 'Word' })
+      .click({ timeout: 5000 })
+    const bytes = await waitForFile(target)
+    const entries = unzipSync(new Uint8Array(bytes))
+    assert.ok(entries['word/document.xml'], 'docx 里没有 word/document.xml')
+    assert.match(docxText(strFromU8(entries['word/document.xml'])), /\[1\]23/)
+  } catch (error) {
+    console.log(await app.screenshot('refs-locator-fail'))
+    throw error
+  }
+})
+
+test('查找出错：500、404、断网各一行，字段不动', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-errors', [PAPER_BARE])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Bare Fixture')
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+
+    await page.locator('#reference-doi').fill('10.1000/broken', { timeout: 5000 })
+    await page.locator('.reference-edit-find').click({ timeout: 5000 })
+    await page.waitForFunction(
+      () => document.querySelector('.reference-edit-error')?.textContent?.includes('500'),
+      undefined,
+      { timeout: 8000 }
+    )
+    assert.equal(await page.locator('#reference-title').inputValue(), 'A Bare Fixture')
+
+    await page.locator('#reference-doi').fill('10.1000/missing', { timeout: 5000 })
+    await page.locator('.reference-edit-find').click({ timeout: 5000 })
+    await page.waitForFunction(
+      () => document.querySelector('.reference-edit-error')?.textContent?.includes('没找到这个 DOI'),
+      undefined,
+      { timeout: 8000 }
+    )
+    assert.equal(await page.locator('#reference-title').inputValue(), 'A Bare Fixture')
+
+    // Closing the fake is the scenario's own network failure: the next fetch
+    // has nothing to connect to.
+    await app.doi.close()
+    await page.locator('#reference-doi').fill('10.1000/complete', { timeout: 5000 })
+    await page.locator('.reference-edit-find').click({ timeout: 5000 })
+    await page.waitForFunction(
+      () => document.querySelector('.reference-edit-error')?.textContent?.includes('连不上'),
+      undefined,
+      { timeout: 8000 }
+    )
+    assert.equal(await page.locator('#reference-title').inputValue(), 'A Bare Fixture')
+    assert.equal(await page.locator('.reference-edit').count(), 1)
+  } catch (error) {
+    console.log(await app.screenshot('refs-errors-fail'))
+    throw error
+  }
+})
+
+test('查找中关浮层、换文稿：迟到的结果不写；再点查找只认最后一次', { timeout: 120_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-cancel', [PAPER_BARE])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Bare Fixture')
+    await waitForReferences(app.seed.project, (list) => list.length === 1)
+
+    // 1. Close the sheet while the fake is still working.
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await page.locator('#reference-doi').fill('10.1000/slow', { timeout: 5000 })
+    await page.locator('.reference-edit-find').click({ timeout: 5000 })
+    await waitForRecord(app, 'slow')
+    await page.keyboard.press('Escape')
+    await gone(page, '.reference-edit')
+    await page.waitForTimeout(2400)
+    let references = JSON.parse(await readFile(referencesPath(app.seed.project), 'utf8'))
+    assert.equal(references[0].title, 'A Bare Fixture')
+    assert.equal(references[0]['container-title'], undefined)
+
+    // 2. Two presses: the slow one is replaced by the fast one.
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await page.locator('#reference-doi').fill('10.1000/slow', { timeout: 5000 })
+    await page.locator('.reference-edit-find').click({ timeout: 5000 })
+    await waitForRecord(app, 'slow', 2)
+    await page.locator('#reference-doi').fill('10.1000/complete', { timeout: 5000 })
+    await page.locator('.reference-edit-find').click({ timeout: 5000 })
+    await page.waitForFunction(
+      () => document.querySelector('#reference-title')?.value === 'A Complete Fixture',
+      undefined,
+      { timeout: 8000 }
+    )
+    await page.waitForTimeout(2400)
+    assert.equal(
+      await page.locator('#reference-title').inputValue(),
+      'A Complete Fixture',
+      '迟到的慢结果覆盖了后一次查找'
+    )
+    await page.locator('.reference-edit-actions .btn-primary').click({ timeout: 5000 })
+    await gone(page, '.reference-edit')
+    references = await waitForReferences(
+      app.seed.project,
+      (list) => list[0]?.title === 'A Complete Fixture'
+    )
+    assert.equal(references[0]['container-title'], 'Journal of Fixtures')
+
+    // 3. Switching manuscripts while a lookup is running cancels it.
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await page.locator('#reference-doi').fill('10.1000/slow', { timeout: 5000 })
+    await page.locator('.reference-edit-find').click({ timeout: 5000 })
+    await waitForRecord(app, 'slow', 3)
+    await page.locator('.manuscript-back').click({ timeout: 5000 })
+    await page.waitForSelector('.library-sheet', { timeout: 5000 })
+    await page.waitForFunction(
+      () => Boolean(document.querySelector('.manuscript-row[data-manuscript-folder="第二篇"]')),
+      undefined,
+      { timeout: 8000 }
+    )
+    await page
+      .locator('.manuscript-row[data-manuscript-folder="第二篇"] .library-main')
+      .click({ timeout: 5000 })
+    await page.waitForSelector('.we-prose', { timeout: 15000 })
+    await page.waitForTimeout(2400)
+    const afterSwitch = JSON.parse(await readFile(referencesPath(app.seed.project), 'utf8'))
+    assert.equal(afterSwitch[0].title, 'A Complete Fixture')
+  } catch (error) {
+    console.log(await app.screenshot('refs-cancel-fail'))
+    throw error
+  }
+})
+
+/** Waits until the fake service has seen the n-th request for one DOI. */async function waitForRecord(app, needle, count = 1, timeout = 5000) {
+  const end = Date.now() + timeout
+  for (;;) {
+    const seen = app.doi.records.filter((record) => record.path.includes(needle)).length
+    if (seen >= count) return
+    if (Date.now() > end) throw new Error(`假服务没有收到第 ${count} 次 ${needle} 请求`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+}
+
+/**
+ * The sheet's rows share one label column and one input column: DOI, 类型 and
+ * 年 begin on the same x, and the DOI row, the fields and the year line end on
+ * the same right edge.
+ */
+async function assertColumns(page) {
+  const boxes = {}
+  for (const [name, selector] of [
+    ['DOI', '#reference-doi'],
+    ['类型', '.reference-field .select-button'],
+    ['年', '.reference-edit-year'],
+    ['DOI 行', '.reference-edit-lookup'],
+    ['年行', '.reference-field-line .reference-edit-line']
+  ]) {
+    const box = await page.locator(selector).first().boundingBox()
+    assert.ok(box, `${name} 没有盒子`)
+    boxes[name] = box
+  }
+  const spread = (values) => Math.max(...values) - Math.min(...values)
+  const left = spread([boxes.DOI.x, boxes['类型'].x, boxes['年'].x])
+  assert.ok(left <= 1, `左边线不齐（差 ${left}px）：${JSON.stringify(boxes)}`)
+  const right = spread([
+    boxes['DOI 行'].x + boxes['DOI 行'].width,
+    boxes['类型'].x + boxes['类型'].width,
+    boxes['年行'].x + boxes['年行'].width
+  ])
+  assert.ok(right <= 1, `右边线不齐（差 ${right}px）：${JSON.stringify(boxes)}`)
+  assert.ok(boxes['年行'].height <= 34, `年行折行了：${JSON.stringify(boxes['年行'])}`)
+}
+
+test('导出菜单：N 条文献不全 · 查看打开第一条的浮层', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-menu', [PAPER_BARE])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Bare Fixture')
+    await page.waitForSelector('.we-bib-missing', { timeout: 10000 })
+
+    await page.locator('.manuscript-export').click({ timeout: 5000 })
+    await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    const state = page
+      .locator('.manuscript-export-menu .manuscript-export-state', { hasText: '条文献不全' })
+      .first()
+    assert.match(await state.innerText(), /1 条文献不全/)
+    await state.locator('button').click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    assert.equal(await page.locator('#reference-title').inputValue(), 'A Bare Fixture')
+  } catch (error) {
+    console.log(await app.screenshot('refs-menu-fail'))
+    throw error
+  }
+})
+
+test('900 宽：两个浮层都在窗口里，不被裁', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-narrow', [PAPER_BARE])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Bare Fixture')
+    await page.setViewportSize({ width: 900, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 900, undefined, { timeout: 10000 })
+
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await assertColumns(page)
+    const edit = await page.locator('.reference-edit').boundingBox()
+    assert.ok(edit, '文献浮层没有盒子')
+    assert.ok(edit.x >= 0 && edit.x + edit.width <= 900, `文献浮层横向出界：${JSON.stringify(edit)}`)
+    assert.ok(edit.y >= 0 && edit.y + edit.height <= 900, `文献浮层纵向出界：${JSON.stringify(edit)}`)
+    await page.keyboard.press('Escape')
+    await gone(page, '.reference-edit')
+
+    await page.locator('.citation-run').first().click({ timeout: 5000 })
+    await page.waitForSelector('.citation-sheet', { timeout: 5000 })
+    const cite = await page.locator('.citation-sheet').boundingBox()
+    assert.ok(cite, '引用页码浮层没有盒子')
+    assert.ok(cite.x >= 0 && cite.x + cite.width <= 900, `引用页码浮层横向出界：${JSON.stringify(cite)}`)
+    assert.ok(cite.y >= 0 && cite.y + cite.height <= 900, `引用页码浮层纵向出界：${JSON.stringify(cite)}`)
+  } catch (error) {
+    console.log(await app.screenshot('refs-narrow-fail'))
+    throw error
+  }
+})
+
+
+const SHOTS = process.env.ASIDE_REFERENCE_SHOTS === '1'
+
+test('参考文献截图（浅 / 深、1280 / 900）', { timeout: 180_000, skip: !SHOTS }, async (t) => {
+  const dir = '/tmp/aside-e2e/shots/refs'
+  await mkdir(dir, { recursive: true })
+  const shoot = async (theme) => {
+    const { page } = await boot(t, `refs-shots-${theme}`, [PAPER_BARE], { theme })
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 1280, undefined, { timeout: 10000 })
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Bare Fixture')
+    await page.waitForSelector('.we-bib-missing', { timeout: 10000 })
+    const shot = async (name) => {
+      // Saved status settles 800ms after the last edit; a shot taken inside
+      // that window shows 保存中 over a page that is already on disk.
+      await page
+        .waitForFunction(
+          () => !document.querySelector('.manuscript-save.is-saving'),
+          undefined,
+          { timeout: 3000 }
+        )
+        .catch(() => undefined)
+      await frames(page, 2)
+      await page.screenshot({ path: join(dir, `${name}.png`), animations: 'disabled' })
+    }
+
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await assertColumns(page)
+    await shot(`reference-edit-1280-${theme}`)
+    await page.locator('.reference-edit-search').click({ timeout: 5000 })
+    await page.waitForFunction(
+      () => document.querySelectorAll('.reference-candidate').length > 0,
+      undefined,
+      { timeout: 8000 }
+    )
+    await shot(`reference-candidates-1280-${theme}`)
+    await page.keyboard.press('Escape')
+    await gone(page, '.reference-edit')
+
+    await page.locator('.citation-run').first().click({ timeout: 5000 })
+    await page.waitForSelector('.citation-sheet', { timeout: 5000 })
+    await shot(`citation-sheet-1280-${theme}`)
+    await page.keyboard.press('Escape')
+    await gone(page, '.citation-sheet')
+
+    await page.locator('.manuscript-export').click({ timeout: 5000 })
+    await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    await shot(`export-missing-1280-${theme}`)
+    await page.keyboard.press('Escape')
+    await gone(page, '.manuscript-export-menu')
+
+    await page.setViewportSize({ width: 900, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 900, undefined, { timeout: 10000 })
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await assertColumns(page)
+    await shot(`reference-edit-900-${theme}`)
+    await page.keyboard.press('Escape')
+    await gone(page, '.reference-edit')
+
+    await page.locator('.citation-run').first().click({ timeout: 5000 })
+    await page.waitForSelector('.citation-sheet', { timeout: 5000 })
+    await shot(`citation-sheet-900-${theme}`)
+  }
+  await shoot('light')
+  await shoot('dark')
+})

@@ -17,6 +17,8 @@ const MAC_LIGHTS = { x: 0, y: 0, w: 80, h: 40 }
 interface Tip {
   text: string
   anchor: Anchor
+  /** The control sits on a top band of the window, so its name opens below. */
+  preferBelow: boolean
 }
 
 /**
@@ -104,7 +106,10 @@ export function HoverNames() {
         setPlaced(null)
         setTip({
           text,
-          anchor: { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+          anchor: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+          // Above a control in the editor's bar or the page's head there is
+          // chrome, not page: the name belongs over the content below it.
+          preferBelow: element.closest('.we-bar, .page-head') !== null
         })
       }, DELAY)
     }
@@ -194,7 +199,8 @@ export function HoverNames() {
         viewportWidth: window.innerWidth,
         viewportHeight: window.innerHeight,
         dragRegionHeight: darwin ? MAC_DRAG : 0,
-        trafficLights: darwin ? MAC_LIGHTS : null
+        trafficLights: darwin ? MAC_LIGHTS : null,
+        preferBelow: shown.preferBelow
       })
     )
   }, [shown, placed, phase])

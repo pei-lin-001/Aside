@@ -40,6 +40,9 @@ async function boot(t) {
 test('删除空对话不问，直接删掉', async (t) => {
   const { app, page } = await boot(t)
   try {
+    // The row is hovered first, as a reader does: its delete disc is not drawn
+    // (and takes no click) until the row is looked at.
+    await railRow(page, 'empty-1').hover()
     await railRow(page, 'empty-1').locator('.rail-del').click()
     // No question appears at any point.
     await page.waitForFunction(
@@ -58,6 +61,7 @@ test('删除有消息的对话要先确认，取消则保留', async (t) => {
   const { app, page } = await boot(t)
   try {
     await switchTo(page, 'full-1')
+    await railRow(page, 'full-1').hover()
     await railRow(page, 'full-1').locator('.rail-del').click()
     await page.waitForSelector('.confirm', { timeout: 5000 })
     const text = await page.locator('.confirm').innerText()
@@ -70,6 +74,7 @@ test('删除有消息的对话要先确认，取消则保留', async (t) => {
     assert.equal(await railRow(page, 'full-1').count(), 1, '取消后对话还在')
 
     // Confirming removes it, and the empty neighbour is untouched.
+    await railRow(page, 'full-1').hover()
     await railRow(page, 'full-1').locator('.rail-del').click()
     await page.waitForSelector('.confirm', { timeout: 5000 })
     await page.locator('.confirm button', { hasText: '删除' }).click()

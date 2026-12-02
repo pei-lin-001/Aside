@@ -129,6 +129,13 @@ interface Store {
   /** The aside the right column is showing; null when it shows the conversation. */
   focusThreadId: string | null
   view: View
+  /**
+   * The conversation the screen showed before a document (a paper or a
+   * manuscript) took it. A document is not a project, so leaving it is coming
+   * back to exactly this one — not to whatever the current conversation's
+   * project would restore.
+   */
+  ownerReturn: { id: string } | null
   /** The open file's snapshot; null outside the file view. */
   openDoc: OpenDoc | null
   /** A quote's click waiting for the file view to take the reader there. */
@@ -337,14 +344,23 @@ interface Store {
   /** Applies one pipeline event to the rows the list shows. */
   applyPaperEvent(event: PaperEvent): void
   setPaperFilter(filter: PaperFilter): void
-  /** Shows the library in the middle column; the conversation keeps its place. */
+  /**
+   * Shows the library in the middle column; a document's conversation gives
+   * place to the one it took.
+   */
   showLibrary(): void
   /** Puts the conversation back in the middle column. */
   closeLibrary(): void
   /** Selects a row without opening it (the PDF could not be read). */
   selectPaper(id: PaperId | null): void
-  /** Opens the paper's own PDF in the middle column, as a file would. */
-  openPaper(id: PaperId): Promise<void>
+  /**
+   * Opens the paper in the middle column, and its own conversation beside it:
+   * the listed one when the paper already has a conversation, an unwritten one
+   * otherwise. Resolves false when the paper's PDF could not be read.
+   */
+  openPaper(id: PaperId): Promise<boolean>
+  /** The paper's conversation, listed or not, without showing it. */
+  paperSession(paperId: PaperId): Promise<Session | null>
   /** Imports what a drop handed over; resolves with one result per paper. */
   importPapers(paths: string[]): Promise<PaperImportResult[]>
   /** The 导入 button: the native picker, then the same import. */
@@ -357,15 +373,18 @@ interface Store {
   /** Reads every manuscript (or one project's) for the list. */
   loadManuscripts(): Promise<void>
   setManuscriptFilter(filter: ManuscriptFilter): Promise<void>
-  /** Shows the list in the middle column. */
+  /**
+   * Shows the list in the middle column; a manuscript's conversation gives
+   * place to the one it took.
+   */
   showManuscripts(): void
   /** 新建文稿 in the filter's project (else the conversation's, else the first). */
   createManuscript(): Promise<void>
-  /** Opens one manuscript in the middle column, reading it unless given. */
+  /** Opens one manuscript in the middle column, and its own conversation beside it. */
   openManuscript(ref: ManuscriptRef, record?: ManuscriptRecord): Promise<void>
   /** Reads the open manuscript again; the snapshot stays until it arrives. */
   readManuscript(ref: ManuscriptRef): Promise<void>
-  /** Puts the conversation back; a queued save is written first. */
+  /** Leaves the manuscript; a queued save is written first. */
   closeManuscript(): void
   /** Writes whatever the editor has queued, now. */
   flushManuscript(): Promise<void>
@@ -377,7 +396,7 @@ interface Store {
    * the debounce has not saved yet.
    */
   setManuscriptLive(live: ManuscriptLive | null): void
-  /** Moves the folder to the trash and drops the row. */
+  /** Moves the folder to the trash, drops the row, and deletes its conversation. */
   removeManuscript(row: ManuscriptRow): Promise<void>
   /** Shows the manuscript's folder in Finder. */
   revealManuscript(row: ManuscriptRow): void
@@ -521,6 +540,7 @@ export type PapersSlice = Pick<
   | 'closeLibrary'
   | 'selectPaper'
   | 'openPaper'
+  | 'paperSession'
   | 'importPapers'
   | 'pickAndImport'
   | 'retryPaper'

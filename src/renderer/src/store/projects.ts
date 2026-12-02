@@ -5,6 +5,7 @@ import { forgetLastFile } from '../projectFile'
 import { openFirst } from './boot'
 import { reportError } from './notice'
 import { cancelSessionSave, savesSettled } from './persist'
+import { listedSessions } from './ownedConversation'
 import { cancelPendingOpen } from './sessions'
 import type { ProjectsSlice, SliceCreator } from './types'
 
@@ -78,7 +79,10 @@ export const projectsSlice: SliceCreator<ProjectsSlice> = (set, get) => ({
       if (sessionGone) {
         // openFirst and newSession each reset the view, the file and the
         // overlays; nothing of the removed project may stay open behind them.
-        if (!(await openFirst(get, sessions.map((meta) => meta.id)))) await get().newSession()
+        // Only a conversation the rail lists: a paper's or a manuscript's one would
+        // stand alone, without its document beside it.
+        if (!(await openFirst(get, listedSessions(sessions).map((meta) => meta.id))))
+          await get().newSession()
         return
       }
       if (fileGone) get().closeFile()

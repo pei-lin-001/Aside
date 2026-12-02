@@ -12,6 +12,7 @@ import {
   writeRunSession
 } from '../streamRuns'
 import { flushDeltas, queueDelta } from './stream'
+import { listedSessions } from './ownedConversation'
 import { rawErrorText } from './notice'
 import { persist, savesSettled } from './persist'
 import type { BootSlice, SliceCreator, StoreGet, StoreSet } from './types'
@@ -160,11 +161,14 @@ export const bootSlice: SliceCreator<BootSlice> = (set, get) => ({
     })
 
     // The remembered conversation may be gone; falling back here is what keeps
-    // the splash from waiting on a session that will never arrive.
-    const ids = tree.startupCandidates(
-      settings.activeSessionId,
-      sessions.map((meta) => meta.id)
-    )
+    // the splash from waiting on a session that will never arrive. A document's
+    // conversation is never a starting point: without its paper or manuscript
+    // beside it, it would be a conversation the rail does not list.
+    const listed = listedSessions(sessions).map((meta) => meta.id)
+    const remembered = listed.includes(settings.activeSessionId ?? '')
+      ? settings.activeSessionId
+      : null
+    const ids = tree.startupCandidates(remembered, listed)
     if (!(await openFirst(get, ids))) await get().newSession()
   }
 })

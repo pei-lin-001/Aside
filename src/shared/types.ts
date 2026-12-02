@@ -5,6 +5,11 @@ import type { PromptBasis, PromptOverrides } from './prompts'
 import type { ThemePreference } from './theme'
 import type { TextAnchor } from './writing/anchor/index'
 import type { TextEncoding } from './textEncoding'
+import type {
+  ReferenceFillReply,
+  ReferenceLookupReply,
+  ReferenceSearchReply
+} from './writing/citations/lookup'
 
 export type ProviderKind = 'openai' | 'openai-responses' | 'anthropic' | 'google' | 'ollama'
 
@@ -552,11 +557,17 @@ export interface Session {
    */
   permission?: PermissionMode
   /**
-   * The paper this conversation is about, when it is one of a paper's
-   * conversations: project id (or none) plus this id is which conversation it
-   * is. Absent in every file written before papers existed.
+   * Set on a paper's own conversation. Each paper has one, keyed by the paper
+   * alone (no project); it is listed only with its paper, never in the rail.
+   * Absent in every file written before papers existed.
    */
   paper?: { paperId: string }
+  /**
+   * Set on a manuscript's own conversation. Each manuscript has one, keyed by its
+   * project and folder; it keeps `projectId` so questions still see the project,
+   * but it is listed only with its manuscript, never in the rail.
+   */
+  manuscript?: { projectId: string; folder: string }
   /** Running total over every node, recomputed when a node's usage changes. */
   usage?: Usage
 }
@@ -582,6 +593,10 @@ export interface SessionMeta {
   projectId?: string
   /** The file a legacy document session was about; opening it reopens that file. */
   doc?: DocRef
+  /** Set on a paper's own conversation; such conversations are listed only with their paper. */
+  paper?: { paperId: string }
+  /** Set on a manuscript's own conversation; listed only with its manuscript. */
+  manuscript?: { projectId: string; folder: string }
   usage?: Usage
 }
 
@@ -822,6 +837,14 @@ export interface Api {
    * back. The handlers exist only under `ASIDE_E2E`; the bridge is here so a
    * scenario drives the real IPC instead of reaching into the page.
    */
+  /** Whether the debug bridge may install (ASIDE_E2E / ASIDE_DEBUG only). */
+  debug: {
+    enabled(): Promise<boolean>
+  }
+  /** Local diagnostics: a `DiagEntry` (src/shared/debug.ts), never content. */
+  diag: {
+    report(entry: unknown): void
+  }
   e2e: {
     readFile(path: string): Promise<string>
     dir(path: string): Promise<string[]>
@@ -1035,6 +1058,32 @@ export interface WritingApi {
   }): Promise<{ status: 'ok'; text: string } | { status: 'canceled' }>
   /** Stops one rewrite; the pending `rewrite` call resolves `canceled`. */
   cancelRewrite(requestId: string): void
+
+  // references ---------------------------------------------------------------
+  /**
+   * One DOI's metadata from doi.org (CSL-JSON), normalized for the sheet. A
+   * 404 throws 「没找到这个 DOI」; other failures throw and the sheet shows
+   * `describeError`'s line.
+   */
+  lookupReference(request: { requestId: string; doi: string }): Promise<ReferenceLookupReply>
+  /**
+   * Up to five Crossref candidates for a title (+ first author + year). An
+   * empty array means Crossref answered with nothing, which is not an error.
+   */
+  searchReferences(request: {
+    requestId: string
+    title: string
+    author?: string
+    year?: number | string | null
+  }): Promise<ReferenceSearchReply>
+  /**
+   * The background autofill after a library paper is cited: the main process
+   * reads the paper's parsed text for its DOI. `none` is silent — no DOI, no
+   * parsed text, a dead network or a 404 all mean "leave the entry as it is".
+   */
+  fillReference(request: { requestId: string; paperId: string }): Promise<ReferenceFillReply>
+  /** Stops one reference lookup; its pending call resolves `canceled`. */
+  cancelReference(requestId: string): void
 
   // import & history -------------------------------------------------------
   /**

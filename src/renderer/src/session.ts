@@ -883,7 +883,7 @@ export function threadOutline(session: Session): ThreadRow[] {
     const root = id === session.mainThreadId
     // The root is the conversation, whatever file the session may have been
     // opened from: a file is not a thread's name any more.
-    const label = root ? '主对话' : threadLabel(session, thread)
+    const label = root ? rootThreadLabel(session) : threadLabel(session, thread)
     rows.push({
       id,
       depth,
@@ -1142,4 +1142,15 @@ export function setThreadThinking(session: Session, threadId: string, thinking: 
   const thread = session.threads[threadId]
   if (!thread) return session
   return touch({ ...session, threads: { ...session.threads, [threadId]: { ...thread, thinking } } })
+}
+
+/**
+ * The name of a conversation's root thread wherever it is listed: a paper's or
+ * a manuscript's own conversation says whose it is (docs/model.md §四), every
+ * other one is 主对话.
+ */
+export function rootThreadLabel(session: { paper?: { paperId: string }; manuscript?: { folder: string } }): string {
+  if (session.paper?.paperId) return '论文对话'
+  if (session.manuscript?.folder) return '文稿对话'
+  return '主对话'
 }

@@ -111,6 +111,10 @@
      a palette change can never leave a grey behind. */
   --fill-hover: color-mix(in srgb, var(--ink) 5.5%, transparent);
   --fill-active: color-mix(in srgb, var(--ink) 10%, transparent);
+  /* A field's own tone, one step off the row hover beneath it: a search box on
+     the same grey as the row it filters read as one continuous block (U10).
+     Derived from the ink like the two fills, so both themes get their own. */
+  --fill-field: color-mix(in srgb, var(--ink) 9%, transparent);
   --ring: color-mix(in srgb, var(--accent) 30%, transparent);
 
   /* Older rows under the live process header fade by opacity only; the newest
@@ -176,11 +180,25 @@
   --thumb: 56px;
   /* the busy ring in the rail and on a file still being read */
   --spin: 12px;
-  /* The note launcher sits above the composer; the thread's last row keeps
-     clear of it by the same size and gap, plus one 4px step of air. */
+  /* The note launcher floats above the composer, in a strip of its own on the
+     pane's right. Its size, how far in from the pane's edge it stands (clear of
+     the jump rail's 24px), and the strip the column keeps for it: the inset,
+     the size and one 8px gap between the column and the pen. Nothing the
+     reader reads is ever laid under it — a narrow pane narrows the column
+     instead (see `--note-slot-edge`). */
   --note-dock-gap: 10px;
   --note-dock-size: calc(var(--ctl) + 2px);
-  --note-dock-clear: calc(var(--note-dock-size) + var(--note-dock-gap) + 4px);
+  --note-dock-inset: 42px;
+  --note-slot: calc(var(--note-dock-inset) + var(--note-dock-size) + 8px);
+  /* What a column narrower than its pane gives up on *each* side so the strip
+     stays clear: the column keeps its centre, both sides are the same, and the
+     strip on the right is the slot less the pane's own padding (`100%` already
+     has that padding inside it). On a wide pane the column is narrower than
+     this cap and nothing moves. */
+  --note-slot-edge: max(0px, calc(var(--note-slot) - var(--page-pad)));
+  /* The thread's last row clears the pen by its height plus one 16px step, so
+     the last line can always be scrolled above it. */
+  --note-dock-clear: calc(var(--note-dock-size) + 16px);
   /* The rail's width, so the file popover can sit just beside it. */
   --rail-w: 220px;
   /* The unfold button in the page corner, and the room the folded head keeps
@@ -383,7 +401,8 @@
 }
 
 /* No scrollbars anywhere: content still scrolls by wheel, trackpad and keys;
-   the jump rail shows where the reader is (docs/design.md §五). */
+   the jump rail shows where the reader is while the pane is moving or the
+   pointer rests in the conversation (docs/design.md §五). */
 * {
   scrollbar-width: none;
 }
@@ -430,22 +449,53 @@
 }
 
 /* --- window dragging -------------------------------------------------------
-   macOS runs without a native title bar, so the empty top strips act as one.
-   Only the padding/gaps drag; every control inside is marked no-drag.
+   macOS runs without a native title bar, so the empty band at the top of a pane
+   drags the window. Only `DragStrip` does — an empty bar, and never a container
+   around the controls.
+
+   A container was how this went wrong twice. `app-region` inherits, it is
+   painted over the container's own content, and Chromium adds every drag box
+   before subtracting any `no-drag` one: a head that dragged therefore dragged
+   whatever hung inside it, and the fade under the head ate the top half of the
+   editor toolbar (performance.md §十). Every entry in the old whitelists below
+   was a click that had to be re-added by hand; the global control rule further
+   down is the only one left, as a floor under new controls.
 ------------------------------------------------------------------------- */
 
-[data-platform='darwin'] .rail-mac,
-[data-platform='darwin'] .page-head,
-[data-platform='darwin'] .margin-head {
+[data-platform='darwin'] .drag-strip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
   -webkit-app-region: drag;
 }
 
-[data-platform='darwin'] .rail-mac .rail-head,
-[data-platform='darwin'] .rail-mac .rail-nav,
-[data-platform='darwin'] .rail-mac .rail-list,
-[data-platform='darwin'] .rail-mac .rail-foot,
-[data-platform='darwin'] .page-head button,
-[data-platform='darwin'] .margin-head button {
+/* Each head's blank band, measured to the row below it. The page head's band is
+   40px but the branch toggle starts at 38, so the bar stops short of it; the
+   rail's is the traffic-light band; the margin head's is its 14px top padding. */
+[data-platform='darwin'] .page-head > .drag-strip {
+  height: 36px;
+}
+[data-platform='darwin'] .rail-mac > .drag-strip {
+  height: 32px;
+}
+[data-platform='darwin'] .margin-head > .drag-strip {
+  height: 14px;
+}
+
+/* Every control, everywhere, is no-drag by itself — not by being listed under
+   one particular head. A new button in any strip is clickable the day it is
+   written; this is the third time a missing entry in a list cost a click.
+
+   The editor's prose is the one exception. A `no-drag` box is subtracted from
+   the region wherever it lies, paint order notwithstanding, and the prose box
+   is taller than the window: once the sheet is scrolled its top edge is above
+   the page head, so marking it no-drag took the whole top band with it and the
+   window could not be dragged while reading. The editor's bar says `no-drag`
+   for itself (editor.css); the prose is not under a drag surface. */
+[data-platform='darwin'] :is(button, a[href], input, select, textarea, label,
+  [role='button'], [role='menuitem'], [role='option'], [role='tab'],
+  [role='switch'], [contenteditable='true']:not(.ProseMirror)) {
   -webkit-app-region: no-drag;
 }
 
@@ -535,6 +585,8 @@
 /* --- rail ----------------------------------------------------------------- */
 
 .rail {
+  /* The drag strip in the traffic-light band is positioned against the rail. */
+  position: relative;
   flex: 0 0 var(--rail-w);
   display: flex;
   flex-direction: column;
@@ -697,14 +749,16 @@
   color: var(--ink-2);
 }
 
-/* The place the reader is in: the same raised tone a conversation's own row
-   uses, so "here" reads the same way at both levels. */
-.rail-entry.is-active {
+/* The one solid "here" in the rail: the thing the middle column is showing
+   (the library, the manuscripts list, or the conversation open in the middle).
+   A conversation the right column is using is `is-active` instead — bold words,
+   no fill — so the rail never holds two places that both read as current (U16). */
+.rail-entry.is-here {
   background: var(--margin-raise);
   color: var(--ink);
   font-weight: 500;
 }
-.rail-entry.is-active > .icon {
+.rail-entry.is-here > .icon {
   color: var(--ink-2);
 }
 
@@ -874,6 +928,12 @@
   opacity: 1;
 }
 
+/* The same rule as a conversation's delete: an unseen action takes no click. */
+.rail-project-row:not(:hover):not(:focus-within) .rail-project-new:not(:focus-visible),
+.rail-project-row:not(:hover):not(:focus-within) .rail-project-del:not(:focus-visible) {
+  pointer-events: none;
+}
+
 .rail-item-nested {
   margin-left: 15px;
 }
@@ -929,7 +989,10 @@
 .rail-item:hover {
   background: var(--fill-hover);
 }
-.rail-item.is-active {
+/* The conversation the middle column is showing: the rail's one solid fill, and
+   it belongs to the middle column. The row for a conversation the right column
+   is merely using keeps `is-active` and marks itself with weight alone (U16). */
+.rail-item.is-here {
   background: var(--margin-raise);
 }
 
@@ -956,7 +1019,6 @@
   color: var(--ink);
   font-weight: 500;
 }
-
 .rail-date {
   font-size: var(--fs-2xs);
   color: var(--ink-3);
@@ -987,8 +1049,14 @@
     background var(--motion-instant) var(--ease-out);
 }
 .rail-item:hover .rail-del,
-.rail-del:focus-visible {
+.rail-del:focus-visible,
+.rail-item:focus-within .rail-del {
   opacity: 1;
+}
+/* A button that is not drawn is not there to press: without this the delete
+   disc would take a click aimed at the row's own end. */
+.rail-item:not(:hover):not(:focus-within) .rail-del:not(:focus-visible) {
+  pointer-events: none;
 }
 .rail-del:hover {
   background: var(--fill-hover);
@@ -1044,15 +1112,17 @@
 }
 
 /* The head is a band of the page's own paper, not a frame: text that scrolls up
-   dies under its lower edge instead of sitting against the title. The fade
-   mirrors the one above the composer, and is exactly as tall as the scroller's
-   top padding, so nothing is dimmed while the thread sits at the top. */
+   dies under its lower edge instead of sitting against the title. Every head
+   keeps 4px of paper under its last line, and the fade mirrors the one above
+   the composer: together they keep scrolled content out of the title's line
+   box. The band is exactly as tall as the scroller's top padding plus that
+   4px, so nothing is dimmed while the thread sits at the top. */
 .page-head {
   position: relative;
   /* Above the scroller, so the fade can sit over it; popovers inside the pane
      keep their own, higher layers. */
   z-index: 2;
-  padding: 40px var(--page-pad) 0;
+  padding: 40px var(--page-pad) 4px;
   background: var(--paper);
 }
 
@@ -1062,6 +1132,8 @@
   top: 100%;
   right: 0;
   left: 0;
+  /* The first 25% of this band is still paper, so the 4px under the title plus
+     the opaque step keep a message edge from showing in the title's row. */
   height: 24px;
   background: linear-gradient(to bottom, var(--paper) 25%, transparent);
   pointer-events: none;
@@ -1076,12 +1148,16 @@
 }
 
 .page-title {
-  max-width: var(--col);
+  /* On the column's left edge, which the thread and the composer share. Narrow
+     panes give the pen its strip on both sides (see `--note-slot-edge`), so the
+     title narrows with the prose instead of running under the pen. */
+  max-width: min(var(--col), calc(100% - 2 * var(--note-slot-edge)));
   margin: 0 auto;
-  /* The branch bar's toggle sits in the head's right corner; reserving the same
-     band on both sides keeps the title on the page's centre line while its last
-     characters still stop short of the button. */
-  padding-inline: calc(var(--ctl-sm) + 4px);
+  /* The title starts on the column's left edge, where the thread and the
+     composer start. Only the right side keeps the branch bar's toggle out of
+     the last characters; the 30px on the left was what put the title 30px
+     right of the prose. */
+  padding-right: calc(var(--ctl-sm) + 4px);
   font-family: var(--read);
   font-size: var(--fs-display);
   font-weight: 500;
@@ -1171,7 +1247,10 @@
 /* --- threads & messages --------------------------------------------------- */
 
 .thread-page {
-  max-width: var(--col);
+  /* The same cap as the title and the composer's box: one left edge for the
+     three of them, and the pen's strip on the right even with the branch bar
+     open (U4). */
+  max-width: min(var(--col), calc(100% - 2 * var(--note-slot-edge)));
   margin-inline: auto;
 }
 
@@ -2951,6 +3030,13 @@ button.branch-doc:hover {
     background var(--motion-instant) var(--ease-out);
 }
 
+.composer-page .composer-box {
+  /* The composer shares the column's cap: with the branch bar open, the title,
+     the prose and this box still start on one left edge, and the pen keeps its
+     strip on the right. */
+  max-width: min(var(--col), calc(100% - 2 * var(--note-slot-edge)));
+}
+
 .composer-box:focus-within {
   box-shadow: var(--shadow-1), 0 20px 44px -22px color-mix(in srgb, var(--shade) 28%, transparent);
 }
@@ -3868,7 +3954,10 @@ button.branch-doc:hover {
   width: 100%;
   height: var(--ctl);
   padding: 0 8px;
-  border-radius: var(--r-sm);
+  /* Concentric with the menu it sits in: `--r-md` less the menu's 4px padding.
+     The same is true of `.library-menu-row` and `.history-row`; the three are
+     one family of menu row (see `docs/design.md` §五). */
+  border-radius: calc(var(--r-md) - 4px);
   font-size: var(--fs-sm);
   color: var(--ink);
   text-align: left;
@@ -3939,45 +4028,31 @@ button.branch-doc:hover {
   color: var(--ink);
 }
 
-/* 主 / 默 / 只: the narrowest composer names each picker with one character.
-   A glyph could not say which control it is (the slider and the gear are both
-   generic), and a half-cut word is worse than either. */
-.select-initial {
-  display: none;
-  line-height: 1;
-}
-/* The character is drawn, not written: the button's text stays empty, so the
-   state inside it is never read as a label. */
-.select-initial::after {
-  content: attr(data-initial);
-}
+/* A composer foot that cannot hold the three pickers with their names keeps
+   the pickers as 26px squares with their own glyph — the slider for the preset,
+   the gear for the permission — never a word cut down to one character, which
+   named nothing. The whole name stays in the button's hover tip (`data-name`,
+   the app's own, not the system's `title`) and in its aria-label.
 
-/* A narrow composer foot keeps the three pickers as 26px squares with one
-   character each: the same corner the toolbar's buttons have, and the same
-   name in the app's own hover tip (never the system's `title`). */
-@container (max-width: 400px) {
-  .composer-picks .select-quiet .select-button {
-    width: var(--ctl-sm);
-    height: var(--ctl-sm);
-    padding: 0;
-    justify-content: center;
-    gap: 0;
-    border-radius: var(--r-sm);
-  }
-  .composer-picks .select-quiet .select-value,
-  .composer-picks .select-quiet .select-chevron,
-  .composer-picks .select-quiet .select-icon {
-    display: none;
-  }
-  .composer-picks .select-quiet .select-initial {
-    display: inline;
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    color: var(--ink-2);
-  }
-  .composer-picks .think-pick .select-quiet .select-button {
-    padding: 0;
-  }
+   `Composer` measures the row against the foot and writes `data-narrow`, so the
+   switch follows the column the composer is in — a 900px window holds a 349px
+   conversation column beside a 329px branch column — instead of the window. It
+   also follows the names themselves: a long preset name needs a wider column
+   before its own word fits. */
+.composer-picks[data-narrow='true'] .select-quiet .select-button {
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  padding: 0;
+  justify-content: center;
+  gap: 0;
+  border-radius: var(--r-sm);
+}
+.composer-picks[data-narrow='true'] .select-quiet .select-value,
+.composer-picks[data-narrow='true'] .select-quiet .select-chevron {
+  display: none;
+}
+.composer-picks[data-narrow='true'] .think-pick .select-quiet .select-button {
+  padding: 0;
 }
 
 /* --- margin panel --------------------------------------------------------- */
@@ -4768,9 +4843,16 @@ button.crumb:hover {
 
 
 /* --- jump rail ------------------------------------------------------------
-   A thin column of ticks on the pane's right edge, one per round. The frame
-   is what the rail is anchored to: it lives beside the scroller, not inside
-   it, so the ticks hold their place while the messages move.
+   A thin column of ticks in the slot beside the column, one per round. The
+   frame is what the rail is anchored to: it lives beside the scroller, not
+   inside it, so the ticks hold their place while the messages move.
+
+   The ticks are a reading aid, not a permanent mark: they appear while the
+   pointer is in the conversation or the pane is moving, and they stand down
+   again once both have been still. At rest the pane shows its prose and
+   nothing else. The rail's box is 20px wide 4px in from the pane's edge, in the
+   strip the column keeps clear of the note pen: the column's right edge never
+   reaches it (see `--note-slot-edge`), so the marks never sit on the prose.
 ------------------------------------------------------------------------- */
 
 .pane-frame {
@@ -4786,16 +4868,23 @@ button.crumb:hover {
   position: absolute;
   top: 0;
   bottom: 0;
-  /* Clear of the jump rail, and inside the pane's own padding. */
-  right: 12px;
+  /* Right 4 + width 20 = the 24px slot the component measures for. */
+  right: 4px;
   z-index: 4;
-  width: 22px;
+  width: 20px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   justify-content: center;
-  /* Only the ticks take the pointer: the pane still scrolls behind them. */
+  /* Only the ticks take the pointer, and only while they are shown: the pane
+     still scrolls behind them. */
   pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--motion-instant) var(--ease-out);
+}
+
+.jump-rail.is-shown {
+  opacity: 1;
 }
 
 .jump-rail-ticks {
@@ -4810,7 +4899,8 @@ button.crumb:hover {
 
 /* The tick is a 2px line inside a hit area as wide as the rail, so a column
    of short lines is still comfortable to click. With enough rounds the rows
-   compress to the bar itself before they could run off the pane. */
+   compress to the bar itself before they could run off the pane. The hit area
+   is dead while the rail is hidden. */
 .jump-tick {
   position: relative;
   flex: 0 1 11px;
@@ -4820,6 +4910,9 @@ button.crumb:hover {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  pointer-events: none;
+}
+.jump-rail.is-shown .jump-tick {
   pointer-events: auto;
 }
 
@@ -6696,8 +6789,10 @@ button.branch-group-head:focus-visible {
 
 .note-dock {
   position: absolute;
-  /* Clear of the jump rail at the pane's right edge. */
-  right: 42px;
+  /* Clear of the jump rail at the pane's right edge; the rail and the pen share
+     this strip, and the column keeps out of it on both sides
+     (`--note-slot-edge`). */
+  right: var(--note-dock-inset);
   z-index: 3;
   pointer-events: none;
 }
@@ -6999,7 +7094,10 @@ button.branch-group-head:focus-visible {
   padding: 0 8px;
   border: none;
   border-radius: var(--r-sm);
-  background: var(--paper);
+  /* The field's own tone, not the paper and not the row's hover: the box has to
+     read as a field above the list, and the hovered row below it must stay a
+     different grey (U10). */
+  background: var(--fill-field);
   font-size: var(--fs-xs);
   color: var(--ink);
 }
@@ -7035,7 +7133,9 @@ button.branch-group-head:focus-visible {
   gap: 2px;
   width: 100%;
   padding: 8px 10px 9px;
-  border-radius: var(--r-sm);
+  /* Concentric with the notebook sheet: `--r-lg` less the 8px the list's own
+     padding holds the row away from that sheet's edge. */
+  border-radius: calc(var(--r-lg) - 8px);
   text-align: left;
   transition: background var(--motion-instant) var(--ease-out);
 }
@@ -7898,17 +7998,16 @@ button.branch-group-head:focus-visible {
    head is a label, data or a state.
 --------------------------------------------------------------------------- */
 
-/* The head keeps the page band's top padding; the name is the band's last
-   line, so a little room under it keeps its descender off the fade. */
-.file-head {
-  padding-bottom: 4px;
-}
+/* The head keeps the page band's 4px of paper under its last line (see
+   `.page-head`); the name is that last line, so its descender never meets the
+   fade. */
 
 .file-head-row {
   display: flex;
   align-items: flex-end;
   gap: 16px;
-  max-width: calc(var(--col) + 64px);
+  /* The sheet's own width (see .file-sheet), so the head stays on its edges. */
+  max-width: min(calc(var(--col) + 64px), calc(100% - 2 * var(--note-slot-edge)));
   /* The same inset the sheet gives its text, so the name starts on the file's
      first character. */
   padding-inline: 32px;
@@ -8117,7 +8216,9 @@ button.branch-group-head:focus-visible {
    answer in the conversation's column. The head sits above it and shares its
    inner inset, so the name starts on the file's first character. */
 .file-sheet {
-  max-width: calc(var(--col) + 64px);
+  /* Narrow panes give the note button its slot, as the conversation column and
+     the manuscript sheet do (--note-slot-edge). */
+  max-width: min(calc(var(--col) + 64px), calc(100% - 2 * var(--note-slot-edge)));
   /* A page is at least as tall as the pane it sits in: a short file still reads
      as a sheet of paper rather than as a card that stops halfway down. */
   min-height: calc(100% + var(--note-dock-clear));
@@ -8202,12 +8303,13 @@ button.branch-group-head:focus-visible {
   height: 0;
 }
 
+/* Narrow panes keep the note button's slot free, as the text sheet does. */
 .pdf-fit {
-  width: min(100%, var(--col));
+  width: min(calc(100% - 2 * var(--note-slot-edge)), var(--col));
 }
 
 .image-fit {
-  width: min(calc(100% - 64px), var(--col));
+  width: min(calc(100% - 64px - 2 * var(--note-slot-edge)), var(--col));
 }
 
 /* The stack's left margin is set by the view from pageOrigin: the page is
@@ -8308,17 +8410,15 @@ button.branch-group-head:focus-visible {
    is a list on a page, not a wall of tiles.
 --------------------------------------------------------------------------- */
 
-.library-head {
-  padding-bottom: 4px;
-}
-
 /* The head, the filter row and the sheet share one column and one inner edge:
    16px is the row's own padding, so the title, the first filter word and the
    first row's text stand on the same line down the page. */
 .library-head-row {
   display: flex;
   align-items: flex-end;
-  gap: 12px;
+  /* 8px between the head's controls: the title's own gap to the count is set on
+     the count instead, so the two buttons at the right end sit as one pair. */
+  gap: 8px;
   max-width: calc(var(--col) + 64px);
   padding-inline: 16px;
   margin-inline: auto;
@@ -8338,6 +8438,9 @@ button.branch-group-head:focus-visible {
 .library-count {
   flex: 1;
   min-width: 0;
+  /* The count belongs to the title, not to the pair of buttons: its own step
+     from 文稿 is the title's, while the row's gap is the buttons'. */
+  margin-right: 4px;
   padding-bottom: 3px;
   font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
@@ -8357,9 +8460,12 @@ button.branch-group-head:focus-visible {
   gap: 2px;
   max-width: calc(var(--col) + 64px);
   margin: 10px auto 0;
-  /* The button's own 8px padding takes the word in to 24; the box is what lines
-     up with the title and the rows (see .library-head-row). */
-  padding-inline: 16px;
+  /* The row runs 8px into the page's own margin, so the button's fill can bleed
+     out of the column while the words still stand on the title's line: 8 + 8
+     takes each label to the same 16px the head and the rows use. A fill that
+     stopped at the column looked inset next to a title it is meant to line up
+     with (optically, the two read as one column only when the ink lines up). */
+  padding-inline: 8px;
 }
 
 .library-filter button {
@@ -8392,7 +8498,13 @@ button.branch-group-head:focus-visible {
      sheet under it. The notebook's dock clear stays on the scroller instead. */
   min-height: 0;
   margin-inline: auto;
-  padding: 8px 0;
+  /* One inset on all four sides (`--sheet-gutter`): the rows' hover fill has to
+     be the same distance from the card's edge everywhere, or the fill shows the
+     card's white corner above and below itself while reaching its left and
+     right edges. The row's own corners are the card's radius minus this inset
+     (see `.library-row`); 8px vertically is what keeps two rows' fills apart. */
+  --sheet-gutter: 4px;
+  padding: var(--sheet-gutter);
   border-radius: var(--r-md);
   background: var(--paper-raise);
   box-shadow: var(--shadow-sheet);
@@ -8440,14 +8552,25 @@ button.branch-group-head:focus-visible {
 }
 
 /* One paper: title and byline on the left, where it is filed and how far its
-   work has got on the right, the row's actions on hover. */
+   work has got on the right, the row's actions on hover.
+
+   The hover fill has to sit inside the sheet the way a card inside a card does:
+   the sheet is `--r-md` and the row is inset by the sheet's own 8px padding, so
+   the row's corners are `--r-md` minus that inset and its fill never cuts the
+   sheet's curve (`docs/design.md` §五, 同心圆角). */
 .library-row {
   position: relative;
   display: flex;
   align-items: center;
   gap: 16px;
-  min-height: calc(var(--ctl) + 14px);
-  padding: 8px 16px;
+  min-height: calc(var(--ctl) + 10px);
+  /* 12px in from the card at the sides, so the row's text keeps the column the
+     head's own 16px gutter gives it (4px gutter + 12px), and 4px above and
+     below, which is the gutter the row's fill is inset by on every side. */
+  padding: 4px 12px;
+  /* Concentric with the sheet it sits in: the card's radius minus the gutter
+     between them, so the fill's curve follows the card's and never cuts it. */
+  border-radius: calc(var(--r-md) - var(--sheet-gutter, 4px));
   cursor: default;
   transition: background var(--motion-instant) var(--ease-out);
 }
@@ -8527,36 +8650,78 @@ button.branch-group-head:focus-visible {
   text-overflow: ellipsis;
 }
 
-/* The row's actions are quiet until the row is looked at, the same grammar as
-   a conversation's delete button. */
-/* The row's actions are laid over its right end, so the data on the row
-   reaches the sheet's padding while idle; on hover the data steps aside by the
-   button's width and the actions fade in over the space it left. Transform, not
-   width: the row never reflows, it slides. */
-.library-row-acts {
-  position: absolute;
-  right: 16px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  opacity: 0;
+/* The row's right end is one slot, not two things laid over each other.
+
+   At rest it holds the status (`1 段未译`, the stage and its count, the reason a
+   paper failed, a manuscript's own data); while the row is looked at it holds
+   the actions, which need room the words cannot give them — a failed paper has
+   three buttons, and a status free to be up to 220px wide would always sit
+   under the last of them. So the two share one grid cell: the cell is as wide
+   as the wider of them, and exactly one of them is opaque at a time. Nothing is
+   measured at runtime, and the cell can never be narrower than the actions,
+   which is what keeps a three-button row from crossing into the status. */
+.library-tail {
+  display: grid;
+  flex: 0 0 auto;
+  justify-items: end;
+}
+/* Every child in the one cell: the resting data and the actions. */
+.library-tail > * {
+  grid-area: 1 / 1;
+}
+/* The resting data is never pressed, and the actions are always the top layer
+   of the cell. Both are needed: while the idle side fades, its opacity below 1
+   makes it a stacking context, which paints — and hit-tests — above the
+   actions' plain flow even at opacity 0, so a visible button under invisible
+   words took no clicks (12-02). */
+.library-tail > .library-tail-idle {
+  pointer-events: none;
+}
+.library-tail > .library-row-acts {
+  position: relative;
+  z-index: 1;
+}
+
+/* One idle, one looked at: the two fade through the same place, so the right
+   end of the row never changes width and nothing overlaps at any point of the
+   crossfade. */
+.library-tail > .library-tail-idle,
+.library-tail > .library-row-acts {
   transition: opacity var(--motion-instant) var(--ease-out);
 }
-.library-row:hover .library-row-acts,
-.library-row:focus-within .library-row-acts {
+.library-row:hover > .library-tail > .library-tail-idle,
+.library-row:focus-within > .library-tail > .library-tail-idle {
+  opacity: 0;
+}
+
+/* The actions keep their place in the slot whether or not they are seen: a
+   hidden action that still held width would be the same squeeze the fixed
+   offset caused, only invisible. */
+.library-row-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  opacity: 0;
+}
+.library-row:hover > .library-tail > .library-row-acts,
+.library-row:focus-within > .library-tail > .library-row-acts {
   opacity: 1;
 }
-.library-projects,
-.library-status {
-  transition: transform var(--motion-instant) var(--ease-out);
+/* A row that keeps its actions out of the slot (a failed import, whose × is the
+   only way to clear it) says so on the row itself. */
+.library-row[data-acts='shown'] > .library-tail > .library-row-acts {
+  opacity: 1;
 }
-.library-row:hover .library-projects,
-.library-row:focus-within .library-projects,
-.library-row:hover .library-status,
-.library-row:focus-within .library-status {
-  transform: translateX(-32px);
+.library-row[data-acts='shown'] > .library-tail > .library-tail-idle {
+  opacity: 0;
+}
+
+/* Nothing in the slot is pressable while it is invisible. */
+.library-row:not(:hover):not(:focus-within):not([data-acts='shown'])
+  > .library-tail
+  > .library-row-acts {
+  pointer-events: none;
 }
 
 .library-act {
@@ -8600,7 +8765,9 @@ button.branch-group-head:focus-visible {
   width: 100%;
   min-height: var(--ctl-sm);
   padding: 0 8px;
-  border-radius: var(--r-sm);
+  /* `--r-md` less the menu's 4px padding: the same concentric rule as the
+     library's rows in their sheet. */
+  border-radius: calc(var(--r-md) - 4px);
   text-align: left;
   font-size: var(--fs-sm);
   color: var(--ink-2);
@@ -8652,10 +8819,20 @@ button.branch-group-head:focus-visible {
 --------------------------------------------------------------------------- */
 
 .manuscript-head {
-  padding-bottom: 4px;
   /* The head is asked how much room it has, not the window: with the margin open
      the column is half the window, and it is the column the head must fit. */
   container-type: inline-size;
+  /* The pen's strip is taken on the head as the body takes it, so the head row
+     is read against the paper's own box: its side margin (`--sheet-pad`) and
+     its centring then resolve to the prose's column at every width, including
+     the frames in which the columns are still handing their width over. */
+  padding-inline: calc(var(--page-pad) + var(--note-slot-edge));
+}
+
+/* With the rail folded the unfold button keeps its room on the left; the pen's
+   strip is taken on both sides the same way. */
+.shell.rail-folded .manuscript-head {
+  padding-inline: max(calc(var(--page-pad) + var(--note-slot-edge)), var(--rail-unfold-clear));
 }
 
 /* The band the selection layer draws in is part of the head's paper: it sits
@@ -8669,7 +8846,9 @@ button.branch-group-head:focus-visible {
   /* The sheet's own edges and inner margin (`pageLayout.ts` via the header's
      CSS variables), so the head, the toolbar and the paper share one column.
      The side margin is the paper's own: it narrows with the pane down to 24px
-     before the text column does, keeping the head's words on the paper's. */
+     before the text column does, keeping the head's words on the paper's. The
+     width is the paper's too — the head's padding has already taken the pen's
+     strip (U4). */
   width: min(100%, var(--sheet-w, 21cm));
   padding-inline: var(--sheet-pad, var(--sheet-margin, 2.5cm));
   margin-inline: auto;
@@ -8819,12 +8998,27 @@ button.branch-group-head:focus-visible {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* The head row, the selection band and the paper all take their width from
+     this box, so the pen's strip is reserved here once: every one of them is
+     narrower than the pane by the same amount on both sides, and the paper
+     stays centred (U4). */
+  padding-inline: var(--note-slot-edge);
 }
 
 .manuscript-mount {
   flex: 1;
   min-height: 0;
   display: flex;
+  /* The scroller spans the whole pane, as a file's does; the pen's strip is
+     reserved inside it (padding below), not by narrowing it. A scroller inset
+     by the strip clipped the sheet's shadow at its own edges, and the cut drew
+     a faint hard-edged panel down the middle of the pane. No tone either: the
+     sheet lies on the pane's --paper. */
+  margin-inline: calc(-1 * var(--note-slot-edge));
+}
+
+.manuscript-mount .we-scroll {
+  padding-inline: var(--note-slot-edge);
 }
 
 /* A comparison takes the page: the editor stays mounted underneath (so 返回
@@ -8965,6 +9159,9 @@ button.branch-group-head:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  /* The rows start where the search box above them does: the sheet's 18px
+     padding is the list's, so a row's fill never reaches the sheet's edge and
+     its corner needs no subtraction. */
   padding: 2px 0;
 }
 
@@ -8982,7 +9179,9 @@ button.branch-group-head:focus-visible {
   gap: 2px;
   width: 100%;
   padding: 6px 8px;
-  border-radius: var(--r-sm);
+  /* The row is inset by the sheet's padding, so its corner can be a step
+     tighter than the sheet's without cutting it. */
+  border-radius: calc(var(--r-lg) - 8px);
   text-align: left;
   transition: background var(--motion-instant) var(--ease-out);
 }
@@ -9011,7 +9210,7 @@ button.branch-group-head:focus-visible {
 
 .reference-empty {
   margin: 0;
-  padding: 8px;
+  padding: 8px 0;
   font-size: var(--fs-sm);
   color: var(--ink-3);
 }
@@ -9033,6 +9232,315 @@ button.branch-group-head:focus-visible {
   text-overflow: ellipsis;
   font-size: var(--fs-2xs);
   color: var(--danger);
+}
+
+/* --- the bibliography's editable rows and its two reference sheets --------- */
+
+/* An entry under the page is a door, not a paragraph: it hovers as a row and
+   carries the missing-fields tag on the right, where the eye looks for what is
+   left to do. The tag is editor chrome only; no exporter reads it. */
+.we-bib-item {
+  align-items: baseline;
+  padding: 2px 8px;
+  margin-inline: -8px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: background var(--motion-instant) var(--ease-out);
+}
+.we-bib-item:hover,
+.we-bib-item:focus-visible {
+  background: var(--fill-hover);
+  outline: none;
+}
+.we-bib-text {
+  flex: 1;
+}
+.we-bib-missing {
+  flex: none;
+  color: var(--ink-3);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+}
+
+/* The reference editor: same paper surface, radius and shadow as every popup,
+   laid beside the entry it belongs to. The field area scrolls; the preview and
+   the two buttons stay at the bottom, so 完成 is never behind a scroll. */
+.reference-edit {
+  position: fixed;
+  z-index: 74;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100vw - 24px));
+  min-height: 0;
+  overflow: hidden;
+  padding: 14px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+  font-family: var(--ui);
+  transform-origin: var(--origin-x, 0) var(--origin-y, 0);
+}
+
+/* Every row of the sheet shares one two-column grid: a label column that ends
+   on one line, and an input column that begins on one line. The DOI row and
+   the 年·卷·期·页码 row are no exception — a row that starts its input
+   anywhere else breaks the column the eye reads down. */
+.reference-edit-top {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  flex: none;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.reference-edit-top.is-washed {
+  border-radius: var(--r-sm);
+  animation: reference-wash var(--motion-wash-hold) linear both;
+}
+.reference-edit-lookup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.reference-edit-doi {
+  flex: 1;
+  min-width: 0;
+}
+.reference-edit-find,
+.reference-edit-search {
+  flex: none;
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  font-size: var(--fs-2xs);
+}
+
+/* The one input shape in both sheets, following ui-polish's field rule: one
+   hairline at rest, the accent line on focus, no outline and no inner shadow. */
+.reference-edit-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--ctl);
+  padding: 0 8px;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--fill-hover);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  outline: none;
+}
+.reference-edit-input:focus-visible {
+  border-color: var(--accent);
+}
+.reference-edit-input.is-washed {
+  animation: reference-wash var(--motion-wash-hold) linear both;
+}
+.reference-edit-authors {
+  height: auto;
+  min-height: 64px;
+  padding: 7px 8px;
+  resize: none;
+  line-height: 1.5;
+}
+
+.reference-edit-error {
+  flex: none;
+  margin: 6px 0 0;
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  color: var(--danger);
+}
+
+.reference-candidates {
+  flex: none;
+  max-height: 168px;
+  margin-top: 6px;
+  padding: 3px;
+  overflow-y: auto;
+  border-radius: var(--r-sm);
+  background: var(--margin-raise);
+}
+.reference-candidate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 5px 7px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  transition: background var(--motion-instant) var(--ease-out);
+}
+.reference-candidate:hover,
+.reference-candidate:focus-visible {
+  background: var(--fill-hover);
+}
+.reference-candidate-title {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+.reference-candidate-meta {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+
+.reference-edit-fields {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  margin-top: 8px;
+  /* The last row is not left cut in half at the scroll edge: the gap the rows
+     keep between themselves is also kept below the last one. */
+  padding-bottom: 6px;
+  overflow-y: auto;
+}
+.reference-field {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.reference-field.is-washed {
+  border-radius: var(--r-sm);
+  animation: reference-wash var(--motion-wash-hold) linear both;
+}
+.reference-field-line {
+  align-items: start;
+}
+/* The fields on the year line start on the input column and share it: the row
+   is one track, wrapping only when the sheet is too narrow to hold it. */
+.reference-edit-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.reference-edit-line .reference-edit-input {
+  width: auto;
+  flex: 1 1 0;
+  min-width: 46px;
+}
+.reference-edit-line .reference-edit-year {
+  flex-grow: 1.3;
+}
+.reference-edit-line .reference-label {
+  flex: none;
+  text-align: left;
+}
+.reference-label {
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  line-height: var(--ctl);
+  text-align: right;
+  white-space: nowrap;
+}
+.reference-label.is-washed {
+  border-radius: var(--r-xs);
+  animation: reference-wash var(--motion-wash-hold) linear both;
+}
+
+.reference-edit-foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+}
+.reference-edit-preview {
+  max-height: 3.2em;
+  margin: 0;
+  overflow-y: auto;
+  font-family: var(--read);
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+}
+.reference-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The locator sheet is a two-line popup, same grammar as a menu. */
+.citation-sheet {
+  position: fixed;
+  z-index: 74;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: min(280px, calc(100vw - 20px));
+  padding: 10px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--ui);
+  transform-origin: var(--origin-x, 0) var(--origin-y, 0);
+}
+.citation-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.citation-sheet-input {
+  flex: 1;
+  width: auto;
+}
+.citation-sheet-text {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.citation-sheet-label {
+  margin-right: 4px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.citation-sheet-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@keyframes reference-wash {
+  from {
+    background-color: var(--accent-wash);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reference-field.is-washed,
+  .reference-edit-top.is-washed,
+  .reference-label.is-washed,
+  .reference-edit-input.is-washed {
+    animation: none;
+    background-color: var(--accent-wash);
+  }
 }
 
 .manuscript-menu-danger:hover {
@@ -9103,14 +9611,10 @@ button.branch-group-head:focus-visible {
 }
 
 /* A failed import is the only row whose × must be visible without hovering:
-   the reason is on this row, so the way to clear it is too. The row's data
-   moves over the way it does on hover, so the × never sits on the project. */
-.manuscript-importing[data-import-state='failed'] .library-row-acts {
-  opacity: 1;
-}
-.manuscript-importing[data-import-state='failed'] .library-projects {
-  transform: translateX(-32px);
-}
+   the reason is on this row, so the way to clear it is too. It wears
+   `data-acts="shown"`, which the row's own slot reads (`data-acts`), so the ×
+   and the project name occupy the same cell instead of one moving aside for
+   the other. */
 
 /* ---------------------------------------------------------------------------
    文稿的历史：版本列表与只读比较。
@@ -9135,6 +9639,15 @@ button.branch-group-head:focus-visible {
      control that resizes while it works moves the row under the pointer. */
   min-width: 114px;
   color: var(--ink-2);
+  /* The same box as 新建文稿 beside it: the two are one pair, and a quiet button
+     with a narrower padding reads as a link that happens to be next to a
+     button. Only the fill differs — that is what makes it secondary. */
+  padding: 0 12px;
+  /* One step off the page's paper and the same edge as 新建文稿: two buttons in
+     one row used to be one outlined box and one bare word, which read as a
+     button and a link (U15). Shape, height, padding and edge are the pair's;
+     only the fill says which one is the main action. */
+  border: 1px solid var(--rule);
 }
 
 .history-panel {
@@ -9163,17 +9676,33 @@ button.branch-group-head:focus-visible {
   color: var(--ink-3);
 }
 
+/* One set of columns for every row of every day (a day and each of its rows are
+   `subgrid`s of this one), so the word count and the change line line up down
+   the whole panel and not only down one day. Each column is as wide as its
+   widest item: `+1125 字` gets its room and stays on one line, and the two
+   numbers end on the same right edge in every row. */
 .history-days {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  column-gap: 12px;
+  row-gap: 4px;
+  /* The rows' words sit 8px in from the panel; their hover fill takes the same
+     8px back as a negative margin, so it stays full-bleed. */
+  padding: 0 8px;
+}
+
+.history-day {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
 }
 
 /* 今天 / 昨天 is a heading over its rows, not another data line: weighted and
    spaced as one, 4px off the grid. */
 .history-day-label {
+  grid-column: 1 / -1;
   margin: 0;
-  padding: 8px 8px 4px;
+  padding: 8px 0 4px;
   font-family: var(--ui);
   font-size: var(--fs-2xs);
   font-weight: 600;
@@ -9181,18 +9710,19 @@ button.branch-group-head:focus-visible {
   color: var(--ink-3);
 }
 
-/* Three columns with fixed widths for the two that are numbers: a delta of +12
-   and one of −8 line up under each other, and the word count keeps its right
-   edge so a column of them can be read down. */
+/* One version, on the day's own columns and one line tall: a row whose change
+   folded onto a second line made the list read as two different sizes. */
 .history-row {
   display: grid;
-  grid-template-columns: auto 1fr 40px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: baseline;
-  gap: 12px;
-  width: 100%;
+  margin: 0 -8px;
   min-height: var(--ctl-sm);
   padding: 4px 8px;
-  border-radius: var(--r-sm);
+  white-space: nowrap;
+  /* `--r-md` less the panel's 4px padding, like every other menu row. */
+  border-radius: calc(var(--r-md) - 4px);
   font-family: var(--ui);
   font-size: var(--fs-2xs);
   color: var(--ink-2);

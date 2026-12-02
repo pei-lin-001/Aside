@@ -4,6 +4,7 @@ import type { Project } from '../../shared/types'
 import { askConfirm } from './Confirm'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
+import { DragStrip } from './DragStrip'
 import { InlineText } from './inlineRender'
 import { MOTION } from './motion'
 import { useHeld } from './pop'
@@ -93,6 +94,7 @@ export function LibraryView({ rail, onToggleRail }: { rail: boolean; onToggleRai
   return (
     <>
       <header className="page-head library-head">
+        <DragStrip />
         {!rail && (
           <button
             type="button"
@@ -172,53 +174,62 @@ export function LibraryView({ rail, onToggleRail }: { rail: boolean; onToggleRai
                       <span className="library-byline">{byline(paper)}</span>
                     </button>
                     <span className="library-projects">{projectText(paper, projects)}</span>
-                    <span className="library-status" data-state={paper.status}>
-                      {inProgress(paper) && <Spinner label={statusText(paper)} />}
-                      {statusText(paper)}
-                    </span>
-                    <span className="library-row-acts">
-                      {paper.status === 'failed' && (
+                    {/* One slot for the two things that want the row's right end:
+                        the status while the row is at rest, the actions while it is
+                        looked at. They are stacked in the same grid cell, so the
+                        actions can never be drawn over the words, whatever their
+                        number — a failed paper has three buttons, a ready one two. */}
+                    <span className="library-tail">
+                      <span className="library-tail-idle">
+                        <span className="library-status" data-state={paper.status}>
+                          {inProgress(paper) && <Spinner label={statusText(paper)} />}
+                          {statusText(paper)}
+                        </span>
+                      </span>
+                      <span className="library-row-acts">
+                        {paper.status === 'failed' && (
+                          <button
+                            type="button"
+                            className="library-act"
+                            aria-label="重试"
+                            data-name="重试"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              void retryPaper(paper.id)
+                            }}
+                          >
+                            <Icon name="retry" size="sm" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="library-act"
-                          aria-label="重试"
-                          data-name="重试"
+                          aria-label="所属项目"
+                          data-name="所属项目"
+                          aria-haspopup="dialog"
+                          aria-expanded={menu?.paper.id === paper.id}
                           onClick={(event) => {
                             event.stopPropagation()
-                            void retryPaper(paper.id)
+                            const box = event.currentTarget.getBoundingClientRect()
+                            menuTrigger.current = event.currentTarget
+                            setMenu({ paper, x: box.left, y: box.bottom })
                           }}
                         >
-                          <Icon name="retry" size="sm" />
+                          <Icon name="folder" size="sm" />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="library-act"
-                        aria-label="所属项目"
-                        data-name="所属项目"
-                        aria-haspopup="dialog"
-                        aria-expanded={menu?.paper.id === paper.id}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          const box = event.currentTarget.getBoundingClientRect()
-                          menuTrigger.current = event.currentTarget
-                          setMenu({ paper, x: box.left, y: box.bottom })
-                        }}
-                      >
-                        <Icon name="folder" size="sm" />
-                      </button>
-                      <button
-                        type="button"
-                        className="library-act"
-                        aria-label="删除论文"
-                        data-name="删除论文"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          void confirmDelete(paper)
-                        }}
-                      >
-                        <Icon name="trash" size="sm" />
-                      </button>
+                        <button
+                          type="button"
+                          className="library-act"
+                          aria-label="删除论文"
+                          data-name="删除论文"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            void confirmDelete(paper)
+                          }}
+                        >
+                          <Icon name="trash" size="sm" />
+                        </button>
+                      </span>
                     </span>
                   </div>
                 </Row>

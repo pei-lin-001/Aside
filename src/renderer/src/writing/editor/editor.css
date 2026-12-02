@@ -7,9 +7,11 @@
    manuscript uses, and the leading the exporters also use. Those are the
    document's own numbers, not the interface's, so they belong here.
 
-   Layers: the desk (the pane behind), the sheet (paper lying on it), and the
-   bar (chrome above the sheet, which keeps its own tone so it never reads as
-   part of the page).
+   Layers, the same as a file or a PDF in the middle column: the pane's own
+   --paper, the sheet raised on it by its shadow, and the bar, which is the
+   pane's chrome (the page head's tone) pinned above the sheet. The editor paints
+   no desk of its own: a tone of its own stopped at the editor's box and drew a
+   second, hard-edged panel inside the pane.
 --------------------------------------------------------------------------- */
 
 .we {
@@ -20,7 +22,6 @@
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  background: var(--margin);
   color: var(--ink);
   font-family: var(--ui);
 }
@@ -28,11 +29,17 @@
 /* --- the bar ------------------------------------------------------------ */
 
 .we-bar {
-  /* The bar is a band of the sheet's own width, not a strip across the pane:
-     it sits above the paper in the scroller and sticks to its top, so the
-     paper's left and right edges are the bar's. Its tone is the page's
-     (--paper), one level below the sheet, the same band the file view's head
-     is; a short fade below it is how the file head softens its edge. */
+  /* Never part of the window's drag strip, whatever hangs over it from the
+     head: a press here is always a press on a button (performance.md §十). */
+  -webkit-app-region: no-drag;
+  /* The bar's tone (--paper), one level below the sheet, bleeds across the
+     whole pane: a full-bleed shadow paints the band and the clip keeps it to
+     this row plus a short fade below, so no edge of the band shows left or
+     right. Its width and padding stay the sheet's, so the controls still start
+     on the paper's own text column. A shadow is paint, not a box: it never
+     enlarges the scroller's scrollWidth, and it lets the band reach the pane's
+     edges while the bar's own box stays the sheet's — the box the row's widths
+     and the e2e measurements of the toolbar are written against. */
   position: sticky;
   top: 0;
   z-index: 3;
@@ -65,14 +72,25 @@
   /* The trailing pad is only width the row can use: the controls are packed from
      the left, so nothing ever sits against the right edge, and a group that fits
      by 12px should not fold into 更多. */
-  border-radius: 0 0 var(--r-md) var(--r-md);
   background: var(--paper);
+  /* The full-bleed band: 100vmax of shadow is wider than any pane, and the clip
+     cuts it to the bar's row, full width, plus 24px below for the fade. The
+     background and the shadow are both --paper, so the row and the band read as
+     one surface. */
+  box-shadow: 0 0 0 100vmax var(--paper);
+  clip-path: inset(0 -100vmax -24px -100vmax);
 }
 
 .we-bar::after {
   content: '';
   position: absolute;
   top: 100%;
+  /* Inside the bar's own box. Reaching -100vmax each way made this a real box
+     far wider than the pane, and the scroller counted it as scrollable
+     overflow (1255px at a 1280 window with the right column open) even though
+     it is clipped: focus, `scrollIntoView` and a selection could then push the
+     whole column sideways. The band is the bar's shadow, which paints outside
+     the box without being part of it — so the full-bleed tone costs no layout. */
   right: 0;
   left: 0;
   height: 20px;
@@ -220,8 +238,11 @@
    that opens them. A number, not a sentence. */
 .we-bar-badge {
   position: absolute;
-  top: 1px;
-  right: 1px;
+  /* Centred on the icon box's top-right corner (21, 5) inside a 26px button;
+     the ring of paper keeps it off the glyph's strokes. */
+  top: -2.5px;
+  right: -2.5px;
+  box-shadow: 0 0 0 1.5px var(--paper);
   min-width: 13px;
   height: 13px;
   padding: 0 3px;
@@ -483,7 +504,13 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  /* The pane scrolls down. The sideways axis has nothing wider than the pane to
+     scroll — the bar's band is its shadow, which paints outside the box without
+     being part of it — so a normal manuscript never shows a horizontal bar.
+     Left at the `auto` that `overflow-y` already implies rather than hidden or
+     clipped: content that ever is wider than the pane can then be reached
+     instead of being cut off with nothing to say so. */
+  overflow-y: auto;
   scroll-behavior: smooth;
 }
 
@@ -541,6 +568,19 @@
 .we-prose > * + * {
   margin-top: 0.55em;
 }
+
+/* `content-visibility: auto` on the page's blocks is deliberately not on.
+
+   The rule would be `.we-prose > * { content-visibility: auto;
+   contain-intrinsic-size: auto 10em; }`: a block outside the viewport skipped by
+   style and layout, `auto` remembering the height it had, the intrinsic size
+   standing in only for one never seen. It was measured and it is not safe yet:
+   with it on, typing into a paragraph next to a skipped one scrambles the text —
+   ProseMirror's DOM observer reads the DOM around the caret to learn what was
+   typed, a skipped block has no boxes to read, and every keystroke re-lays the
+   block out and reads back the first character. It also bought nothing on the
+   harness (software raster): 36 000 px of scrolling, frames p50 8.3 / p95
+   9.6–9.7 both ways. Numbering and reproduction: docs/plan/performance.md §8. */
 
 .we-prose p {
   text-align: justify;
@@ -813,6 +853,18 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background var(--motion-instant) linear, color var(--motion-instant) linear;
+}
+
+/* The row is a way to its section, so it answers the pointer with the app's own
+   hover fill and takes the page's ink — not with an underline under a printed
+   list. The fill starts where the row does, which is the text column: the
+   indent is the row's own padding, not a margin on the words. */
+.we-prose .toc-entry:hover {
+  border-radius: var(--r-xs);
+  background: var(--fill-hover);
+  color: var(--ink);
 }
 
 .we-prose .toc-empty {

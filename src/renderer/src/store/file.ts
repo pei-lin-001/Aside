@@ -16,6 +16,7 @@ import { fileAfterSwitch, forgetLastFile, lastFileOf, rememberLastFile } from '.
 import { rememberFile } from '../recentFiles'
 import { paneParent, rightPane } from '../rightPane'
 import * as tree from '../session'
+import { paperOf } from './ownedConversation'
 import { persist } from './persist'
 import type { FileSlice, SliceCreator, Store } from './types'
 
@@ -159,7 +160,7 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
     },
 
     closeFile() {
-      const { openDoc, view } = get()
+      const { openDoc, view, session, ownerReturn } = get()
       const doc = openDoc?.doc ?? (view.kind === 'file' ? view.doc : undefined)
       // An explicit close is the reader saying this project has no open file;
       // switching away and back must not bring it back.
@@ -168,6 +169,10 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // must not close the aside they were reading beside it.
       release(doc)
       set({ view: { kind: 'conversation' }, openDoc: null, docJump: null })
+      // A paper's conversation has no row in the rail, so closing the paper is
+      // leaving it: the conversation it took the screen from comes back.
+      if (doc?.kind !== 'paper' || !ownerReturn || !session || !paperOf(session)) return
+      void get().openSession(ownerReturn.id, { quiet: true, keepMiddle: true })
     },
 
     goBackFile() {

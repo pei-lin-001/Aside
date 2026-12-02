@@ -164,11 +164,16 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
     await page.waitForSelector('.library-sheet', { timeout: 10000 })
     reports.push(await scan(page, '论文库'))
 
-    // 笔记
-    await page.locator('.rail-entry[aria-label="笔记"]').click()
+    // 笔记: the floating launcher is its only door — the rail has no entry for it.
+    assert.equal(
+      await page.locator('.rail-entry[aria-label="笔记"]').count(),
+      0,
+      '左栏不该再有「笔记」入口'
+    )
+    await page.locator('.note-launch').click()
     await page.waitForSelector('.note-panel.is-open', { timeout: 5000 })
     reports.push(await scan(page, '笔记'))
-    await page.locator('.rail-entry[aria-label="笔记"]').click()
+    await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('.note-panel.is-open'), undefined, {
       timeout: 5000
     })
@@ -235,5 +240,656 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
   } catch (error) {
     console.log(await app.screenshot('drag-regions-fail'))
     throw error
+  }
+})
+
+// --- what the window thinks, not what the page computes ---------------------
+//
+// Everything above reads computed styles. That catches an element that inherits
+// `drag`, and it cannot catch the failure the reader hit: `.page-head::after`
+// (the 24px fade under the head) inherited `drag` and hung over the top of the
+// editor toolbar, so the upper half of every button's box was a window-drag
+// strip. The buttons still computed `no-drag` themselves, still answered
+// `elementFromPoint` and `:hover` from the style engine, and still took
+// Playwright's clicks — while a real press was taken by the window manager and
+// the pointer got no hover at all over that half.
+//
+// A style walk cannot see it because it asks each element about itself, and the
+// strip belongs to an ancestor's pseudo-element painted over it. Chromium's
+// rule is a paint-order subtraction: add every `drag` box, subtract every
+// `no-drag` box. The only trustworthy answer to "is this point draggable" comes
+// from the window doing that subtraction, so this scenario asks it:
+//
+//   ELECTRON_DEBUG_DRAGGABLE_REGIONS=1  →  the window logs each recomputation
+//   ("hit-test region computed in 21.0 us: 17 rect(s)").
+//
+//   paint a tiny `no-drag` square at the point → the region is recomputed.
+//   A point inside it cuts a hole and the rect count grows; a point outside it
+//   changes nothing.
+//
+// Comparing the count with and without the squares makes the answer independent
+// of how many rects the page already has and of how many the sheet's own rules
+// removed. A bisection turns "some of these 400 points are inside" into the
+// buttons that are, and costs one probe for a page that is clean.
+
+/** The region's rect count, from one `[draggable-regions]` log line. */
+const REGION_COUNT = /hit-test region computed in [\d.]+ us: (\d+) rect\(s\)/
+
+/**
+ * Collects the window's own recomputations.
+ *
+ * Both streams are read because which one Chromium writes to is not part of a
+ * contract this app controls; reading only one would turn "no update" into a
+ * silent pass.
+ */
+function watchDragRegions(app) {
+  const updates = []
+  const read = (chunk) => {
+    for (const line of String(chunk).split('\n')) {
+      const match = REGION_COUNT.exec(line)
+      if (match) updates.push({ rects: Number(match[1]) })
+    }
+  }
+  app.app.process().stdout?.on('data', read)
+  app.app.process().stderr?.on('data', read)
+
+  /** The recomputation after `mark`, once the page has stopped changing. */
+  const settle = async (mark, timeout) => {
+    const deadline = Date.now() + timeout
+    while (Date.now() < deadline) {
+      if (updates.length > mark) {
+        // Layout can trail a mutation by a frame (the bar's ResizeObserver, a
+        // panel's entrance); a beat later the last line is what is on screen.
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        return updates[updates.length - 1]
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    throw new Error(
+      `Electron 在 ${timeout}ms 内没有重算拖窗区：场景要用 ELECTRON_DEBUG_DRAGGABLE_REGIONS=1 启动`
+    )
+  }
+
+  return { mark: () => updates.length, settle }
+}
+
+/**
+ * A fixed layer of 1×1 `no-drag` squares, one per sampled point.
+ *
+ * One pixel, not a patch: the square's own job is to stand for exactly one
+ * point, and a bigger one reaches into the content next door — an 8×8 square
+ * centred on a point 1px inside a button's edge covers the drag strip outside
+ * it and comes back "inside" for every control in the row.
+ *
+ * The layer always carries one square far outside the window. An empty layer is
+ * no change at all as far as the window is concerned, and a page nobody is
+ * touching is not recomputed — so that off-screen square is what makes the
+ * "before" measurement exist. Being outside the window it cannot cut the
+ * region, which is what makes it a fair baseline.
+ */
+function paintProbe({ id, points }) {
+  document.getElementById(id)?.remove()
+  const layer = document.createElement('div')
+  layer.id = id
+  layer.style.cssText =
+    'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none'
+  for (const { x, y } of [{ x: -4000, y: -4000 }, ...points]) {
+    const hole = document.createElement('div')
+    hole.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:1px;height:1px;background:transparent;pointer-events:none;-webkit-app-region:no-drag`
+    layer.append(hole)
+  }
+  document.documentElement.append(layer)
+}
+
+function wipeProbe(id) {
+  document.getElementById(id)?.remove()
+}
+
+let probeSerial = 0
+
+/** Whether any of `points` is inside the window's drag region right now. */
+async function probeInside(watch, page, points, timeout) {
+  const id = `aside-drag-probe-${++probeSerial}`
+  const before = watch.mark()
+  await page.evaluate(paintProbe, { id, points: [] })
+  const without = await watch.settle(before, timeout)
+  const painted = watch.mark()
+  await page.evaluate(paintProbe, { id, points: points.map(({ x, y }) => ({ x, y })) })
+  const withHoles = await watch.settle(painted, timeout)
+  await page.evaluate(wipeProbe, id)
+  return {
+    inside: withHoles.rects > without.rects,
+    withHoles: withHoles.rects,
+    without: without.rects
+  }
+}
+
+/**
+ * Those of `clusters` whose point is inside the region.
+ *
+ * Bisected, so a clean page costs one recomputation pair and a page with the
+ * toolbar under a band costs a handful more — enough to name the buttons rather
+ * than report "somewhere in these 400 points".
+ */
+async function insidePoints(watch, page, clusters, timeout) {
+  if (!clusters.length) return []
+  const result = await probeInside(watch, page, clusters.map(({ x, y }) => ({ x, y })), timeout)
+  if (!result.inside) return []
+  if (clusters.length === 1) return [{ ...clusters[0], ...result }]
+  const half = Math.ceil(clusters.length / 2)
+  return [
+    ...(await insidePoints(watch, page, clusters.slice(0, half), timeout)),
+    ...(await insidePoints(watch, page, clusters.slice(half), timeout))
+  ]
+}
+
+/**
+ * One view's sample: every control's box (centre, four corners, four edge
+ * midpoints, 1px inside), plus the toolbar's own box and the seams between its
+ * buttons.
+ *
+ * A control can hang into a strip with one edge and still answer `:hover` at
+ * its centre, which is why the centre alone is not enough. Boxes are clipped by
+ * their scrollers first, so a row scrolled out of a list is not sampled at a
+ * point that now belongs to something else.
+ */
+function collectSample(page, { selector, barSelector }) {
+  return page.evaluate(
+    ({ selector, barSelector }) => {
+      const describe = (el) =>
+        el.tagName.toLowerCase() + [...el.classList].map((name) => `.${name}`).join('')
+      const name = (el) =>
+        (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 28)
+
+      /** The part of a box that is both on screen and inside its scrollers. */
+      const clip = (el) => {
+        const own = el.getBoundingClientRect()
+        let left = Math.max(0, own.left)
+        let top = Math.max(0, own.top)
+        let right = Math.min(innerWidth, own.right)
+        let bottom = Math.min(innerHeight, own.bottom)
+        for (let node = el.parentElement; node; node = node.parentElement) {
+          const style = getComputedStyle(node)
+          const scrolls = /(auto|scroll|hidden|clip)/.test(style.overflowY + style.overflowX)
+          if (!scrolls) continue
+          const box = node.getBoundingClientRect()
+          left = Math.max(left, box.left)
+          top = Math.max(top, box.top)
+          right = Math.min(right, box.right)
+          bottom = Math.min(bottom, box.bottom)
+        }
+        if (right - left < 2 || bottom - top < 2) return null
+        if (el.closest('[inert]')) return null
+        const style = getComputedStyle(el)
+        if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0)
+          return null
+        return { left, top, right, bottom }
+      }
+
+      const raw = []
+      /**
+       * One sample point, rounded to a pixel the box really covers.
+       *
+       * A box can start on a half pixel (a flex row rounds its children to
+       * fractions), and a plain `round` at 0.02 of it would then pick the pixel
+       * just outside — which is the drag strip beside it, reported against the
+       * control. So the x and y are clamped into the box and snapped to whole
+       * pixels *inside* it, and the far edge is pulled back one pixel for the
+       * same reason.
+       */
+      const push = (x, y, el, kind, box) => {
+        const inside = {
+          x: Math.min(Math.ceil(box.left), Math.floor(box.right) - 1, Math.max(box.left, x)),
+          y: Math.min(Math.ceil(box.top), Math.floor(box.bottom) - 1, Math.max(box.top, y))
+        }
+        if (!(inside.x >= 0 && inside.y >= 0 && inside.x < innerWidth && inside.y < innerHeight))
+          return
+        raw.push({ x: inside.x, y: inside.y, kind, control: describe(el), label: name(el) })
+      }
+      const grids = [0.02, 0.5, 0.98]
+      const sampleBox = (el, kind) => {
+        const box = clip(el)
+        if (!box) return false
+        for (const fx of grids)
+          for (const fy of grids)
+            push(
+              box.left + (box.right - box.left) * fx,
+              box.top + (box.bottom - box.top) * fy,
+              el,
+              kind,
+              box
+            )
+        return true
+      }
+
+      let controls = 0
+      for (const el of document.querySelectorAll(selector)) if (sampleBox(el, '控件')) controls += 1
+
+      // The toolbar is one row in one box: its own padding, and the seams
+      // between its buttons, are where a band from the head can sit without
+      // ever touching a button's centre.
+      const bar = barSelector ? document.querySelector(barSelector) : null
+      if (bar && sampleBox(bar, '工具栏')) {
+        const buttons = [...bar.querySelectorAll('button, select, input')]
+          .map((el) => ({ el, box: clip(el) }))
+          .filter((entry) => entry.box)
+          .sort((a, b) => a.box.left - b.box.left)
+        for (let index = 1; index < buttons.length; index += 1) {
+          const before = buttons[index - 1].box
+          const after = buttons[index].box
+          const gap = after.left - before.right
+          if (gap < 2) continue
+          for (const fy of grids)
+            push(
+              before.right + gap * 0.5,
+              before.top + (before.bottom - before.top) * fy,
+              bar,
+              '按钮之间的缝',
+              { left: before.right, right: after.left, top: before.top, bottom: before.bottom }
+            )
+        }
+      }
+
+      const clusters = []
+      for (const point of raw) {
+        const near = clusters.find(
+          (cluster) => Math.abs(cluster.x - point.x) < 5 && Math.abs(cluster.y - point.y) < 5
+        )
+        if (near) near.members.push(point)
+        else clusters.push({ x: point.x, y: point.y, members: [point] })
+      }
+      return { clusters, controls }
+    },
+    { selector, barSelector }
+  )
+}
+
+/**
+ * The points that must stay draggable: the blank band at the top of a head,
+ * where the window is dragged by.
+ *
+ * A point covered by something `no-drag` (a docked note, the head's own row) is
+ * not blank and is dropped rather than asserted either way — the guard is "the
+ * empty band still drags", not "every pixel of the head does".
+ */
+function collectBlanks(page) {
+  return page.evaluate(() => {
+    const regionOf = (el) => {
+      for (let node = el; node; node = node.parentElement) {
+        const value = getComputedStyle(node).webkitAppRegion
+        if (value === 'drag' || value === 'no-drag') return value
+      }
+      return 'none'
+    }
+    const raw = []
+    for (const head of document.querySelectorAll('.page-head, .margin-head')) {
+      const box = head.getBoundingClientRect()
+      if (box.width < 60 || box.height < 24) continue
+      for (const fy of [0.06, 0.3]) {
+        for (const fx of [0.02, 0.25, 0.5, 0.75, 0.98]) {
+          const x = Math.round(box.left + box.width * fx)
+          const y = Math.round(box.top + box.height * fy)
+          if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue
+          const topmost = document.elementFromPoint(x, y)
+          if (!topmost || !head.contains(topmost)) continue
+          if (regionOf(topmost) !== 'drag') continue
+          raw.push({ x, y, kind: '页头空白', control: head.className, label: '' })
+        }
+      }
+    }
+    const clusters = []
+    for (const point of raw) {
+      const near = clusters.find(
+        (cluster) => Math.abs(cluster.x - point.x) < 5 && Math.abs(cluster.y - point.y) < 5
+      )
+      if (near) near.members.push(point)
+      else clusters.push({ x: point.x, y: point.y, members: [point] })
+    }
+    return clusters
+  })
+}
+
+/** One entry per control, the first point it was caught at, points sorted. */
+function dedupe(members) {
+  const byControl = new Map()
+  for (const member of [...members].sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const key = `${member.kind}|${member.control}|${member.label}`
+    if (!byControl.has(key)) byControl.set(key, { ...member, at: [] })
+    byControl.get(key).at.push(`${member.x},${member.y}`)
+  }
+  return [...byControl.values()]
+}
+
+/**
+ * A manuscript long enough to scroll: 90 paragraphs of prose, so the editor's
+ * scroller has more than a screen to move and the bar really sticks.
+ */
+function longManuscript(title, paragraphs) {
+  const body = Array.from({ length: paragraphs }, (_, index) => ({
+    type: 'paragraph',
+    content: [{ type: 'text', text: `第${index + 1}段：这一段用来把正文撑得比一屏更长，好让工具栏吸顶。` }]
+  }))
+  return {
+    schemaVersion: 1,
+    doc: {
+      type: 'doc',
+      attrs: { lang: 'zh', headingNumbering: true },
+      content: [{ type: 'title', content: [{ type: 'text', text: title }] }, ...body]
+    }
+  }
+}
+
+/**
+ * The sample every view is held to: on-screen controls, the toolbar, its seams.
+ * Inputs are included because a drag region swallows the focus as well as the
+ * click, and links and `[tabindex]` because a row made focusable is pressable.
+ */
+const SAMPLE_SELECTOR =
+  'button, a, input, select, textarea, [role="button"], [tabindex]:not([tabindex="-1"])'
+
+const VIEWS = ['对话', '文稿列表', '文稿编辑', '文稿编辑（吸顶）', '文件', '论文库', '笔记']
+
+/**
+ * The shape the previous two guards assume, checked without a window: only a
+ * `DragStrip` may declare `drag`, and a strip may not lie under a control.
+ *
+ * The window-level sample can only see the pages it walks through. This one is
+ * static, runs on every element and both pseudo-elements, and fails on the way
+ * back to the shape that broke twice: a container that drags (`app-region`
+ * inherits into its fades and overflows) or a strip that grew across a button.
+ * A `no-drag` on a control does not save the strip — the strip is what drags.
+ */
+test('macOS 拖窗区：只有 .drag-strip 能拖，且它不压在控件上', { timeout: 120_000 }, async (t) => {
+  if (process.platform !== 'darwin') {
+    t.skip('macOS 的拖窗规则')
+    return
+  }
+
+  const app = await launchApp({
+    label: 'drag-regions-shape',
+    seed: async ({ userData, fake, folder }) => {
+      await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
+      await writeSession(userData, makeSession({ id: 'conv-a', title: '写作', projectId: 'p1' }))
+      await writeProject(userData, projectRow({ id: 'p1', name: 'NOBLE', root: folder }))
+      await writeManuscript(folder, '开题报告', manuscript('开题报告', '正文'))
+    }
+  })
+  t.after(() => app.close())
+
+  try {
+    const { page } = app
+    await page.waitForSelector('.rail-mark', { timeout: 20000 })
+
+    /** Every dragger in the document, every strip's box, and any control under one. */
+    const audit = () =>
+      page.evaluate((selector) => {
+        const describe = (el) => {
+          const id = el.className ? `.${String(el.className).trim().split(/\s+/).join('.')}` : ''
+          return `${el.tagName.toLowerCase()}${id}`
+        }
+        const draggers = []
+        for (const el of document.querySelectorAll('*')) {
+          for (const pseudo of [null, '::before', '::after']) {
+            const style = getComputedStyle(el, pseudo)
+            // A pseudo-element without content has no box to drag.
+            if (pseudo && style.content === 'none') continue
+            if (style.webkitAppRegion === 'drag') draggers.push(`${describe(el)}${pseudo ?? ''}`)
+          }
+        }
+        const inside = (a, b) => {
+          const width = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+          const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+          // Half a pixel of rounding at a shared edge is not an overlap.
+          return width > 0.5 && height > 0.5
+        }
+        const strips = [...document.querySelectorAll('.drag-strip')].map((strip) => {
+          const box = strip.getBoundingClientRect()
+          return {
+            box: [box.left, box.top, box.width, box.height].map(Math.round),
+            children: strip.childElementCount,
+            under: [...document.querySelectorAll(selector)]
+              .filter((el) => {
+                // A closed panel keeps its buttons laid out and hidden; they
+                // cannot be pressed, so nothing is taken from them.
+                if (el.closest('[inert], [aria-hidden="true"]')) return false
+                const style = getComputedStyle(el)
+                if (style.visibility !== 'visible' || style.display === 'none') return false
+                const other = el.getBoundingClientRect()
+                return other.width > 0 && other.height > 0 && inside(box, other)
+              })
+              .map(describe)
+          }
+        })
+        return { draggers: [...new Set(draggers)], strips }
+      }, SAMPLE_SELECTOR)
+
+    // Proof the shape guard can fail: put `drag` back on a container, which is
+    // the shape that broke the toolbar twice.
+    if (process.env.ASIDE_DRAG_NEGATIVE === '1')
+      await page.addStyleTag({
+        content: "[data-platform='darwin'] .page-head { -webkit-app-region: drag !important }"
+      })
+
+    const seen = []
+    const check = async (view) => {
+      const report = await audit()
+      seen.push(view)
+      const strangers = report.draggers.filter((dragger) => dragger !== 'div.drag-strip')
+      assert.deepEqual(strangers, [], `${view}：除 .drag-strip 外还有元素在拖窗口`)
+      assert.ok(report.strips.length > 0, `${view}：这一页没有任何 .drag-strip，顶部就拖不动了`)
+      for (const strip of report.strips) {
+        assert.equal(strip.children, 0, `${view}：.drag-strip ${strip.box.join(',')} 有子元素`)
+        assert.ok(strip.box[2] > 0 && strip.box[3] > 0, `${view}：.drag-strip 是空的`)
+        assert.deepEqual(strip.under, [], `${view}：.drag-strip ${strip.box.join(',')} 压在控件上`)
+      }
+    }
+
+    // 对话 / 文稿列表 / 文稿编辑 / 论文库, each with the rail's strip in place.
+    await page.waitForSelector('.composer-page textarea.composer-input', { timeout: 20000 })
+    await check('对话')
+    await page.locator('.rail-entry[aria-label="文稿"]').click()
+    await page.waitForSelector('.manuscript-row', { timeout: 10000 })
+    await check('文稿列表')
+    await page.locator('.manuscript-row .library-main').click()
+    await page.waitForSelector('.we-prose', { timeout: 15000 })
+    await page.waitForTimeout(400)
+    await check('文稿编辑')
+    // Folded rail: the unfold button moves into the head's corner, under the strip.
+    await page.locator('.rail-fold').click()
+    await page.waitForSelector('.rail-unfold', { timeout: 5000 })
+    await page.waitForTimeout(400)
+    await check('文稿编辑（收起左栏）')
+    await page.locator('.rail-unfold').click()
+    await page.waitForSelector('.rail-fold', { timeout: 5000 })
+    await page.locator('.rail-entry[aria-label="论文库"]').click()
+    await page.waitForSelector('.library-sheet', { timeout: 10000 })
+    await page.waitForTimeout(300)
+    await check('论文库')
+
+    console.log('拖窗条形状：', seen.join(' / '))
+  } finally {
+    await app.close()
+  }
+})
+
+test('macOS 拖窗区：每个控件的整个盒子都不在窗口的拖动区里', { timeout: 240_000 }, async (t) => {
+  // The drag region only exists with the frameless macOS window.
+  if (process.platform !== 'darwin') {
+    t.skip('macOS 的拖窗规则')
+    return
+  }
+
+  const app = await launchApp({
+    label: 'drag-regions-hit-test',
+    // The window's own hit-test region is only logged with these two on:
+    // `ELECTRON_DEBUG_DRAGGABLE_REGIONS` makes Electron log it, and
+    // `ELECTRON_ENABLE_LOGGING` is what lets a Chromium `LOG(INFO)` reach
+    // stderr at all. Without them the scenario throws instead of passing
+    // quietly.
+    env: { ELECTRON_DEBUG_DRAGGABLE_REGIONS: '1', ELECTRON_ENABLE_LOGGING: '1' },
+    seed: async ({ userData, fake, folder }) => {
+      await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
+      await writeSession(userData, makeSession({ id: 'conv-a', title: '写作', projectId: 'p1' }))
+      await writeProject(userData, projectRow({ id: 'p1', name: 'NOBLE', root: folder }))
+      // Long enough that the sheet scrolls under the bar, which is where the
+      // bar's sticky top meets the head's band.
+      await writeManuscript(folder, '开题报告', longManuscript('开题报告', 90))
+    }
+  })
+  t.after(() => app.close())
+
+  const watch = watchDragRegions(app)
+  const page = app.page
+  const reports = []
+
+  // The guard's own proof that it can fail: with the sheet's `no-drag` rule on
+  // a head's pseudo-elements taken away, the fade under the head is a drag strip
+  // again and the toolbar's top edge is inside it. `ASIDE_DRAG_NEGATIVE=1` runs
+  // this scenario that way and expects the sample to catch it; the side effect
+  // is the window the reader had before the fix.
+  if (process.env.ASIDE_DRAG_NEGATIVE === '1') {
+    await page.addStyleTag({
+      content:
+        "[data-platform='darwin'] .page-head::before, [data-platform='darwin'] .page-head::after { -webkit-app-region: inherit !important }"
+    })
+  }
+
+  /** One view: what must not be draggable, and where dragging must survive. */
+  const check = async (view, { selector = SAMPLE_SELECTOR, bar, blanks = false } = {}) => {
+    const started = Date.now()
+    const { clusters, controls } = await collectSample(page, { selector, barSelector: bar })
+    const offenders = await insidePoints(watch, page, clusters, 8000)
+    // The other half of the guard: the empty band of a head must still drag the
+    // window. Without it, deleting every drag strip would pass the sample.
+    const empty = blanks ? await collectBlanks(page) : []
+    const draggable = empty.length ? await insidePoints(watch, page, empty, 8000) : []
+    const report = {
+      view,
+      controls,
+      points: clusters.length,
+      // One line per control: the same button is sampled at nine points, and a
+      // strip over its top edge catches four of them. Grouping keeps the
+      // failure readable and still names every control that is caught.
+      offenders: dedupe(offenders.flatMap((point) => point.members)),
+      blankPoints: empty.length,
+      lost: empty.filter(
+        (blank) => !draggable.some((hit) => hit.x === blank.x && hit.y === blank.y)
+      )
+    }
+    report.ms = Date.now() - started
+    reports.push(report)
+    return report
+  }
+
+  try {
+    await page.waitForSelector('.rail-mark', { timeout: 20000 })
+
+    // 对话
+    await page.waitForSelector('.composer-page textarea.composer-input', { timeout: 20000 })
+    await page.waitForTimeout(300)
+    await check('对话', { blanks: true })
+
+    // 文稿列表
+    await page.locator('.rail-entry[aria-label="文稿"]').click()
+    await page.waitForSelector('.manuscript-row', { timeout: 10000 })
+    await page.waitForTimeout(300)
+    await check('文稿列表', { blanks: true })
+
+    // 文稿编辑, then the same page with the sheet scrolled under the bar
+    await page.locator('.manuscript-row .library-main').click()
+    await page.waitForSelector('.we-prose', { timeout: 15000 })
+    await page.waitForTimeout(600)
+    await check('文稿编辑', { bar: '.we-bar', blanks: true })
+    await page.evaluate(() => {
+      const scroller = document.querySelector('.we-scroll')
+      if (scroller) scroller.scrollTop = 720
+    })
+    await page.waitForTimeout(400)
+    const scrolled = await page.evaluate(() => document.querySelector('.we-scroll')?.scrollTop ?? 0)
+    assert.ok(scrolled > 400, `正文没有滚动，吸顶没有发生（scrollTop=${scrolled}）`)
+    await check('文稿编辑（吸顶）', { bar: '.we-bar', blanks: true })
+    await page.evaluate(() => {
+      const scroller = document.querySelector('.we-scroll')
+      if (scroller) scroller.scrollTop = 0
+    })
+
+    // 文件: the rail's popover opens a file from the project.
+    await page.locator('[data-browser-anchor="p1"]').click()
+    await page.waitForSelector('.browser .doc-row', { timeout: 10000 })
+    await page.locator('.browser .doc-row', { hasText: 'notes.md' }).first().click()
+    await page.waitForSelector('.file-head', { timeout: 10000 })
+    await page.waitForTimeout(400)
+    await check('文件', { blanks: true })
+
+    // 论文库
+    await page.locator('.rail-entry[aria-label="论文库"]').click()
+    await page.waitForSelector('.library-sheet', { timeout: 10000 })
+    await page.waitForTimeout(300)
+    await check('论文库', { blanks: true })
+
+    // 笔记: opened from the floating launcher, the only entry it has.
+    assert.equal(
+      await page.locator('.rail-entry[aria-label="笔记"]').count(),
+      0,
+      '左栏不该再有「笔记」入口'
+    )
+    await page.locator('.note-launch').click()
+    await page.waitForSelector('.note-panel.is-open', { timeout: 5000 })
+    await page.locator('.note-act[aria-label="新建笔记"]').click()
+    await page.waitForSelector('.note-panel .cm-content', { timeout: 5000 })
+    await page.waitForTimeout(500)
+    await check('笔记', { blanks: true })
+
+    assert.deepEqual(
+      reports.map((report) => report.view),
+      VIEWS,
+      '有一页没走到，守卫会空过'
+    )
+    const samples = reports.filter((report) => report.points < 6).map((report) => report.view)
+    assert.deepEqual(samples, [], `这些页面采样点太少，守卫会空过：${samples.join('、')}`)
+
+    const offenders = reports.flatMap((report) =>
+      report.offenders.map((point) => ({ view: report.view, ...point }))
+    )
+    assert.deepEqual(
+      offenders,
+      [],
+      [
+        '控件的盒子落在窗口拖动区里，真实鼠标点不到、也没有 hover：',
+        ...offenders.map(
+          (item) =>
+            `· ${item.view}：${item.control}「${item.label}」${item.at.length} 个采样点在拖动区（${item.at.slice(0, 4).join(' ')}${item.at.length > 4 ? ' …' : ''}）`
+        )
+      ].join('\n')
+    )
+
+    const lost = reports.flatMap((report) =>
+      report.lost.map((point) => ({ view: report.view, ...point }))
+    )
+    assert.deepEqual(
+      lost,
+      [],
+      [
+        '页头的空白条不再能拖动窗口：',
+        ...lost.map((item) => `· ${item.view}：${item.control}@${item.x},${item.y}`)
+      ].join('\n')
+    )
+  } catch (error) {
+    console.log(await app.screenshot('drag-regions-hit-test-fail'))
+    console.log(
+      reports
+        .map(
+          (report) =>
+            `${report.view}: controls=${report.controls} points=${report.points} offenders=${report.offenders.length} blank=${report.blankPoints}/${report.lost.length}`
+        )
+        .join('\n')
+    )
+    throw error
+  }
+
+  for (const report of reports) {
+    console.log(
+      `${report.view.padEnd(14)} 控件 ${String(report.controls).padStart(3)}  采样点 ${String(report.points).padStart(4)}  越界 ${String(report.offenders.length).padStart(3)}  页头空白 ${String(report.blankPoints).padStart(3)}（仍可拖动 ${report.blankPoints - report.lost.length}）  ${report.ms}ms`
+    )
   }
 })

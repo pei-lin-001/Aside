@@ -108,3 +108,49 @@ test('hover name opens below a control against the top of a non-macOS window', (
   assert.equal(place.below, true)
   assert.equal(place.y, 43)
 })
+
+test('hover name on a top band opens below, even with room above', () => {
+  const place = placeNameTip({
+    anchor: anchor(500, 200),
+    tipWidth: 120,
+    tipHeight: 24,
+    viewportWidth: 1280,
+    viewportHeight: 860,
+    dragRegionHeight: 40,
+    preferBelow: true
+  })
+
+  assert.equal(place.below, true)
+  assert.equal(place.y, 233)
+  assert.equal(place.x, 453)
+})
+
+test('hover name preferring below goes back above when the bottom has no room', () => {
+  const place = placeNameTip({
+    anchor: anchor(500, 800),
+    tipWidth: 120,
+    tipHeight: 24,
+    viewportWidth: 1280,
+    viewportHeight: 860,
+    dragRegionHeight: 40,
+    preferBelow: true
+  })
+
+  // 800 + 26 + 7 = 833; 833 + 24 = 857 > 860 - 12, so it opens above.
+  assert.equal(place.below, false)
+  assert.equal(place.y, 769)
+})
+
+test('hover name without preferBelow keeps opening above', () => {
+  const input = {
+    anchor: anchor(500, 200),
+    tipWidth: 120,
+    tipHeight: 24,
+    viewportWidth: 1280,
+    viewportHeight: 860,
+    dragRegionHeight: 40
+  }
+
+  assert.deepEqual(placeNameTip(input), placeNameTip({ ...input, preferBelow: false }))
+  assert.deepEqual(placeNameTip(input), { x: 453, y: 169, below: false })
+})

@@ -77,7 +77,7 @@ test('English journal article: family in capitals, initials without periods', ()
   assert.equal(entry(ref), 'KANAMORI H. Shaking without quaking[J]. Science, 1998, 279(5359): 2063-2064.')
 })
 
-test('a journal article with a DOI is [J/OL] and the DOI closes the entry', () => {
+test('a journal article with a DOI is [J] and the DOI closes the entry', () => {
   const ref = reference('li2020', 'article-journal', {
     author: [zhName('李', '明')],
     title: '增量排版',
@@ -90,7 +90,7 @@ test('a journal article with a DOI is [J/OL] and the DOI closes the entry', () =
   })
   assert.equal(
     entry(ref),
-    '李明. 增量排版[J/OL]. 计算机学报, 2020, 43(2): 1-10. DOI:10.11897/SP.J.1016.2020.00001.'
+    '李明. 增量排版[J]. 计算机学报, 2020, 43(2): 1-10. DOI:10.11897/SP.J.1016.2020.00001.'
   )
 })
 
@@ -397,7 +397,7 @@ test('English web page', () => {
   )
 })
 
-test('a preprint is [A/OL] and carries its access date and arXiv URL', () => {
+test('a preprint is [EB/OL]: it is a web resource, not archive material', () => {
   const ref = reference('vaswani2017', 'article', {
     author: [enName('Vaswani', 'Ashish'), enName('Shazeer', 'Noam')],
     title: 'Attention is all you need',
@@ -407,7 +407,7 @@ test('a preprint is [A/OL] and carries its access date and arXiv URL', () => {
   })
   assert.equal(
     entry(ref),
-    'VASWANI A, SHAZEER N. Attention is all you need[A/OL]. (2017-06-12)[2020-02-03]. https://arxiv.org/abs/1706.03762.'
+    'VASWANI A, SHAZEER N. Attention is all you need[EB/OL]. (2017-06-12)[2020-02-03]. https://arxiv.org/abs/1706.03762.'
   )
 })
 

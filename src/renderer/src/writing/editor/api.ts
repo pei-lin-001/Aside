@@ -21,6 +21,25 @@ export interface WritingEditorOptions {
   assetUrl(src: string): string
   /** Let the reader pick a reference to cite; null when they cancel. Optional until the library picker exists. */
   pickReference?(): Promise<Reference | null>
+  /**
+   * The reader pressed one entry of the bibliography under the page. The
+   * anchor is that entry's box on screen, for a surface that opens beside it.
+   */
+  onOpenReference?(id: string, anchor: DOMRect): void
+  /**
+   * The reader pressed a citation marker in the text. A single press: the
+   * caret and any selection stay where the browser put them. The anchor is the
+   * marker's own box, not the line's, so a card can sit beside the number.
+   */
+  onOpenCitation?(info: CitationInfo, anchor: DOMRect): void
+}
+
+/** The citation a press in the text landed on, read from the document. */
+export interface CitationInfo {
+  /** Document position of the citation node itself. */
+  pos: number
+  ids: string[]
+  locator: string | null
 }
 
 /** Where a selection sits on screen, in viewport coordinates. */
@@ -59,6 +78,20 @@ export interface WritingEditor {
    */
   land(steps: SuggestionStep[]): number
   /**
+   * Replaces the library entry with the same id. The document does not change,
+   * but the citations and the bibliography under the page are derived from the
+   * reference list, so both are refreshed and the shell is told — its autosave
+   * has to write the new references.json even when the page's words did not
+   * move. An id that is not in the list is ignored.
+   */
+  updateReference(reference: Reference): void
+  /**
+   * Sets the locator (the page or chapter a citation points at) on the citation
+   * node at `pos`; null and the empty string both mean "no locator". One
+   * ordinary transaction, so it undoes in one step like any other edit.
+   */
+  setCitationLocator(pos: number, locator: string | null): void
+  /**
    * How many suggestions the document is holding.
    *
    * One number for every surface that shows one: the chip over the passage after
@@ -76,6 +109,9 @@ export interface WritingEditor {
   /**
    * Puts the caret on [from, to) and scrolls the passage into view. Used when a
    * quote is clicked and its anchor has been found in the document as it is now.
+   * The scroll and the selection are done in that order: an off-screen block has
+   * no real box until it is laid out, so the page is scrolled to where the words
+   * will be before the selection is placed on them.
    */
   seek(from: number, to: number): void
 }

@@ -1493,3 +1493,10 @@ test('questionBefore：回答在它自己的线程里的上一问', () => {
   assert.equal(questionBefore(session, 'missing'), '')
   assert.ok(session.threads[nestedBranchId])
 })
+
+test('根线程的名字说出这段对话属于谁', async () => {
+  const { rootThreadLabel } = await import('../src/renderer/src/session.ts')
+  assert.equal(rootThreadLabel({}), '主对话')
+  assert.equal(rootThreadLabel({ paper: { paperId: 'p1' } }), '论文对话')
+  assert.equal(rootThreadLabel({ manuscript: { folder: '开题报告' } }), '文稿对话')
+})

@@ -7,6 +7,7 @@ import { BranchBar } from './BranchBar'
 import { Conversation } from './Conversation'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
+import { DragStrip } from './DragStrip'
 import { InlineText } from './inlineRender'
 import { inlinePlain } from './inlineText'
 import { MarkdownView } from './Markdown'
@@ -20,6 +21,7 @@ import { activeRunForThread } from './streamRuns'
 import {
   inheritedNodes,
   isBlankBranch,
+  rootThreadLabel,
   threadChain,
   threadLabel,
   threadOutline,
@@ -261,6 +263,7 @@ export function Margin() {
     [openInherited, inherited]
   )
 
+  const rootLabel = useChat((s) => (s.session ? rootThreadLabel(s.session) : '主对话'))
   // Root first, then each aside's first question; the layer's own row is the
   // current one and is not a link. A closed column still has to render (its
   // departure is animated), so every read below tolerates `pane` being absent.
@@ -271,10 +274,10 @@ export function Margin() {
       : pane.layer === 'aside' && pane.threadId !== mainThreadId
         ? chain.map((thread, index) => ({
             id: thread.id,
-            label: index === 0 ? '主对话' : labels[index],
+            label: index === 0 ? rootLabel : labels[index],
             current: index === chain.length - 1
           }))
-        : [{ id: pane.threadId ?? mainThreadId ?? '', label: '主对话', current: true }]
+        : [{ id: pane.threadId ?? mainThreadId ?? '', label: rootLabel, current: true }]
 
   // A branch read inside the bar can go back to the bar's list; the file's own
   // conversation layer cannot (its list is the rail, not this column).
@@ -358,6 +361,7 @@ export function Margin() {
       {pane.layer === 'branches' ? (
         <>
           <header className="margin-head">
+            <DragStrip />
             <h2 className="branch-bar-title">分支</h2>
             <button
               type="button"
@@ -378,6 +382,7 @@ export function Margin() {
         placeholder={pane.layer === 'conversation' ? '问点什么…' : '追问…'}
         head={
           <header className="margin-head">
+            <DragStrip />
             {canList && (
               <button
                 type="button"

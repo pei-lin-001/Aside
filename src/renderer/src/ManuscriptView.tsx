@@ -14,7 +14,7 @@
  * - The reader's typing is never replaced by 已保存 after a failed write: the
  *   autosave keeps the text queued and the head offers 重试.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Node as PMNode } from 'prosemirror-model'
 import type {
   ManuscriptDocumentFile,
@@ -27,13 +27,21 @@ import { manuscriptSchema } from '../../shared/writing/schema/schema'
 import { sheetStyle } from './writing/pageLayout'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
+import { DragStrip } from './DragStrip'
 import { Presence } from './Presence'
 import { Spinner } from './Spinner'
 import { useChat } from './store'
 import { Autosave, bindAutosave, type SaveState } from './writing/autosave'
 import { createWritingEditor } from './writing/editor/index'
 import { pendingSuggestions } from './writing/editor/commands'
-import type { WritingEditor } from './writing/editor/api'
+import type { CitationInfo, WritingEditor } from './writing/editor/api'
+import { numberDocument } from '../../shared/writing/schema/numbering'
+import { formatCitations } from '../../shared/writing/citations/index'
+import { fillMissingReference } from '../../shared/writing/citations/fromCsl'
+import { ReferenceSheet } from './writing/references/ReferenceSheet'
+import { CitationSheet } from './writing/references/CitationSheet'
+import { incompleteEntries } from './writing/references/referenceFields'
+import { ReferenceFillGuard, referenceRequestId } from './writing/references/referenceFill'
 import { ManuscriptActions } from './writing/ManuscriptActions'
 import { signatureOf, type ManuscriptLive } from './writing/manuscriptAsk'
 import { resolveAnchor } from '../../shared/writing/anchor'
@@ -136,6 +144,13 @@ export function ManuscriptView({
   // this app's transient contract; the answer travels back through the promise.
   const pickerResolve = useRef<((reference: Reference | null) => void) | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  // The two reference surfaces: the full editor for one bibliography entry, and
+  // the small locator sheet a citation marker opens.
+  const [refSheet, setRefSheet] = useState<{ id: string; anchor: DOMRect } | null>(null)
+  const [citeSheet, setCiteSheet] = useState<{ info: CitationInfo; anchor: DOMRect } | null>(null)
+  // Background autofill never overwrites a hand-edited entry.
+  const fillGuard = useRef(new ReferenceFillGuard())
+  const fillRequests = useRef(new Set<string>())
   // The export menu is a sibling of the head, not a child: the head is its own
   // stacking context (`.page-head` z-index 2) and the editor's toolbar is
   // another one at the same level, so a menu inside the head would be painted
@@ -164,6 +179,62 @@ export function ManuscriptView({
    */
   const [restored, setRestored] = useState<ManuscriptSnapshotContent | null>(null)
   // history end
+
+  /** The anchor a surface opens at when its entry has scrolled out of view. */
+  const viewportAnchor = (): DOMRect =>
+    new DOMRect(window.innerWidth / 2, window.innerHeight / 3, 0, 0)
+
+  const showReference = useCallback((id: string, anchor: DOMRect) => {
+    setCiteSheet(null)
+    setRefSheet({ id, anchor })
+  }, [])
+
+  const showCitation = useCallback((info: CitationInfo, anchor: DOMRect) => {
+    setRefSheet(null)
+    setCiteSheet({ info, anchor })
+  }, [])
+
+  /**
+   * The background half of a library citation: the main process finds the
+   * paper's DOI in its parsed text, and the entry is enriched in place if the
+   * reader has not touched it in the meantime. Failures are silence — the
+   * missing-fields tag under the bibliography is the state the reader sees.
+   */
+  const fillReference = useCallback((reference: Reference, paperId: string) => {
+    const id = reference.id
+    const version = fillGuard.current.begin(id)
+    const requestId = referenceRequestId()
+    fillRequests.current.add(requestId)
+    void window.api.writing
+      .fillReference({ requestId, paperId })
+      .then((reply) => {
+        if (reply.status !== 'ok') return
+        if (!fillGuard.current.mayApply(id, version)) return
+        const current = editor.current
+        if (!current || typeof current.updateReference !== 'function') return
+        const held = current.getManuscript()
+        const existing = held.references.find((item) => item.id === id)
+        if (!existing) return
+        current.updateReference(fillMissingReference(existing, reply.reference))
+      })
+      .catch(() => undefined)
+      .finally(() => fillRequests.current.delete(requestId))
+  }, [])
+
+  const markReferenceEdited = useCallback((id: string) => {
+    fillGuard.current.changed(id)
+  }, [])
+
+  // An autofill belongs to the manuscript it started in: switching away is a
+  // cancel, and the guard starts fresh on the next page.
+  useEffect(() => {
+    fillGuard.current.reset()
+    return () => {
+      for (const requestId of fillRequests.current)
+        window.api.writing.cancelReference(requestId)
+      fillRequests.current.clear()
+    }
+  }, [manuscriptKey])
 
   const status = open?.status
   const record = open?.record
@@ -270,7 +341,10 @@ export function ManuscriptView({
           pickerResolve.current = resolve
           setPickerOpen(true)
         })
-      }
+      },
+      // The editor owns the press; the shell owns the surface it opens.
+      onOpenReference: showReference,
+      onOpenCitation: showCitation
     })
     editor.current = instance
     setLive({ key: `manuscript:${manuscript.projectId}:${manuscript.folder}`, editor: instance })
@@ -289,7 +363,7 @@ export function ManuscriptView({
       if (editor.current === instance) editor.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `restored` is the page
-  }, [mount, record, status, manuscript.folder, manuscript.projectId, restored])
+  }, [mount, record, status, manuscript.folder, manuscript.projectId, restored, showReference, showCitation])
 
   // A quote in the conversation opens this manuscript and says where to land.
   // The anchor is searched again in the document as it is now — the passage may
@@ -450,11 +524,89 @@ export function ManuscriptView({
     }
   }
 
-  const answer = (reference: Reference | null) => {
+  const answer = (reference: Reference | null, paperId?: string) => {
     const resolve = pickerResolve.current
     pickerResolve.current = null
     setPickerOpen(false)
     resolve?.(reference)
+    // The citation lands first; the metadata follows in the background.
+    if (reference && paperId) fillReference(reference, paperId)
+  }
+
+  /** The DOM row of one bibliography entry, for scrolling and anchoring. */
+  const entryElement = (id: string): HTMLElement | null => {
+    if (!mount) return null
+    return (
+      [...mount.querySelectorAll<HTMLElement>('.we-bib-item')].find(
+        (item) => item.dataset.id === id
+      ) ?? null
+    )
+  }
+
+  const openEntry = (id: string, fallback: DOMRect): void => {
+    const element = entryElement(id)
+    element?.scrollIntoView({ block: 'center' })
+    // The box is read after the scroll, so the sheet opens where the entry now
+    // is rather than where it was when the press landed.
+    requestAnimationFrame(() => {
+      setRefSheet({ id, anchor: element?.getBoundingClientRect() ?? fallback })
+    })
+  }
+
+  const saveReference = (next: Reference): void => {
+    const current = editor.current
+    // The editor API is new; a build from before it keeps the list unchanged
+    // rather than crashing the page.
+    if (current && typeof current.updateReference === 'function') current.updateReference(next)
+    setRefSheet(null)
+  }
+
+  const saveLocator = (locator: string | null): void => {
+    const current = editor.current
+    if (citeSheet && current && typeof current.setCitationLocator === 'function')
+      current.setCitationLocator(citeSheet.info.pos, locator)
+    setCiteSheet(null)
+  }
+
+  const sheetManuscript = editor.current?.getManuscript() ?? null
+  const referenceSheetReference =
+    refSheet && sheetManuscript
+      ? (sheetManuscript.references.find((item) => item.id === refSheet.id) ?? null)
+      : null
+  // The locator sheet prints the entry as the bibliography would, number
+  // included. Both are read only while that sheet is open.
+  const citationView = useMemo(() => {
+    if (!citeSheet || !sheetManuscript) return null
+    const id = citeSheet.info.ids[0]
+    const citation = formatCitations(sheetManuscript.references, numberDocument(sheetManuscript.doc))
+    return {
+      reference: sheetManuscript.references.find((item) => item.id === id) ?? null,
+      label: citation.entries.find((entry) => entry.id === id)?.label ?? ''
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the editor ref is live
+  }, [citeSheet, revision])
+
+  // Read when the export menu opens, not on each keystroke: the number
+  // describes the file about to be written.
+  const incomplete = useMemo(() => {
+    if (!menuOpen) return []
+    const current = editor.current?.getManuscript()
+    if (!current) return []
+    return incompleteEntries(current.references, numberDocument(current.doc))
+    // `revision` bumps on every editor change, so a menu reopened after a save
+    // reads the new list.
+  }, [menuOpen, revision])
+
+  const showFirstMissing = (): void => {
+    setMenuOpen(false)
+    const first = incomplete[0]
+    if (!first) return
+    openEntry(first.id, viewportAnchor())
+  }
+
+  const editCitationReference = (id: string, from: DOMRect): void => {
+    setCiteSheet(null)
+    openEntry(id, from)
   }
 
   // `openReview` / `pendingSuggestionCount` are the editor handle's own names for
@@ -477,6 +629,7 @@ export function ManuscriptView({
   return (
     <>
       <header className="page-head manuscript-head" style={sheetStyle() as React.CSSProperties}>
+        <DragStrip />
         {!rail && (
           <button
             type="button"
@@ -641,6 +794,8 @@ export function ManuscriptView({
         // structure: read when the menu opens, not on every keystroke — the
         // number describes the file about to be written.
         pending={menuOpen ? pendingCount : 0}
+        missing={incomplete.length}
+        onShowMissing={incomplete.length ? showFirstMissing : undefined}
         onReview={
           reviewable?.openReview
             ? () => {
@@ -666,6 +821,24 @@ export function ManuscriptView({
       />
       {/* history end */}
       <ReferencePicker open={pickerOpen} onClose={() => answer(null)} onPick={answer} />
+      <ReferenceSheet
+        open={Boolean(referenceSheetReference)}
+        reference={referenceSheetReference}
+        anchor={refSheet?.anchor ?? null}
+        onClose={() => setRefSheet(null)}
+        onSave={saveReference}
+        onDirty={markReferenceEdited}
+      />
+      <CitationSheet
+        open={Boolean(citeSheet)}
+        label={citationView?.label ?? ''}
+        reference={citationView?.reference ?? null}
+        locator={citeSheet?.info.locator ?? null}
+        anchor={citeSheet?.anchor ?? null}
+        onClose={() => setCiteSheet(null)}
+        onSave={saveLocator}
+        onEdit={editCitationReference}
+      />
     </>
   )
 }
@@ -681,6 +854,8 @@ function ExportMenu({
   trigger,
   busy,
   pending,
+  missing,
+  onShowMissing,
   onClose,
   onPick,
   onReview
@@ -691,6 +866,9 @@ function ExportMenu({
   busy: boolean
   /** Unaccepted suggestions in the document; Word writes them as tracked changes. */
   pending: number
+  /** Cited entries still missing GB/T fields, for the menu's last line. */
+  missing: number
+  onShowMissing?: () => void
   onClose: () => void
   onPick: (format: ExportFormat) => void
   /** Opens the review list, when the editor offers one. */
@@ -744,6 +922,20 @@ function ExportMenu({
               onClick={onReview}
             >
               先审阅
+            </button>
+          ) : null}
+        </div>
+      )}
+      {missing > 0 && (
+        <div className="manuscript-export-state">
+          <span className="manuscript-export-pending">{`${missing} 条文献不全`}</span>
+          {onShowMissing ? (
+            <button
+              type="button"
+              className="btn btn-quiet manuscript-export-review"
+              onClick={onShowMissing}
+            >
+              查看
             </button>
           ) : null}
         </div>

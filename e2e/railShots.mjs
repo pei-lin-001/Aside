@@ -1,9 +1,9 @@
 /**
- * Screenshots of the rail and the library, for docs/ui-assets.md.
+ * Screenshots of the rail, the library and the notes panel, for docs/ui-assets.md.
  *
- * Not a pass/fail scenario: it opens the two entries and the list in both
- * themes and captures what a person reads. The images are looked at, not
- * asserted on.
+ * Not a pass/fail scenario: it opens the two entries, the list in both themes
+ * and the panel's only door (the launcher above the composer), and captures
+ * what a person reads. The images are looked at, not asserted on.
  *
  *   ASIDE_E2E_OUT=out-e2e node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
  *     e2e/railShots.mjs
@@ -146,15 +146,17 @@ for (const scheme of ['light', 'dark']) {
     await empty.close()
   }
 
-  // The notebook entry is a state of the rail, so it belongs in the same frame.
+  // The notes panel has one door outside the rail: the launcher above the
+  // composer. It is the only entry the list pages do not show, so it gets the
+  // same pair of frames.
   const notes = await boot(`rail-shots-notes-${scheme}`)
   try {
     const { page } = notes
     await theme(page, scheme)
-    await page.locator('.rail-entry[aria-label="笔记"]').click()
+    await page.locator('.note-launch').click()
     await page.waitForSelector('.note-panel.is-open', { timeout: 5000 })
     await page.waitForTimeout(500)
-    await page.screenshot({ path: join(SHOTS, `rail-notes-${scheme}.png`) })
+    await page.screenshot({ path: join(SHOTS, `notes-panel-${scheme}.png`) })
   } finally {
     await notes.close()
   }

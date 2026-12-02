@@ -30,12 +30,6 @@ interface Props {
    * collapses (a bare chevron would say nothing).
    */
   icon?: ReactNode
-  /**
-   * One character for the narrowest composer, where the word does not fit and
-   * the glyph no longer says which control it is: 主 for 主思考, 默 for 默认.
-   * Shown in place of the icon, never beside it.
-   */
-  initial?: string
   /** The hover name; the aria-label stays the control's own name. */
   title?: string
   /** The same name through the app's own hover tips, instead of the system's. */
@@ -97,7 +91,6 @@ export function Select({
   variant = 'field',
   searchable = false,
   icon,
-  initial,
   title,
   name
 }: Props) {
@@ -240,12 +233,6 @@ export function Select({
             {icon}
           </span>
         )}
-        {initial ? (
-          /* Drawn by CSS from the attribute: the button's own text stays empty,
-             so a character here cannot be mistaken for the control's label by a
-             screen reader or by the page's text. */
-          <span className="select-initial" aria-hidden="true" data-initial={initial} />
-        ) : null}
         <SelectValue label={selected?.label ?? '—'} />
         <Icon name="chevron" size="sm" className="select-chevron" />
       </button>

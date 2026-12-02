@@ -24,6 +24,7 @@
  */
 import type { Reference } from '../schema/json.ts'
 import type { Numbering } from '../schema/numbering.ts'
+import { displayUrl, isPreprint, normalizeDoi, preprintUrl } from './links.ts'
 
 export interface FormattedCitation {
   /**
@@ -167,17 +168,42 @@ const JOURNAL_TYPES = new Set(['article-journal', 'article-magazine', 'periodica
 const CHAPTER_TYPES = new Set(['chapter', 'entry-dictionary', 'entry-encyclopedia'])
 const HAN = /[\u3400-\u9FFF\uF900-\uFAFF]/
 
+/**
+ * One entry as the bibliography prints it, without its number.
+ *
+ * The reference sheet's live preview and every exporter's entry go through the
+ * same formatter, so the words the reader sees in the sheet are the words that
+ * land in the .docx. Additive to the contract above: the formatting path itself
+ * is unchanged.
+ */
+export function formatReference(reference: Reference): string {
+  return formatEntry(reference)
+}
+
 function formatEntry(reference: Reference): string {
   const type = str(reference.type).toLowerCase() || 'document'
   const lang = languageOf(reference)
   const authors = authorText(reference, lang)
-  const title = `${titleText(reference)}${typeMarker(reference, type)}`
+  const preprint = isPreprint(reference)
+  const title = `${titleText(reference)}${typeMarker(reference, type, preprint)}`
   const page = pageText(reference)
-  const online = hasLink(reference)
-  const access = accessParts(reference)
+  // An accessed date is printed only next to a real address: without one the
+  // entry has nothing to be read at.
+  const online = preprint || hasLink(reference)
+  const access = accessParts(reference, preprint)
   const parts: string[] = []
 
-  if (JOURNAL_TYPES.has(type)) {
+  if (preprint) {
+    // A preprint is not archive material: GB/T 7714 prints it as an electronic
+    // resource, `(date)[accessed]. address`. The server's name is not a
+    // publisher and is not printed; the address says where it lives. No page,
+    // nothing invented.
+    parts.push(authors, title)
+    const date = fullDate(reference.issued)
+    const accessed = accessedText(reference)
+    const line = `${date ? `(${date})` : ''}${accessed ? `[${accessed}]` : ''}`
+    if (line) parts.push(line)
+  } else if (JOURNAL_TYPES.has(type)) {
     parts.push(authors, title, journalLine(reference, online))
   } else if (type === 'article-newspaper') {
     parts.push(authors, title, newspaperLine(reference, page, online))
@@ -280,11 +306,14 @@ function newspaperLine(reference: Reference, page: string, online: boolean): str
 // Fields
 // ---------------------------------------------------------------------------
 
-function typeMarker(reference: Reference, type: string): string {
-  const id = TYPE_IDS[type] ?? 'Z'
-  // GB/T carrier id: `/OL` for anything reachable online, unless the item
-  // itself says what carrier it is (a CD-ROM, a microfilm).
-  const medium = str(reference.medium) || (hasLink(reference) ? 'OL' : '')
+function typeMarker(reference: Reference, type: string, preprint = false): string {
+  // A preprint is a web resource; the standard's electronic-resource id is EB.
+  const id = preprint ? 'EB' : (TYPE_IDS[type] ?? 'Z')
+  // GB/T carrier id: `/OL` for anything with a real address, unless the item
+  // itself says what carrier it is (a CD-ROM, a microfilm). A DOI alone is not
+  // an address in this sense: `[J]. … DOI:10.…` is what the standard prints,
+  // while `[J/OL]` is kept for an entry that also carries a URL.
+  const medium = str(reference.medium) || (preprint || hasLink(reference) ? 'OL' : '')
   return `[${id}${medium ? `/${medium}` : ''}]`
 }
 
@@ -447,24 +476,23 @@ function pad(value: number): string {
   return String(value).padStart(2, '0')
 }
 
-function accessParts(reference: Reference): string[] {
+function accessParts(reference: Reference, preprint = false): string[] {
   const parts: string[] = []
-  const url = str(reference.URL) || str(reference.url)
+  // The resolver address is the DOI said twice; older entries may still carry
+  // one, so it is dropped here as well as on import.
+  const url =
+    displayUrl(str(reference.URL) || str(reference.url)) ||
+    (preprint ? (preprintUrl(str(reference.DOI) || str(reference.doi)) ?? '') : '')
   if (url) parts.push(url)
+  // The DOI prints as the registrar wrote it: `10.1109/CVPR.2016.90` is the
+  // identifier, and only comparison is case-insensitive (`doiKey`).
   const doi = normalizeDoi(str(reference.DOI) || str(reference.doi))
   if (doi) parts.push(`DOI:${doi}`)
   return parts
 }
 
-function normalizeDoi(value: string): string {
-  return value
-    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
-    .replace(/^doi:\s*/i, '')
-    .trim()
-}
-
 function hasLink(reference: Reference): boolean {
-  return Boolean(str(reference.URL) || str(reference.url) || str(reference.DOI) || str(reference.doi))
+  return Boolean(displayUrl(str(reference.URL) || str(reference.url)))
 }
 
 function languageOf(reference: Reference): Lang {

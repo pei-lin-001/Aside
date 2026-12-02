@@ -128,7 +128,9 @@ async function openHistory(page) {
 /** Types at the end of the last paragraph of the open manuscript. */
 async function typeAtEnd(page, text) {
   await page.locator('.we-page p').last().click({ timeout: 5000 })
-  await page.keyboard.press('End')
+  // The end of the document, not of the visual line the click landed on: a
+  // narrower sheet wraps the last paragraph and End would stop mid-sentence.
+  await page.keyboard.press('Meta+ArrowDown')
   await page.keyboard.type(text)
 }
 

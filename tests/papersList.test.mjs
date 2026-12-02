@@ -139,6 +139,19 @@ test('byline / yearOf / projectText：作者、年份和项目是数据', () => 
   assert.equal(byline(paper({ authors: [], year: null })), '')
   assert.equal(byline(paper({ authors: ['  '] })), '1998')
 
+  // The stored line is what MinerU extracted, affiliation superscripts and all;
+  // the row prints names, never markup. Nothing is rewritten on disk.
+  const marked = paper({
+    authors: [
+      'Yunliang Qi<sup>a,1</sup>, Meng Lou<sup>b,1</sup>, Yimin Liu<sup>a,∗</sup>, Zhen Yang<sup>a</sup>'
+    ],
+    year: 2024
+  })
+  assert.equal(byline(marked), 'Yunliang Qi, Meng Lou, Yimin Liu, Zhen Yang · 2024')
+  assert.match(marked.authors[0], /<sup>/, '原样存着的作者不被改写')
+  // A line that was only a footnote mark leaves the year alone.
+  assert.equal(byline(paper({ authors: ['<sup>a,1</sup>'] })), '1998')
+
   const filed = paper({ projectIds: ['p1', 'p2', 'gone'] })
   assert.deepEqual(projectNames(filed, projects), ['NOBLE', 'HSISR'])
   assert.equal(projectText(filed, projects), 'NOBLE、HSISR')

@@ -1,7 +1,9 @@
 /**
  * Where a hover name goes. The tip belongs above its control, unless that would
  * put it in the window's title-bar drag strip (and, on macOS, over the traffic
- * lights); then it opens below. It also stays inside the window's edges.
+ * lights); then it opens below. A control on one of the window's top bands (the
+ * editor bar, the page head) opens below in any case. It also stays inside the
+ * window's edges.
  */
 
 /** Space between the control and the tip. */
@@ -33,6 +35,11 @@ export interface TipInput {
   /** The strip the window can be dragged by at the top; 0 off macOS. */
   dragRegionHeight: number
   trafficLights?: Box | null
+  /**
+   * Open downward first, whatever is above: a control on a band at the top of
+   * the window (the editor bar, the page head) has chrome, not page, above it.
+   */
+  preferBelow?: boolean
 }
 
 export interface TipPlacement {
@@ -54,13 +61,14 @@ export function placeNameTip({
   viewportWidth,
   viewportHeight,
   dragRegionHeight,
-  trafficLights
+  trafficLights,
+  preferBelow = false
 }: TipInput): TipPlacement {
   const aboveY = anchor.top - GAP - tipHeight
   const belowY = anchor.top + anchor.height + GAP
   // A tip that reaches into the drag strip would be over the title bar, not
   // over the page: open below whenever the full height does not fit above.
-  let below = aboveY < dragRegionHeight
+  let below = preferBelow || aboveY < dragRegionHeight
   let y = below ? belowY : aboveY
 
   // Near the bottom there is no room below; go back above if that still fits.

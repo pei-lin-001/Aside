@@ -18,6 +18,8 @@ const TOP_SLACK = 28
 const TOP_GAP = 20
 /** A landing chases a round that lays out as it arrives; this stops a runaway. */
 const LANDING_ATTEMPTS = 20
+/** Still this long after the pane and the pointer stop, the ticks stand down. */
+const HIDE_AFTER = 700
 
 /** The reader may have asked the system for calm; a jump then simply arrives. */
 const reducedMotion = prefersReducedMotion
@@ -34,6 +36,14 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
   const activeLanding = useRef(false)
   const [active, setActive] = useState(0)
   const [open, setOpen] = useState<string | null>(null)
+  // The marks are a reading aid, not furniture: shown while the pointer is in
+  // the conversation or the pane is moving, hidden once both have been still.
+  // The column keeps its right edge out of the strip they live in
+  // (`--note-slot-edge`), so there is always room beside it for them.
+  const [shown, setShown] = useState(false)
+  const shownRef = useRef(false)
+  const hovering = useRef(false)
+  const focusing = useRef(false)
   // Read by the measurement, which runs outside React and must see the latest
   // rounds without tearing down and re-attaching on every streamed frame.
   const latest = useRef(rounds)
@@ -48,8 +58,32 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
   }, [])
 
   useEffect(() => {
-    const scroller = rail.current?.closest<HTMLElement>(FRAME)?.querySelector<HTMLElement>(SCROLLER)
-    if (!visible || !scroller) return
+    const frame = rail.current?.closest<HTMLElement>(FRAME)
+    const scroller = frame?.querySelector<HTMLElement>(SCROLLER)
+    if (!visible || !frame || !scroller) return
+
+    let hideTimer = 0
+    const reveal = () => {
+      if (hideTimer) {
+        clearTimeout(hideTimer)
+        hideTimer = 0
+      }
+      if (shownRef.current) return
+      shownRef.current = true
+      setShown(true)
+    }
+    // A hide already pending is replaced rather than joined: one idle stretch,
+    // counted from the last scroll, is what takes the marks away.
+    const scheduleHide = () => {
+      if (hovering.current || focusing.current) return
+      if (hideTimer) clearTimeout(hideTimer)
+      hideTimer = window.setTimeout(() => {
+        hideTimer = 0
+        if (hovering.current || focusing.current) return
+        shownRef.current = false
+        setShown(false)
+      }, HIDE_AFTER)
+    }
 
     const measure = () => {
       // `clientTop` is the border, if any; content offsets start below it.
@@ -74,18 +108,23 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
       setActive(activeRound(tops, scroller.scrollTop + TOP_SLACK))
     }
 
-    let frame = 0
+    let frameRequest = 0
     const schedule = () => {
-      if (frame) return
-      frame = requestAnimationFrame(() => {
-        frame = 0
+      if (frameRequest) return
+      frameRequest = requestAnimationFrame(() => {
+        frameRequest = 0
         measure()
       })
     }
 
     // Measured after paint like Thread does: markdown, KaTeX and figures settle
     // late, so a measurement taken during the change would already be stale.
-    scroller.addEventListener('scroll', schedule, { passive: true })
+    const onScroll = () => {
+      reveal()
+      scheduleHide()
+      schedule()
+    }
+    scroller.addEventListener('scroll', onScroll, { passive: true })
     // A wheel or a drag while the landing is still chasing a newly laid-out
     // round belongs to the reader: the correction stops where they took over.
     const takeover = () => {
@@ -95,22 +134,59 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
     }
     scroller.addEventListener('wheel', takeover, { passive: true })
     scroller.addEventListener('pointerdown', takeover, { passive: true })
+    // The pointer anywhere in the conversation reveals the marks; they stand
+    // down one idle stretch after it leaves. `pointermove` rather than
+    // `pointerenter` also covers a pointer that was already inside on mount.
+    const onPointerMove = () => {
+      hovering.current = true
+      reveal()
+    }
+    const onPointerLeave = () => {
+      hovering.current = false
+      scheduleHide()
+    }
+    frame.addEventListener('pointermove', onPointerMove, { passive: true })
+    frame.addEventListener('pointerleave', onPointerLeave)
+    // The keyboard is a pointer too: tabbing to a tick reveals the rail, or the
+    // control would be invisible at the moment it takes focus.
+    const onFocusIn = () => {
+      focusing.current = true
+      reveal()
+    }
+    const onFocusOut = () => {
+      focusing.current = false
+      scheduleHide()
+    }
+    rail.current?.addEventListener('focusin', onFocusIn)
+    rail.current?.addEventListener('focusout', onFocusOut)
+
     const observer = new ResizeObserver(schedule)
     // The pane resizes with the window and the composer; the content grows as
     // the answer does. The blocks before `.thread` (quote, inherited context)
     // move it without changing its own size, so every child is observed.
     observer.observe(scroller)
     for (const child of scroller.children) observer.observe(child)
+    // A conversation switch can mount the rail under a pointer that never
+    // crossed a boundary: `:hover` is the only evidence there was a move.
+    if (frame.matches(':hover')) {
+      hovering.current = true
+      reveal()
+    }
     measure()
 
     return () => {
-      scroller.removeEventListener('scroll', schedule)
+      scroller.removeEventListener('scroll', onScroll)
       scroller.removeEventListener('wheel', takeover)
       scroller.removeEventListener('pointerdown', takeover)
+      frame.removeEventListener('pointermove', onPointerMove)
+      frame.removeEventListener('pointerleave', onPointerLeave)
+      rail.current?.removeEventListener('focusin', onFocusIn)
+      rail.current?.removeEventListener('focusout', onFocusOut)
       activeLanding.current = false
       landing.current += 1
       observer.disconnect()
-      if (frame) cancelAnimationFrame(frame)
+      if (hideTimer) clearTimeout(hideTimer)
+      if (frameRequest) cancelAnimationFrame(frameRequest)
     }
   }, [visible, threadId])
 
@@ -205,7 +281,7 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
 
   return (
     <nav
-      className={`jump-rail jump-rail-${voice}`}
+      className={`jump-rail jump-rail-${voice}${shown ? ' is-shown' : ''}`}
       ref={rail}
       aria-label={voice === 'page' ? '主对话快速定位' : '分支快速定位'}
     >

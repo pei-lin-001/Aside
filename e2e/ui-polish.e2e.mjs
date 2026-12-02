@@ -253,10 +253,25 @@ test('文稿列表：页眉标题、筛选词、行内标题同一条左沿', { 
           const el = document.querySelector(selector)
           return el ? el.getBoundingClientRect().left : null
         }
+        // The first glyph of a word, not its button's box: the filter's fill
+        // bleeds 8px into the page's margin so the *word* lines up with the
+        // title, which is what the eye reads down the page.
+        const ink = (selector) => {
+          const el = document.querySelector(selector)
+          if (!el) return null
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+          let node = walker.nextNode()
+          while (node && !node.textContent.trim()) node = walker.nextNode()
+          if (!node) return null
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          return range.getBoundingClientRect().left
+        }
         return {
           sheet: left('.library-sheet'),
           title: left('.library-title'),
-          filter: left('.library-filter button'),
+          filter: ink('.library-filter button'),
+          filterBox: left('.library-filter button'),
           row: left('.manuscript-row .library-paper-title')
         }
       })
@@ -264,8 +279,8 @@ test('文稿列表：页眉标题、筛选词、行内标题同一条左沿', { 
         assert.ok(value !== null, `${width} 宽时${name}没有盒子`)
       }
       // The head, the filter row and the sheet share one column and one step, so
-      // the title, the first filter word's box and the first row's title stand
-      // on one line — the page reads as one column, not three.
+      // the title, the first filter word and the first row's title stand on one
+      // line — the page reads as one column, not three.
       for (const [name, value] of [
         ['页眉标题', edges.title],
         ['筛选词', edges.filter],
@@ -276,6 +291,12 @@ test('文稿列表：页眉标题、筛选词、行内标题同一条左沿', { 
           `${width} 宽时${name}与行标题左沿差 ${(value - edges.row).toFixed(1)}px`
         )
       }
+      // ...and the fill bleeds out of the column by exactly its own padding, so
+      // the word can line up without the chip looking indented.
+      assert.ok(
+        Math.abs(edges.row - edges.filterBox - 8) <= 1,
+        `${width} 宽时筛选词的底色比字左出 ${(edges.row - edges.filterBox).toFixed(1)}px，应为 8`
+      )
       assert.ok(
         Math.abs(edges.row - (edges.sheet + 16)) <= 1,
         `${width} 宽时行标题距纸面 ${(edges.row - edges.sheet).toFixed(1)}px，应为 16`
@@ -654,6 +675,140 @@ test('同名两行：第二行末段是时刻，两行读得出不同', { timeou
     assert.ok(rows.other.length === 1 && !/\d{2}:\d{2}$/.test(rows.other[0]), '唯一标题不需要时刻')
   } catch (error) {
     await shot(app, 'duplicates-fail')
+    throw error
+  }
+})
+
+test('文稿列表行与论文库行同一规则：四边等距内缩、同心圆角、右端一个槽位', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'polish-row-fill')
+  try {
+    await atWidth(app, 1280)
+    await page.locator('.rail-entry[aria-label="文稿"]').click({ timeout: 10000 })
+    await page.waitForSelector('.manuscript-row', { timeout: 10000 })
+    await page.waitForTimeout(400)
+
+    const card = await page.evaluate(() => {
+      const sheet = document.querySelector('.library-sheet').getBoundingClientRect()
+      const rows = document.querySelectorAll('.manuscript-row')
+      const first = rows[0].getBoundingClientRect()
+      const last = rows[rows.length - 1].getBoundingClientRect()
+      const row = rows[0].getBoundingClientRect()
+      return {
+        inset: {
+          top: Math.round(first.top - sheet.top),
+          bottom: Math.round(sheet.bottom - last.bottom),
+          left: Math.round(row.left - sheet.left),
+          right: Math.round(sheet.right - row.right)
+        },
+        radius: parseFloat(getComputedStyle(rows[0]).borderTopLeftRadius),
+        sheetRadius: parseFloat(
+          getComputedStyle(document.querySelector('.library-sheet')).borderTopLeftRadius
+        )
+      }
+    })
+    for (const [side, value] of Object.entries(card.inset)) {
+      assert.ok(Math.abs(value - 4) <= 1, `文稿行离纸的${side}是 ${value}px，四边应同为 4`)
+    }
+    assert.ok(
+      Math.abs(card.radius - (card.sheetRadius - 4)) <= 0.5,
+      `文稿行圆角 ${card.radius}，纸圆角 ${card.sheetRadius}，应差 4（同心）`
+    )
+
+    // The row's own data and its 更多 share one slot, as a paper's status and
+    // its actions do.
+    const rest = await page.evaluate(() => {
+      const row = document.querySelector('.manuscript-row')
+      const slot = row.querySelector('.library-tail').getBoundingClientRect()
+      const acts = row.querySelector('.library-row-acts').getBoundingClientRect()
+      return {
+        slotWidth: Math.round(slot.width),
+        actsWidth: Math.round(acts.width),
+        idle: getComputedStyle(row.querySelector('.library-tail-idle')).opacity,
+        actsOpacity: getComputedStyle(row.querySelector('.library-row-acts')).opacity
+      }
+    })
+    assert.ok(rest.slotWidth >= rest.actsWidth, `槽位 ${rest.slotWidth} 比操作 ${rest.actsWidth} 窄`)
+    assert.equal(rest.idle, '1', '静止时行数据在')
+    assert.equal(rest.actsOpacity, '0', '静止时 更多 不可见')
+    await page.locator('.manuscript-row .library-main').first().hover()
+    await page.waitForTimeout(250)
+    const hovered = await page.evaluate(() => {
+      const row = document.querySelector('.manuscript-row')
+      return {
+        idle: getComputedStyle(row.querySelector('.library-tail-idle')).opacity,
+        acts: getComputedStyle(row.querySelector('.library-row-acts')).opacity
+      }
+    })
+    assert.equal(hovered.idle, '0', '悬停时行数据淡出')
+    assert.equal(hovered.acts, '1', '悬停时 更多 淡入')
+
+    // The head's pair: one box, one radius, one baseline, 8px apart, and the
+    // filter's first word on the title's own line.
+    const head = await page.evaluate(() => {
+      const box = (selector) => {
+        const el = document.querySelector(selector)
+        const r = el.getBoundingClientRect()
+        const s = getComputedStyle(el)
+        return {
+          left: r.left,
+          right: r.right,
+          top: r.top,
+          bottom: r.bottom,
+          height: r.height,
+          padding: s.padding,
+          radius: s.borderTopLeftRadius
+        }
+      }
+      const ink = (selector) => {
+        const el = document.querySelector(selector)
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        let node = walker.nextNode()
+        while (node && !node.textContent.trim()) node = walker.nextNode()
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        const r = range.getBoundingClientRect()
+        return { left: r.left, top: r.top, bottom: r.bottom }
+      }
+      return {
+        newBtn: box('.library-import'),
+        importBtn: box('.manuscript-import-button'),
+        newInk: ink('.library-import'),
+        importInk: ink('.manuscript-import-button'),
+        titleInk: ink('.library-title'),
+        filterInk: ink('.library-filter button'),
+        filterBox: box('.library-filter button'),
+        rowInk: box('.manuscript-row .library-paper-title')
+      }
+    })
+    const pairs = [
+      ['高', head.newBtn.height, head.importBtn.height],
+      ['内边距', head.newBtn.padding, head.importBtn.padding],
+      ['圆角', head.newBtn.radius, head.importBtn.radius],
+      ['顶', head.newBtn.top, head.importBtn.top],
+      ['底', head.newBtn.bottom, head.importBtn.bottom],
+      ['字顶', head.newInk.top, head.importInk.top]
+    ]
+    for (const [name, a, b] of pairs) assert.equal(a, b, `两个按钮的${name}不同：${a} vs ${b}`)
+    assert.ok(
+      Math.abs(head.importBtn.left - head.newBtn.right - 8) <= 0.5,
+      `两个按钮相距 ${(head.importBtn.left - head.newBtn.right).toFixed(1)}px，应为 8`
+    )
+    // 全部's word stands where the title and the first row's title do; its fill
+    // bleeds the 8px of its own padding into the page's margin.
+    assert.ok(
+      Math.abs(head.filterInk.left - head.titleInk.left) <= 1,
+      `筛选词左沿 ${head.filterInk.left}，标题左沿 ${head.titleInk.left}`
+    )
+    assert.ok(
+      Math.abs(head.rowInk.left - head.filterInk.left) <= 1,
+      `筛选词 ${head.filterInk.left}，行标题 ${head.rowInk.left}`
+    )
+    assert.ok(
+      Math.abs(head.filterBox.left - (head.filterInk.left - 8)) <= 1,
+      `筛选词的底色比字左出 ${(head.filterInk.left - head.filterBox.left).toFixed(1)}px，应为 8`
+    )
+  } catch (error) {
+    await shot(app, 'row-fill-fail')
     throw error
   }
 })

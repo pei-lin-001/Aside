@@ -1,4 +1,5 @@
 import { Conversation } from './Conversation'
+import { DragStrip } from './DragStrip'
 import { Icon } from './icons/Icon'
 import { InlineText } from './inlineRender'
 import { useChat } from './store'
@@ -40,6 +41,7 @@ export function ConversationView({
       placeholder="问点什么…"
       head={
         <header className="page-head">
+          <DragStrip />
           {!rail && (
             <button
               type="button"

@@ -33,10 +33,13 @@ node e2e/smoke.mjs  # 只启动一次、打印窗口状态；排查"起不来"�
   `backgroundThrottling`：窗口不出现、不抢键盘，但计时器、rAF、合成照常跑，测出来的时序和
   真窗口一致。
 - 构建产物在 `out-e2e/`（已 gitignore），**不碰** `out/`——那是 `pnpm dev` 正在用的。
-- 启动时 `reapLeftovers()` 会清掉上一次崩溃残留的进程。判据是纯函数
-  `leftoverTargets()`（`tests/e2eReap.test.mjs` 里测过）：进程是 Electron（或它的
-  Helper），且命令行带 `/tmp/aside-e2e` 下的 profile。用户正在用的应用和 `pnpm dev`
-  的实例两者都没有，所以永远不会被选中；也绝不用 `Electron`、`node` 这种宽泛的名字。
+- 启动时 `reapLeftovers()` 会清掉上一次崩溃残留的进程，**只清真正的遗孤**。判据是纯函数
+  `leftoverTargets()`（`tests/e2eReap.test.mjs` 里测过）：进程是 Electron 主进程、命令行带
+  `/tmp/aside-e2e` 下的 profile，且 **ppid 为 1**（启动它的测试进程死了，被 launchd 收养）；
+  它的 Helper 跟着一起清，ppid 为 1 的 Helper 也清。父进程还活着的一律不碰——那是别的
+  worker 正在跑的测试，所以两个人可以同时跑 e2e。用户正在用的应用和 `pnpm dev` 的实例
+  命令行里没有那个 profile，所以永远不会被选中；也绝不用 `Electron`、`node` 这种宽泛的名字。
+  列表来自 `pgrep -P 1 -lf /tmp/aside-e2e`（沙箱里 `ps` 被拒），再按 pid 取遗孤的子进程。
 - 每个场景在 `finally`/`t.after` 里关闭应用和假服务器；启动中途失败也会关掉已经起的那一半。
 
 ### 假模型

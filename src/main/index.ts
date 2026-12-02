@@ -965,6 +965,10 @@ app.whenReady().then(async () => {
   // e2e only: the native dialogs answer a queued path instead of opening on the
   // reader's screen, and the harness can read a file's exact bytes. Imported
   // dynamically so a shipped build contains no reference to it at all.
+  // The debug bridge (src/shared/debug.ts) exists only under ASIDE_E2E or
+  // ASIDE_DEBUG; the renderer asks once at boot and installs nothing otherwise.
+  ipcMain.handle('debug:enabled', () => E2E || process.env.ASIDE_DEBUG === '1')
+
   if (E2E) {
     const hooks = await import('./e2eWriting')
     hooks.installWritingHooks(ipcMain, dialog, shell, join(app.getPath('userData'), 'e2e-trash'))

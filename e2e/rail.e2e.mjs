@@ -60,8 +60,11 @@ async function seed(userData, folder) {
     addedAt: 3_000
   })
   // A finished paper with translation debt says so; a failure says why.
+  // Long enough to be cut in a 900px window: the row ellipsises the title, it
+  // never pushes the status and the actions out of the sheet.
   const debt = meta(DEBT, {
-    title: 'A Paper With Missing Translation',
+    title:
+      'Advancing Image Super-resolution Techniques in Remote Sensing: A Comprehensive Survey of Learning-based Methods and Open Problems',
     authors: ['Grace Hopper'],
     failedUnits: 2,
     pendingUnits: 3,
@@ -116,14 +119,15 @@ test('左栏入口：论文库打开中栏列表，点对话回到对话', async
   const { app, page } = await boot(t)
   try {
     await page.waitForFunction(
-      // Three type entries since 文稿 exists; all of them are places.
-      () => document.querySelectorAll('.rail-entry').length === 3,
+      // Two type entries: 论文库 and 文稿. Notes have no row here — the
+      // floating launcher is their only door.
+      () => document.querySelectorAll('.rail-entry').length === 2,
       undefined,
       { timeout: 10000 }
     )
-    // Both counts are data: three papers, no notes.
+    // The count is data: three papers.
     assert.match(await entry(page, '论文库').innerText(), /论文库\s*3/)
-    assert.match(await entry(page, '笔记').innerText(), /笔记\s*0/)
+    assert.equal(await entry(page, '笔记').count(), 0, '左栏不该再有「笔记」入口')
 
     await openLibrary(page, 3)
     assert.equal(await entry(page, '论文库').getAttribute('aria-current'), 'page')
@@ -144,24 +148,20 @@ test('左栏入口：论文库打开中栏列表，点对话回到对话', async
   }
 })
 
-test('笔记入口：打开面板到全部，再点关闭', async (t) => {
+test('笔记：左栏没有入口，只有右下角的启动钮', async (t) => {
   const { app, page } = await boot(t, { papers: false })
   try {
-    await entry(page, '笔记').click()
-    await page.waitForSelector('.note-panel.is-open', { timeout: 5000 })
-    await page.waitForFunction(
-      () =>
-        document.querySelector('.note-scope button[aria-pressed="true"]')?.textContent?.trim() ===
-        '全部',
-      undefined,
-      { timeout: 5000 }
-    )
-    assert.equal(await entry(page, '笔记').getAttribute('aria-pressed'), 'true')
+    // One door only: a rail row would be a second, and it only pressed this one.
+    assert.equal(await entry(page, '笔记').count(), 0, '左栏不该再有「笔记」入口')
 
-    // The sheet is the notebook's; the entry toggles it closed again.
-    await entry(page, '笔记').click()
+    await page.locator('.note-launch').click()
+    await page.waitForSelector('.note-panel.is-open', { timeout: 5000 })
+    assert.equal(await page.locator('.note-launch').getAttribute('aria-expanded'), 'true')
+
+    // The launcher toggles it closed again.
+    await page.locator('.note-launch').click()
     await gone(page, '.note-panel.is-open')
-    assert.equal(await entry(page, '笔记').getAttribute('aria-pressed'), 'false')
+    assert.equal(await page.locator('.note-launch').getAttribute('aria-expanded'), 'false')
   } catch (error) {
     console.log(await app.screenshot('rail-notes-fail'))
     throw error
@@ -323,6 +323,106 @@ test('空论文库：只有导入', async (t) => {
     )
   } catch (error) {
     console.log(await app.screenshot('rail-empty-fail'))
+    throw error
+  }
+})
+
+test('列表行：悬停填色与所在纸同心，右端状态与操作不重叠，长标题只截字', async (t) => {
+  const { app, page } = await boot(t)
+  try {
+    await entry(page, '论文库').click()
+    await page.waitForSelector('.library-row', { timeout: 10000 })
+    await page.waitForTimeout(300)
+
+    // A row's fill has to be inset from the sheet on every side by the same
+    // amount, with the corner the sheet's radius less that inset: a fill that
+    // reaches the sheet's edges (or sits square inside a rounded card) shows
+    // the card's own corner outside itself, which is what a reader sees as a
+    // grey band cut off by a white curve.
+    for (const width of [900, 1280, 1600]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.waitForFunction((next) => window.innerWidth === next, width, { timeout: 5000 })
+      await page.waitForTimeout(200)
+      const card = await page.evaluate(() => {
+        const sheet = document.querySelector('.library-sheet').getBoundingClientRect()
+        const rows = document.querySelectorAll('.library-row')
+        // The first row's top and the last row's bottom are the two places the
+        // sheet's own padding is visible; a middle row has rows, not paper,
+        // above and below it.
+        const first = rows[0].getBoundingClientRect()
+        const last = rows[rows.length - 1].getBoundingClientRect()
+        const row = rows[0].getBoundingClientRect()
+        const style = getComputedStyle(rows[0])
+        return {
+          inset: {
+            top: Math.round(first.top - sheet.top),
+            bottom: Math.round(sheet.bottom - last.bottom),
+            left: Math.round(row.left - sheet.left),
+            right: Math.round(sheet.right - row.right)
+          },
+          radius: parseFloat(style.borderTopLeftRadius),
+          sheetRadius: parseFloat(
+            getComputedStyle(document.querySelector('.library-sheet')).borderTopLeftRadius
+          )
+        }
+      })
+      // The last row's bottom is the sheet's padding, the first row's top is
+      // the same: the row's own box is the fill's box.
+      for (const [side, value] of Object.entries(card.inset)) {
+        assert.ok(
+          Math.abs(value - 4) <= 1,
+          `${width} 宽时行离纸的${side}是 ${value}px，四边应同为 4`
+        )
+      }
+      assert.ok(
+        Math.abs(card.radius - (card.sheetRadius - 4)) <= 0.5,
+        `${width} 宽时行圆角 ${card.radius}，纸圆角 ${card.sheetRadius}，应差 4（同心）`
+      )
+    }
+
+    // The row's right end is one slot: the status while it rests, the actions
+    // while it is hovered. The slot is never narrower than the actions, so a
+    // three-button row cannot cross into the words.
+    await page.setViewportSize({ width: 900, height: 800 })
+    await page.waitForTimeout(200)
+    // The widest state on the row: a failed paper carries three buttons, and
+    // its reason is free to be long.
+    const rest = await page.evaluate(
+      ([failedId, readyId]) => {
+        const row = document.querySelector(`.library-row[data-paper-id="${failedId}"]`)
+        const slot = row.querySelector('.library-tail').getBoundingClientRect()
+        const acts = row.querySelector('.library-row-acts').getBoundingClientRect()
+        const title = document.querySelector(
+          `.library-row[data-paper-id="${readyId}"] .library-paper-title .inline-text`
+        )
+        return {
+          slotWidth: Math.round(slot.width),
+          actsWidth: Math.round(acts.width),
+          idle: getComputedStyle(row.querySelector('.library-tail-idle')).opacity,
+          actsOpacity: getComputedStyle(row.querySelector('.library-row-acts')).opacity,
+          clipped: title.scrollWidth > title.clientWidth
+        }
+      },
+      [FAILED, DEBT]
+    )
+    assert.ok(rest.slotWidth >= rest.actsWidth, `槽位 ${rest.slotWidth} 比操作 ${rest.actsWidth} 窄`)
+    assert.equal(rest.idle, '1', '静止时状态在')
+    assert.equal(rest.actsOpacity, '0', '静止时操作不可见')
+    assert.ok(rest.clipped, '长标题在窄窗里被截断，而不是把右端挤出去')
+
+    await page.locator(`.library-row[data-paper-id="${FAILED}"] .library-main`).hover()
+    await page.waitForTimeout(250)
+    const hovered = await page.evaluate((id) => {
+      const row = document.querySelector(`.library-row[data-paper-id="${id}"]`)
+      return {
+        idle: getComputedStyle(row.querySelector('.library-tail-idle')).opacity,
+        acts: getComputedStyle(row.querySelector('.library-row-acts')).opacity
+      }
+    }, FAILED)
+    assert.equal(hovered.idle, '0', '悬停时状态淡出')
+    assert.equal(hovered.acts, '1', '悬停时操作淡入')
+  } catch (error) {
+    console.log(await app.screenshot('rail-row-fill-fail'))
     throw error
   }
 })

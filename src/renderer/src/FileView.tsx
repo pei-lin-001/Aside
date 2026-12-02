@@ -8,6 +8,7 @@ import { DocMarkdown } from './DocMarkdown'
 import { boundaryOf, sourceElements, spansFromDom } from './docSelection'
 import { docMarkers, mergeRanges, resolveSelection, type DocMark } from './docSource'
 import { Icon } from './icons/Icon'
+import { DragStrip } from './DragStrip'
 import { ImageView, type ImageSize } from './ImageView'
 import { clearJumpWash, flashSourceJump } from './jumpWash'
 import { codeLang, markdownFile } from './projectFiles'
@@ -439,6 +440,7 @@ export function FileView({
   return (
     <>
       <header className="page-head file-head">
+        <DragStrip />
         {!rail && (
           <button
             type="button"

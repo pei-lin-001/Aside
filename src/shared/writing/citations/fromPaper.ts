@@ -16,6 +16,7 @@
 import type { PaperMeta } from '../../paper.ts'
 import type { Reference } from '../schema/json.ts'
 import { parseAuthorLines } from './import.ts'
+import { cleanAuthorLines } from '../../paper.ts'
 
 export function paperToReference(meta: PaperMeta): Reference {
   // `PaperMeta` has no venue, so the journal type is the honest default: it
@@ -27,7 +28,10 @@ export function paperToReference(meta: PaperMeta): Reference {
   const title = (meta.title ?? '').trim() || titleFromFileName(meta.fileName)
   if (title) ref.title = title
 
-  const authors = parseAuthorLines(meta.authors ?? [])
+  // The library's lines carry the PDF's affiliation superscripts; a reference's
+  // author is a name, and the exported `.docx`, `.tex` and `.md` must not have
+  // a `<sup>` in them. Cleaning here covers every entry the picker inserts.
+  const authors = parseAuthorLines(cleanAuthorLines(meta.authors ?? []))
   if (authors.length) ref.author = authors
 
   if (typeof meta.year === 'number' && Number.isFinite(meta.year)) {

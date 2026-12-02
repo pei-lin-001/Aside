@@ -86,6 +86,13 @@ export function Composer({
   const [dropping, setDropping] = useState(false)
   const [viewing, setViewing] = useState<{ images: AttachmentRef[]; index: number } | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
+  const foot = useRef<HTMLDivElement>(null)
+  const picks = useRef<HTMLDivElement>(null)
+  // Whether the pickers fit their names in this composer's foot. Measured
+  // against the column the composer is in, not the window: a 1280px window
+  // holds a 630px conversation column and a 429px branch column beside it, and
+  // the preset's own name decides how much of the foot the row needs.
+  const [narrow, setNarrow] = useState(false)
   const ownerRef = useRef('')
   // The text as of the last render: a refused send puts its words back only if
   // the reader has not typed something newer in the meantime.
@@ -234,6 +241,60 @@ export function Composer({
   useLayoutEffect(() => {
     grow()
   }, [text])
+
+  // The names, or the glyphs alone — never a word cut down to one character.
+  useLayoutEffect(() => {
+    const footEl = foot.current
+    const row = picks.current
+    if (!footEl || !row) return
+    let alive = true
+    let queued = 0
+    const measure = () => {
+      queued = 0
+      // The row as it would be with every name showing: a hidden copy, out of
+      // the flow, read once and thrown away. Measuring the row on screen would
+      // mean un-narrowing it for a frame, and a reader dragging the column's
+      // grip would watch the words flicker.
+      const copy = row.cloneNode(true) as HTMLElement
+      copy.removeAttribute('data-narrow')
+      copy.style.cssText =
+        'position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;width:max-content'
+      footEl.append(copy)
+      const needed = copy.getBoundingClientRect().width
+      copy.remove()
+      // What the foot has left for the row: the paperclip, the disc, and the
+      // gaps the foot asks for (read from the cascade, not guessed here).
+      const attach = row.parentElement?.querySelector('.attach-button')
+      const send = footEl.querySelector('.send')
+      const gaps =
+        (row.parentElement
+          ? parseFloat(getComputedStyle(row.parentElement).columnGap) || 0
+          : 0) + (send ? parseFloat(getComputedStyle(footEl).columnGap) || 0 : 0)
+      const taken =
+        (attach?.getBoundingClientRect().width ?? 0) +
+        (send?.getBoundingClientRect().width ?? 0) +
+        gaps
+      if (alive) setNarrow(needed > footEl.clientWidth - taken)
+    }
+    const schedule = () => {
+      if (!queued) queued = window.requestAnimationFrame(measure)
+    }
+    // A model that declares no levels has no third picker, and one that answers
+    // late gains it: the row is watched as well as the foot.
+    const mutations = new MutationObserver(schedule)
+    mutations.observe(row, { childList: true, subtree: true, characterData: true })
+    const resize = new ResizeObserver(schedule)
+    resize.observe(footEl)
+    measure()
+    // A webfont that lands after the first paint changes every word's width.
+    void document.fonts?.ready.then(schedule).catch(() => undefined)
+    return () => {
+      alive = false
+      mutations.disconnect()
+      resize.disconnect()
+      if (queued) window.cancelAnimationFrame(queued)
+    }
+  }, [preset?.name, preset?.id, permission, thinking, showPermission, Boolean(gap)])
 
   const remove = (key: string) =>
     setAttachments((current) => current.filter((item) => item.key !== key))
@@ -409,7 +470,7 @@ export function Composer({
             }
           }}
         />
-        <div className="composer-foot">
+        <div className="composer-foot" ref={foot}>
           <div className="composer-left">
             <button
               type="button"
@@ -421,18 +482,19 @@ export function Composer({
               <Icon name="attach" />
             </button>
             {settings && settings.presets.length > 0 ? (
-              <div className="composer-picks">
+              <div
+                className="composer-picks"
+                ref={picks}
+                data-narrow={narrow ? 'true' : 'false'}
+              >
                 <Select
                   variant="quiet"
                   ariaLabel="这次回答使用哪个模型"
                   icon={<Icon name="sliders" size="sm" />}
-                  initial={(preset?.name || preset?.model || '模').slice(0, 1)}
-                  title={`模型：${preset?.name || preset?.model || '未选模型'}`}
+                  name={`模型：${preset?.name || preset?.model || '未选模型'}`}
                   value={preset?.id ?? ''}
                   options={settings.presets.map((item) => ({
                     value: item.id,
-                    // The trigger stays one word wide; the model is told apart in
-                    // the open menu, where there is room for it.
                     label: item.name || item.model,
                     ...(item.model ? { hint: item.model } : {})
                   }))}
@@ -455,8 +517,7 @@ export function Composer({
                     variant="quiet"
                     ariaLabel="权限模式"
                     icon={<Icon name="settings" size="sm" />}
-                    initial={PERMISSION_LABELS[permission].slice(0, 1)}
-                    title={`权限：${PERMISSION_LABELS[permission]}`}
+                    name={`权限：${PERMISSION_LABELS[permission]}`}
                     value={permission}
                     options={PERMISSION_MODES.map((mode) => ({
                       value: mode,

@@ -3,6 +3,7 @@ import { relativeStamp } from '../../shared/notes'
 import { sessionProjectId } from '../../shared/docRef'
 import type { Project, Session, SessionMeta } from '../../shared/types'
 import { Icon } from './icons/Icon'
+import { DragStrip } from './DragStrip'
 import { InlineText } from './inlineRender'
 import { inlinePlain } from './inlineText'
 import { askConfirm } from './Confirm'
@@ -13,7 +14,6 @@ import { Spinner } from './Spinner'
 import { generatingSessionIds } from './streamRuns'
 import { useChat } from './store'
 import { paperCount } from './papersList'
-import { useNoteCount, useNotesShown, toggleNotes } from './notePanel'
 import { PresenceList } from './PresenceList'
 import { Row } from './Row'
 
@@ -78,11 +78,12 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const setSettingsOpen = useChat((s) => s.setSettingsOpen)
   const papers = useChat((s) => s.papers)
   const viewKind = useChat((s) => s.view.kind)
+  // A paper open in the middle is a place inside the library (docs/model.md §四).
+  const inPaper = useChat((s) => Boolean(s.session?.paper))
+  const libraryHere = viewKind === 'library' || (inPaper && viewKind !== 'manuscripts' && viewKind !== 'manuscript')
   const showLibrary = useChat((s) => s.showLibrary)
   const showManuscripts = useChat((s) => s.showManuscripts)
   const manuscripts = useChat((s) => s.manuscripts)
-  const notes = useNoteCount()
-  const notesOpen = useNotesShown('all')
   const mac = window.api.platform === 'darwin'
   const [foldedProjects, setFoldedProjects] = useState<string[]>([])
   const [chatsOpen, setChatsOpen] = useState(() => localStorage.getItem(CHATS_KEY) !== 'closed')
@@ -105,10 +106,18 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
 
   // A chat whose project is gone is still readable; it falls back to the top list.
   const known = new Set(projects.map((project) => project.id))
-  const loose = sessions.filter((session) => !session.projectId || !known.has(session.projectId))
+  // A paper's or a manuscript's conversation belongs to it, not to the rail.
+  const listed = sessions.filter((session) => !session.paper && !session.manuscript)
+  const loose = listed.filter((session) => !session.projectId || !known.has(session.projectId))
 
   const row = (session: SessionMeta, nested: boolean) => {
     const title = session.title || '未命名的钻研'
+    // `is-active` is the conversation the right column is using: weight, no
+    // fill. `is-here` is the rail's one solid place, and it belongs to whatever
+    // the middle column is showing — a file belongs to its conversation, so only
+    // the two lists take the fill away from it (U16).
+    const here =
+      currentId === session.id && viewKind !== 'library' && viewKind !== 'manuscripts' && viewKind !== 'manuscript'
     return (
       // A conversation row is sorted by recency, so a new one, a delete or a
       // rename that moves it is a place change for everything below: `layout`
@@ -116,7 +125,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       // through `.row-in` and Row's own exit, the same as every other list.
       <Row key={session.id} layout>
         <div
-          className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
+          className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''} ${here ? 'is-here' : ''}`}
           data-session-id={session.id}
         >
           <button
@@ -213,7 +222,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
     void addProject()
   }
 
-  const chatsIn = (project: Project) => sessions.filter((session) => session.projectId === project.id)
+  const chatsIn = (project: Project) => listed.filter((session) => session.projectId === project.id)
 
   /**
    * A project owns its conversations: they are deleted with it. The folder on
@@ -230,6 +239,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
 
   return (
     <aside className={`rail ${mac ? 'rail-mac' : ''}`} inert={folded}>
+      <DragStrip />
       <div className="rail-head">
         <span className="rail-mark">旁问</span>
         <div className="rail-acts">
@@ -250,7 +260,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       <nav className="rail-nav" aria-label="入口">
         <button
           type="button"
-          className={`rail-entry${viewKind === 'library' ? ' is-active' : ''}`}
+          className={`rail-entry${libraryHere ? ' is-here' : ''}`}
           aria-label="论文库"
           aria-current={viewKind === 'library' ? 'page' : undefined}
           onClick={openLibrary}
@@ -261,18 +271,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         </button>
         <button
           type="button"
-          className={`rail-entry${notesOpen ? ' is-active' : ''}`}
-          aria-label="笔记"
-          aria-pressed={notesOpen}
-          onClick={() => toggleNotes('all')}
-        >
-          <Icon name="note" size="sm" />
-          <span className="rail-entry-label">笔记</span>
-          <span className="rail-entry-count">{notes}</span>
-        </button>
-        <button
-          type="button"
-          className={`rail-entry${viewKind === 'manuscripts' || viewKind === 'manuscript' ? ' is-active' : ''}`}
+          className={`rail-entry${viewKind === 'manuscripts' || viewKind === 'manuscript' ? ' is-here' : ''}`}
           aria-label="文稿"
           aria-current={
             viewKind === 'manuscripts' || viewKind === 'manuscript' ? 'page' : undefined

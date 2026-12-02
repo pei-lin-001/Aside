@@ -328,8 +328,9 @@ test(
         { timeout: 10000 }
       )
 
-      // The quoted manuscript is not the one on screen: the click has to open
-      // it (the reader was reading another draft) and land on the passage.
+      // Each manuscript keeps its own conversation: opening another draft does
+      // not carry 开题报告's question over, and coming back brings the quote
+      // with it.
       await page.locator('.manuscript-back').click()
       await page.waitForSelector('.manuscript-row', { timeout: 10000 })
       await page
@@ -340,12 +341,24 @@ test(
         undefined,
         { timeout: 15000 }
       )
-      await page.locator('.msg-quotes .quote-jump').first().click()
+      assert.equal(
+        await page.locator('.margin .msg-quotes').count(),
+        0,
+        '另一篇的对话里带着别篇的引文'
+      )
+      await page.locator('.manuscript-back').click()
+      await page.waitForSelector('.manuscript-row', { timeout: 10000 })
+      await page
+        .locator('.manuscript-row[data-manuscript-folder="开题报告"] .library-main')
+        .click()
       await page.waitForFunction(
         () => document.querySelector('.manuscript-head-title')?.textContent?.includes('开题报告'),
         undefined,
         { timeout: 15000 }
       )
+      // The quote came back with its conversation; clicking it lands on the
+      // words it names.
+      await page.locator('.msg-quotes .quote-jump').first().click()
       await page.waitForFunction(
         () => (window.getSelection()?.toString() ?? '').includes('本文提出了一种新的方法'),
         undefined,

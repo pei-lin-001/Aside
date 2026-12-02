@@ -203,8 +203,8 @@ test('900 宽：右栏让出 350 的中栏，选择条只剩完整可点的图�
     `三栏之和不是窗口：${JSON.stringify(widths)}`
   )
 
-  // Both composers at this width: the three pickers are glyph buttons, with
-  // the whole button and a hover title — no half-cut label.
+  // Both composers at this width: the three pickers are icon buttons, with
+  // the whole button and a hover name — no half-cut label.
   const chips = page.locator('.composer-page .composer-picks .select-quiet .select-button')
   await chips.first().waitFor({ timeout: 5000 })
   const count = await chips.count()
@@ -213,10 +213,12 @@ test('900 宽：右栏让出 350 的中栏，选择条只剩完整可点的图�
     const chip = chips.nth(index)
     const box = await chip.boundingBox()
     assert.ok(box && box.width >= 24 && box.height >= 24, `选择条按钮被压成 ${JSON.stringify(box)}`)
+    // Names come from HoverNames (data-name); a native title would show a second tip.
     assert.ok(
-      (await chip.getAttribute('title'))?.trim(),
-      `第 ${index + 1} 个选择条按钮没有 hover title`
+      (await chip.getAttribute('data-name'))?.trim(),
+      `第 ${index + 1} 个选择条按钮没有 data-name`
     )
+    assert.equal(await chip.getAttribute('title'), null, `第 ${index + 1} 个选择条按钮还有原生 title`)
     assert.equal((await chip.innerText()).trim(), '', '窄宽度下不应再显示半截文字')
   }
   const valuesHidden = await page
@@ -232,7 +234,8 @@ test('900 宽：右栏让出 350 的中栏，选择条只剩完整可点的图�
     const chip = marginChips.nth(index)
     const box = await chip.boundingBox()
     assert.ok(box && box.width >= 24 && box.height >= 24, `右栏选择条按钮被压成 ${JSON.stringify(box)}`)
-    assert.ok((await chip.getAttribute('title'))?.trim(), '右栏选择条按钮没有 hover title')
+    assert.ok((await chip.getAttribute('data-name'))?.trim(), '右栏选择条按钮没有 data-name')
+    assert.equal(await chip.getAttribute('title'), null, '右栏选择条按钮还有原生 title')
   }
   assert.equal(
     await page.locator('.margin .composer-picks .select-value').first().evaluate((el) => getComputedStyle(el).display),

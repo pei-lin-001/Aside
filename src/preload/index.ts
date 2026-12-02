@@ -80,6 +80,15 @@ const writing: WritingApi = {
   rewrite: (request) => ipcRenderer.invoke('writing:rewrite', request),
   cancelRewrite: (requestId: string) => ipcRenderer.send('writing:rewrite-cancel', requestId),
 
+  // references ---------------------------------------------------------------
+  // Three lookups, one per surface: a DOI, a Crossref title search, and the
+  // silent autofill after a library paper is cited. 取消 stops whichever one is
+  // running under that id; its pending call answers `canceled` on its own.
+  lookupReference: (request) => ipcRenderer.invoke('writing:reference-doi', request),
+  searchReferences: (request) => ipcRenderer.invoke('writing:reference-search', request),
+  fillReference: (request) => ipcRenderer.invoke('writing:reference-fill', request),
+  cancelReference: (requestId: string) => ipcRenderer.send('writing:reference-cancel', requestId),
+
   // import & history ---------------------------------------------------------
   // The dialog answers a path, the import reads it: two calls rather than one,
   // so a cancelled dialog is not an import that never finished, and a dropped
@@ -177,6 +186,15 @@ const api: Api = {
   },
   papers,
   writing,
+  // The debug bridge asks whether it may install (only under ASIDE_E2E /
+  // ASIDE_DEBUG); the local diagnostics log takes renderer entries (DiagEntry in
+  // src/shared/debug.ts — never any content).
+  debug: {
+    enabled: (): Promise<boolean> => ipcRenderer.invoke('debug:enabled')
+  },
+  diag: {
+    report: (entry: unknown) => ipcRenderer.send('diag:report', entry)
+  },
   // e2e only: the harness reads files and answers dialogs. Present in every
   // build because the preload cannot know, and harmless — the channels only
   // exist under ASIDE_E2E.

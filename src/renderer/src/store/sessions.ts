@@ -5,6 +5,7 @@ import * as tree from '../session'
 import { forgetSession, parkSession, runsOfSession, writeRunSession } from '../streamRuns'
 import { openFirst } from './boot'
 import { reportError, textNotice } from './notice'
+import { ownerOf } from './ownedConversation'
 import { cancelSessionSave, persist, savesSettled } from './persist'
 import type { SessionsSlice, SliceCreator, Store, StoreGet, StoreSet } from './types'
 
@@ -37,15 +38,19 @@ async function blankConversation(
   projectId: string | undefined
 ): Promise<string | null> {
   const state = get()
-  const inScope = (scope: string | undefined) => scope === projectId
+  const sameScope = (scope: string | undefined) => scope === projectId
+  // A document's conversation is listed with its document, never among the
+  // loose or project ones: two papers would otherwise share the one blank
+  // conversation, and a manuscript would reuse its project's.
+  const mine = (meta: Pick<Session, 'paper' | 'manuscript'>) => !ownerOf(meta)
   const listed = new Set(state.sessions.map((meta) => meta.id))
   const order = state.sessions
-    .filter((meta) => inScope(meta.projectId) && !meta.doc)
+    .filter((meta) => mine(meta) && sameScope(meta.projectId) && !meta.doc)
     .map((meta) => meta.id)
   const open = state.session
   // The open slot can name a conversation that was just deleted (the last row
   // removed, a project removed under it): only a listed one is a candidate.
-  if (open && listed.has(open.id) && inScope(sessionProjectId(open)) && !open.doc)
+  if (open && mine(open) && listed.has(open.id) && sameScope(sessionProjectId(open)) && !open.doc)
     order.unshift(open.id)
 
   let notes: NoteSummary[] | null = null
@@ -103,6 +108,10 @@ async function dropLeftBehind(
     return
   }
   if (get().session?.id === previous.id) return
+  // A document's conversation belongs to that document: it is written when the
+  // reader first asks something, and nothing in it can be "left behind"
+  // meanwhile.
+  if (ownerOf(previous)) return
   // A save still queued would write the file back after the delete.
   cancelPendingOpen(previous.id)
   cancelSessionSave(previous.id)
@@ -276,9 +285,13 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     const before = get()
     // Already there: reloading the file would drop the frames still in memory.
     if (before.session?.id === id) {
-      // The library is a column opened beside this conversation, not another
-      // conversation: asking for this one again is the way back to it.
-      if (before.view.kind === 'library' && !options?.keepMiddle)
+      // The library and the manuscript list are columns opened beside this
+      // conversation, not other conversations: asking for this one again is the
+      // way back to it.
+      if (
+        (before.view.kind === 'library' || before.view.kind === 'manuscripts') &&
+        !options?.keepMiddle
+      )
         set({ view: { kind: 'conversation' } })
       get().updateSettings({ activeSessionId: id })
       return true
@@ -331,14 +344,14 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       const live = { ...(currentParked.liveSessions ?? now.liveSessions) }
       const nowAdopted = live[id]
       if (nowAdopted) delete live[id]
+      const shown = nowAdopted ?? session
       set({
         ...currentParked,
-        session: nowAdopted ?? session,
+        session: shown,
         liveSessions: live,
         focusThreadId: null,
         quickOpen: false
       })
-      const shown = nowAdopted ?? session
       // The middle column follows the project, not the conversation: a switch
       // inside it keeps the file, leaving it closes or restores one. Only then
       // is a quote's jump measured against what is actually on screen — unless
