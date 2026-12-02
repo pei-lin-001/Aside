@@ -8,6 +8,7 @@ import {
   SELECTION_OVERLAYS,
   STATE_FAMILIES,
   cellId,
+  dragEmptyRangeReason,
   dragUnreachableReason,
   enumerateCells,
   overlayUnreachableReason,
@@ -155,6 +156,30 @@ test('原因说的是具体事实：行没有、浮层打不开、把手不在�
   const absent = dragUnreachableReason('note-panel-head', false)
   assert.match(absent, /页面上没有 \.note-head/)
   assert.equal(dragUnreachableReason('没有这个把手', false), '不认识的拖动把手 没有这个把手')
+})
+
+test('可调范围为空：把手的 aria-valuemin = aria-valuemax，原因写实测值，不说拖动坏了', () => {
+  // 900px with the rail open is the case that produced 16 failed cells: the
+  // middle column and the right column add up to the window, so `clampWidth`
+  // pins both ends to 330 and the handle cannot move either way.
+  const empty = dragEmptyRangeReason('right-pane-grip', { min: 330, max: 330, windowWidth: 900 })
+  assert.match(empty, /\.margin-grip/)
+  assert.match(empty, /可调范围为空/)
+  assert.match(empty, /aria-valuemin = aria-valuemax = 330/)
+  assert.match(empty, /窗口 900 宽没有加宽的余地/)
+  // The numbers are the element's own: a different width reads differently.
+  assert.match(
+    dragEmptyRangeReason('right-pane-grip', { min: 224, max: 224, windowWidth: 900 }),
+    /aria-valuemin = aria-valuemax = 224/
+  )
+  // A round and a half-pixel layout both come out as pixels a person can check.
+  assert.match(
+    dragEmptyRangeReason('right-pane-grip', { min: 329.6, max: 329.6, windowWidth: 899 }),
+    /aria-valuemin = aria-valuemax = 330/
+  )
+  // Without a width the reason still names the two ends; it never invents one.
+  assert.match(dragEmptyRangeReason('right-pane-grip', { min: 330, max: 330 }), /可调范围为空/)
+  assert.doesNotMatch(dragEmptyRangeReason('right-pane-grip', { min: 330, max: 330 }), /undefined|NaN/)
 })
 
 test('每个拖动把手都有地标：planAct 只能按地标取点', () => {

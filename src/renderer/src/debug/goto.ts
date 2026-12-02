@@ -55,6 +55,27 @@ function press(selector: string): HTMLElement {
   return found
 }
 
+/**
+ * A press in the page's own text, at the first line of `block`.
+ *
+ * Only the caret is meant: ProseMirror places the selection on `mousedown`, so
+ * this is the reader's click reduced to the one event the editor reads. Nothing
+ * is typed and no document changes. It is synthetic because `goto` runs inside
+ * the page — real pointer input is the driver's (`planAct`).
+ */
+function pressInText(block: HTMLElement): void {
+  const box = block.getBoundingClientRect()
+  const at = {
+    x: Math.round(Math.max(box.left, 0) + 12),
+    y: Math.round(Math.max(box.top, 0) + Math.min(box.height / 2, 8))
+  }
+  const base = { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, button: 0 }
+  block.dispatchEvent(new PointerEvent('pointerdown', { ...base, pointerId: 1, isPrimary: true }))
+  block.dispatchEvent(new MouseEvent('mousedown', base))
+  block.dispatchEvent(new PointerEvent('pointerup', { ...base, pointerId: 1, isPrimary: true }))
+  block.dispatchEvent(new MouseEvent('mouseup', base))
+}
+
 /** The button whose own words are `label`, inside `scope`. */
 function pressText(scope: string, label: string): void {
   const found = [...document.querySelectorAll<HTMLElement>(`${scope} button`)].find(
@@ -174,6 +195,40 @@ function pressTab(tab: SettingsTab): void {
 // --- overlays --------------------------------------------------------------
 
 /**
+ * Puts the caret in the manuscript's body before a door that needs it there.
+ *
+ * 引用文献 sits in the toolbar everywhere, and the editor disables it while the
+ * caret is on the title line — a title holds words, not objects (`inTitle` in
+ * `writing/editor/index.ts`). A page whose caret opens on the title (an untitled
+ * manuscript, the one 新建文稿 writes) therefore has the button, disabled, and a
+ * `click()` on a disabled button does nothing: the picker never appears and the
+ * wait times out as if the door were missing.
+ *
+ * The setup is the reader's own — a click on the first line of body text — and
+ * it only moves the caret: the document is untouched. A page with no body block
+ * after the title has nowhere for a citation to go, and that is said out loud
+ * instead of waiting 15 s for a sheet that cannot open.
+ */
+async function caretInBody(): Promise<void> {
+  const button = document.querySelector<HTMLElement>('.we-bar-button[aria-label="引用文献"]')
+  if (!button || !(button as HTMLButtonElement).disabled) return
+  const body = [...document.querySelectorAll<HTMLElement>('.we-prose > *')].find(
+    (block) => !block.classList.contains('manuscript-title')
+  )
+  if (!body)
+    throw new Error('goto: 文稿只有标题行，正文里没有可以插入引用的位置（标题行上引用是禁用的）')
+  pressInText(body)
+  try {
+    await waitFor('the caret to leave the title', () => !(button as HTMLButtonElement).disabled, 5_000)
+  } catch {
+    // A button that stays disabled in the body is no caret problem: the editor
+    // disables it when it has no picker at all (`setInsertCommands`), and that
+    // must read as its own fact rather than as a sheet that never opened.
+    throw new Error('goto: 引用文献按钮在正文里仍然禁用，编辑器没有接 pickReference')
+  }
+}
+
+/**
  * The opener of each overlay and what it puts on screen.
  *
  * The opener is the control the reader presses — the same handler, the same
@@ -186,11 +241,18 @@ function pressTab(tab: SettingsTab): void {
  * is the 「更多」 button of a manuscript row (`ManuscriptsView.tsx`), and both are
  * the same surface to the snapshot. The first one on screen is pressed; none on
  * screen is an error naming all of them.
+ *
+ * `before` is the reader's own setup for a door that is only offered somewhere
+ * else on the page — the caret, never the document. It runs before the press.
  */
-const OPENERS: Record<OverlayId, { openers: string[]; ready: string }> = {
+const OPENERS: Record<OverlayId, { openers: string[]; ready: string; before?: () => Promise<void> }> = {
   exportMenu: { openers: ['.manuscript-export'], ready: '.manuscript-export-menu' },
   historyPanel: { openers: ['.manuscript-history'], ready: '.history-panel' },
-  referencePicker: { openers: ['.we-bar-button[aria-label="引用文献"]'], ready: '.reference-sheet' },
+  referencePicker: {
+    openers: ['.we-bar-button[aria-label="引用文献"]'],
+    ready: '.reference-sheet',
+    before: caretInBody
+  },
   toolbarMore: { openers: ['.we-bar-more button'], ready: '.we-menu-more' },
   styleMenu: { openers: ['.we-bar-style-button'], ready: '.we-menu-style' },
   rowMenu: {
@@ -216,6 +278,7 @@ export async function openOverlay(overlay: OverlayId): Promise<void> {
     throw new Error('goto: quotePick needs a selection; use selectText and planAct')
   }
   if (!visibleBySelector(plan.ready)) {
+    if (plan.before) await plan.before()
     const opener = plan.openers.find((selector) => document.querySelector(selector))
     if (!opener) throw new Error(`goto: 页面上没有可以打开 ${overlay} 的控件（${plan.openers.join(' / ')}）`)
     press(opener)

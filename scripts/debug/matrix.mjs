@@ -447,6 +447,29 @@ export function dragUnreachableReason(handle, onScreen) {
 }
 
 /**
+ * The reason a drag cell reached nothing because the handle has no room.
+ *
+ * A separator says the range it can be moved through (`aria-valuemin` /
+ * `aria-valuemax`, written by `Margin.tsx`), and a range whose ends are equal is
+ * a handle that cannot move — not a handle whose drag failed. At 900px with the
+ * rail open the middle column and the right column add up to the window, so the
+ * right column's range collapses to its own floor: the cell is unreachable, and
+ * the numbers in the reason are the ones the element reported.
+ *
+ * A handle without the range attributes (the notebook's title bar) answers
+ * `null` for both ends and never comes here: for those, a drag that did not move
+ * anything is still a failure.
+ */
+export function dragEmptyRangeReason(handle, { min, max, windowWidth } = {}) {
+  const spec = DRAG_HANDLES[handle]
+  const name = spec ? `${spec.css}（${spec.note}）` : handle
+  const why = Number.isFinite(windowWidth)
+    ? `窗口 ${Math.round(windowWidth)} 宽没有加宽的余地`
+    : '窗口没有加宽的余地'
+  return `${name}的可调范围为空：aria-valuemin = aria-valuemax = ${Math.round(min)}（${why}）`
+}
+
+/**
  * What the page itself says when the landmark a cell needs is missing.
  *
  * The paper view says 「PDF 读不出来：文件可能已损坏」 in its own words, and a

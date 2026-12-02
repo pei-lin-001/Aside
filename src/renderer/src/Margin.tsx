@@ -174,30 +174,42 @@ export function Margin() {
   // A width remembered from a wider window must not squeeze the main column.
   // The rail is subtracted too: at 900px a 220px rail plus a 350px conversation
   // leaves the right column 330, not the 420 the window alone would allow.
+  //
+  // The range is a value of its own, not only a limit inside the clamp: the
+  // handle is a separator, and a separator has to say what it can be moved to
+  // (`aria-valuemin` / `aria-valuemax`). At 900px with the rail open the window
+  // leaves the column no room at all, so the range collapses to a single width
+  // — a fact a person can read off the element, and one the drag tour's cell
+  // reports instead of calling an unmoving handle a failure.
+  const widthRange = useCallback(() => {
+    // A manuscript may go below the conversation floor to keep the page.
+    const manuscript = view.kind === 'manuscript'
+    const reserve = manuscript || view.kind === 'file' ? FILE_RESERVE : CONVERSATION_RESERVE
+    let room = window.innerWidth - railWidth(railOpen) - reserve
+    // A manuscript first asks for the same slab a file does, so a wide window
+    // reads exactly as it did. Only when that is not enough for the column to
+    // keep its own floor does the page come first: the column shrinks below
+    // `MIN` so the sheet keeps `PAGE_RESERVE` — 400px of paper plus the
+    // scroller's padding. At 900 with the rail open that turns a 330px column
+    // holding a clipped 648px sheet into a 224px column holding a readable one.
+    const floor = manuscript ? COLUMN_MIN : MIN
+    if (manuscript && room < floor) {
+      room = window.innerWidth - railWidth(railOpen) - PAGE_RESERVE
+    }
+    return { min: floor, max: Math.max(floor, Math.min(MAX, Math.max(floor, room))) }
+  }, [view.kind, railOpen])
   const clampWidth = useCallback(
     (value: number) => {
-      // A manuscript may go below the conversation floor to keep the page.
-      const manuscript = view.kind === 'manuscript'
-      const reserve = manuscript || view.kind === 'file' ? FILE_RESERVE : CONVERSATION_RESERVE
-      let room = window.innerWidth - railWidth(railOpen) - reserve
-      // A manuscript first asks for the same slab a file does, so a wide window
-      // reads exactly as it did. Only when that is not enough for the column to
-      // keep its own floor does the page come first: the column shrinks below
-      // `MIN` so the sheet keeps `PAGE_RESERVE` — 400px of paper plus the
-      // scroller's padding. At 900 with the rail open that turns a 330px column
-      // holding a clipped 648px sheet into a 224px column holding a readable one.
-      const floor = manuscript ? COLUMN_MIN : MIN
-      if (manuscript && room < floor) {
-        room = window.innerWidth - railWidth(railOpen) - PAGE_RESERVE
-      }
-      return Math.max(floor, Math.min(value, MAX, Math.max(floor, room)))
+      const range = widthRange()
+      return Math.max(range.min, Math.min(value, range.max))
     },
-    [view.kind, railOpen]
+    [widthRange]
   )
   const [width, setWidth] = useState(() => {
     const stored = Number(localStorage.getItem('marginWidth'))
     return clampWidth(Number.isFinite(stored) && stored > 0 ? stored : 430)
   })
+  const [range, setRange] = useState(() => widthRange())
   const [openInherited, setOpenInherited] = useState(false)
   const [treeOpen, setTreeOpen] = useState(false)
   const dragging = useRef(false)
@@ -221,13 +233,20 @@ export function Margin() {
   // The window, the rail and the view can take room away after the width was
   // chosen; the column shrinks with them, up to the window's own limit, never
   // below MIN. `clampWidth` changes when the rail folds, so unfolding it at a
-  // narrow window clamps an already-open column on the same pass.
+  // narrow window clamps an already-open column on the same pass. The range is
+  // written on the same pass: a resize that leaves the width alone still moves
+  // the handle's bounds, and an element whose limits are a frame behind its
+  // drag is an element that lies.
   useEffect(() => {
-    const fit = () => setWidth((current) => clampWidth(current))
+    const fit = () => {
+      const next = widthRange()
+      setWidth((current) => Math.max(next.min, Math.min(current, next.max)))
+      setRange(next)
+    }
     fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
-  }, [clampWidth])
+  }, [widthRange])
 
   useEffect(() => {
     setOpenInherited(false)
@@ -316,7 +335,9 @@ export function Margin() {
     </>
   )
 
-  // The width handle belongs to whichever layer is showing.
+  // The width handle belongs to whichever layer is showing. Its `aria-value*`
+  // are pixels, the unit the column is laid out in: the reader's own width, and
+  // the two ends the window and the middle column leave it.
   const grip = (
     <div
       className="margin-grip"
@@ -324,6 +345,9 @@ export function Margin() {
       role="separator"
       aria-orientation="vertical"
       aria-label="调整右栏宽度"
+      aria-valuemin={Math.round(range.min)}
+      aria-valuemax={Math.round(range.max)}
+      aria-valuenow={Math.round(width)}
       onPointerDown={(event) => {
         dragging.current = true
         event.currentTarget.setPointerCapture(event.pointerId)

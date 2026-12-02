@@ -353,7 +353,7 @@ export async function launchApp({
       const closing = child.close().catch(() => undefined)
       const settled = await Promise.race([
         closing.then(() => true),
-        new Promise((resolve) => setTimeout(() => resolve(false), 8000))
+        new Promise((resolve) => setTimeout(() => resolve(false), 8000)) // time-is-the-subject: 关闭的期限，过了就杀进程，不是等页面
       ])
       if (!settled) {
         console.log(`[harness] ${label}: 关闭没有返回，杀掉进程`)

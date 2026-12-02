@@ -30,6 +30,7 @@ import {
   SELECTION_OVERLAYS,
   STATE_FAMILIES,
   cellId,
+  dragEmptyRangeReason,
   dragUnreachableReason,
   enumerateCells,
   overlayUnreachableReason,
@@ -192,6 +193,35 @@ async function factsFor(entry, meta, facts) {
  * input the driver could not send) is an error, because the thing exists.
  */
 const isMissingTarget = (message) => /is not on screen|has no button|页面上没有/.test(String(message))
+
+/**
+ * The range a separator handle says it can move in, read off the element.
+ *
+ * `aria-valuemin` / `aria-valuemax` are the element's own answer to 「how far can
+ * this go」 (`Margin.tsx` writes them from the same clamp the drag applies), so a
+ * cell that could not move the handle asks the handle instead of guessing. A
+ * handle without them (the notebook's title bar, a pane with no range) answers
+ * `null`: no attributes is not an empty range, and the failure stands.
+ */
+async function readHandleRange(meta, record, css) {
+  const read = await step(meta, record, {
+    cmd: 'eval',
+    js: `(() => {
+      const handle = document.querySelector(${JSON.stringify(css)})
+      if (!handle) return null
+      const read = (name) => {
+        const value = Number(handle.getAttribute(name))
+        return handle.hasAttribute(name) && Number.isFinite(value) ? value : null
+      }
+      const min = read('aria-valuemin')
+      const max = read('aria-valuemax')
+      if (min === null || max === null) return null
+      return { min, max, windowWidth: window.innerWidth }
+    })()`
+  })
+  if (!read.ok) throw new Error(read.error)
+  return read.data ?? null
+}
 
 /** The chip's box, for the overlay reached by selecting text. */
 const CHIP_JS = `(() => {
@@ -681,10 +711,20 @@ async function runCell(meta, entry, { audit, shotsDir, facts }) {
         return finish(record, 'unreachable', {
           reason: `拖动没有送到 ${handle.css}：${record.dragSkipped ?? '计划点被挡，没有说明'}`
         })
-      if (!moved)
+      if (!moved) {
+        // Nothing moved either way. Before calling that a failure, read the
+        // handle's own range: a separator whose `aria-valuemin` equals its
+        // `aria-valuemax` has no room to move in, which is a fact about the
+        // window rather than a broken drag. A handle without the attributes (the
+        // notebook's title bar) answers null here and keeps the failure below.
+        const range = await readHandleRange(meta, record, handle.css)
+        if (range) record.handleRange = range
+        if (range && range.min === range.max)
+          return finish(record, 'unreachable', { reason: dragEmptyRangeReason(state.handle, range) })
         return finish(record, 'error', {
-          reason: `把 ${handle.css} 拖了 (${record.drag.dx}, ${record.drag.dy})，${handle.witness} 的盒子没有动：${JSON.stringify({ from: record.drag.from, to: record.drag.to })}`
+          reason: `把 ${handle.css} 拖了 (${record.drag.dx}, ${record.drag.dy})，${handle.witness} 的盒子没有动：${JSON.stringify({ from: record.drag.from, to: record.drag.to })}${range ? `；把手的 aria-valuemin / aria-valuemax 是 ${range.min} / ${range.max}` : ''}`
         })
+      }
     }
 
     // The audit's rules are 「no visible control is covered / misnamed / out of
