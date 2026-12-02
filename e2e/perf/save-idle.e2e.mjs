@@ -257,7 +257,9 @@ test('每种操作停手 2 秒内回到已保存，静止期间不再触发 onCh
     await writes.sync()
     const before = writes.times.length
     await page.evaluate(() => window.__saveIdle.reset())
-    await page.waitForTimeout(2000)
+    // The 2 s of stillness is the thing being measured: a shorter window would
+    // not be the invariant this test is about.
+    await page.waitForTimeout(2000) // time-is-the-subject: 静止的这 2 秒就是被测的窗口，短于它就证明不了「不回来了」
     const probe = await page.evaluate(() => ({
       flips: window.__saveIdle.flips,
       changes: window.__saveIdle.changes,
@@ -298,8 +300,8 @@ test('每种操作停手 2 秒内回到已保存，静止期间不再触发 onCh
       )
       assert.equal(saving, false, `${label}：这个只看不改的操作让头部进了保存中`)
     }
-    // The probe samples the document object on a timer; a synchronous edit can
-    // land between two samples. Give it a few cycles before reading — for a
+    // The probe samples the document object on a 20 ms timer; a synchronous edit
+    // can land between two samples. Give it a few cycles before reading — for a
     // look-only action the wait is also what proves the zero: a change would
     // have left the header in `saving` before the debounce could hide it.
     if (changes !== undefined && changes > 0) {
@@ -307,7 +309,9 @@ test('每种操作停手 2 秒内回到已保存，静止期间不再触发 onCh
         .waitForFunction((count) => window.__saveIdle.changes >= count, changes, { timeout: 2000 })
         .catch(() => undefined)
     }
-    await page.waitForTimeout(150)
+    // The sampling window is the subject: "no further change" is only visible as
+    // several probe samples that saw nothing, so this is time, not a page state.
+    await page.waitForTimeout(150) // time-is-the-subject: 探针每 20ms 采一次，要放它几个周期，「没有多出来的变化」才是可观测的
     const seen = await page.evaluate(() => window.__saveIdle.changes)
     if (changes !== undefined)
       assert.equal(seen, changes, `${label}：文档变了 ${seen} 次（应为 ${changes} 次）`)

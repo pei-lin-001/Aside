@@ -32,7 +32,7 @@ import {
   writeSettings
 } from '../fixtures.mjs'
 import { makeFolder, writeManuscript } from '../../scripts/e2eWriting.mjs'
-import { launchApp } from '../harness.mjs'
+import { launchApp, settle, waitUntil } from '../harness.mjs'
 
 const TITLE = { type: 'title', content: [{ type: 'text', text: '开题报告' }] }
 const heading = (text, level = 1, attrs = {}) => ({
@@ -93,7 +93,9 @@ async function openManuscript(page, folder) {
   await page.waitForSelector('.manuscript-row', { timeout: 10000 })
   await page.locator(`.manuscript-row[data-manuscript-folder="${folder}"] .library-main`).click()
   await page.waitForSelector('.we-prose', { timeout: 10000 })
-  await page.waitForTimeout(400)
+  // The sheet is drawn before the document inside it is read: the page's own
+  // quiet is that read landing, not a guess at how long it takes.
+  await settle(page)
 }
 
 /** The blocks on the page, as the reader sees them. */
@@ -132,7 +134,9 @@ async function caretIn(page, selector, offset) {
   }, { selector, at: offset })
   assert.ok(point, '这一段里没有文字节点')
   await page.mouse.click(point.x, point.y)
-  await page.waitForTimeout(150)
+  // The press sets the caret; the offset below is only worth correcting once
+  // the page has stopped, which is what the click's own update settles into.
+  await settle(page)
   const actual = await page.evaluate(() => window.getSelection()?.anchorOffset ?? -1)
   const gap = offset - actual
   for (let step = 0; step < Math.abs(gap); step += 1) {
@@ -143,21 +147,32 @@ async function caretIn(page, selector, offset) {
   })
 }
 
-/** Waits for a save that carries `check`, then returns the parsed file. */
+/**
+ * Waits for a save that carries `check`, then returns the parsed file.
+ *
+ * The file is the fact, so the wait is a poll of the file rather than a sleep
+ * followed by the assumption that the debounce is over. `last` is kept for the
+ * failure message: what the disk said the last time it could be parsed.
+ */
 async function savedDocument(app, folder, check, timeout = 10000) {
   const path = join(app.seed.project, '文稿', folder, 'document.json')
-  const deadline = Date.now() + timeout
   let last = ''
-  for (;;) {
-    try {
-      last = await readFile(path, 'utf8')
-      const file = JSON.parse(last)
-      if (check(file)) return file
-    } catch {
-      // A save in flight can leave the file unreadable for a moment.
-    }
-    if (Date.now() > deadline) throw new Error(`document.json 不符合预期：${last.slice(0, 700)}`)
-    await new Promise((resolve) => setTimeout(resolve, 120))
+  try {
+    return await waitUntil(
+      async () => {
+        try {
+          last = await readFile(path, 'utf8')
+          const file = JSON.parse(last)
+          return check(file) ? file : null
+        } catch {
+          // A save in flight can leave the file unreadable for a moment.
+          return null
+        }
+      },
+      { timeoutMs: timeout, intervalMs: 120, what: `文稿 ${folder} 落盘` }
+    )
+  } catch {
+    throw new Error(`document.json 不符合预期：${last.slice(0, 700)}`)
   }
 }
 
@@ -408,7 +423,9 @@ test('全部接受与逐条接受结果相同，一次撤销回到整条建议',
     }
     await page.waitForSelector('.we-menu-review:not([hidden])', { timeout: 5000 })
     await page.locator('.we-menu-review .we-review-head .we-review-action.is-accept').click()
-    await page.waitForTimeout(800)
+    // 全部接受 is one transaction and the save it schedules; both are in flight
+    // until the page is quiet, so that is what the marks are read after.
+    await settle(page)
 
     assert.equal(
       await page.locator('.we-prose .suggestion-insert, .we-prose .suggestion-delete').count(),
@@ -435,7 +452,9 @@ test('全部接受与逐条接受结果相同，一次撤销回到整条建议',
     // One ⌘Z takes the whole decision back, and the proposal is still there.
     await page.locator('.we-prose p').first().click()
     await page.keyboard.press('Meta+z')
-    await page.waitForTimeout(800)
+    // The undo is a transaction of its own, and the save it schedules is in
+    // flight: settle waits for the document and the header alike.
+    await settle(page)
     const back = await page.evaluate(() => ({
       insert: document.querySelectorAll('.we-prose .suggestion-insert').length,
       delete: document.querySelectorAll('.we-prose .suggestion-delete').length
@@ -464,7 +483,8 @@ test('标题里手写的「第一章」不会被再编一次号', { timeout: 90_
 
     await caretIn(page, '.we-prose h2', 0)
     await page.keyboard.type('第一章 ')
-    await page.waitForTimeout(400)
+    // Un-numbering the heading is an appended transaction of the same keystroke.
+    await settle(page)
 
     assert.equal(await page.locator('.we-prose h2').first().innerText(), '第一章 研究内容')
     assert.equal(
@@ -504,7 +524,9 @@ test('900 宽右栏开着时，纸面保住最小宽度、不被裁', { timeout:
       BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height)
     }, { width: 900, height: 700 })
     await page.waitForFunction(() => window.innerWidth === 900, undefined, { timeout: 10000 })
-    await page.waitForTimeout(800)
+    // The columns re-clamp over a transition; settle waits for the boxes to stop
+    // moving, so the widths below are the ones the reader ends up with.
+    await settle(page)
 
     const widths = await page.evaluate(() => {
       const width = (selector) => Math.round(document.querySelector(selector)?.getBoundingClientRect().width ?? -1)

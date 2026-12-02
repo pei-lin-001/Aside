@@ -32,7 +32,7 @@ import {
   writeSettings
 } from '../fixtures.mjs'
 import { makeFolder, writeManuscript } from '../../scripts/e2eWriting.mjs'
-import { launchApp } from '../harness.mjs'
+import { launchApp, waitUntil } from '../harness.mjs'
 import { manuscriptDocument, manuscriptReferences } from './fixtures.mjs'
 
 const LONG = manuscriptDocument({ chars: 60_000, sections: 32, suggestions: 60, seed: 7 })
@@ -105,19 +105,30 @@ async function barAction(page, name) {
   await page.locator('.we-menu-more .we-menu-item', { hasText: name }).click({ timeout: 5000 })
 }
 
-/** Waits until a file satisfies `check`, then returns its text. */
+/**
+ * Waits until a file satisfies `check`, then returns its text.
+ *
+ * The file on disk is the fact a save is proved by, so this polls it rather than
+ * sleeping and assuming the debounce is over. `last` keeps what the disk said on
+ * the last attempt, for the failure message.
+ */
 async function waitForFile(path, check, timeout = 10_000) {
-  const deadline = Date.now() + timeout
   let last = ''
-  for (;;) {
-    try {
-      last = await readFile(path, 'utf8')
-      if (check(last)) return last
-    } catch {
-      // A save in flight can leave the file unreadable for a moment.
-    }
-    if (Date.now() > deadline) throw new Error(`文件没有更新：${last.slice(0, 500)}`)
-    await new Promise((resolve) => setTimeout(resolve, 120))
+  try {
+    return await waitUntil(
+      async () => {
+        try {
+          last = await readFile(path, 'utf8')
+          return check(last) ? last : null
+        } catch {
+          // A save in flight can leave the file unreadable for a moment.
+          return null
+        }
+      },
+      { timeoutMs: timeout, intervalMs: 120, what: `${path} 更新` }
+    )
+  } catch {
+    throw new Error(`文件没有更新：${last.slice(0, 500)}`)
   }
 }
 
@@ -277,15 +288,10 @@ test('241 块以上的长文稿：每一种跳转都把目标放回视口', { ti
     await locate.waitFor({ timeout: 30_000 })
 
     // Away from the passage, then 定位: a count is not a place, the button is.
-    await page.evaluate(() => {
-      const sheet = document.querySelector('.we-scroll')
-      if (!sheet) return
-      const behavior = sheet.style.scrollBehavior
-      sheet.style.scrollBehavior = 'auto'
-      sheet.scrollTop = 0
-      sheet.style.scrollBehavior = behavior
-    })
-    await page.waitForTimeout(400)
+    // Back to the top and wait for the sheet's height to stop moving — the blocks
+    // that left the viewport hand their real height back to an estimate over a
+    // few frames, and 定位 scrolls against whatever the sheet is by then.
+    await settleAt(page, true)
     await locate.click({ timeout: 5000 })
     await page.waitForFunction(
       (text) => {

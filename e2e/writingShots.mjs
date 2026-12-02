@@ -513,7 +513,7 @@ async function polish(theme) {
     await page.waitForSelector('.rewrite-run', { timeout: 5000 })
     // time-is-the-subject: 取样改写跑到一半的那一帧；页面这时候本来就不静止（请求在飞、
     // 转圈在转），等静止就是等改写结束，拍到的是结果而不是「正在改写」。
-    await page.waitForTimeout(400)
+    await page.waitForTimeout(400) // time-is-the-subject: 改写中途的那一帧就是这张图要拍的东西
     await shot(app, `ui-rewrite-running-${theme}`)
     await page.waitForFunction(() => !document.querySelector('.rewrite-run'), undefined, {
       timeout: 25000

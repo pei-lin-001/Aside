@@ -49,7 +49,7 @@ import { dirname } from 'node:path'
 import { cpus, loadavg, platform, release } from 'node:os'
 import { join } from 'node:path'
 
-import { launchApp } from '../harness.mjs'
+import { launchApp, settle } from '../harness.mjs'
 import { makeSession, projectRow, settingsFor, writeProject, writeSession, writeSettings } from '../fixtures.mjs'
 import { makeFolder, writeManuscript } from '../../scripts/e2eWriting.mjs'
 import {
@@ -343,7 +343,11 @@ async function pressAt(page, selector, kind, options = {}) {
       break
     }
     if (Date.now() > deadline) throw new Error(`${selector} 一直是被遮住的，点不到`)
-    await page.waitForTimeout(80)
+    // The fold is an animation, so the page being quiet is the fold being over;
+    // the loop re-scrolls in case the fold moved the row out from under the
+    // pointer. A page that never settles leaves the deadline above to fail,
+    // with the row's own name in the message.
+    await settle(page).catch(() => undefined)
   }
   await arm(page, selector)
   await page.mouse.click(point.x, point.y)
