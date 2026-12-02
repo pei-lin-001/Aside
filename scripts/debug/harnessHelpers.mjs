@@ -174,6 +174,36 @@ export async function settle(page, { timeoutMs } = {}) {
 }
 
 /**
+ * `waitUntil(check, { timeoutMs, intervalMs, what })`: poll a condition that
+ * lives outside the page (a file on disk, a main-process log line, a record
+ * another process wrote) until it returns something truthy, and return that.
+ *
+ * This is the replacement for "sleep, then assume the debounce/save landed":
+ * the page looks still while a debounce is pending, so `settle` cannot see it;
+ * the fact is the file. On timeout it throws with `what` and the last value
+ * seen, so a failure says what never happened instead of "timed out".
+ */
+export async function waitUntil(check, { timeoutMs = 5000, intervalMs = 50, what = 'condition' } = {}) {
+  const deadline = Date.now() + timeoutMs
+  let last
+  let lastError
+  for (;;) {
+    try {
+      last = await check()
+      lastError = undefined
+      if (last) return last
+    } catch (error) {
+      lastError = error
+    }
+    if (Date.now() >= deadline) {
+      const seen = lastError ? `error: ${lastError.message ?? lastError}` : `last value: ${JSON.stringify(last)?.slice(0, 200)}`
+      throw new Error(`waitUntil: ${what} not true within ${timeoutMs}ms (${seen})`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs)) // poll interval, not a fixed wait
+  }
+}
+
+/**
  * `goto(page, place, state?)`: the bridge's `goto`, then the same quiet check
  * `settle` makes. Returns the `SettleResult`.
  */

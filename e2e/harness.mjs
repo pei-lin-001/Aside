@@ -39,7 +39,8 @@ export {
   settleCallsOf,
   settleMsOf,
   snapshot,
-  unexpectedViolations
+  unexpectedViolations,
+  waitUntil
 } from '../scripts/debug/harnessHelpers.mjs'
 
 /**

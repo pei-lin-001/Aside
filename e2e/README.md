@@ -170,22 +170,25 @@ const app = await launchApp({ seed: async (context) => { … } }) // 自己的�
 | 等模型回答 | `await waitForReply(page)` 然后 `await settle(page)` | `waitForReply` 等第一段输出出现（一个条件），`settle` 等流结束、光标停下、布局不再动 |
 | 等一个元素出现 | `await page.locator(sel).waitFor({ timeout: 5000 })` | 这是条件等待，本来就对；不需要 `settle` 再等一次，除非紧接着要量几何 |
 | 等动画 / 过渡跑完 | `await settle(page)` | 它读 `document.getAnimations()`，动画不跑完不会返回；比猜时长准，也比猜时长快 |
-| 等去抖或自动保存落盘 | 等**能看见的结果**：磁盘上的文件、界面上的保存状态。用 `expect.poll` 那种轮询，**不要 sleep** | 去抖的时间里界面看起来是静止的，`settle` 等不到它；真正的事实是文件变了 |
+| 等去抖或自动保存落盘 | 等**能看见的结果**：磁盘上的文件、界面上的保存状态。用 `waitUntil` 轮询，**不要 sleep** | 去抖的时间里界面看起来是静止的，`settle` 等不到它；真正的事实是文件变了 |
 
 去抖与自动保存的三种写法，按优先顺序：
 
 ```js
-// 1. 磁盘是唯一的事实：等文件真的变了
-await expect.poll(() => readFile(join(app.userData, '文稿/开题报告/document.json'), 'utf8'), {
-  timeout: 5000
-}).toContain('新增的那一句')
+// 1. 磁盘是唯一的事实：等文件真的变了（waitUntil 在 e2e/harness.mjs）
+await waitUntil(
+  async () => (await readFile(join(app.userData, '文稿/开题报告/document.json'), 'utf8')).includes('新增的那一句'),
+  { timeoutMs: 5000, what: '文稿落盘' }
+)
 
 // 2. 界面上的保存状态自己会说话（「已保存」vs「保存中」）
 await page.locator('.manuscript-saved-state').filter({ hasText: '已保存' }).waitFor({ timeout: 5000 })
 
-// 3. 自己的条件轮询，直到条件成立；条件是别的进程写出来的东西时用这个
-await waitUntil(async () => (await stat(file)).mtimeMs > before, { timeoutMs: 5000 })
+// 3. 主进程日志、别的进程写的记录：同样用 waitUntil，条件写成「看得见的事实」
+await waitUntil(() => app.mainLines.some((line) => line.includes('[e2e] network blocked')), { what: '断网日志' })
 ```
+
+时间本身就是被测对象时（动画中途的一帧、「去抖窗口内什么都不该发生」），固定等待可以留下，行尾标 `// time-is-the-subject: <理由>`，理由必填，单测按它豁免。
 
 **不要**写 `await page.waitForTimeout(800)` 然后假设保存完了：去抖的实现一改，测试就开始
 偶发失败，而失败信息不会说「等短了」。

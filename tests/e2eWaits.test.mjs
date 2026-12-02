@@ -18,6 +18,10 @@
  * - a line marked `// settle-self-proof` is exempt: it is a real wait for time
  *   itself (see e2e/debug-bridge.e2e.mjs), not a substitute for the page telling
  *   us it is ready.
+ * - a line marked `// time-is-the-subject: <reason>` is exempt too, when the
+ *   elapsed time is what the test is about (a mid-animation frame, "nothing
+ *   happens within the debounce window"). The reason is required: a bare marker
+ *   still counts.
  *
  * What counts is deliberately narrow: `waitForTimeout(` (Playwright's fixed
  * wait) and a promise that only sleeps (`new Promise(... setTimeout(...))`,
@@ -58,6 +62,7 @@ const SLEEP =
 export function waitsInLine(line) {
   const code = String(line)
   if (code.includes('// settle-self-proof')) return 0
+  if (/\/\/ time-is-the-subject: \S/.test(code)) return 0
   // A commented-out wait is not a wait.
   if (/^\s*(\/\/|\*|\/\*)/.test(code)) return 0
   let count = 0
