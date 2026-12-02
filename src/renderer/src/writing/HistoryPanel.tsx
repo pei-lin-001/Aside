@@ -94,6 +94,7 @@ export function HistoryPanel({
       kind="pop"
       ref={panel}
       className="history-panel"
+      data-landmark="popover"
       role="menu"
       aria-label="历史版本"
       style={

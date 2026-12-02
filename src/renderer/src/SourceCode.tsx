@@ -164,7 +164,7 @@ export const SourceCode = memo(function SourceCode({
   const gutter = `calc(${String(lines.length).length}ch + 16px)`
 
   return (
-    <div className="doc-scroll" ref={body}>
+    <div className="doc-scroll" ref={body} data-landmark="sheet-text">
       {lines.map((line, index) => (
         <span className="doc-line-row" key={line.start}>
           <span className="doc-ln" style={{ width: gutter }} aria-hidden="true">

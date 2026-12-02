@@ -371,6 +371,7 @@ export function Composer({
     <div className={`composer composer-${voice}`}>
       <div
         className={`composer-box ${dropping ? 'is-dropping' : ''}`}
+        data-landmark="composer"
         onDragOver={(event) => {
           if (!carriesFiles(event)) return
           event.preventDefault()

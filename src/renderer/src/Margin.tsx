@@ -348,6 +348,7 @@ export function Margin() {
       gutter={width}
       as="aside"
       className="margin"
+      data-landmark="right-pane"
       style={{ width }}
     >
       {pane && (
@@ -360,7 +361,7 @@ export function Margin() {
 
       {pane.layer === 'branches' ? (
         <>
-          <header className="margin-head">
+          <header className="margin-head" data-landmark="right-head">
             <DragStrip />
             <h2 className="branch-bar-title">分支</h2>
             <button
@@ -381,7 +382,7 @@ export function Margin() {
         voice="margin"
         placeholder={pane.layer === 'conversation' ? '问点什么…' : '追问…'}
         head={
-          <header className="margin-head">
+          <header className="margin-head" data-landmark="right-head">
             <DragStrip />
             {canList && (
               <button
@@ -580,6 +581,7 @@ function ThreadTree({
     <div
       className="thread-tree"
       role="menu"
+      data-landmark="popover"
       aria-label="全部分支"
       ref={panelRef}
       onKeyDown={(event) => {
@@ -608,6 +610,7 @@ function ThreadTree({
               type="button"
               role="menuitem"
               className={`thread-tree-row ${current ? 'is-current' : ''}${root ? ' is-root' : ''}`}
+              data-landmark="thread-tree-row"
               aria-current={current ? 'true' : undefined}
               onClick={() => {
                 onFocus(root ? null : row.id)

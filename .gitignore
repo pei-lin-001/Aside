@@ -18,3 +18,7 @@ experiments/*/.cache/
 
 # Prompt experiments: downloaded prompt repos, local conversation copies, raw outputs, the local gateway key
 .prompt-lab/
+
+# Test history: one record per e2e test, and the scene of each failure.
+# Local only — never committed, never uploaded.
+.test-runs/

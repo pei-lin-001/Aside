@@ -1,3 +1,8 @@
+// First, and as a side effect: the diagnostics log patches `ipcMain` so that
+// every channel registered after this line is measured (docs/plan/debug-
+// harness.md §D). ES modules evaluate their imports in source order, so moving
+// this line below another import would silently leave that module unlogged.
+import './diagnostics/install'
 import {
   app,
   BrowserWindow,
@@ -7,6 +12,7 @@ import {
   nativeTheme,
   protocol,
   safeStorage,
+  session,
   shell,
   type MenuItemConstructorOptions,
   type WebContents
@@ -49,6 +55,7 @@ import { contentType, docTokens, inside, parseRange, pdfjsAssetPath } from './do
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
 import { streamChat } from './providers'
 import { existingInside } from './tools'
+import { guardFetch, guardSessions } from './e2eNetwork'
 import { LAUNCH_BACKGROUND, normalizeTheme } from '../shared/theme'
 import { TITLE_PROMPT } from '../shared/prompts'
 import { storedSession } from '../shared/sessionSchema'
@@ -123,6 +130,13 @@ const E2E = process.env.ASIDE_E2E === '1'
 // macOS cannot find it and stops every launch with a 「找不到钥匙串」 dialog
 // on the reader's screen. The mock keychain keeps safeStorage working in memory.
 if (E2E) app.commandLine.appendSwitch('use-mock-keychain')
+
+// A test run must never reach the internet either: the seed names real provider
+// addresses, and a machine with wifi would pay a second per catalog call and ask
+// a service the test does not own. The `fetch` half goes in before any feature
+// can make a request; the session half below waits for `ready`. Both are
+// E2E-only, so a reader's build never runs either of them.
+if (E2E) guardFetch(globalThis)
 
 /**
  * The repository the running code came from. A build written to another folder
@@ -696,7 +710,14 @@ function createWindow() {
   else win.loadFile(join(__dirname, '../renderer/index.html'), { query: { theme } })
 }
 
-app.whenReady().then(async () => {
+// The guard is already in place before `ready`; do it again here as the first
+// statement of the first async continuation, so the listener is registered
+// before `getSettings()` or any window can make the page load.
+const READY = app.whenReady()
+
+if (E2E) void READY.then(() => guardSessions(session, app))
+
+READY.then(async () => {
   // The preference decides the window's first colour and the native menus, so
   // it is read before anything is shown. A broken settings file falls back to
   // the system theme; the renderer reports the real error on boot.

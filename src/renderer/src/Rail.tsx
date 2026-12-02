@@ -127,6 +127,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         <div
           className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''} ${here ? 'is-here' : ''}`}
           data-session-id={session.id}
+          data-landmark="rail-row"
         >
           <button
             className="rail-open"
@@ -238,7 +239,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   }
 
   return (
-    <aside className={`rail ${mac ? 'rail-mac' : ''}`} inert={folded}>
+    <aside className={`rail ${mac ? 'rail-mac' : ''}`} inert={folded} data-landmark="rail">
       <DragStrip />
       <div className="rail-head">
         <span className="rail-mark">旁问</span>
@@ -261,6 +262,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         <button
           type="button"
           className={`rail-entry${libraryHere ? ' is-here' : ''}`}
+          data-landmark="rail-entry"
           aria-label="论文库"
           aria-current={viewKind === 'library' ? 'page' : undefined}
           onClick={openLibrary}
@@ -272,6 +274,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         <button
           type="button"
           className={`rail-entry${viewKind === 'manuscripts' || viewKind === 'manuscript' ? ' is-here' : ''}`}
+          data-landmark="rail-entry"
           aria-label="文稿"
           aria-current={
             viewKind === 'manuscripts' || viewKind === 'manuscript' ? 'page' : undefined
@@ -317,7 +320,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                   // A project is a group with rows inside it; adding or removing
                   // one moves the groups below, so it is laid out like a row.
                   <Row key={project.id} layout className="rail-project">
-                    <div className="rail-project-row">
+                    <div className="rail-project-row" data-landmark="rail-project">
                       {currentProject === project.id ? (
                         <button
                           className="rail-project-open"

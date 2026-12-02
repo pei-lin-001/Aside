@@ -93,7 +93,7 @@ export function LibraryView({ rail, onToggleRail }: { rail: boolean; onToggleRai
 
   return (
     <>
-      <header className="page-head library-head">
+      <header className="page-head library-head" data-landmark="page-head">
         <DragStrip />
         {!rail && (
           <button
@@ -108,7 +108,7 @@ export function LibraryView({ rail, onToggleRail }: { rail: boolean; onToggleRai
           </button>
         )}
         <div className="library-head-row">
-          <h1 className="library-title">论文库</h1>
+          <h1 className="library-title" data-landmark="page-title">论文库</h1>
           <span className="library-count">{countText(rows.length)}</span>
           <button
             type="button"
@@ -141,7 +141,7 @@ export function LibraryView({ rail, onToggleRail }: { rail: boolean; onToggleRai
           void drop(Array.from(event.dataTransfer.files))
         }}
       >
-        <div className="library-sheet">
+        <div className="library-sheet" data-landmark="sheet">
           {rows.length === 0 ? (
             // An empty library is the one place the sheet holds a single
             // control: the same 导入 the head carries, sized to the paper.
@@ -158,7 +158,7 @@ export function LibraryView({ rail, onToggleRail }: { rail: boolean; onToggleRai
             <PresenceList>
               {rows.map((paper) => (
                 <Row key={paper.id} layout>
-                  <div className="library-row" data-paper-id={paper.id}>
+                  <div className="library-row" data-paper-id={paper.id} data-landmark="library-row">
                     {/* The row's own door is a button, not the row: the two
                         actions beside it are buttons too, and a button inside a
                         button is a control a keyboard cannot reach. */}
@@ -335,6 +335,7 @@ function ProjectMenu({
       ref={panel}
       className="library-menu"
       role="dialog"
+      data-landmark="popover"
       aria-label="所属项目"
       style={
         {

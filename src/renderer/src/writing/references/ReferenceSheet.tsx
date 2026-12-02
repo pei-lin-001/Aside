@@ -286,6 +286,7 @@ export function ReferenceSheet({
     <Presence
       open={open}
       kind="pop"
+      data-landmark="popover"
       ref={panel}
       className="reference-edit"
       role="dialog"

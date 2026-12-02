@@ -230,6 +230,7 @@ export function RailBrowser() {
       initial
       ref={panel}
       className="browser"
+      data-landmark="popover"
       role="dialog"
       aria-label={(project ?? shownProject)?.name ?? ''}
       style={{ top, '--origin-x': '0px', '--origin-y': '0px' } as unknown as React.CSSProperties}

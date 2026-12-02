@@ -175,7 +175,12 @@ export const ALIGN_GROUPS: AlignGroup[] = [
 // Settle
 // ---------------------------------------------------------------------------
 
-export type SettleSignal = 'animations' | 'requests' | 'layout' | 'fonts' | 'images'
+/**
+ * `timers`: app-scheduled one-shot timeouts of ≤ 1500ms still pending (a
+ * reading aid that hides itself, a toast). The bridge wraps setTimeout in
+ * debug builds only; intervals and longer timeouts are not waited for.
+ */
+export type SettleSignal = 'animations' | 'requests' | 'layout' | 'fonts' | 'images' | 'timers'
 
 export interface SettleResult {
   ok: boolean
@@ -186,6 +191,9 @@ export interface SettleResult {
   waitedFor: SettleSignal[]
   /** Still not quiet at the timeout; empty when `ok`. */
   pending: SettleSignal[]
+  /** For each signal in `waitedFor`: ms from the call until it last went quiet.
+   *  The largest one is what the wait cost; this is how a slow cell is read. */
+  quietAt: Partial<Record<SettleSignal, number>>
 }
 
 // ---------------------------------------------------------------------------

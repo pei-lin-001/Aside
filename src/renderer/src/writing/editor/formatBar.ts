@@ -206,6 +206,7 @@ const FOLD_SLACK = 16
 export function createFormatBar(options: BarOptions): FormatBar {
   const root = document.createElement('div')
   root.className = 'we-bar'
+  root.setAttribute('data-landmark', 'toolbar')
 
   // --- paragraph style -----------------------------------------------------
   // A menu, not a bare "H1" glyph: the button reads the block's current style,
@@ -229,6 +230,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
   // `we-menu-style`: the rows keep a mark column whether or not they are ticked,
   // so 编号 does not shift sideways the moment it is switched on.
   styleMenu.className = 'we-menu we-menu-style'
+  styleMenu.setAttribute('data-landmark', 'popover')
   styleMenu.setAttribute('role', 'menu')
   styleMenu.hidden = true
   // The items are kept, not re-queried: `setState` runs on every transaction,
@@ -419,6 +421,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
   // context rather than one of its actions, so it is the last thing to fold.
   const moreMenu = document.createElement('div')
   moreMenu.className = 'we-menu we-menu-more'
+  moreMenu.setAttribute('data-landmark', 'popover')
   moreMenu.setAttribute('role', 'menu')
   moreMenu.hidden = true
   document.body.append(moreMenu)

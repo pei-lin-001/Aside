@@ -1,0 +1,355 @@
+/**
+ * The five helpers every migrated e2e uses, and the `pnpm dbg` session uses
+ * (docs/plan/debug-harness.md §B/C, 阶段 3).
+ *
+ * One implementation, two callers: `e2e/harness.mjs` re-exports them for the
+ * scenarios, and `scripts/debug/commands.mjs` runs the same shapes over the
+ * socket, so a session and a test cannot drift into two ways of waiting.
+ *
+ * Why a helper instead of the same four lines in every test:
+ *
+ * - `settle()` throws only when the page did not go quiet, and the error carries
+ *   the pending signals, the quiet time of each signal that was waited for, and
+ *   the last 20 events: a failing test explains itself instead of pointing at a
+ *   click three steps earlier.
+ * - `act()` plans with the bridge, sends *real* pointer input at the coordinate
+ *   the plan answered, then settles. A covered target is an error before any
+ *   input is sent — Playwright's own click would land through the cover and the
+ *   test would report a product that works.
+ * - `audit()` treats a frozen list of known product problems (`known`) as
+ *   expected and everything else as a failure, so a real violation cannot be
+ *   absorbed by a loosened check.
+ *
+ * The numbers a test cannot see from here—which settle cost what—are kept in a
+ * per-page ledger and merged into the record's `settleMs` by
+ * `scripts/debug/testHook.mjs`.
+ */
+import { parseAct } from './args.mjs'
+
+/** The bridge's own presence check, in the page: a string, as `evaluate` needs. */
+const BRIDGE = 'typeof window.__asideDebug === "object" && window.__asideDebug !== null'
+
+// ---------------------------------------------------------------------------
+// Talking to the bridge
+// ---------------------------------------------------------------------------
+
+/**
+ * One bridge call, as `{ value }` so a legitimate `undefined` is not confused
+ * with a missing bridge. Two failures are named apart: a page without the bridge
+ * (a launch that did not set ASIDE_E2E) and a bridge method that threw.
+ */
+async function bridgeCall(page, method, args = []) {
+  let answer
+  try {
+    answer = await page.evaluate(
+      ([name, list]) => {
+        const bridge = window.__asideDebug
+        if (!bridge || typeof bridge[name] !== 'function') return { missing: true }
+        return { value: bridge[name].apply(bridge, list) }
+      },
+      [method, args]
+    )
+  } catch (error) {
+    throw new Error(`调试桥的 ${method} 抛了错：${error?.message ?? error}`)
+  }
+  if (answer?.missing)
+    throw new Error(
+      `bridge missing: 页面里没有 window.__asideDebug（它只在 ASIDE_E2E / ASIDE_DEBUG 下安装；用 launchApp 启动应用就有）`
+    )
+  return answer?.value
+}
+
+// ---------------------------------------------------------------------------
+// settleMs: what the record needs
+// ---------------------------------------------------------------------------
+
+/**
+ * How long the bridge's settle calls made each page wait, summed.
+ *
+ * A `WeakMap` keyed by the page, so a closed app leaves nothing behind and two
+ * apps under one test keep their own totals. `testHook.mjs` takes the larger of
+ * this and what it reads from the event ring (the ring also counts settles a
+ * scenario called on the bridge directly; the ledger is what survives a page
+ * that closed before the record was written).
+ */
+const settleLedger = new WeakMap()
+
+function ledgerOf(page) {
+  let entry = settleLedger.get(page)
+  if (!entry) {
+    entry = { ms: 0, calls: 0 }
+    settleLedger.set(page, entry)
+  }
+  return entry
+}
+
+function noteSettle(page, result) {
+  if (!page || !result || typeof result.waitedMs !== 'number') return
+  const entry = ledgerOf(page)
+  entry.ms += result.waitedMs
+  entry.calls += 1
+}
+
+/** The settle total for one page, as the record's `settleMs`. */
+export function settleMsOf(page) {
+  return Math.round(settleLedger.get(page)?.ms ?? 0)
+}
+
+/** How many settles this page has been through (a test that waited at all). */
+export function settleCallsOf(page) {
+  return settleLedger.get(page)?.calls ?? 0
+}
+
+/** Forget a page's ledger; called by the harness when the app closes. */
+export function forgetSettle(page) {
+  settleLedger.delete(page)
+}
+
+// ---------------------------------------------------------------------------
+// settle / goto
+// ---------------------------------------------------------------------------
+
+/** One event as a line of a failure report: time, kind, then the detail. */
+export function describeEvent(event) {
+  const at = new Date(event.t).toISOString().slice(11, 23)
+  const rest = { ...event }
+  delete rest.t
+  delete rest.kind
+  let detail
+  if (event.kind === 'ipc') detail = `${rest.channel} ${rest.ms}ms ${rest.ok ? 'ok' : '失败'}`
+  else if (event.kind === 'action') detail = rest.name
+  else if (event.kind === 'error') {
+    const stack = String(rest.stack ?? '')
+      .split('\n')
+      .slice(0, 3)
+      .join(' / ')
+    detail = `${rest.source}: ${rest.message}${stack ? `（${stack}）` : ''}`
+  } else if (event.kind === 'settle')
+    detail = `${rest.result?.waitedMs}ms ${rest.result?.ok ? '停稳' : '未停稳'}`
+  else if (event.kind === 'act') detail = `${rest.act?.kind} ${rest.act?.landmark ?? rest.act?.keys ?? ''} ${rest.ok ? 'ok' : '被挡住'}`
+  else detail = JSON.stringify(rest)
+  return `${at} ${event.kind} ${detail}`
+}
+
+/**
+ * The error a `settle` that did not go quiet produces: what was still moving,
+ * when each signal it did wait for last went quiet, and the last 20 events.
+ *
+ * A timeout is the one failure where the test's own stack says nothing useful
+ * (it points at the wait), so the scene travels in the message.
+ */
+export async function settleFailure(page, result, { timeoutMs } = {}) {
+  const events = await bridgeCall(page, 'events').catch(() => null)
+  const tail = Array.isArray(events) ? events.slice(-20).map(describeEvent) : []
+  const quiet = Object.entries(result.quietAt ?? {}).map(([signal, ms]) => `${signal} ${ms}ms`)
+  return new Error(
+    [
+      `settle 没有等到界面静止：${result.waitedMs}ms${timeoutMs === undefined ? '' : `（上限 ${timeoutMs}ms）`}`,
+      `pending：${result.pending?.join('、') || '（空）'}`,
+      `quietAt：${quiet.join('、') || '（无）'}`,
+      `最近 ${tail.length} 条事件：`,
+      ...tail.map((line) => `  ${line}`)
+    ].join('\n')
+  )
+}
+
+/** Throws unless the bridge's answer says the page is quiet; returns it. */
+export async function checkSettled(page, result, { timeoutMs } = {}) {
+  noteSettle(page, result)
+  if (!result || result.ok !== true) throw await settleFailure(page, result ?? {}, { timeoutMs })
+  return result
+}
+
+/**
+ * Wait until the page is quiet (`settle(page, { timeoutMs })`).
+ *
+ * Throws only when the bridge says `ok: false`, and then with the scene in the
+ * message (see `settleFailure`). Returns the `SettleResult`, whose `waitedFor`
+ * and `quietAt` say what the wait actually cost — the number to look at when a
+ * migrated file got slower instead of faster.
+ */
+export async function settle(page, { timeoutMs } = {}) {
+  const result = await bridgeCall(page, 'settle', timeoutMs === undefined ? [] : [{ timeoutMs }])
+  return checkSettled(page, result, { timeoutMs })
+}
+
+/**
+ * `goto(page, place, state?)`: the bridge's `goto`, then the same quiet check
+ * `settle` makes. Returns the `SettleResult`.
+ */
+export async function goto(page, place, state) {
+  const result = await bridgeCall(page, 'goto', [place, state ?? { kind: 'rest' }])
+  return checkSettled(page, result)
+}
+
+// ---------------------------------------------------------------------------
+// act
+// ---------------------------------------------------------------------------
+
+const STEPS = 8
+
+/** A human name for a planned action, for messages. */
+export function describeAct(action) {
+  if (!action) return '（无动作）'
+  if (action.kind === 'key') return `按键 ${action.keys}`
+  const at = `${action.landmark}${action.index === undefined ? '' : `[${action.index}]`}`
+  const control = action.control ? ` control=${action.control}` : ''
+  if (action.kind === 'drag') return `拖动 ${at} by ${action.dx},${action.dy}`
+  return `${action.kind} ${at}${control}`
+}
+
+/** One violation as a line: check, target, measured, expected. */
+export function describeViolation(violation) {
+  return `[${violation.check}] ${violation.target}：实测 ${violation.measured}，期望 ${violation.expected}`
+}
+
+/**
+ * The first line of a landmark's own text, in viewport coordinates: where a
+ * selectText drag starts and ends.
+ *
+ * A selection is a drag across words, and the landmark's centre is usually the
+ * middle of a paragraph — dragging from there selects half of it and proves
+ * nothing about the pipeline. The first text line is where a reader starts.
+ * Answers null when the landmark has no text of its own on screen, and the
+ * caller then falls back to the plan's coordinate.
+ */
+async function textLineSpan(page, action) {
+  try {
+    return await page.evaluate(
+      ({ landmark, index }) => {
+        const root = [...document.querySelectorAll(`[data-landmark="${landmark}"]`)][index ?? 0]
+        if (!root) return null
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent || !node.textContent.trim()) continue
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          const line = [...range.getClientRects()].find((rect) => rect.width >= 8 && rect.height >= 4)
+          if (!line) continue
+          const y = Math.round(line.top + line.height / 2)
+          const from = { x: Math.round(line.left + 2), y }
+          const to = { x: Math.round(line.right - 2), y }
+          if (to.x - from.x < 8) continue
+          return { from, to }
+        }
+        return null
+      },
+      { landmark: action.landmark, index: action.index ?? 0 }
+    )
+  } catch {
+    return null
+  }
+}
+
+/** The real input for a planned action, sent at the coordinate the plan answered. */
+async function sendInput(page, action, at) {
+  if (action.kind === 'key') {
+    await page.keyboard.press(action.keys)
+    return
+  }
+  if (action.kind === 'hover') {
+    await page.mouse.move(at.x, at.y)
+    return
+  }
+  if (action.kind === 'click') {
+    await page.mouse.click(at.x, at.y)
+    return
+  }
+  if (action.kind === 'drag') {
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    await page.mouse.move(at.x + action.dx, at.y + action.dy, { steps: Math.max(5, STEPS) })
+    await page.mouse.up()
+    return
+  }
+  // selectText: across the landmark's first text line, which is what a reader
+  // does; the plan's point only proved the landmark is reachable.
+  const span = await textLineSpan(page, action)
+  const from = span?.from ?? at
+  const to = span?.to ?? { x: at.x + 80, y: at.y }
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(to.x, to.y, { steps: Math.max(5, STEPS) })
+  await page.mouse.up()
+}
+
+/**
+ * `act(page, spec)`: hover / click / selectText / drag / key, the reader's way.
+ *
+ * `spec` is an `Act` from `src/shared/debug.ts`, or the shorthand `pnpm dbg`
+ * accepts (`'hover:rail-row[1]'`, `'click:page-head control=导出'`). The flow is
+ * the plan's: `planAct` → on a violation throw with the violation and send
+ * nothing → otherwise send real input at `at` → `settle`. Returns `ActResult`.
+ */
+export async function act(page, spec) {
+  const action = typeof spec === 'string' ? parseAct(spec) : spec
+  if (!action || typeof action !== 'object') throw new Error(`act 需要一个动作或一个简写，收到 ${String(spec)}`)
+  const plan = await bridgeCall(page, 'planAct', [action])
+  if (plan?.violation)
+    throw new Error(`act ${describeAct(action)} 没有发送输入：${describeViolation(plan.violation)}`)
+  const at = plan?.at
+  if (!at || !Number.isFinite(at.x) || !Number.isFinite(at.y))
+    throw new Error(`act ${describeAct(action)}：planAct 没有给出坐标，没有发送任何输入`)
+  await sendInput(page, action, at)
+  const settled = await settle(page)
+  return { ok: true, settle: settled }
+}
+
+// ---------------------------------------------------------------------------
+// snapshot / audit
+// ---------------------------------------------------------------------------
+
+/** `snapshot(page)`: the window as one object (`Snapshot` in the contract). */
+export async function snapshot(page) {
+  return bridgeCall(page, 'snapshot')
+}
+
+/**
+ * Whether a violation is one of the frozen product problems: same place, same
+ * check, and the violation's target starts with the entry's (`rail-row` covers
+ * `rail-row[3] › button[…]`). The same rule `e2e/audit-selfcheck.e2e.mjs` uses,
+ * so a `KNOWN` list can be moved between the two without changing meaning.
+ */
+export function isKnownViolation(violation, known = []) {
+  return known.some(
+    (entry) =>
+      entry.place === violation.place &&
+      entry.check === violation.check &&
+      (violation.target === entry.target || String(violation.target).startsWith(entry.target))
+  )
+}
+
+/** The violations a `known` list does not excuse (all of them without a list). */
+export function unexpectedViolations(violations, known = []) {
+  return known && known.length ? violations.filter((violation) => !isKnownViolation(violation, known)) : violations
+}
+
+/**
+ * `audit(page, { checks, known })`: the built-in checks, with `known` excused.
+ *
+ * Throws when a violation is not in `known` — a list of `{ place, check,
+ * target }`, matched by `isKnownViolation`. With no `known`, every violation
+ * fails the call: an audit nothing may fail is not an audit. Returns the
+ * violations the page did report (so a caller can log the known ones).
+ */
+export async function audit(page, { checks, known } = {}) {
+  const violations = await bridgeCall(page, 'audit', checks ? [{ checks }] : [])
+  if (!Array.isArray(violations)) throw new Error('audit 没有返回违例列表')
+  const unexpected = unexpectedViolations(violations, known)
+  if (unexpected.length) {
+    const lines = unexpected.map((violation) => `  ${describeViolation(violation)}`).join('\n')
+    throw new Error(
+      `audit 报出了 ${unexpected.length} 处不在 known 里的违例（共 ${violations.length} 处）：\n${lines}`
+    )
+  }
+  return violations
+}
+
+/** Whether the page has the bridge (`false` for a page without ASIDE_E2E). */
+export async function hasBridge(page) {
+  try {
+    return Boolean(await page.evaluate(BRIDGE))
+  } catch {
+    return false
+  }
+}

@@ -778,6 +778,7 @@ export const Message = memo(function Message({
     <article
       ref={article}
       className={`msg ${isUser ? 'msg-ask' : 'msg-reply'} voice-${voice}`}
+      data-landmark="msg-row"
       // The extent of `data-link` highlighting: twins are only twins within one message.
       data-msg=""
       // The jump rail finds a round's question by this, never by content.

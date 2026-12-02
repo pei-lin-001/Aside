@@ -732,6 +732,7 @@ export function PdfView({
                 key={page}
                 className="pdf-page"
                 data-page={page}
+                data-landmark="pdf-page"
                 // The slot is the placeholder and the page: its height is the
                 // same number the scroll arithmetic uses, so they cannot drift.
                 style={{ height: `${box.height}px` }}

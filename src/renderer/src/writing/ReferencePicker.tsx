@@ -79,6 +79,7 @@ export function ReferencePicker({
     <Presence open={open} kind="fade" ref={panel} className="reference-scrim" role="presentation">
       <div
         className="reference-sheet"
+        data-landmark="popover"
         role="dialog"
         aria-label="引用文献"
         onPointerDown={(event) => event.stopPropagation()}

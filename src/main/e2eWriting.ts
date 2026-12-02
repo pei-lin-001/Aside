@@ -78,4 +78,16 @@ export function installWritingHooks(
     return true
   })
 
+  /**
+   * An IPC call whose duration the scenario chooses, for the diagnostics log's
+   * own test: a slow call is the one thing an e2e cannot ask of a real channel
+   * without slowing the app down on purpose. It resolves with the time it took,
+   * so the scenario has the number the log should agree with.
+   */
+  ipc.handle('e2e:slow', async (_event, ms: unknown) => {
+    const wait = Math.min(10_000, Math.max(0, Number(ms) || 0))
+    const started = Date.now()
+    await new Promise<void>((resolve) => setTimeout(resolve, wait))
+    return Date.now() - started
+  })
 }

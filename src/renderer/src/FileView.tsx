@@ -439,7 +439,7 @@ export function FileView({
 
   return (
     <>
-      <header className="page-head file-head">
+      <header className="page-head file-head" data-landmark="page-head">
         <DragStrip />
         {!rail && (
           <button
@@ -485,7 +485,7 @@ export function FileView({
               </span>
               {missing && <span className="file-gone">文件不在了</span>}
             </div>
-            <h1 className="file-name" title={name}>
+            <h1 className="file-name" title={name} data-landmark="page-title">
               {name}
             </h1>
           </div>
@@ -605,7 +605,7 @@ export function FileView({
         onClick={onBodyClick}
       >
         {failure ? (
-          <article className="file-sheet">
+          <article className="file-sheet" data-landmark="sheet">
             <p className="file-error">{failure}</p>
           </article>
         ) : file ? (
@@ -613,7 +613,7 @@ export function FileView({
             asMarkdown ? (
               <DocMarkdown source={text.text} ranges={ranges} scope={key} />
             ) : (
-              <article className="file-sheet file-code">
+              <article className="file-sheet file-code" data-landmark="sheet">
                 <SourceCode text={text.text} path={path} ranges={ranges} />
               </article>
             )
@@ -655,6 +655,7 @@ export function FileView({
             <button
               type="button"
               className="fork-pick quote-pick"
+              data-landmark="quote-pick"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => pick && takeQuote(pick)}
             >

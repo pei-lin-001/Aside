@@ -111,10 +111,12 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   scroller.className = 'we-scroll'
   const sheet = document.createElement('div')
   sheet.className = 'we-sheet'
+  sheet.setAttribute('data-landmark', 'sheet')
   const page = document.createElement('div')
   page.className = 'we-page'
   const docHost = document.createElement('div')
   docHost.className = 'we-doc'
+  docHost.setAttribute('data-landmark', 'sheet-text')
   const bibHost = document.createElement('div')
   bibHost.className = 'we-bib'
   page.append(docHost, bibHost)

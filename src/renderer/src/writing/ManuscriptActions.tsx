@@ -448,6 +448,7 @@ export function ManuscriptActions({
             <button
               type="button"
               className="fork-pick quote-pick"
+              data-landmark="quote-pick"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 setAsking(true)

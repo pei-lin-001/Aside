@@ -122,7 +122,7 @@ export function App() {
     <div className={`shell ${rail ? '' : 'rail-folded'}`}>
       <Rail onFold={toggleRail} folded={!rail} />
       <ProjectPathsContext.Provider value={paths}>
-        <main className="page">
+        <main className="page" data-landmark="middle">
           {view.kind === 'library' ? (
             <LibraryView rail={rail} onToggleRail={toggleRail} />
           ) : view.kind === 'manuscripts' ? (

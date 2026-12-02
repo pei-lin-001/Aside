@@ -93,7 +93,7 @@ export function PickChip({
     >
       {/* The anchor is unmounted with the chip, so every showing is a first
           render: without `initial` the chip would pop in without arriving. */}
-      <Presence open={open} kind="pop" className="chip-body" initial>
+      <Presence open={open} kind="pop" className="chip-body" initial data-landmark="popover">
         {children}
       </Presence>
     </div>

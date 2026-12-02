@@ -283,6 +283,7 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
     <nav
       className={`jump-rail jump-rail-${voice}${shown ? ' is-shown' : ''}`}
       ref={rail}
+      data-landmark="jump-rail"
       aria-label={voice === 'page' ? '主对话快速定位' : '分支快速定位'}
     >
       <div className="jump-rail-ticks">

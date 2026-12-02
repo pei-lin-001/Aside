@@ -97,7 +97,7 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
 
   return (
     <>
-      <header className="page-head library-head">
+      <header className="page-head library-head" data-landmark="page-head">
         <DragStrip />
         {!rail && (
           <button
@@ -112,7 +112,7 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
           </button>
         )}
         <div className="library-head-row">
-          <h1 className="library-title">文稿</h1>
+          <h1 className="library-title" data-landmark="page-title">文稿</h1>
           <span className="library-count">{manuscriptCountText(shown.length)}</span>
           <button
             type="button"
@@ -171,7 +171,7 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
           void importDraft(drafts[0], drafts.length - 1)
         }}
       >
-        <div className="library-sheet">
+        <div className="library-sheet" data-landmark="sheet">
           {/* import & history: a draft being read is a row, so the sheet cannot
               fall back to its empty state while one is in flight — that would
               hide the only sign the reader has. */}
@@ -244,7 +244,7 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
               {/* import & history end */}
               {shown.map((row) => (
                 <Row key={`${row.projectId}:${row.folder}`} layout>
-                  <div className="library-row manuscript-row" data-manuscript-folder={row.folder}>
+                  <div className="library-row manuscript-row" data-manuscript-folder={row.folder} data-landmark="manuscript-row">
                     <button
                       type="button"
                       className="library-main"
@@ -397,6 +397,7 @@ function RowMenu({
       ref={panel}
       className="library-menu manuscript-menu"
       role="menu"
+      data-landmark="popover"
       aria-label="文稿操作"
       style={
         {

@@ -40,7 +40,7 @@ export function ConversationView({
       voice="page"
       placeholder="问点什么…"
       head={
-        <header className="page-head">
+        <header className="page-head" data-landmark="page-head">
           <DragStrip />
           {!rail && (
             <button
@@ -55,7 +55,7 @@ export function ConversationView({
             </button>
           )}
           {!blank && (
-            <h1 className="page-title">
+            <h1 className="page-title" data-landmark="page-title">
               <InlineText text={title || '未命名的钻研'} max={160} />
             </h1>
           )}

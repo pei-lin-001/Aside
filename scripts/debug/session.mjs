@@ -1,0 +1,281 @@
+/**
+ * The standing sessions: where they live, how one is started, listed and
+ * stopped.
+ *
+ * A session is a background node process (`server.mjs`) that owns one hidden
+ * Electron built from `out-e2e` and one unix socket. Everything about it is a
+ * file under `/tmp/aside-dbg`:
+ *
+ *   <id>.sock   the socket the commands go to
+ *   <id>.json   who it is: pid, seed, size, theme, when it started, when it was
+ *               last used
+ *   <id>.log    the server's own output, for when a start fails
+ *
+ * A session that is not used for 30 minutes stops itself. A session whose
+ * process is gone is not listed, and its files are removed the next time
+ * anybody looks: a dead socket left behind would make the next `goto` hang on a
+ * connection nobody answers.
+ */
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const ROOT = join(HERE, '..', '..')
+export const DBG_DIR = process.env.ASIDE_DBG_DIR || '/tmp/aside-dbg'
+
+/** The build the session runs: the e2e build, in this worker's own folder. */
+export const OUT_NAME = process.env.ASIDE_E2E_OUT || 'out-e2e'
+export const OUT_DIR = join(ROOT, OUT_NAME)
+
+export const IDLE_MS = 30 * 60 * 1000
+
+export const socketPath = (id) => join(DBG_DIR, `${id}.sock`)
+export const metaPath = (id) => join(DBG_DIR, `${id}.json`)
+export const logPath = (id) => join(DBG_DIR, `${id}.log`)
+
+function ensureDir() {
+  mkdirSync(DBG_DIR, { recursive: true })
+}
+
+/** Every `<id>.json` in the session folder, newest first. */
+export function readMetas() {
+  ensureDir()
+  const metas = []
+  for (const name of readdirSync(DBG_DIR)) {
+    if (!name.endsWith('.json')) continue
+    try {
+      metas.push(JSON.parse(readFileSync(join(DBG_DIR, name), 'utf8')))
+    } catch {
+      // A half-written file is not a session; it is removed below.
+      rmSync(join(DBG_DIR, name), { force: true })
+    }
+  }
+  return metas.sort((a, b) => b.startedAt - a.startedAt)
+}
+
+/** Whether something is listening on the socket, i.e. the server is alive. */
+export function socketAlive(path, timeoutMs = 500) {
+  return new Promise((resolve) => {
+    const socket = createConnection(path)
+    const done = (alive) => {
+      socket.destroy()
+      resolve(alive)
+    }
+    socket.once('connect', () => done(true))
+    socket.once('error', () => done(false))
+    socket.setTimeout(timeoutMs, () => done(false))
+  })
+}
+
+/** Remove a session's files. Only ever called for one id at a time. */
+export function removeSessionFiles(id) {
+  rmSync(socketPath(id), { force: true })
+  rmSync(metaPath(id), { force: true })
+}
+
+/** `pid command` lines from pgrep; nothing when it cannot run (EPERM, no binary). */
+function pgrepLines(args) {
+  const result = spawnSync('pgrep', args, { encoding: 'utf8', timeout: 5000 })
+  if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return []
+  return result.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+}
+
+/**
+ * The hidden app a session's server left behind when it died without closing it.
+ *
+ * Playwright's Electron child is tied to the server by a pipe and usually goes
+ * with it, but "usually" is not a cleanup rule. What is precise: this launch's
+ * own temp root, a `mkdtemp` name that appears in the app's command line
+ * (`--user-data-dir=<root>/chromium`) and in nobody else's process. Only pids
+ * whose command line carries exactly that root are killed — never a pattern
+ * over all Electron processes, which on this machine would include the
+ * reader's own app and every other worker's test.
+ */
+export function reapSessionApp(meta) {
+  if (!meta?.root) return []
+  const killed = []
+  for (const line of pgrepLines(['-lf', meta.root])) {
+    const [pid, ...rest] = line.split(/\s+/)
+    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue
+    if (!rest.join(' ').includes(meta.root)) continue
+    try {
+      process.kill(Number(pid), 'SIGKILL')
+      killed.push(Number(pid))
+    } catch {
+      // Gone in between.
+    }
+  }
+  return killed
+}
+
+/**
+ * The sessions that are alive right now. A dead one's files are removed, so a
+ * crash cannot leave a socket that the next command connects to and waits on.
+ */
+export async function liveSessions() {
+  const alive = []
+  for (const meta of readMetas()) {
+    if (!meta?.id) continue
+    if (await socketAlive(socketPath(meta.id))) alive.push(meta)
+    else {
+      // The server is gone, so nothing can answer on that socket any more. Its
+      // files go now (a stale socket makes the next command hang), and so does
+      // the app it may have left running.
+      reapSessionApp(meta)
+      removeSessionFiles(meta.id)
+    }
+  }
+  return alive
+}
+
+/** The session a command goes to: `--id`, or the most recently started one. */
+export async function resolveSession(id) {
+  const alive = await liveSessions()
+  if (!alive.length) throw new Error('没有正在运行的调试会话，先运行 pnpm dbg start')
+  if (!id) return alive[0]
+  const found = alive.find((meta) => meta.id === id || meta.id.startsWith(id))
+  if (!found) throw new Error(`没有 id 为 ${id} 的会话，正在运行的是：${alive.map((meta) => meta.id).join('、')}`)
+  return found
+}
+
+/** The newest mtime under a folder, skipping the build output and dependencies. */
+function newestSource(dir, seen = { at: 0, path: '' }) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) newestSource(path, seen)
+    else {
+      const { mtimeMs } = statSync(path)
+      if (mtimeMs > seen.at) {
+        seen.at = mtimeMs
+        seen.path = path
+      }
+    }
+  }
+  return seen
+}
+
+/**
+ * The e2e build, built first when it is missing or older than `src/`.
+ *
+ * Only `src/` is compared: the app's own build inputs. A stale bundle is the
+ * one failure mode that looks like a broken product (the old worker notes: a
+ * bundle from before an export fix still reported the placeholder), so it is
+ * never used silently.
+ */
+export function ensureBuild({ force = false, quiet = false } = {}) {
+  const entry = join(OUT_DIR, 'main', 'index.js')
+  const source = newestSource(join(ROOT, 'src'))
+  const stale = force || !existsSync(entry) || statSync(entry).mtimeMs < source.at
+  if (!stale) return { built: false, ms: 0, out: OUT_DIR }
+  const started = Date.now()
+  if (!quiet)
+    console.error(
+      `[dbg] ${existsSync(entry) ? `${source.path} 比构建新` : '没有构建'}，先构建 ${OUT_NAME}…`
+    )
+  const result = spawnSync('pnpm', ['-s', 'exec', 'electron-vite', 'build', '--outDir', OUT_NAME], {
+    cwd: ROOT,
+    stdio: quiet ? 'pipe' : 'inherit',
+    encoding: 'utf8'
+  })
+  if (result.status !== 0)
+    throw new Error(`构建 ${OUT_NAME} 失败：\n${result.stderr || result.stdout || result.error?.message || ''}`)
+  return { built: true, ms: Date.now() - started, out: OUT_DIR }
+}
+
+const stamp = () => {
+  const now = new Date()
+  const pad = (value) => String(value).padStart(2, '0')
+  return (
+    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+    `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-` +
+    Math.random().toString(36).slice(2, 6)
+  )
+}
+
+/** Poll a condition until it holds or the deadline passes. */
+async function until(check, { timeoutMs, stepMs = 50 }) {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    if (await check()) return true
+    if (Date.now() > deadline) return false
+    await new Promise((resolve) => setTimeout(resolve, stepMs))
+  }
+}
+
+/**
+ * Start a session and wait until it answers: the socket exists and something
+ * connects to it. The server opens the socket only after the app has booted, so
+ * a successful connect means the session is ready for commands.
+ */
+export async function startSession({ seed = 'tour', width, theme, budgetMs = 15_000, build = true }) {
+  if (build) ensureBuild()
+  ensureDir()
+  const id = stamp()
+  const log = logPath(id)
+  const fd = openSync(log, 'a')
+  const args = [join(HERE, 'server.mjs'), '--id', id, '--seed', seed]
+  if (width) args.push('--w', String(width))
+  if (theme) args.push('--theme', theme)
+  const started = Date.now()
+  const child = spawn(process.execPath, args, {
+    cwd: ROOT,
+    detached: true,
+    stdio: ['ignore', fd, fd],
+    env: { ...process.env, ASIDE_DEBUG: '1' }
+  })
+  child.unref()
+
+  const ready = await until(() => socketAlive(socketPath(id), 200), { timeoutMs: budgetMs, stepMs: 100 })
+  if (!ready) {
+    // The server's own log says why; leave the files for the message, then take
+    // them away so the next start does not see a dead session.
+    let tail = ''
+    try {
+      tail = readFileSync(log, 'utf8').trim().split('\n').slice(-12).join('\n')
+    } catch {
+      // No log yet: the process died before it could write one.
+    }
+    try {
+      process.kill(child.pid, 'SIGKILL')
+    } catch {
+      // Already gone.
+    }
+    removeSessionFiles(id)
+    throw new Error(`会话 ${id} 在 ${budgetMs}ms 内没有就绪。服务器最后的输出：\n${tail || '(空)'}`)
+  }
+  const meta = JSON.parse(readFileSync(metaPath(id), 'utf8'))
+  return { ...meta, ms: Date.now() - started, logPath: log }
+}
+
+/**
+ * Stop one session by its own pid, and wait until its files are gone. Never a
+ * pattern: the reader's app and the other workers' sessions are Electron too.
+ */
+export async function stopSession(meta, { timeoutMs = 10_000 } = {}) {
+  const started = Date.now()
+  try {
+    process.kill(meta.pid, 'SIGTERM')
+  } catch {
+    // Already gone; the cleanup below is still the right thing to do.
+  }
+  const gone = await until(() => !existsSync(socketPath(meta.id)), { timeoutMs, stepMs: 50 })
+  if (!gone) {
+    try {
+      process.kill(meta.pid, 'SIGKILL')
+    } catch {
+      // Gone in between.
+    }
+    await until(() => !existsSync(socketPath(meta.id)), { timeoutMs: 3000, stepMs: 50 })
+  }
+  removeSessionFiles(meta.id)
+  return { id: meta.id, ms: Date.now() - started, forced: !gone }
+}
+
+/** The server's record of a command, so `ls` can say when it was last used. */
+export function writeMeta(meta) {
+  ensureDir()
+  writeFileSync(metaPath(meta.id), JSON.stringify(meta, null, 2))
+}

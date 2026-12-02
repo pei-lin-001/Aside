@@ -245,14 +245,14 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   // Both panes start empty and stay silent: on a new conversation the composer
   // is the only thing there is to read or do.
   if (thread.nodeIds.length === 0 && !run)
-    return <div className={`thread thread-${voice}`} />
+    return <div className={`thread thread-${voice}`} data-landmark="text-col" />
 
   // Only a thread long enough to have messages out of view is worth skipping:
   // a short one is rendered whole, exactly as it was before.
   const skips = thread.nodeIds.length >= SKIP_MIN_NODES
 
   return (
-    <div className={`thread thread-${voice}${skips ? ' thread-long' : ''}`} ref={attach}>
+    <div className={`thread thread-${voice}${skips ? ' thread-long' : ''}`} ref={attach} data-landmark="text-col">
       {/* The fade belongs to the messages, not to the scroller. Keying this box
           on what is being shown remounts it on a switch, so the fade replays;
           the scroller above keeps its node, so the place `useLayoutEffect` just

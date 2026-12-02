@@ -14,6 +14,33 @@ import {
 import { startFakeModel } from './fakeModel.mjs'
 import { startFakeMineru } from './fakeMineru.mjs'
 import { startFakeDoi } from './fakeDoi.mjs'
+import { resolveSeed } from './seeds/index.mjs'
+import { registerApp } from '../scripts/debug/testHook.mjs'
+
+/**
+ * The bridge helpers every migrated scenario uses (docs/plan/debug-harness.md
+ * 阶段 3): `settle`, `goto`, `act`, `snapshot`, `audit`.
+ *
+ * Re-exported from `scripts/debug/harnessHelpers.mjs`, which is also what the
+ * `pnpm dbg` session calls, so a session and a test cannot drift into two ways
+ * of waiting for the page. The legacy helpers further down (`waitForIdle`,
+ * `settled`, `frames`, `gone`) stay until the files that use them are migrated.
+ */
+export {
+  act,
+  audit,
+  describeAct,
+  describeEvent,
+  describeViolation,
+  goto,
+  hasBridge,
+  isKnownViolation,
+  settle,
+  settleCallsOf,
+  settleMsOf,
+  snapshot,
+  unexpectedViolations
+} from '../scripts/debug/harnessHelpers.mjs'
 
 /**
  * Launching the app the harness drives.
@@ -149,13 +176,20 @@ async function electronPath() {
 /**
  * Launch with a seeded profile and a fake model.
  *
- * `seed({ userData, folder, fake })` runs before the app starts and may write
- * any file the app reads; whatever it returns comes back as `seed` on the
- * handle. `env` adds to the app's environment.
+ * `seed` is a seed name (`'tour'`, `'empty'`, `'long'`, `'many'`, `'narrow'`,
+ * see `e2e/seeds/`), a seed object, or the plain `seed({ userData, folder,
+ * fake })` function scenarios have always passed. It runs before the app starts
+ * and may write any file the app reads; whatever it returns comes back as `seed`
+ * on the handle. A seed's `launch` (width, height, theme) is applied to the
+ * window before the first assertion, so the same seed looks the same here and
+ * in a standing `pnpm dbg` session. `env` adds to the app's environment.
  */
 export async function launchApp({ seed, env = {}, label = 'app', mineru = true, dataDir } = {}) {
   if (!existsSync(OUT))
     throw new Error(`没有找到 ${OUT}，先运行 pnpm e2e:build（out-e2e 是 e2e 专用的构建）`)
+  // Resolved before anything is spawned: a misspelled seed name must not leave
+  // a profile, a fake server and a half-launched app behind.
+  const seedSpec = resolveSeed(seed)
   // A run that crashed before its `finally` may have left the previous app
   // alive; it would share the machine (and the fake server's port budget) with
   // this one. Only this build's processes with an e2e profile are reaped.
@@ -180,13 +214,25 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
   if (!resolve(userData).startsWith(`${E2E_DIR}/`) && !userData.startsWith(`${E2E_DIR}/`))
     throw new Error(`userData 必须在 ${E2E_DIR} 下：${userData}`)
   const folder = await makeProjectFolder('folder')
-  const seeded = seed
-    ? await seed({ userData, folder, fake, mineru: mineruServer, root })
+  const seeded = seedSpec
+    ? await seedSpec.write({ userData, folder, fake, mineru: mineruServer, root })
     : undefined
 
   let child
   let page
   let consoleLines = []
+  // The main process's own output: a failure bundle with only the renderer's
+  // console is missing the half that says why a launch or an IPC went wrong.
+  // Bounded, because a slow stream can print a lot and the bundle keeps the tail.
+  const mainLines = []
+  const keepMain = (line) => {
+    for (const text of String(line).split('\n')) {
+      const trimmed = text.replace(/\s+$/, '')
+      if (!trimmed) continue
+      mainLines.push(trimmed)
+      if (mainLines.length > 200) mainLines.splice(0, mainLines.length - 200)
+    }
+  }
   try {
     child = await electron.launch({
       executablePath: await electronPath(),
@@ -223,9 +269,14 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
         ...env
       }
     })
+    child.process()?.stdout?.on('data', keepMain)
+    child.process()?.stderr?.on('data', keepMain)
     page = await child.firstWindow()
     page.on('console', (message) => consoleLines.push(`[${message.type()}] ${message.text()}`))
     page.on('pageerror', (error) => consoleLines.push(`[pageerror] ${error.stack ?? error.message}`))
+    const launch = seedSpec?.launch ?? {}
+    if (launch.width || launch.height)
+      await setWindowSize(page, launch.width ?? 1280, launch.height ?? 860)
   } catch (error) {
     // A launch that dies halfway still owns a process and a server; leaving
     // either behind would make the next run fight it for the machine.
@@ -247,11 +298,19 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
     seed: seeded,
     root,
     consoleLines,
+    mainLines,
+    /** Set by `close()`; the record hook must not screenshot a page that is gone. */
+    closed: false,
+    /** What the seed asked the window to be, so a caller can restore it. */
+    seedLaunch: { ...(seedSpec?.launch ?? {}), seed: seedSpec?.name ?? null },
     /**
      * Closes the app first, then the server: a request in flight while the
      * server dies would report a network error instead of the scenario's own.
      */
     async close() {
+      // Before anything is torn down: a failure bundle written after this point
+      // would be a screenshot of a dead page. The hook reads this flag.
+      handle.closed = true
       // A close that never comes back is the app hanging on the way out: a
       // dialog nobody answered, a window whose close handshake never finished.
       // Waiting forever makes the run look idle with no clue, so the child is
@@ -278,10 +337,48 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
       return path
     }
   }
+  // Every launched app is a candidate scene for the record hook: a failing test
+  // gets its screenshot, snapshot and event ring without the scenario doing
+  // anything (docs/plan/debug-harness.md §C).
+  registerApp(handle)
   return handle
 }
 
 // --- page helpers ---------------------------------------------------------
+
+/**
+ * The window's content size, checked against the page's own `innerWidth`: the
+ * app is laid out in the page, so the page is what `size` means here.
+ */
+export async function setWindowSize(page, width, height, timeout = 10_000) {
+  await page.setViewportSize({ width, height })
+  await page.waitForFunction(
+    ([w, h]) => window.innerWidth === w && window.innerHeight === h,
+    [width, height],
+    { timeout }
+  )
+}
+
+/**
+ * The app has booted: the preload bridge is there, React has painted something
+ * and the boot screen is gone.
+ *
+ * `window.api` alone is too early, and "no `.boot` anywhere" is *also* too
+ * early: before React's first commit the root is empty, so a query at that
+ * moment sees a white page (a `dbg start --seed long` session answered "0
+ * landmarks" that way). The root having a child and no boot screen means the
+ * first commit has landed.
+ */
+export async function waitForApp(page, timeout = 20_000) {
+  await page.waitForFunction(
+    () => {
+      const root = document.getElementById('root')
+      return Boolean(window.api) && Boolean(root?.childElementCount) && !document.querySelector('.boot')
+    },
+    undefined,
+    { timeout }
+  )
+}
 
 const COMPOSER = '.composer-page textarea.composer-input'
 
@@ -301,6 +398,10 @@ export async function ask(page, text) {
 /**
  * Waits until no answer is streaming: the caret is the app's own "still
  * arriving" marker, and the composer's stop button is gone.
+ *
+ * Legacy: for a reply, migrate to `waitForReply` followed by `settle(page)`
+ * (see e2e/README.md「固定的等待换成什么」). Kept unchanged until the files
+ * that use it are migrated.
  */
 export async function waitForIdle(page, timeout = 20000) {
   await page.waitForFunction(
@@ -358,7 +459,12 @@ export async function waitForReply(page, timeout = 10000) {
   )
 }
 
-/** Frames, for work that a scenario must let the page finish (a chip, a wash). */
+/** Frames, for work that a scenario must let the page finish (a chip, a wash).
+ *
+ * Legacy: `settle(page)` is the replacement — it waits for the page to be still
+ * instead of for a guessed number of frames. Exported for the unmigrated
+ * scenarios; behaviour unchanged.
+ */
 export async function frames(page, count = 2) {
   await page.evaluate(
     (n) =>
@@ -384,6 +490,10 @@ export async function pressElsewhere(page) {
  * means "it is gone" waits here; one that means "it is leaving" asserts the
  * node is still there and *then* waits. The selector is a state, not a class
  * name: the caller passes what it expects to disappear.
+ *
+ * Legacy: `settle(page)` is the replacement (it already waits for the exit
+ * animation). `locator.waitFor({ state: 'detached' })` is the condition-based
+ * alternative when the disappearance itself is what is being asserted.
  */
 export async function gone(page, selector, timeout = 2000) {
   await page.waitForFunction(
@@ -401,6 +511,10 @@ export async function gone(page, selector, timeout = 2000) {
  * window — a grip's box, a paragraph's — reads a place that is about to move,
  * and a drag aimed there lands somewhere else. The columns' own widths are the
  * thing that settles, so this polls them rather than a class or a timer.
+ *
+ * Legacy: `settle(page)` is the replacement — it waits for the same thing (two
+ * frames with no landmark moving) plus the rest of the page's quiet. This one
+ * stays because the unmigrated files call it, with its behaviour unchanged.
  */
 export async function settled(page, timeout = 4000) {
   const width = () =>

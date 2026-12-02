@@ -1411,6 +1411,7 @@ export function Notebook() {
           type="button"
           ref={launchRef}
           className={`note-launch${open ? ' is-open' : ''}${launchDragging ? ' is-dragging' : ''}`}
+          data-landmark="note-button"
           // A click would collapse the selection before it could be carried in.
           onMouseDown={(event) => event.preventDefault()}
           onPointerDown={beginLaunch}
@@ -1433,6 +1434,7 @@ export function Notebook() {
         id="note-panel"
         ref={panelRef}
         className={`note-panel${open ? ' is-open' : ''}${dragging ? ' is-dragging' : ''}${altHeld ? ' is-alt' : ''}`}
+        data-landmark="note-panel"
         {...panelHandlers}
         style={
           rect ? ({ ...unfoldStyle(rect) } as CSSProperties) : { visibility: 'hidden' }

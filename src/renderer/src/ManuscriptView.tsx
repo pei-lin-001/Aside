@@ -628,7 +628,11 @@ export function ManuscriptView({
 
   return (
     <>
-      <header className="page-head manuscript-head" style={sheetStyle() as React.CSSProperties}>
+      <header
+        className="page-head manuscript-head"
+        style={sheetStyle() as React.CSSProperties}
+        data-landmark="page-head"
+      >
         <DragStrip />
         {!rail && (
           <button
@@ -652,7 +656,9 @@ export function ManuscriptView({
           >
             <Icon name="chevron-left" size="sm" />
           </button>
-          <h1 className="manuscript-head-title">{title}</h1>
+          <h1 className="manuscript-head-title" data-landmark="page-title">
+            {title}
+          </h1>
           <SaveLine state={save} onRetry={() => void flush()} />
           {!convoOpen && focusThreadId === null && (
             <button type="button" className="file-act" onClick={() => setConvoOpen(true)}>
@@ -884,6 +890,7 @@ function ExportMenu({
       ref={panel}
       className="library-menu manuscript-export-menu"
       role="menu"
+      data-landmark="popover"
       aria-label="导出格式"
       style={
         {

@@ -840,10 +840,25 @@ export interface Api {
   /** Whether the debug bridge may install (ASIDE_E2E / ASIDE_DEBUG only). */
   debug: {
     enabled(): Promise<boolean>
+    /**
+     * The one door every IPC channel in the preload goes through, so the debug
+     * bridge's event ring sees all of them (docs/plan/debug-harness.md §A).
+     * `start()` turns recording on; `pending()` is what is in flight right now;
+     * `take()` hands over what has been recorded since the last call.
+     */
+    ipc: {
+      start(): void
+      pending(): number
+      take(): { channel: string; ms: number; ok: boolean; t: number }[]
+    }
   }
   /** Local diagnostics: a `DiagEntry` (src/shared/debug.ts), never content. */
   diag: {
     report(entry: unknown): void
+    /** Zips the diagnostics folder; resolves to the saved path, or null when cancelled. */
+    export(): Promise<string | null>
+    /** Day files on disk and their total size; the 数据 page shows this. */
+    stats(): Promise<{ days: number; bytes: number }>
   }
   e2e: {
     readFile(path: string): Promise<string>
@@ -851,6 +866,8 @@ export interface Api {
     remove(path: string): Promise<boolean>
     /** What the stubbed trash holds; the macOS trash is not writable in a test. */
     trash(): Promise<string[]>
+    /** A call whose duration the scenario chooses; resolves with that duration. */
+    slow(ms: number): Promise<number>
     dialog(answer: { filePath?: string; paths?: string[] }): Promise<boolean>
   }
 }

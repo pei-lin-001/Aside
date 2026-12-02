@@ -17,9 +17,13 @@ export function DataPage() {
   const [info, setInfo] = useState<AppInfo | null>(null)
   const notify = useChat((s) => s.notify)
   const notifyError = useChat((s) => s.notifyError)
+  // Days and bytes of the diagnostics log. Read with the rest of the page's
+  // facts: the folder changes when entries are written, not while it is open.
+  const [diag, setDiag] = useState<{ days: number; bytes: number } | null>(null)
 
   useEffect(() => {
     void window.api.appInfo().then(setInfo).catch(() => setInfo(null))
+    void window.api.diag.stats().then(setDiag).catch(() => setDiag(null))
   }, [sessions.length])
 
   const exportAll = async () => {
@@ -52,6 +56,18 @@ export function DataPage() {
       notify('对话已清空')
     } catch (error) {
       notifyError(error, { what: '清空对话' })
+    }
+  }
+
+  // The log the app writes about itself: one zip, at the path the reader picks,
+  // so it can be sent along with a report of what went wrong.
+  const exportDiag = async () => {
+    try {
+      const path = await window.api.diag.export()
+      if (!path) return
+      notify(`已导出 ${path.split(/[\\/]/).pop() ?? path}`)
+    } catch (error) {
+      notifyError(error, { what: '导出诊断' })
     }
   }
 
@@ -88,6 +104,22 @@ export function DataPage() {
               <button className="btn btn-secondary" onClick={() => void exportAll()}>
                 <Icon name="export" size="sm" />
                 导出全部
+              </button>
+            </div>
+          </div>
+          <div className="set-row">
+            <div className="set-label">
+              诊断日志
+              {diag && (
+                <span className="set-data">
+                  {diag.days} 天 · {formatFileSize(diag.bytes)}
+                </span>
+              )}
+            </div>
+            <div className="set-control">
+              <button className="btn btn-secondary" onClick={() => void exportDiag()}>
+                <Icon name="export" size="sm" />
+                导出诊断
               </button>
             </div>
           </div>

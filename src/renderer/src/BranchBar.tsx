@@ -100,6 +100,7 @@ export function BranchBar({
           <button
             type="button"
             className={`branch-row${current ? ' is-current' : ''}`}
+            data-landmark="branch-row"
             aria-current={current ? 'true' : undefined}
             ref={current ? lastRow : undefined}
             onClick={() => focus(row.id)}

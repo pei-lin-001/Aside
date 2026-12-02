@@ -8,6 +8,7 @@ import {
 import { catalogEntry } from '../shared/providerCatalog.ts'
 import { buildProtocolBody, chatEndpoint, hasCacheControl, stripCacheControl } from './protocol.ts'
 import { readNDJSON, readSSE } from './streamParsers.ts'
+import { reportDiag } from './diagnostics/sink.ts'
 
 export type Channel = 'answer' | 'thinking'
 
@@ -301,6 +302,13 @@ async function readGoogle(
 /**
  * The key comes in as an argument: the secret store needs Electron, and keeping
  * it off this import path is what lets the stream mapping be tested in plain Node.
+ *
+ * This function is the one exit every model request goes through — the chat
+ * turn, a branch, a rewrite, a paper translation and the title suggestion all
+ * end here — so it is also where the diagnostics log times one
+ * (docs/plan/debug-harness.md §D): start, first token, end, total, or the
+ * scrubbed failure. The model id is the only thing recorded about the request;
+ * no message, prompt or answer ever is.
  */
 export async function streamChat(
   req: ChatRequest,
@@ -313,6 +321,9 @@ export async function streamChat(
   const { model, temperature, messages, think } = req
   if (typeof model !== 'string' || !model.trim()) throw new Error('还没有填写模型 id')
   const key = String(apiKey ?? '').trim()
+  const started = performance.now()
+  let firstToken = false
+  reportDiag({ kind: 'stream', model, phase: 'start' })
 
   // A catalog entry may route this one model to another protocol; the provider
   // keeps its own kind, which is what the key is bound to.
@@ -350,6 +361,17 @@ export async function streamChat(
 
   let delivered = false
   const emit = (channel: Channel, text: string) => {
+    // The first token of either channel: what the reader waits for is the
+    // answer starting to appear, and thinking is part of that wait.
+    if (!firstToken) {
+      firstToken = true
+      reportDiag({
+        kind: 'stream',
+        model,
+        phase: 'first',
+        ms: performance.now() - started
+      })
+    }
     delivered = true
     onDelta(channel, text)
   }
@@ -555,13 +577,32 @@ export async function streamChat(
     }
   }
 
+  const attempt = async (): Promise<StreamResult> => {
+    try {
+      return await run()
+    } catch (error) {
+      // A pooled keep-alive socket the server has already closed dies as
+      // UND_ERR_SOCKET before a single byte: worth one fresh connection.
+      const code = (error as { cause?: { code?: string } }).cause?.code
+      if (code === 'UND_ERR_SOCKET' && !delivered && !signal.aborted) return await run()
+      throw error
+    }
+  }
+
   try {
-    return await run()
+    const result = await attempt()
+    reportDiag({ kind: 'stream', model, phase: 'end', ms: performance.now() - started })
+    return result
   } catch (error) {
-    // A pooled keep-alive socket the server has already closed dies as
-    // UND_ERR_SOCKET before a single byte: worth one fresh connection.
-    const code = (error as { cause?: { code?: string } }).cause?.code
-    if (code === 'UND_ERR_SOCKET' && !delivered && !signal.aborted) return await run()
+    // A stop is not a failure: the reader ended the stream, which is an end.
+    const stopped = signal.aborted
+    reportDiag({
+      kind: 'stream',
+      model,
+      phase: stopped ? 'end' : 'error',
+      ms: performance.now() - started,
+      ...(stopped ? {} : { error: error instanceof Error ? error.message : String(error) })
+    })
     throw error
   }
 }

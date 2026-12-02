@@ -108,6 +108,7 @@ export function SettingsSheet({ page, onPage }: Props) {
       <div
         ref={sheet}
         className="sheet panel-in"
+        data-landmark="settings-sheet"
         role="dialog"
         aria-modal="true"
         aria-label="设置"

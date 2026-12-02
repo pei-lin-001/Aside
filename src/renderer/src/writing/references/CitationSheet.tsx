@@ -99,6 +99,7 @@ export function CitationSheet({
     <Presence
       open={open}
       kind="pop"
+      data-landmark="popover"
       ref={panel}
       className="citation-sheet"
       role="dialog"
