@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
-import { ask, launchApp, railRow, switchTo, waitForIdle, waitForReply } from './harness.mjs'
+import { ask, launchApp, railRow, settle, switchTo, waitForIdle, waitForReply, waitUntil } from './harness.mjs'
 
 /**
  * Branches, as the reader met them in four reports:
@@ -73,9 +73,11 @@ test('建一条分支不说话就关掉：列表里没有，磁盘上也没有',
 
     // Talking again opens the column; its list must not hold the empty box.
     await page.locator('.page .composer-page textarea').click()
-    await page.waitForTimeout(200)
+    await settle(page)
     await forkButton(page).hover()
-    await page.waitForTimeout(100)
+    // The row's reveal is a transition: wait for the page to be still instead of
+    // giving the fade a fixed slice of time.
+    await settle(page)
     // The button still exists (it is the way to a branch), and there is no chip
     // for a branch that was never used.
     assert.equal(await page.locator('.fork-list').count(), 0, '空分支没有留下 chip')
@@ -84,7 +86,9 @@ test('建一条分支不说话就关掉：列表里没有，磁盘上也没有',
     // stays at zero: the list holds only branches that were asked in.
     await forkButton(page).click()
     await page.waitForSelector('.margin .composer-margin textarea', { timeout: 5000 })
-    await page.waitForTimeout(200)
+    // The column has handed its width over and the count is painted: the page
+    // says so, and the number below is read from it.
+    await settle(page)
     const count = await treeCount(page)
     assert.equal(count, 0, `空分支不计入分支数（读到 ${count}）`)
     await openTree(page)
@@ -109,7 +113,7 @@ test('分支说过一句后再关掉：回答下的按钮回到同一条分支�
     app.fake.plan({ text: '分支里的回答。', chunks: 3, delay: 0 })
     await askBranch(page, '追问一句')
     await waitForIdle(page)
-    await page.waitForTimeout(200)
+    await settle(page)
     const before = await treeCount(page)
     assert.equal(before, 1, '有一条真分支')
 
@@ -162,7 +166,7 @@ test('一条回答开过两条分支：按钮回到最近打开的那一条', as
     app.fake.plan({ text: '第二条分支的回答。', chunks: 3, delay: 0 })
     await askBranch(page, '第二条')
     await waitForIdle(page)
-    await page.waitForTimeout(200)
+    await settle(page)
     assert.equal(await treeCount(page), 2, '两条分支都在')
     // The first branch is the one the reader was in before the second: the
     // answer's button must go back to the second, not to the first.
@@ -196,7 +200,7 @@ test('全部分支里可以删除一条分支：二次确认，删掉后回到�
     app.fake.plan({ text: '第一条分支的回答。', chunks: 3, delay: 0 })
     await askBranch(page, '追问一句')
     await waitForIdle(page)
-    await page.waitForTimeout(200)
+    await settle(page)
 
     await openTree(page)
     await page.waitForSelector('.thread-tree', { timeout: 3000 })
@@ -244,8 +248,8 @@ test('分支正在输出时，全部分支里也有转圈', async (t) => {
     app.fake.plan({ text: '慢一点的回答。'.repeat(12), chunks: 10, delay: 400 })
     await askBranch(page, '慢慢答')
     await waitForReply(page)
-    await page.waitForTimeout(300)
-
+    // Nothing to pause for: the tree's own spinner (waited for below) is the
+    // state that says the branch is still answering.
     await openTree(page)
     await page.waitForSelector('.thread-tree', { timeout: 3000 })
     const spinner = page.locator('.thread-tree-item .spinner')
@@ -296,7 +300,9 @@ test('两场对话来回切换，各自回到离开前的阅读位置', async (t
   try {
     await page.waitForSelector('.rail-mark', { timeout: 20000 })
     await switchTo(page, 'conv-long-a')
-    await page.waitForTimeout(400)
+    // A conversation settles after it is built (a title faded in, a skipped
+    // message takes its real height); the pane is still until it has.
+    await settle(page)
     // Read from the middle of the history, not the tail.
     const markA = await page.evaluate(() => {
       const scroller = document.querySelector('.page-scroll')
@@ -305,11 +311,18 @@ test('两场对话来回切换，各自回到离开前的阅读位置', async (t
       scroller.dispatchEvent(new Event('scroll'))
       return { id: message.dataset.nodeId, top: scroller.scrollTop }
     })
-    await page.waitForTimeout(300)
+    // The place is written on a frame of its own and mirrored to storage on a
+    // 400ms debounce; the file is the fact, so wait for it rather than for a
+    // guess. Asserted, not swallowed: a place that never lands is a bug, and
+    // the later assertions would otherwise read the scroll it left behind.
+    await waitUntil(() => scrollSpotOf(page, markA.id, markA.top), {
+      timeoutMs: 5000,
+      what: `甲 ${markA.id} 的阅读位置落盘`
+    })
 
     // The second conversation has never been opened: it starts at its newest round.
     await switchTo(page, 'conv-long-b')
-    await page.waitForTimeout(500)
+    await settle(page)
     const firstB = await page.evaluate(() => {
       const scroller = document.querySelector('.page-scroll')
       return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
@@ -322,12 +335,15 @@ test('两场对话来回切换，各自回到离开前的阅读位置', async (t
       scroller.dispatchEvent(new Event('scroll'))
       return { id: message.dataset.nodeId, top: scroller.scrollTop }
     })
-    await page.waitForTimeout(300)
+    await waitUntil(() => scrollSpotOf(page, markB.id, markB.top), {
+      timeoutMs: 5000,
+      what: `乙 ${markB.id} 的阅读位置落盘`
+    })
 
     // Back to A: the same message is at the top of the pane, give or take the
     // few pixels a layout difference can cost.
     await switchTo(page, 'conv-long-a')
-    await page.waitForTimeout(500)
+    await settle(page)
     const backA = await page.evaluate((nodeId) => {
       const scroller = document.querySelector('.page-scroll')
       const element = document.querySelector(`.page-scroll [data-node-id="${nodeId}"]`)
@@ -338,7 +354,7 @@ test('两场对话来回切换，各自回到离开前的阅读位置', async (t
     assert.ok(backA.at !== null && Math.abs(backA.at - 40) <= 40, `A 顶部那条消息还在原位（${backA.at}）`)
 
     await switchTo(page, 'conv-long-b')
-    await page.waitForTimeout(500)
+    await settle(page)
     const backB = await page.evaluate((nodeId) => {
       const scroller = document.querySelector('.page-scroll')
       const element = document.querySelector(`.page-scroll [data-node-id="${nodeId}"]`)
@@ -352,6 +368,27 @@ test('两场对话来回切换，各自回到离开前的阅读位置', async (t
     throw error
   }
 })
+
+/**
+ * Whether the window has written down the place the reader left: the anchor is
+ * the message they were looking at, and the pane still sits at that offset.
+ *
+ * `localStorage` is where the 400ms-debounced mirror lands, so this covers both
+ * the memory itself and the write that makes it survive a reload.
+ */
+async function scrollSpotOf(page, nodeId, top) {
+  return page.evaluate(
+    ([id, wanted]) => {
+      const raw = window.localStorage.getItem('study-scroll')
+      if (!raw) return false
+      const spots = Object.values(JSON.parse(raw))
+      return spots.some(
+        (spot) => Math.abs(spot.top - wanted) <= 2 && spot.anchor?.nodeId === id && spot.atBottom === false
+      )
+    },
+    [nodeId, top]
+  )
+}
 
 test('回答存入笔记：笔记里有整段回答和一条回链，且不打开笔记', async (t) => {
   const { app, page } = await boot(t, 'note-keep')
@@ -444,9 +481,25 @@ test('笔记正打开、正在写：存入笔记追加在末尾，刚写的字�
       { timeout: 5000 }
     )
     // The sheet stayed open and unsaved words were not overwritten on disk.
-    await page.waitForTimeout(700)
+    // The autosave is a 400ms debounce, so the page looks still while the write
+    // is still ahead: the fact is the file on disk. Both writes are asked for —
+    // the reader's own line and the appended excerpt with its link — so the read
+    // below cannot land between two saves.
+    await waitUntil(
+      async () => {
+        const dir = join(app.userData, 'notes')
+        const names = (await readdir(dir)).filter((name) => name.endsWith('.json'))
+        if (names.length !== 1) return false
+        const disk = JSON.parse(await readFile(join(dir, names[0]), 'utf8'))
+        const text = String(disk.text ?? '')
+        return (
+          text.includes('我自己写的一句') && text.includes('待存的回答') && text.includes('aside://answer/')
+        )
+      },
+      { timeoutMs: 5000, what: '笔记落盘（自己的字、追加的回答、回链）' }
+    )
     const dir = join(app.userData, 'notes')
-    const files = await import('node:fs/promises').then((fs) => fs.readdir(dir))
+    const files = await readdir(dir)
     const stored = JSON.parse(await readFile(join(dir, files[0]), 'utf8'))
     assert.match(stored.text, /我自己写的一句/, '刚写的字落盘了')
     assert.match(stored.text, /待存的回答/, '回答追加在同一篇笔记里')
@@ -504,7 +557,9 @@ test('流式输出时代码块已经是代码块', async (t) => {
         sawOpenFence = true
         assert.equal(state.lang, 'ts', '语言标签在流式时就是 ts')
       }
-      await page.waitForTimeout(180)
+      // The point is the moment the fence is still open: every frame here is the
+      // subject, and `settle` would be waiting for this very stream to end.
+      await page.waitForTimeout(180) // time-is-the-subject: 取样流式中间的一帧，等页面静止就是等回答结束
     }
     assert.ok(sawOpenFence, '流式过程中代码块以代码块出现，没有露出围栏')
     await waitForIdle(page)

@@ -10,7 +10,7 @@ import {
   writeSession,
   writeSettings
 } from './fixtures.mjs'
-import { ask, launchApp, settled, switchTo, waitForIdle } from './harness.mjs'
+import { act, ask, launchApp, settle, switchTo, waitForIdle, waitUntil } from './harness.mjs'
 
 /**
  * The walk's fixes, one scenario each, driven through the real window: the
@@ -58,7 +58,7 @@ async function boot(t, label, seed, options = {}) {
 async function settings(page) {
   await page.locator('.rail-settings').click()
   await page.waitForSelector('.sheet', { timeout: 5000 })
-  await page.waitForTimeout(250)
+  await settle(page)
 }
 
 async function closeSettings(page) {
@@ -66,10 +66,16 @@ async function closeSettings(page) {
   await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 })
 }
 
-async function resize(app, width, height) {
+/**
+ * The window's content size, then the page's own `innerWidth`: the layout is
+ * laid out against the page, so the new size is real only once the renderer has
+ * it. What the columns do with it is the caller's `settle`.
+ */
+async function resize(app, page, width, height) {
   await app.app.evaluate(({ BrowserWindow }, size) => {
     BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height)
   }, { width, height })
+  await page.waitForFunction((w) => window.innerWidth === w, width, { timeout: 5000 })
 }
 
 async function sessionsOnDisk(page) {
@@ -103,7 +109,8 @@ test('模型预设：新预设显示并保存同一个模型，作主预设后�
   await settings(page)
   await page.locator('.sheet-nav-item', { hasText: '模型预设' }).click()
   await page.locator('button', { hasText: '添加预设' }).click()
-  await page.waitForTimeout(900)
+  // The preset's own model is picked when it is added; its save is the page's.
+  await settle(page)
 
   // What the picker displays is what the preset stores.
   await page.waitForFunction(
@@ -140,7 +147,14 @@ test('模型预设：新预设显示并保存同一个模型，作主预设后�
     undefined,
     { timeout: 10_000 }
   )
-  await page.waitForTimeout(700)
+  await waitUntil(
+    async () =>
+      await page.evaluate(async () => {
+        const preset = (await window.api.getSettings()).presets.at(-1)
+        return preset?.providerId === 'fake2'
+      }),
+    { what: '换供应商落盘' }
+  )
   const switched = await page.evaluate(async () => (await window.api.getSettings()).presets.at(-1))
   assert.equal(switched.providerId, 'fake2')
   assert.equal(switched.model, 'e2e-model', '换供应商后显示的模型没有写进设置')
@@ -174,18 +188,17 @@ test('900 宽：右栏让出 350 的中栏，选择条只剩完整可点的图�
 
   // Open the bar wide, then shrink the window under it: the column has to give
   // room back on the same pass, not keep the width it chose at 1400.
-  await resize(app, 1400, 800)
-  await page.waitForTimeout(500)
-  await page.locator('.branch-bar-toggle').click()
+  await resize(app, page, 1400, 800)
+  await settle(page)
+  await act(page, 'click:page-head control=分支栏')
   await page.waitForSelector('.margin', { timeout: 5000 })
   await page.locator('.page .msg-reply .fork-glyph').last().click()
   await page.waitForSelector('.margin .composer-margin textarea', { timeout: 5000 })
 
-  await resize(app, 1000, 760)
-  await page.waitForTimeout(400)
-  await resize(app, 900, 700)
-  await page.waitForTimeout(700)
-  await settled(page)
+  await resize(app, page, 1000, 760)
+  await settle(page)
+  await resize(app, page, 900, 700)
+  await settle(page)
 
   const widths = await page.evaluate(() => ({
     window: window.innerWidth,
@@ -249,17 +262,15 @@ test('900 宽：右栏让出 350 的中栏，选择条只剩完整可点的图�
   await page.waitForSelector('.sheet', { timeout: 5000 })
   await page.locator('.sheet-nav-item', { hasText: '阅读' }).click()
   await page.locator('.seg-pick', { hasText: '深色' }).click()
-  await page.waitForTimeout(500)
+  await settle(page)
   await closeSettings(page)
-  await page.waitForTimeout(500)
+  await settle(page)
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark')
   await shot(page, '900-dark')
 
   // A glyph button still opens its menu (after the pictures: the focus ring
   // would otherwise sit on the chip the reader is looking at).
-  await page
-    .locator('.composer-page .composer-picks .select-button[aria-label="这次回答使用哪个模型"]')
-    .click()
+  await act(page, 'click:composer control=这次回答使用哪个模型')
   await page.waitForSelector('.select-pop', { state: 'visible', timeout: 3000 })
   await page.keyboard.press('Escape')
   await page.waitForSelector('.select-pop', { state: 'detached', timeout: 3000 })
@@ -284,7 +295,8 @@ test('空 profile：发送位置先是「未配置模型 / 去设置」，配好
   await box.click()
   await box.fill('第一问')
   await box.press('Enter')
-  await page.waitForTimeout(700)
+  // Nothing was sent: the page is quiet and no request left the window.
+  await settle(page)
   assert.equal(app.fake.turns().length, 0)
   assert.equal(await box.inputValue(), '第一问')
 
@@ -296,7 +308,7 @@ test('空 profile：发送位置先是「未配置模型 / 去设置」，配好
 
   // Fill the address and the key the way a reader would.
   await page.locator('#provider-openai input[aria-label="OpenAI 的地址"]').fill(app.fake.baseURL)
-  await page.waitForTimeout(250)
+  await settle(page)
   await page.locator('#provider-openai input[aria-label="OpenAI 的 API key"]').fill('e2e-key')
   await page.locator('#provider-openai button', { hasText: '保存' }).click()
   // The address is loopback now, so the row hides its key state (a local
@@ -335,7 +347,7 @@ test('空 profile：缺模型时去设置落在模型预设页，选好模型后
   await page.keyboard.press('Meta+,')
   await page.waitForSelector('.sheet', { timeout: 5000 })
   await page.locator('.sheet-nav-item', { hasText: '用量' }).click()
-  await page.waitForTimeout(200)
+  await settle(page)
   await closeSettings(page)
 
   await page.locator('.composer-unready button', { hasText: '去设置' }).click()
@@ -357,7 +369,7 @@ test('空 profile：缺模型时去设置落在模型预设页，选好模型后
     { timeout: 10_000 }
   )
   // The settings file is written after the page's own debounce.
-  await page.waitForTimeout(700)
+  await settle(page)
   const stored = await page.evaluate(async () => (await window.api.getSettings()).presets[0].model)
   assert.equal(stored, 'e2e-model')
   await closeSettings(page)
@@ -399,7 +411,7 @@ test('网络失败说「连不上」，详情保留原始错误', { timeout: 60_
   await page.locator('.composer-page textarea.composer-input').fill('这一问连不上')
   await page.locator('.composer-page textarea.composer-input').press('Enter')
   await page.waitForSelector('.page .msg-error', { timeout: 20_000 })
-  await page.waitForTimeout(300)
+  await settle(page)
   const text = await page.locator('.page .msg-error .error-note-text').innerText()
   assert.match(text, /连不上 E2E/)
   assert.ok(!text.includes('没有权限读取'), text)
@@ -417,12 +429,13 @@ test('笔记列表行：只留链接文字，没有 Markdown 和 aside://', { ti
       chunks: 5,
       delay: 10
     })
-  })
+    // U21：浮片靠退场动画才点得到，修好后去掉
+  }, { motion: 'real' })
 
   await switchTo(page, 'conv-note')
   await ask(page, '什么是特征向量？')
   await waitForIdle(page)
-  await page.waitForTimeout(400)
+  await settle(page)
 
   const para = page.locator('.page .msg-reply .prose p').last()
   const box = await para.boundingBox()
@@ -430,11 +443,20 @@ test('笔记列表行：只留链接文字，没有 Markdown 和 aside://', { ti
   await page.mouse.down()
   await page.mouse.move(box.x + box.width - 8, box.y + box.height / 2, { steps: 14 })
   await page.mouse.up()
-  await page.waitForTimeout(600)
+  // The chip arrives with the selection; its entrance is the page's own motion.
+  await settle(page)
   await page.locator('.pick-acts button', { hasText: '存入笔记' }).click()
-  await page.waitForTimeout(1200)
+  // Writing the note is an IPC round trip: the file is the fact, not the chip.
+  await waitUntil(
+    async () =>
+      await page.evaluate(async () => {
+        const notes = await window.api.listNotes()
+        return notes.some((note) => `${note.heading} ${note.preview}`.includes('特征向量'))
+      }),
+    { what: '存入的段落落盘到笔记' }
+  )
 
-  await page.locator('.note-launch').click()
+  await act(page, 'click:note-button')
   await page.waitForSelector('.note-panel.is-open .note-row', { timeout: 5000 })
   const row = await page.locator('.note-row').first().innerText()
   assert.ok(!row.includes('aside://'), row)
@@ -448,11 +470,8 @@ test('新对话：同一范围已有空对话时直接切回，不新建', { tim
     await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
   })
 
-  const newChat = page.locator('.rail-new')
-  await newChat.click()
-  await page.waitForTimeout(400)
-  await newChat.click()
-  await page.waitForTimeout(1000)
+  await act(page, 'click:rail control=新对话')
+  await act(page, 'click:rail control=新对话')
 
   const sessions = await sessionsOnDisk(page)
   assert.equal(sessions.length, 1, `两个空对话：${sessions.map((s) => s.id).join(', ')}`)
@@ -467,8 +486,19 @@ test('打开项目：切走的那个空对话从列表和磁盘删掉', { timeou
 
   // The app opened with one empty conversation; adding a project leaves it.
   await page.evaluate((folder) => window.api.e2e.dialog({ paths: [folder] }), app.folder)
-  await page.locator('.rail-section-add').click()
-  await page.waitForTimeout(1800)
+  await act(page, 'click:rail control=打开文件夹')
+  // The left-behind blank conversation is deleted after the project's own one is
+  // written: the disk is where that finishes, so that is what waits. The
+  // project's id is part of the condition — the app already has one blank
+  // conversation before the press, and waiting for "one" alone would return
+  // before anything happened.
+  await waitUntil(
+    async () => {
+      const sessions = await sessionsOnDisk(page)
+      return sessions.length === 1 && Boolean(sessions[0].projectId)
+    },
+    { timeoutMs: 10_000, what: '切走的空对话从列表和磁盘删掉' }
+  )
 
   const sessions = await sessionsOnDisk(page)
   assert.equal(sessions.length, 1, `空对话没删：${sessions.map((s) => s.id).join(', ')}`)
@@ -483,8 +513,15 @@ test('打开项目：有草稿的空对话留着', { timeout: 60_000 }, async (t
 
   await page.locator('.composer-page textarea.composer-input').fill('还没发出去的半句话')
   await page.evaluate((folder) => window.api.e2e.dialog({ paths: [folder] }), app.folder)
-  await page.locator('.rail-section-add').click()
-  await page.waitForTimeout(1800)
+  await act(page, 'click:rail control=打开文件夹')
+  // The project's new conversation is written; the draft is not deleted.
+  await waitUntil(
+    async () => {
+      const sessions = await sessionsOnDisk(page)
+      return sessions.length === 2 && sessions.some((session) => !session.projectId)
+    },
+    { timeoutMs: 10_000, what: '项目的新对话落盘，草稿还在' }
+  )
 
   const sessions = await sessionsOnDisk(page)
   assert.equal(sessions.length, 2, `有草稿的对话被删了：${sessions.map((s) => s.id).join(', ')}`)
@@ -492,7 +529,8 @@ test('打开项目：有草稿的空对话留着', { timeout: 60_000 }, async (t
   assert.ok(loose, '没有草稿的那一场')
   assert.equal(await page.locator(`.rail-item[data-session-id="${loose.id}"]`).count(), 1)
   await page.locator(`.rail-item[data-session-id="${loose.id}"] .rail-open`).click()
-  await page.waitForTimeout(500)
+  // The session file is read on the switch; the draft appears once it has.
+  await settle(page)
   assert.equal(
     await page.locator('.composer-page textarea.composer-input').inputValue(),
     '还没发出去的半句话'
@@ -539,13 +577,14 @@ test('分支栏：从 ⑂ 打开也记进 study-margin，重启后仍开着', { 
   t.after(() => second.close().catch(() => undefined))
   const page = second.page
   await page.waitForSelector('.rail-mark', { timeout: 20000 })
-  await page.waitForTimeout(900)
+  // The remembered state is a column that has to be on screen, not a guess.
+  await page.locator('.margin').waitFor({ timeout: 10_000 })
   assert.equal(await page.locator('.margin').count(), 1, '重启后分支栏应仍开着')
   assert.equal(await page.evaluate(() => localStorage.getItem('study-margin')), 'open')
 
   // Closing writes the same key; the answer's branch chip opens it again.
-  await page.locator('.margin .close').click()
-  await page.waitForTimeout(500)
+  await act(page, 'click:right-head control=关闭分支栏')
+  await settle(page)
   assert.equal(await page.evaluate(() => localStorage.getItem('study-margin')), 'closed')
   await page.locator('.page .fork-chip').first().click()
   await page.waitForSelector('.margin', { timeout: 5000 })
