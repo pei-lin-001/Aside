@@ -1,28 +1,51 @@
 /**
- * `pnpm dbg tour`: every place at every width and theme, at rest, in one command.
+ * `pnpm dbg tour`: every place at every width and theme, in every state the plan
+ * names, in one command.
  *
  * This is the acceptance run (S3): instead of 112 screenshots looked at one by
  * one, a report of what changed — the audit's violations, the geometry that
  * moved since the baseline, and the screenshots whose pixels differ.
  *
- * It shards across several sessions on purpose. One Electron walking 126 cells
- * spends its time waiting on a page; three of them finish inside the budget in
+ * A cell is 地方 × 宽度 × 主题 × 状态 (`docs/plan/debug-harness.md`: 静止、每类行
+ * 悬停、每个浮层打开、选中文字、拖动中). The grid is enumerated from
+ * declarations in `matrix.mjs` *before* anything runs, and each cell reports
+ * `shot` (photographed), `unreachable` (with the fact that makes it impossible)
+ * or `error`. A cell with neither a screenshot nor a reason fails the run: that
+ * is what 「到不了的格子必须列出原因，不许悄悄跳过」 costs.
+ *
+ * It shards across several sessions on purpose. One Electron walking the grid
+ * spends its time waiting on a page; four of them finish inside the budget in
  * `BUDGET_MS.tour`. Each shard gets a contiguous slice of the cell list, so it
  * changes width and theme as rarely as the ordering allows (themes outer, then
- * widths, then places).
+ * widths, then places, then states).
  */
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { BUDGET_MS, THEMES, WIDTHS, VIEWPORT_HEIGHT } from '../../src/shared/debug.ts'
 import { call } from './client.mjs'
-import { violationsTable } from './matrix.mjs'
+import {
+  DRAG_HANDLES,
+  PLACE_NOUN,
+  PLACE_STATES,
+  SELECTION_OVERLAYS,
+  STATE_FAMILIES,
+  cellId,
+  dragUnreachableReason,
+  enumerateCells,
+  overlayUnreachableReason,
+  percent,
+  rowUnreachableReason,
+  summarizeCoverage,
+  violationsTable
+} from './matrix.mjs'
 import { readSeedData, resolvePlace } from './places.mjs'
 import { parsePlace } from './args.mjs'
 import { ensureBuild, startSession, stopSession } from './session.mjs'
 import { diffMethod, diffScreenshots } from './screenshotDiff.mjs'
 
 const DEFAULT_OUT = '/tmp/aside-dbg/tour'
-const SHARD_LIMIT = 3
+/** Four sessions: the grid is ~6× the rest cells, and the budget is 3 minutes. */
+const SHARD_LIMIT = 4
 /** Papers and files per project are sampled: the tour is about layouts, not rows. */
 const PAPERS = 2
 const FILES_PER_PROJECT = 2
@@ -78,8 +101,24 @@ export async function tourPlaces(data) {
       kind: 'manuscript'
     })
   for (const project of data.projects) {
+    // A project file opens from a conversation of that project (`docs/model.md`
+    // §四: the right column is the conversation the file was opened from, and it
+    // must belong to the file's project). A project with no conversation of its
+    // own cannot open one: `resolvePlace` falls back to someone else's
+    // conversation and the app then never shows the file. Its cells are
+    // enumerated anyway, with the fact that makes them impossible — and without
+    // walking into a 15s wait per cell to learn it.
+    const own = data.sessions.filter((session) => !session.manuscript && session.projectId === project.id)
+    const unreachableReason = own.length
+      ? null
+      : `「${project.name}」项目没有自己的对话（种子里这个项目的普通对话是 0 段）：项目文件只能从它所属项目的对话打开，places.mjs 退到别的项目的对话上，文件就不会出现`
     for (const file of await projectFiles(project))
-      places.push({ shorthand: `file:${file}`, label: `file-${project.name}-${file}`, kind: 'projectFile' })
+      places.push({
+        shorthand: `file:${file}`,
+        label: `file-${project.name}-${file}`,
+        kind: 'projectFile',
+        ...(unreachableReason ? { unreachableReason } : {})
+      })
   }
   places.push({ shorthand: 'notes:session', label: 'notes-session', kind: 'notes' })
   places.push({ shorthand: 'notes:all', label: 'notes-all', kind: 'notes' })
@@ -97,58 +136,538 @@ export function shardCells(cells, shards) {
   return slices
 }
 
-/** The cell list: themes outer, widths, then places — the cheapest order. */
-export function tourCells(places, { widths = WIDTHS, themes = THEMES, height = VIEWPORT_HEIGHT } = {}) {
-  const cells = []
-  for (const theme of themes) for (const width of widths) for (const place of places) cells.push({ ...place, width, height, theme })
-  return cells
+/**
+ * The seed's counts, per row class: the fact a missing row earns as its reason.
+ *
+ * A conversation's own message count belongs to that place, not to the seed, so
+ * it is added per cell (`factsFor`) from the session the place names.
+ */
+function seedFacts(data) {
+  return {
+    papers: data.papers.length,
+    manuscripts: data.manuscripts.length,
+    projects: data.projects.length,
+    conversations: data.sessions.filter((session) => !session.manuscript).length
+  }
 }
 
-async function runShard(meta, cells, { audit, shotsDir }) {
-  const results = []
-  for (const entry of cells) {
-    const started = Date.now()
-    const record = {
-      place: entry.shorthand,
-      placeKind: entry.kind,
-      label: label(entry.label),
-      width: entry.width,
-      height: entry.height,
-      theme: entry.theme,
-      ok: true
-    }
+/**
+ * A conversation's message count, from the seed's own session file.
+ *
+ * The reason a missing `msg-row` earns needs the number the seed wrote, and a
+ * profile's session id is the place's own shorthand. One read per session, then
+ * cached: nothing a tour does changes it.
+ */
+const messageCache = new Map()
+async function messagesOf(userData, sessionId) {
+  const key = join(userData, 'sessions', `${sessionId}.json`)
+  if (!messageCache.has(key)) {
+    let count = 0
     try {
-      await call(meta, { cmd: 'size', w: entry.width, h: entry.height })
-      await call(meta, { cmd: 'theme', theme: entry.theme })
-      const goto = await call(meta, { cmd: 'goto', place: await resolvePlaceFor(meta, entry.shorthand) })
-      if (!goto.ok) throw new Error(goto.error)
-      const snapshot = await call(meta, { cmd: 'snapshot' })
-      if (!snapshot.ok) throw new Error(snapshot.error)
-      record.snapshot = snapshot.data
-      record.ms = goto.ms + snapshot.ms
-      if (audit) {
-        const audited = await call(meta, { cmd: 'audit' })
-        if (!audited.ok) throw new Error(audited.error)
-        // The audit answers `{ place, viewport, violations }`; the report needs
-        // the list, and the place it says is where the cell really was (a
-        // reload that lost the place would otherwise be reported under the
-        // place it was asked for).
-        record.violations = audited.data?.violations ?? audited.data
-        record.auditPlace = audited.data?.place ?? null
-        record.auditMs = audited.ms
-        record.auditOverBudget = audited.ms > BUDGET_MS.audit
-      }
-      const shot = await call(meta, { cmd: 'shot', path: join(shotsDir, `${record.label}-${entry.width}x${entry.height}-${entry.theme}.png`) })
-      if (!shot.ok) throw new Error(shot.error)
-      record.shot = `${record.label}-${entry.width}x${entry.height}-${entry.theme}.png`
-    } catch (error) {
-      record.ok = false
-      record.error = error?.message ?? String(error)
-      record.ms = Date.now() - started
+      const session = JSON.parse(await readFile(key, 'utf8'))
+      const nodes = session.threads?.[session.mainThreadId]?.nodeIds
+      count = Array.isArray(nodes) ? nodes.length : 0
+    } catch {
+      count = 0
     }
-    record.overBudget = record.ok && record.ms > BUDGET_MS.cell
+    messageCache.set(key, count)
+  }
+  return messageCache.get(key)
+}
+
+/** The facts one place's reason may read: the seed's counts plus its own rows. */
+async function factsFor(entry, meta, facts) {
+  if (entry.kind !== 'conversation') return facts
+  const sessionId = entry.shorthand.slice('conversation:'.length)
+  return { ...facts, messages: await messagesOf(meta.userData, sessionId) }
+}
+
+/**
+ * Whether a failure means 「there is nothing there」 rather than 「it is broken」.
+ *
+ * The bridge's own words for a control or landmark it could not find (`goto.ts`:
+ * `is not on screen`, `has no button`; `act.ts`: `页面上没有`). Such a cell is
+ * unreachable and gets a reason; anything else (a panel that never opened, an
+ * input the driver could not send) is an error, because the thing exists.
+ */
+const isMissingTarget = (message) => /is not on screen|has no button|页面上没有/.test(String(message))
+
+/** The chip's box, for the overlay reached by selecting text. */
+const CHIP_JS = `(() => {
+  const chip = document.querySelector('.quote-pick')
+  if (!chip) return { found: false, w: 0, h: 0 }
+  const box = chip.getBoundingClientRect()
+  return { found: true, w: Math.round(box.width), h: Math.round(box.height) }
+})()`
+
+/** The overlay ids a snapshot says are open, for the record and the reason. */
+const snapOverlays = (snapshot) => (snapshot?.overlays ?? []).join('、')
+
+/**
+ * How much text a landmark actually holds: elements with their own text node,
+ * inside every instance of the landmark. A PDF page is a canvas, so this is 0
+ * there and the cell is unreachable rather than broken.
+ */
+const textNodesJs = (landmark) => `(() => {
+  const selector = ${JSON.stringify(`[data-landmark="${landmark}"]`)}
+  const roots = [...document.querySelectorAll(selector)]
+  let textNodes = 0
+  for (const root of roots) {
+    for (const element of root.querySelectorAll('*'))
+      for (const node of element.childNodes)
+        if (node.nodeType === 3 && node.textContent.trim()) textNodes += 1
+  }
+  return { textNodes, roots: roots.length, canvases: document.querySelectorAll(selector + ' canvas').length }
+})()`
+
+/** Every scroller back to its top: the place's own starting point. */
+const RESET_SCROLLS_JS = `(() => {
+  let moved = 0
+  for (const element of document.querySelectorAll('*')) {
+    // Only elements that are actually scrolled are touched; writing scrollTop on
+    // a box that cannot scroll is a no-op, and reading it costs nothing.
+    if (!element.scrollTop && !element.scrollLeft) continue
+    element.scrollTop = 0
+    element.scrollLeft = 0
+    moved += 1
+  }
+  const doc = document.scrollingElement
+  if (doc && (doc.scrollTop || doc.scrollLeft)) {
+    doc.scrollTop = 0
+    doc.scrollLeft = 0
+    moved += 1
+  }
+  return moved
+})()`
+
+/** The selection after a double click, as lengths and a short excerpt. */
+const SELECTION_JS = `(() => {
+  const text = window.getSelection()?.toString() ?? ''
+  return { raw: text.length, trimmed: text.trim().length, text: text.trim().slice(0, 40) }
+})()`
+
+/**
+ * The scroll positions where the point the bridge will press has text under it.
+ *
+ * `act` aims at the centre of the landmark's visible part, and the centre of a
+ * long document's first screenful can be a table of contents entry, a figure or
+ * the gap between two paragraphs, where a double click selects nothing. Scrolling
+ * is the reader's own way to bring other text there, so this walks a few scroll
+ * positions and keeps the ones where `caretRangeFromPoint` at exactly the point
+ * the press will get lands on non-whitespace text inside the landmark. It leaves
+ * the scroll where it found it.
+ *
+ * `visiblePart` mirrors `src/renderer/src/debug/controls.ts` (the same clipping by
+ * scrollers and viewport), so the point measured here is the point the press gets.
+ * A caret probe still cannot say whether a double click will select (a ToC entry
+ * has text and is not selectable), which is why the candidates are tried.
+ */
+const aimJs = (landmark) => `(() => {
+  const root = document.querySelector(${JSON.stringify(`[data-landmark="${landmark}"]`)})
+  if (!root) return null
+  const style = (element) => getComputedStyle(element)
+  const visiblePart = (element) => {
+    const rect = element.getBoundingClientRect()
+    if (rect.width < 1 || rect.height < 1) return null
+    let left = rect.left, top = rect.top, right = rect.right, bottom = rect.bottom
+    for (let node = element.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+      const current = style(node)
+      if (current.overflowX === 'visible' && current.overflowY === 'visible') continue
+      const box = node.getBoundingClientRect()
+      left = Math.max(left, box.left + node.clientLeft)
+      top = Math.max(top, box.top + node.clientTop)
+      right = Math.min(right, box.left + node.clientLeft + node.clientWidth)
+      bottom = Math.min(bottom, box.top + node.clientTop + node.clientHeight)
+    }
+    left = Math.max(left, 0); top = Math.max(top, 0)
+    right = Math.min(right, window.innerWidth); bottom = Math.min(bottom, window.innerHeight)
+    if (right - left < 1 || bottom - top < 1) return null
+    return { left, top, right, bottom }
+  }
+  const point = () => {
+    const box = visiblePart(root)
+    return box ? { x: Math.round((box.left + box.right) / 2), y: Math.round((box.top + box.bottom) / 2) } : null
+  }
+  const probe = (at) => {
+    const range = document.caretRangeFromPoint ? document.caretRangeFromPoint(at.x, at.y) : null
+    const node = range && range.startContainer
+    const text = node && node.nodeType === 3 ? node.textContent.trim() : ''
+    const element = document.elementFromPoint(at.x, at.y)
+    const inside = Boolean(element && (element === root || root.contains(element)))
+    return { inside, ok: inside && text !== '', text: text.slice(0, 24) }
+  }
+  let scroller = root
+  while (scroller) {
+    const current = style(scroller)
+    if (/(auto|scroll)/.test(current.overflowY) && scroller.scrollHeight > scroller.clientHeight + 20) break
+    scroller = scroller.parentElement
+  }
+  const start = scroller ? Math.round(scroller.scrollTop) : 0
+  const step = scroller ? Math.max(80, Math.round(scroller.clientHeight * 0.3)) : 0
+  const offsets = scroller ? [0, step, -step, step * 2, -step * 2, step * 3, -step * 3] : [0]
+  const candidates = []
+  for (const delta of offsets) {
+    if (scroller) scroller.scrollTop = start + delta
+    const at = point()
+    if (!at) continue
+    const check = probe(at)
+    if (!check.inside) continue
+    candidates.push({ scrollTop: scroller ? Math.round(scroller.scrollTop) : 0, at, text: check.text, hasText: check.ok })
+  }
+  // Text under the point first: a caret probe cannot promise that a double click
+  // selects there, but it makes a better first guess than a figure or a gap.
+  candidates.sort((a, b) => Number(b.hasText) - Number(a.hasText))
+  if (scroller) scroller.scrollTop = start
+  return {
+    scroller: scroller ? String(scroller.className || scroller.tagName).split(' ')[0] : null,
+    start,
+    step,
+    tried: offsets.length,
+    candidates
+  }
+})()`
+
+/** Scroll the landmark's own scroller to `top`; answers where it landed. */
+const scrollToJs = (landmark, top) => `(() => {
+  const root = document.querySelector(${JSON.stringify(`[data-landmark="${landmark}"]`)})
+  if (!root) return null
+  let scroller = root
+  while (scroller) {
+    const current = getComputedStyle(scroller)
+    if (/(auto|scroll)/.test(current.overflowY) && scroller.scrollHeight > scroller.clientHeight + 20) break
+    scroller = scroller.parentElement
+  }
+  if (!scroller) return null
+  scroller.scrollTop = ${Math.round(top)}
+  return { top: Math.round(scroller.scrollTop) }
+})()`
+
+/**
+ * One double click at the landmark's centre, then the selection it left.
+ *
+ * `skipped` is the bridge's own hit check saying something else would take the
+ * press; that is a fact about the page (reported as unreachable, with what
+ * covers the point), not an error of the tour's.
+ */
+async function selectOnce(meta, record, landmark) {
+  const acted = await step(meta, record, { cmd: 'act', act: { kind: 'selectText', landmark } })
+  if (!acted.ok) {
+    if (isMissingTarget(acted.error)) return { missing: acted.error }
+    throw new Error(acted.error)
+  }
+  if (acted.data?.skipped) return { acted, skipped: acted.data.violation?.measured ?? '（计划点被挡，没有说明）' }
+  const chosen = await step(meta, record, { cmd: 'eval', js: SELECTION_JS })
+  if (!chosen.ok) throw new Error(chosen.error)
+  return { acted, chosen: chosen.data }
+}
+
+/**
+ * 选中文字 at a landmark, trying every scroll position that has text under the
+ * point until one double click really selects something.
+ *
+ * Bounded by the candidates `aimJs` found (at most seven offsets, at most five
+ * presses): a state that needs luck to land is retried with a real gesture, not
+ * waited on.
+ */
+async function selectAtLandmark(meta, record, landmark, { requireChip = false } = {}) {
+  const aimed = await step(meta, record, { cmd: 'eval', js: aimJs(landmark) })
+  if (!aimed.ok) throw new Error(aimed.error)
+  const plan = aimed.data
+  if (!plan) return { missing: '页面上没有这个地标' }
+  record.aim = { scroller: plan.scroller, start: plan.start, step: plan.step, tried: plan.tried, candidates: plan.candidates }
+  if (!plan.candidates.length) return { noText: true, tried: plan.tried, scroller: plan.scroller }
+
+  const attempts = []
+  record.attempts = attempts
+  for (const candidate of plan.candidates.slice(0, 5)) {
+    const moved = await step(meta, record, { cmd: 'eval', js: scrollToJs(landmark, candidate.scrollTop) })
+    if (!moved.ok) throw new Error(moved.error)
+    if (moved.data && moved.data.top !== plan.start) record.scrollMoved = true
+    const attempt = await selectOnce(meta, record, landmark)
+    const entry = {
+      at: attempt.acted?.data?.at ?? candidate.at,
+      text: candidate.text,
+      selection: attempt.chosen ?? null,
+      skipped: attempt.skipped ?? null,
+      chip: null
+    }
+    attempts.push(entry)
+    if (attempt.missing) return { missing: attempt.missing, attempts }
+    if (attempt.skipped) return { skipped: attempt.skipped, attempts }
+    if (!(attempt.chosen?.trimmed > 0)) continue
+    if (requireChip) {
+      // 引用 appears on a selection the editor can resolve to a place in the
+      // document; a word selected in the table of contents selects fine and
+      // still opens nothing, so the chip is what this cell is really waiting for.
+      // The chip is shown a frame after the selection (it coalesces a drag's many
+      // selectionchange events), so the read is retried until it is on screen
+      // rather than sampled once: reads, not waits.
+      for (let read = 0; read < 5 && !(entry.chip && entry.chip.w > 0); read += 1) {
+        const chip = await step(meta, record, { cmd: 'eval', js: CHIP_JS })
+        if (!chip.ok) throw new Error(chip.error)
+        entry.chip = chip.data
+      }
+      if (!entry.chip || entry.chip.w <= 0) continue
+    }
+    return { attempt, attempts, chip: entry.chip }
+  }
+  return { attempts }
+}
+
+/** One command's time, counted in the cell it was sent for. */
+async function step(meta, record, command) {
+  const reply = await call(meta, command)
+  record.ms += reply.ms ?? 0
+  return reply
+}
+
+/** One cell's verdict: photographed, impossible (with the fact why), or broken. */
+function finish(record, status, extra = {}) {
+  record.status = status
+  record.ok = status === 'shot'
+  Object.assign(record, extra)
+  return record
+}
+
+/**
+ * One cell: set up, reach the state, say what happened, photograph it.
+ *
+ * The state is reached the reader's way — the same store actions `goto` calls and
+ * real pointer input for hover and selection (`docs/plan/debug-harness.md`,
+ * 「操作走读者的路」). A state that cannot be reached because the thing is not
+ * there is `unreachable` with the count or selector that proves it; a state that
+ * should have been reachable but was not is `error` with the bridge's own words.
+ */
+async function runCell(meta, entry, { audit, shotsDir, facts }) {
+  const started = Date.now()
+  const state = entry.state
+  const noun = PLACE_NOUN[entry.kind] ?? entry.kind
+  const record = {
+    place: entry.shorthand,
+    placeKind: entry.kind,
+    label: label(entry.label),
+    state: state.key,
+    width: entry.width,
+    height: entry.height,
+    theme: entry.theme,
+    ms: 0,
+    status: 'error'
+  }
+  try {
+    // A place the seed itself makes impossible: no session is started for it, so
+    // the reason is written down instead of waiting for a goto that cannot work.
+    if (entry.unreachableReason) return finish(record, 'unreachable', { reason: entry.unreachableReason })
+    await call(meta, { cmd: 'size', w: entry.width, h: entry.height })
+    await call(meta, { cmd: 'theme', theme: entry.theme })
+    const place = await resolvePlaceFor(meta, entry.shorthand)
+    const cellFacts = await factsFor(entry, meta, facts)
+    // `quotePick` has no button of its own: it appears when the reader selects
+    // text, so its cell is driven as 选中文字 followed by the chip's own check.
+    const bySelection = state.kind === 'overlay' && SELECTION_OVERLAYS.has(state.overlay)
+    const goto = await step(meta, record, {
+      cmd: 'goto',
+      place,
+      ...(state.kind === 'overlay' && !bySelection ? { state: { kind: 'overlay', overlay: state.overlay } } : {})
+    })
+    if (!goto.ok) {
+      if (state.kind === 'overlay' && !bySelection && isMissingTarget(goto.error))
+        return finish(record, 'unreachable', {
+          reason: overlayUnreachableReason(noun, state.overlay, goto.error)
+        })
+      throw new Error(goto.error)
+    }
+    // A cell starts from the place's own top. The cell before it may have
+    // scrolled to find text, and a landmark scrolled out of view is not in the
+    // snapshot at all — the next cell would then report a place without its
+    // paper. One read per element, and only the ones that moved are written.
+    const reset = await step(meta, record, { cmd: 'eval', js: RESET_SCROLLS_JS })
+    if (!reset.ok) throw new Error(reset.error)
+    if (reset.data) record.scrollReset = reset.data
+    const snapshot = await step(meta, record, { cmd: 'snapshot' })
+    if (!snapshot.ok) throw new Error(snapshot.error)
+    // No Escape here on purpose: Esc closes the *file and manuscript views* as
+    // well as popovers, so a cell that pressed it to tidy up would leave the
+    // place it was sent to. Inside a place the states are ordered around each
+    // other (`statesOf`), and the layers a place leaves open are closed when the
+    // tour leaves that place (`closeLayers`).
+    record.snapshot = snapshot.data
+    if ((record.snapshot.overlays ?? []).length) record.overlaysBeforeCell = snapOverlays(record.snapshot)
+
+    // Read through `record.snapshot` rather than a captured list: a cell that
+    // re-reads the snapshot must not keep answering from the old page.
+    const boxesOf = (id) => (record.snapshot?.landmarks ?? []).filter((box) => box.id === id)
+
+    if (state.kind === 'overlay' && !bySelection && !(record.snapshot.overlays ?? []).includes(state.overlay))
+      throw new Error(
+        `goto 报告打开了 ${state.overlay}，快照里的浮层却是 [${(record.snapshot.overlays ?? []).join('、') || '空'}]`
+      )
+
+    if (state.kind === 'hover') {
+      if (boxesOf(state.landmark).length <= (state.index ?? 0))
+        return finish(record, 'unreachable', { reason: rowUnreachableReason(noun, state.landmark, cellFacts) })
+      const acted = await step(meta, record, {
+        cmd: 'act',
+        act: { kind: 'hover', landmark: state.landmark, index: state.index ?? 0 }
+      })
+      if (!acted.ok) {
+        if (isMissingTarget(acted.error))
+          return finish(record, 'unreachable', { reason: rowUnreachableReason(noun, state.landmark, cellFacts) })
+        throw new Error(acted.error)
+      }
+      if (acted.data?.skipped)
+        return finish(record, 'unreachable', {
+          reason: `「${noun}」页的 ${state.landmark} 悬停不到：${acted.data.violation?.measured ?? '计划点被挡，没有说明'}`
+        })
+      record.at = acted.data?.at ?? null
+    }
+
+    if (state.kind === 'selectText' || bySelection) {
+      const landmark = bySelection ? PLACE_STATES[entry.kind].selectText : state.landmark
+      if (!landmark) return finish(record, 'unreachable', { reason: `「${noun}」页没有声明可选文字的正文地标` })
+      if (!boxesOf(landmark).length)
+        return finish(record, 'unreachable', { reason: `「${noun}」页没有可选中文字的 ${landmark} 地标：快照里 0 个` })
+
+      // The cell before this one may have left a selection and its 「引用」chip
+      // right where this cell has to double click; a press on top of them
+      // selects nothing. Clearing is setup, the same way the size and the theme
+      // are: the state itself is reached by real pointer input.
+      const cleared = await step(meta, record, {
+        cmd: 'eval',
+        js: `(() => {
+  const had = (window.getSelection()?.toString() ?? '').length
+  window.getSelection()?.removeAllRanges()
+  return had
+})()`
+      })
+      if (!cleared.ok) throw new Error(cleared.error)
+      record.selectionBeforeCell = cleared.data
+
+      // A landmark with no text node at all (a PDF page is a canvas) cannot hold
+      // 选中文字: say so before pressing anything.
+      const text = await step(meta, record, { cmd: 'eval', js: textNodesJs(landmark) })
+      if (!text.ok) throw new Error(text.error)
+      record.textNodes = text.data
+      if (text.data?.textNodes === 0)
+        return finish(record, 'unreachable', {
+          reason: `「${noun}」页的 ${landmark} 里没有可被选中的文字节点：${text.data.roots} 个 ${landmark}，${text.data.canvases} 个 canvas，0 段文字`
+        })
+
+      const outcome = await selectAtLandmark(meta, record, landmark, { requireChip: bySelection })
+      if (outcome.missing)
+        return finish(record, 'unreachable', { reason: `「${noun}」页没有可选中文字的 ${landmark}：${outcome.missing}` })
+      if (outcome.skipped) return finish(record, 'unreachable', { reason: `选字没有送到 ${landmark}：${outcome.skipped}` })
+      if (!outcome.attempt) {
+        const selected = outcome.attempts?.find((attempt) => attempt.selection?.trimmed > 0)
+        if (selected)
+          return finish(record, 'unreachable', {
+            reason: `「${noun}」页选中了「${selected.selection.text}」（${selected.selection.trimmed} 个字），但 .quote-pick ${
+              selected.chip?.found === false ? '不在页面上' : `的盒子是 ${selected.chip?.w ?? 0}×${selected.chip?.h ?? 0}`
+            }：试了 ${outcome.attempts.length} 个滚动位置`
+          })
+        const last = outcome.attempts?.at(-1)
+        if (!outcome.attempts?.length)
+          return finish(record, 'unreachable', {
+            reason: `「${noun}」页的 ${landmark} 中心没有文字：试了 ${outcome.tried} 个滚动位置（${outcome.scroller ?? '页面本身'}），可见中心都落在没有文字的地方`
+          })
+        if (last?.selection?.raw > 0)
+          return finish(record, 'unreachable', {
+            reason: `「${noun}」页的 ${landmark} 中心双击只选中了 ${last.selection.raw} 个空白字符（去掉空白后 0 个字）：试了 ${outcome.attempts.length} 个滚动位置，act 只能按地标取点`
+          })
+        throw new Error(
+          `${landmark} 上双击之后 window.getSelection() 是空的：试了 ${outcome.attempts.length} 个滚动位置，最后一次计划点是 (${last?.at?.x ?? '?'}, ${last?.at?.y ?? '?'})，那里的文字是「${last?.text ?? '（无）'}」`
+        )
+      }
+
+      record.selection = outcome.attempt.chosen
+      if (bySelection) record.chip = outcome.chip ?? null
+    }
+
+    if (state.kind === 'drag') {
+      const handle = DRAG_HANDLES[state.handle]
+      if (!handle) throw new Error(`不认识的拖动把手 ${state.handle}`)
+      const present = await step(meta, record, {
+        cmd: 'eval',
+        js: `Boolean(document.querySelector(${JSON.stringify(handle.css)}))`
+      })
+      if (!present.ok) throw new Error(present.error)
+      record.handleOnScreen = present.data === true
+      return finish(record, 'unreachable', {
+        reason: dragUnreachableReason(state.handle, record.handleOnScreen)
+      })
+    }
+
+    // The audit's rules are 「no visible control is covered / misnamed / out of
+    // line」, and an open menu or a selection chip is *supposed* to cover what is
+    // under it: auditing a panel state reports the panel. 静止 and the row hovers
+    // are where those rules hold, and the hovers are where the controls that only
+    // appear on hover are judged at all.
+    if (audit && (state.kind === 'rest' || state.kind === 'hover')) {
+      const audited = await step(meta, record, { cmd: 'audit' })
+      if (!audited.ok) throw new Error(audited.error)
+      // The audit answers `{ place, viewport, violations }`; the report needs
+      // the list, and the place it says is where the cell really was (a
+      // reload that lost the place would otherwise be reported under the
+      // place it was asked for).
+      record.violations = audited.data?.violations ?? audited.data
+      record.auditPlace = audited.data?.place ?? null
+      record.auditMs = audited.ms
+      record.auditOverBudget = audited.ms > BUDGET_MS.audit
+    }
+
+    const name = `${record.label}-${state.key}-${entry.width}x${entry.height}-${entry.theme}.png`
+    const shot = await step(meta, record, { cmd: 'shot', path: join(shotsDir, name) })
+    if (!shot.ok) throw new Error(shot.error)
+    record.shot = name
+    return finish(record, 'shot')
+  } catch (error) {
+    record.status = 'error'
+    record.ok = false
+    record.reason = error?.message ?? String(error)
+    return record
+  } finally {
+    record.overBudget = record.status === 'shot' && record.ms > BUDGET_MS.cell
     record.wallMs = Date.now() - started
+  }
+}
+
+/**
+ * Close the layers a place left open, when the tour is about to leave it.
+ *
+ * A panel is opened by a cell and stays open — and the reference sheet is a scrim
+ * over the whole window, so the next place's rail hover would press the sheet
+ * instead of the rail. Escape first (the app's own way out of a menu), then the
+ * layer's own 关闭 control when it is still up. Nothing here is sent inside a
+ * place: those cells are ordered around each other (`statesOf`).
+ */
+async function closeLayers(meta) {
+  const before = await call(meta, { cmd: 'snapshot' })
+  if (!before.ok || !(before.data.overlays ?? []).length) return null
+  const closed = { before: before.data.overlays, after: null }
+  const escaped = await call(meta, { cmd: 'act', act: { kind: 'key', keys: 'Escape' } })
+  if (!escaped.ok) return { ...closed, error: escaped.error }
+  let after = await call(meta, { cmd: 'snapshot' })
+  if (after.ok && (after.data.overlays ?? []).length) {
+    const click = await call(meta, {
+      cmd: 'act',
+      act: { kind: 'click', landmark: 'popover', index: 0, control: '关闭' }
+    })
+    if (click.ok) after = await call(meta, { cmd: 'snapshot' })
+  }
+  closed.after = after.data?.overlays ?? []
+  return closed
+}
+
+async function runShard(meta, cells, options) {
+  const results = []
+  for (let index = 0; index < cells.length; index += 1) {
+    const entry = cells[index]
+    const record = await runCell(meta, entry, options)
     results.push(record)
+    const next = cells[index + 1]
+    if (next && next.shorthand !== entry.shorthand) {
+      const closed = await closeLayers(meta)
+      if (closed) record.layersClosed = closed
+    }
   }
   return results
 }
@@ -197,8 +716,6 @@ function geometryDeltas(record, baselineRecord) {
   return deltas
 }
 
-const cellId = (record) => `${record.place}@${record.width}x${record.height}/${record.theme}`
-
 /** The report a baseline run leaves, and the one `--baseline` reads. */
 function baselineIndex(report) {
   const cells = new Map()
@@ -236,17 +753,33 @@ async function compareWithBaseline(cells, baselineDir, currentDir) {
   return { geometryChanges, screenshotChanges, method, baseline: baselineDir }
 }
 
+/**
+ * A violation's cells, with the list cut after a few.
+ *
+ * With states in the grid the same violation is measured in hundreds of cells,
+ * and a table row that runs to a thousand cells is how the report stops being
+ * read. The count is always the whole truth; the names are the first few.
+ */
+const cellList = (cells, limit = 6) =>
+  cells.length > limit ? `${cells.slice(0, limit).join('、')} …共 ${cells.length} 格` : cells.join('、')
+
 const table = (headers, rows) =>
   [`| ${headers.join(' | ')} |`, `| ${headers.map(() => '---').join(' | ')} |`, ...rows.map((row) => `| ${row.join(' | ')} |`)].join('\n')
 
-/** The report's prose half: only what changed, which is the point of a baseline. */
+/** The report's prose half: what was covered, and only what changed since a baseline. */
 export function tourMarkdown(report) {
+  // `runTour` always writes it; a report without it is from before the grid
+  // was enumerated, and printing 0/0 would read as full coverage.
+  const coverage = report.coverage
+  if (!coverage) throw new Error('导览报告缺少 coverage：这份 report.json 不是按格子枚举的导览写的')
   const lines = [
     `# 导览报告`,
     '',
     `- 种子：${report.seed}`,
-    `- 网格：${report.widths.join(' × ')} 宽，${report.themes.join(' / ')} 主题`,
-    `- 格子：${report.cells.length}（失败 ${report.cells.filter((cell) => !cell.ok).length}）`,
+    `- 网格：${report.widths.join(' × ')} 宽，${report.themes.join(' / ')} 主题，状态 ${STATE_FAMILIES.join('、')}`,
+    `- 格子：${coverage.total}（拍到 ${coverage.shot}，到不了 ${coverage.unreachable}，失败 ${coverage.error}，没有原因 ${coverage.missing.length}）`,
+    `- 失败的格子有原因（错误原文），所以不影响退出码；退出码只看「没有原因」是不是 0。`,
+    `- 覆盖率：${percent(coverage.coverage)}（有原因或拍到的比例 ${percent(coverage.accounted)}）`,
     `- 用时：${report.totalMs}ms，预算 ${report.budgetMs}ms${report.overBudget ? '，**超预算**' : ''}`,
     `- 会话：${report.sessions.join('、')}`,
     `- 截图：${report.out}/shots`,
@@ -254,9 +787,56 @@ export function tourMarkdown(report) {
     ''
   ]
 
-  const failed = report.cells.filter((cell) => !cell.ok)
+  lines.push('## 覆盖率', '')
+  lines.push(
+    table(
+      ['状态', '应有', '拍到', '到不了', '失败', '拍到比例'],
+      coverage.byState.map((row) => [
+        row.family,
+        row.total,
+        row.shot,
+        row.unreachable,
+        row.error,
+        percent(row.total ? row.shot / row.total : 0)
+      ])
+    ),
+    ''
+  )
+
+  // Every cell that could not be photographed, with the fact that stopped it.
+  // Grouped by reason: one reason shared by 240 drag cells is one line, not 240.
+  const unreachable = report.cells.filter((cell) => cell.status === 'unreachable')
+  lines.push('## 到不了的格子', '')
+  if (!unreachable.length) lines.push('没有。', '')
+  else {
+    const groups = new Map()
+    for (const cell of unreachable) {
+      const reason = cell.reason ?? '（没有原因）'
+      const list = groups.get(reason) ?? []
+      list.push(cellId(cell))
+      groups.set(reason, list)
+    }
+    for (const [reason, cells] of [...groups].sort((a, b) => b[1].length - a[1].length))
+      lines.push(`### ${reason}`, '', `共 ${cells.length} 格：`, table(['格'], cells.map((cell) => [cell])), '')
+  }
+
+  // The one section the run cannot pass with: a cell nobody photographed and
+  // nobody explained. Its presence is what makes the tour exit non-zero.
+  lines.push('## 没有原因的格子', '')
+  if (!coverage.missing.length) lines.push('没有：每一格都拍到了，或给出了原因。', '')
+  else {
+    lines.push('**这些格子既没拍到也没给原因，导览失败。**', '')
+    lines.push(table(['格', '为什么算漏了'], coverage.missing.map((cell) => [cell.id, cell.why])), '')
+  }
+
+  const failed = report.cells.filter((cell) => cell.status === 'error')
   if (failed.length) {
-    lines.push('## 失败的格子', '', table(['格', '错误'], failed.map((cell) => [cellId(cell), cell.error])), '')
+    lines.push(
+      '## 失败的格子',
+      '',
+      table(['格', '错误'], failed.map((cell) => [cellId(cell), cell.reason ?? cell.error ?? ''])),
+      ''
+    )
   }
 
   if (report.audit) {
@@ -289,7 +869,7 @@ export function tourMarkdown(report) {
             violations.map((violation) => [
               violation.check,
               violation.target,
-              violation.cells.join('、'),
+              cellList(violation.cells),
               violation.measured,
               violation.expected
             ])
@@ -336,20 +916,26 @@ export async function runTour(flags) {
 
   const metas = []
   try {
-    // Two to three sessions, started together: a cold launch each, overlapped.
+    // Two to four sessions, started together: a cold launch each, overlapped.
     const boots = await Promise.all(
       Array.from({ length: shards }, () => startSession({ seed, width: WIDTHS[1], theme: THEMES[0], build: false, budgetMs: BUDGET_MS.start }))
     )
     metas.push(...boots)
     const data = await readSeedData(metas[0].userData)
     const places = await tourPlaces(data)
-    const cells = tourCells(places)
+    // The grid is enumerated from the declarations before anything runs, so a
+    // place or state nobody can reach still has a cell to report.
+    const cells = enumerateCells(places, { widths: WIDTHS, themes: THEMES, height: VIEWPORT_HEIGHT })
+    const facts = seedFacts(data)
     const slices = shardCells(cells, metas.length)
     const results = await Promise.all(
-      slices.map((slice, index) => runShard(metas[index], slice, { audit, shotsDir }))
+      slices.map((slice, index) =>
+        runShard(metas[index], slice, { audit, shotsDir, facts })
+      )
     )
     const flat = results.flat()
     const totalMs = Date.now() - started
+    const coverage = summarizeCoverage(cells, flat)
     const report = {
       at: new Date().toISOString(),
       seed,
@@ -357,11 +943,13 @@ export async function runTour(flags) {
       sessions: metas.map((meta) => meta.id),
       widths: [...WIDTHS],
       themes: [...THEMES],
+      states: [...STATE_FAMILIES],
       budgetMs: BUDGET_MS.tour,
       totalMs,
       overBudget: totalMs > BUDGET_MS.tour,
       audit,
       diffMethod: await diffMethod(),
+      coverage,
       cells: flat
     }
     if (typeof flags.baseline === 'string') {
@@ -370,13 +958,26 @@ export async function runTour(flags) {
     }
     await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2))
     await writeFile(join(out, 'report.md'), `${tourMarkdown(report)}\n`)
+    // The exit code is the plan's own invariant, and only that one: no cell may
+    // be skipped in silence (`docs/plan/debug-harness.md`: 「到不了的格子必须列出
+    // 原因，不许悄悄跳过」). A cell that failed has a reason — the error — so it
+    // does not flip the code; the report names all of them, and `failed` in the
+    // summary is how a caller who wants that to be fatal finds it.
+    const ok = coverage.missing.length === 0
     return {
+      ok,
       data: {
         out,
         report: join(out, 'report.json'),
         markdown: join(out, 'report.md'),
-        cells: flat.length,
-        failed: flat.filter((cell) => !cell.ok).length,
+        cells: coverage.total,
+        shot: coverage.shot,
+        unreachable: coverage.unreachable,
+        failed: coverage.error,
+        missing: coverage.missing,
+        coverage: percent(coverage.coverage),
+        accounted: percent(coverage.accounted),
+        byState: coverage.byState,
         violations: flat.reduce((sum, cell) => sum + (cell.violations?.length ?? 0), 0),
         totalMs,
         budgetMs: BUDGET_MS.tour,

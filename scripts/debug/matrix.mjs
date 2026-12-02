@@ -10,6 +10,12 @@
  * The shape a cell has, and `runMatrix` produces:
  *
  *   { cell, width, height, theme, viewport: { w, h, theme }, ok, error?, data, ms, overBudget }
+ *
+ * The tour's grid (地方 × 宽度 × 主题 × 状态) and its coverage arithmetic live
+ * here too, and for the same reason: `docs/plan/debug-harness.md` asks that
+ * every cell which could not be reached be listed with a reason, and 「不许悄悄
+ * 跳过」 is only checkable if the full grid is enumerated before anything runs
+ * and the run's results are added up against it afterwards.
  */
 
 // ---------------------------------------------------------------------------
@@ -232,3 +238,346 @@ export function matrixReply(cells) {
     overBudget: cells.some((entry) => entry.overBudget)
   }
 }
+
+// ---------------------------------------------------------------------------
+// The tour's grid: 地方 × 宽度 × 主题 × 状态, and its coverage
+// ---------------------------------------------------------------------------
+
+/**
+ * The plan's five state families, in the order the report reads.
+ *
+ * `rest` is 「静止」, `hover` is 「每类行悬停」 (one cell per row class the place
+ * has), `overlay` is 「每个浮层打开」, `selectText` is 「选中文字」, `drag` is
+ * 「拖动中」.
+ */
+export const STATE_FAMILIES = ['rest', 'hover', 'overlay', 'selectText', 'drag']
+
+/**
+ * The rail's own row classes: every place that shows the rail shows all three
+ * (`src/shared/debug.ts` → LANDMARKS: `rail-entry` 论文库/文稿, `rail-row` 对话,
+ * `rail-project` 项目).
+ */
+const RAIL_ROWS = ['rail-entry', 'rail-row', 'rail-project']
+
+/**
+ * What each place kind should be able to show, from `docs/model.md` §四 and the
+ * components that draw it.
+ *
+ * `rows` are landmark ids declared `kind: 'row'`; `overlays` are the `OverlayId`s
+ * whose opener that place has (`goto.ts` → `OPENERS`); `selectText` is the
+ * landmark whose middle carries selectable prose; `drag` is the handle the place
+ * shows at rest.
+ *
+ * 设置 is a full-window sheet: no rail, no rows, no right pane — 静止 is the only
+ * state it has. A place kind missing from this table is an error, not a smaller
+ * tour: the grid is the list of what should exist, so a page nobody declared
+ * would otherwise fall out of coverage without a word.
+ */
+export const PLACE_STATES = {
+  conversation: {
+    rows: [...RAIL_ROWS, 'msg-row'],
+    overlays: ['branchColumn'],
+    selectText: 'text-col',
+    drag: 'right-pane-grip'
+  },
+  projectFile: {
+    rows: [...RAIL_ROWS],
+    overlays: ['quotePick'],
+    selectText: 'sheet',
+    drag: 'right-pane-grip'
+  },
+  library: {
+    rows: [...RAIL_ROWS, 'library-row'],
+    overlays: ['rowMenu'],
+    selectText: null,
+    drag: 'note-panel-head'
+  },
+  paper: {
+    rows: [...RAIL_ROWS, 'pdf-page'],
+    overlays: [],
+    // A PDF page is a canvas (`PdfView` → PageCanvas, `role="img"`), so the
+    // cell is enumerated and the run checks whether any text node exists inside
+    // it: with none, 选中文字 there is unreachable with that fact, not skipped.
+    selectText: 'pdf-page',
+    drag: 'right-pane-grip'
+  },
+  manuscripts: {
+    rows: [...RAIL_ROWS, 'manuscript-row'],
+    overlays: ['rowMenu'],
+    selectText: null,
+    drag: 'note-panel-head'
+  },
+  manuscript: {
+    rows: [...RAIL_ROWS],
+    overlays: ['exportMenu', 'historyPanel', 'referencePicker', 'toolbarMore', 'styleMenu', 'quotePick'],
+    // The editor's own paper (`writing/editor/index.ts` marks `sheet` and its
+    // doc host `sheet-text`), not `middle`: the middle column's centre lands on
+    // the table of contents, where a double click selects nothing.
+    selectText: 'sheet-text',
+    drag: 'right-pane-grip'
+  },
+  notes: {
+    rows: [...RAIL_ROWS],
+    overlays: ['noteSearch'],
+    selectText: null,
+    drag: 'note-panel-head'
+  },
+  settings: {
+    rows: [],
+    overlays: [],
+    selectText: null,
+    drag: null
+  }
+}
+
+/** `docs/model.md` §四's name for a place kind, for reasons a person reads. */
+export const PLACE_NOUN = {
+  conversation: '对话',
+  projectFile: '项目文件',
+  library: '论文库',
+  paper: '论文',
+  manuscripts: '文稿列表',
+  manuscript: '文稿',
+  notes: '笔记',
+  settings: '设置'
+}
+
+/**
+ * The overlays the reader reaches by selecting text rather than by pressing a
+ * button (`goto.ts` refuses to open `quotePick` without a selection). Their cell
+ * is driven as 选中文字 followed by the chip's own check.
+ */
+export const SELECTION_OVERLAYS = new Set(['quotePick'])
+
+/**
+ * What each overlay's door is, for the reason a missing opener earns.
+ *
+ * Read off `src/renderer/src/debug/goto.ts` → `OPENERS`; if an opener is not on
+ * screen where the place's component lives, that is the fact the report says.
+ */
+export const OVERLAY_ENTRY = {
+  branchColumn: '页头的「分支栏」按钮（.branch-bar-toggle）',
+  exportMenu: '页头的「导出」按钮（.manuscript-export）',
+  historyPanel: '页头的「历史」按钮（.manuscript-history）',
+  referencePicker: '工具条的「引用文献」按钮（.we-bar-button[aria-label="引用文献"]）',
+  toolbarMore: '工具条的「更多」按钮（.we-bar-more button）',
+  styleMenu: '工具条的样式按钮（.we-bar-style-button）',
+  rowMenu: '论文库行上的「所属项目」按钮（.library-row .library-act[aria-label="所属项目"]）',
+  noteSearch: '笔记面板范围栏最后一项（.note-scope button:last-child）',
+  quotePick: '选中文字后出现的「引用」浮钮（.quote-pick）'
+}
+
+/**
+ * The handles 拖动中 would use, and the selector that draws each one.
+ *
+ * None of them carries `data-landmark`: `planAct` can only aim a drag at a
+ * landmark, so a drag cell today has no addressable point even where the handle
+ * is drawn. That is the fact the unreachable reason states.
+ */
+export const DRAG_HANDLES = {
+  'right-pane-grip': { css: '.margin-grip', note: '右栏的分隔条' },
+  'note-panel-head': { css: '.note-head-grip', note: '笔记卡片的标题栏' }
+}
+
+/** `12` → `12`, `0` → `0`: a count the reason can read out loud. */
+const count = (value) => (Number.isFinite(value) ? String(value) : '0')
+
+/**
+ * The seed fact a missing row class is explained by.
+ *
+ * A cell is unreachable because the thing is not there; the report has to say
+ * why it is not there, and the answer is the seed's own count.
+ */
+export function rowSeedFact(landmark, facts = {}) {
+  switch (landmark) {
+    case 'library-row':
+      return `种子有 ${count(facts.papers)} 篇论文`
+    case 'manuscript-row':
+      return `种子有 ${count(facts.manuscripts)} 份文稿`
+    case 'rail-row':
+      return `种子有 ${count(facts.conversations)} 段普通对话`
+    case 'rail-project':
+      return `种子有 ${count(facts.projects)} 个项目`
+    case 'rail-entry':
+      return '左栏的入口只有论文库与文稿两项'
+    case 'msg-row':
+      return `这段对话种子里有 ${count(facts.messages)} 条消息`
+    case 'pdf-page':
+      // The page count is the snapshot's own (`快照里 0 个`), not a seed fact: a
+      // PDF's pages appear only once it has rendered, and inventing a number here
+      // would be a second, wrong answer.
+      return ''
+    default:
+      return ''
+  }
+}
+
+/** The reason a hover cell could not be reached: the landmark is not on screen. */
+export function rowUnreachableReason(placeLabel, landmark, facts) {
+  const fact = rowSeedFact(landmark, facts)
+  return `「${placeLabel}」页没有可悬停的 ${landmark}：快照里 0 个${fact ? `，${fact}` : ''}`
+}
+
+/** The reason a drag cell could not be reached, from whether the handle is drawn. */
+export function dragUnreachableReason(handle, onScreen) {
+  const spec = DRAG_HANDLES[handle]
+  if (!spec) return `不认识的拖动把手 ${handle}`
+  if (!onScreen)
+    return `这一格没有可拖的把手：页面上没有 ${spec.css}（${spec.note}），快照里也没有对应的地标`
+  return `拖动只能按地标取点，但 ${spec.css}（${spec.note}）没有 data-landmark：src/shared/debug.ts 的 LANDMARKS 里没有这个把手，planAct 的 drag 找不到它`
+}
+
+/** The reason an overlay cell could not be reached: its opener is not on screen. */
+export function overlayUnreachableReason(placeLabel, overlay, message) {
+  const entry = OVERLAY_ENTRY[overlay] ?? overlay
+  return `「${placeLabel}」页打不开浮层 ${overlay}：${message}（打开器是${entry}）`
+}
+
+/**
+ * Every state a place should have, from its kind's declaration.
+ *
+ * Order matters as much as content, because a cell leaves the page changed:
+ *
+ * - `rest` and the row hovers first: they are the page as it opens.
+ * - 「引用」(`quotePick`) next, because it is opened by 选中文字 and the app does
+ *   not offer the chip for the selection the reader just dismissed — a
+ *   `selectText` cell before it would select the same words and the chip would
+ *   not come (`selection.ts`). It must also come before any panel: a panel that
+ *   is still open eats the double click that would dismiss it.
+ * - then 选中文字 itself, then the panels (each opens from the page's own
+ *   controls), then 拖动中.
+ */
+export function statesOf(kind) {
+  const declaration = PLACE_STATES[kind]
+  if (!declaration) throw new Error(`不认识的地方类型 ${kind}：matrix.mjs 的 PLACE_STATES 里没有它`)
+  const states = [{ kind: 'rest', key: 'rest' }]
+  for (const landmark of declaration.rows)
+    states.push({ kind: 'hover', landmark, index: 0, key: `hover-${landmark}` })
+  for (const overlay of declaration.overlays.filter((id) => SELECTION_OVERLAYS.has(id)))
+    states.push({ kind: 'overlay', overlay, key: `overlay-${overlay}` })
+  if (declaration.selectText)
+    states.push({ kind: 'selectText', landmark: declaration.selectText, key: `select-${declaration.selectText}` })
+  for (const overlay of declaration.overlays.filter((id) => !SELECTION_OVERLAYS.has(id)))
+    states.push({ kind: 'overlay', overlay, key: `overlay-${overlay}` })
+  if (declaration.drag) states.push({ kind: 'drag', handle: declaration.drag, key: `drag-${declaration.drag}` })
+  return states
+}
+
+/**
+ * The tour's full grid: 地方 × 宽度 × 主题 × 状态.
+ *
+ * Themes outer, then widths, then places, then states: one shard walking the
+ * list changes the theme and the width as rarely as the order allows, and each
+ * place's states stay together (same place, same pointer).
+ */
+export function enumerateCells(places, { widths, themes, height }) {
+  const cells = []
+  for (const theme of themes) {
+    for (const width of widths) {
+      for (const place of places) {
+        for (const state of statesOf(place.kind)) {
+          cells.push({
+            shorthand: place.shorthand,
+            label: place.label,
+            kind: place.kind,
+            width,
+            height,
+            theme,
+            state,
+            // A place the seed makes impossible carries its own reason into every
+            // one of its cells: the grid still lists them, and none is silently
+            // dropped because a goto could not reach it.
+            ...(place.unreachableReason ? { unreachableReason: place.unreachableReason } : {})
+          })
+        }
+      }
+    }
+  }
+  return cells
+}
+
+/** `place@1280x800/light/hover-msg-row`: one cell, one identity. */
+export function cellId(cell) {
+  const state = cell.state?.key ?? cell.state ?? 'rest'
+  return `${cell.place ?? cell.shorthand}@${cell.width}x${cell.height}/${cell.theme}/${state}`
+}
+
+/** A cell's own state family, for the per-family table. */
+export function familyOf(cell) {
+  const kind = cell.state?.kind ?? 'rest'
+  return STATE_FAMILIES.includes(kind) ? kind : 'rest'
+}
+
+/** A result explains itself if it says why it is not a screenshot. */
+export function hasReason(result) {
+  return typeof result?.reason === 'string' && result.reason.trim() !== ''
+}
+
+/**
+ * The run's results against the enumerated grid.
+ *
+ * A cell is covered when it was photographed (`shot`) or when the run said why
+ * it could not be (`unreachable` + a reason). Everything else is `missing`: the
+ * result is absent, an `unreachable` with no reason, or a status nobody defines.
+ * `missing` is what the tour refuses to finish quietly with.
+ */
+export function summarizeCoverage(expected, results = []) {
+  const byId = new Map()
+  for (const result of results) byId.set(cellId(result), result)
+  const missing = []
+  const byState = new Map(
+    STATE_FAMILIES.map((family) => [family, { family, total: 0, shot: 0, unreachable: 0, error: 0 }])
+  )
+  let shot = 0
+  let unreachable = 0
+  let error = 0
+
+  for (const cell of expected) {
+    const id = cellId(cell)
+    const result = byId.get(id)
+    const family = familyOf(cell)
+    const row = byState.get(family) ?? { family, total: 0, shot: 0, unreachable: 0, error: 0 }
+    byState.set(family, row)
+    row.total += 1
+
+    if (!result) {
+      missing.push({ id, why: '结果里没有这一格' })
+      continue
+    }
+    if (result.status === 'shot') {
+      shot += 1
+      row.shot += 1
+      continue
+    }
+    if (result.status === 'error') {
+      error += 1
+      row.error += 1
+      if (!hasReason(result)) missing.push({ id, why: '状态是 error，却没有错误文字' })
+      continue
+    }
+    if (result.status === 'unreachable') {
+      unreachable += 1
+      row.unreachable += 1
+      if (!hasReason(result)) missing.push({ id, why: '状态是 unreachable，却没有原因' })
+      continue
+    }
+    missing.push({ id, why: `不认识的状态 ${result.status ?? '（没有状态）'}` })
+  }
+
+  const total = expected.length
+  return {
+    total,
+    shot,
+    unreachable,
+    error,
+    missing,
+    /** Photographed cells over the enumerated grid. */
+    coverage: total ? shot / total : 0,
+    /** Photographed or explained: 1 means no cell was skipped in silence. */
+    accounted: total ? (shot + unreachable) / total : 0,
+    byState: [...byState.values()].filter((row) => row.total > 0)
+  }
+}
+
+/** `93.2%`, the way the report prints a ratio. */
+export const percent = (ratio) => `${(ratio * 100).toFixed(1)}%`

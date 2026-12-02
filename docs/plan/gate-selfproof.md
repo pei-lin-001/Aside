@@ -157,7 +157,7 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 
 （只登记，不实现。）
 
-- **覆盖率**：「状态矩阵…到不了的格子必须列出原因，不许悄悄跳过」。`scripts/debug/tour.mjs`、`matrix.mjs` 里没有 `skip`/`coverage` 相关逻辑，也没有测试。
+- ~~**覆盖率**~~ **已补上：`scripts/debug/matrix.mjs` 的 `PLACE_STATES` / `statesOf` / `enumerateCells` / `summarizeCoverage` + `tests/dbgTourCoverage.test.mjs`。** 导览先按 地方 × 宽度 × 主题 × 状态 枚举「应有」的格子（状态声明在 `PLACE_STATES`，单测逐键对齐 `src/shared/debug.ts` 的 `PLACE_TABLE`，多一种少一种都红），每格记 `shot` / `unreachable`（带具体原因）/ `error`；`report.json` 与 `report.md` 给出总格数、拍到数、覆盖率、逐条到不了的原因，既没拍到又没原因的格子进 `coverage.missing` 并让导览以非零退出码结束（单测反向自证：漏掉一格、原因为空、`error` 没有错误文字、状态不认识，都必须点名）。实测（`out-e2e-tourcov`，`pnpm dbg tour --audit`）：**810 格，拍到 592、到不了 212、失败 6、没有原因 0，用时 98.9s（预算 180s），退出码 0**。到不了的部分是事实而不是跳过的（逐条原因在 `report.md` 的「到不了的格子」里，共 20 种）：拖动把手（`.margin-grip` / `.note-head-grip`）没有 `data-landmark`，`planAct` 的 drag 只能按地标取点（96 格，其中 24 格的笔记标题栏根本没画出来）；选中文字只能按地标可见中心双击，中心常落在 ToC 条目、行间空白或只有 canvas 的 PDF 页上（40 格）；笔记面板压住左栏三行，悬停点被它接住（12 格）；《综述》项目没有自己的对话，`places.mjs` 退到别的项目的对话上，文件不出现（42 格 = 7 个状态 × 6）。6 格失败是「未命名文稿」的引用浮层 15 秒内没有出现，带错误原文。
 - ~~**`settle()` 的 2 帧延迟**~~（见第四节第 1 条）：已由 `e2e/settle-lag.e2e.mjs` 守门（正例 3 种 × 5 次，反向自证 3 种 × 2 次）。
 - **`BUDGET_MS.tour`**（只有 `pnpm dbg tour` 的出口码，无测试）。
 - **`dbg act --os`（cliclick 系统级点击）**：计划要求「自检测试里要有一个它能抓到、而 Playwright 抓不到的缺陷」。`grep -rn "cliclick" e2e tests scripts` 只命中 `scripts/debug/commands.mjs:64`，原文是「`--os` (system-level cliclick) is reserved and not built」——这一层根本还没实现，自然也没有自检。
