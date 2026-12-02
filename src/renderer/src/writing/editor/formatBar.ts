@@ -36,6 +36,7 @@ export type BarAction =
   | 'footnote'
   | 'cite'
   | 'cross-ref'
+  | 'toc'
   | 'suggest'
 
 export type TableAction =
@@ -51,6 +52,16 @@ export interface BarState {
   marks: Record<'bold' | 'italic' | 'sup' | 'sub' | 'code', boolean>
   /** The block style at the caret: 0 is body text, 1–3 are heading levels. */
   heading: number
+  /** The caret is on the manuscript's title line. */
+  onTitle: boolean
+  /** 文稿标题 is offered: the caret is in the document's first block and the document has no title yet. */
+  canSetTitle: boolean
+  /** The caret is in a heading, so its 编号 can be switched. */
+  onHeading: boolean
+  /** That heading is numbered; only meaningful when `onHeading`. */
+  headingNumbered: boolean
+  /** A table of contents exists, so the item is disabled. */
+  hasToc: boolean
   recording: boolean
   canCite: boolean
   /** How many suggestions are pending, for the 审阅 button's badge. */
@@ -78,6 +89,10 @@ export interface FormatBar {
 interface BarOptions {
   onAction(action: BarAction): void
   onHeading(level: number): void
+  /** 文稿标题: the first block becomes the title (only offered when `canSetTitle`). */
+  onTitle(): void
+  /** The 编号 checkbox in the heading part of the style menu. */
+  onHeadingNumbered(numbered: boolean): void
   onTable(action: TableAction): void
   /** The pane the bar's surfaces are clamped to. */
   scroller: HTMLElement
@@ -105,6 +120,7 @@ const LABELS: Record<BarAction, string> = {
   footnote: '脚注',
   cite: '引用文献',
   'cross-ref': '交叉引用',
+  toc: '目录',
   suggest: '建议模式'
 }
 
@@ -193,7 +209,9 @@ export function createFormatBar(options: BarOptions): FormatBar {
   styleWrap.append(styleButton)
 
   const styleMenu = document.createElement('div')
-  styleMenu.className = 'we-menu'
+  // `we-menu-style`: the rows keep a mark column whether or not they are ticked,
+  // so 编号 does not shift sideways the moment it is switched on.
+  styleMenu.className = 'we-menu we-menu-style'
   styleMenu.setAttribute('role', 'menu')
   styleMenu.hidden = true
   // The items are kept, not re-queried: `setState` runs on every transaction,
@@ -214,14 +232,60 @@ export function createFormatBar(options: BarOptions): FormatBar {
     item.append(text, hint)
     item.addEventListener('mousedown', (event) => event.preventDefault())
     item.addEventListener('click', () => {
-      styleMenu.hidden = true
-      styleButton.setAttribute('aria-expanded', 'false')
+      closeStyle()
       options.onHeading(style.level)
     })
     styleItems.push(item)
     styleMenu.append(item)
   }
+
+  // 文稿标题: the way in for a manuscript written before the title node existed.
+  // It acts on the first block, not on the block under the caret, so it is only
+  // offered while the caret is in that block. The root always has a title in a
+  // document that has one, so a labelled menu row is how this one appears.
+  const titleItem = document.createElement('button')
+  titleItem.type = 'button'
+  titleItem.className = 'we-menu-item'
+  titleItem.setAttribute('role', 'menuitem')
+  titleItem.dataset.titleItem = 'true'
+  const titleText = document.createElement('span')
+  titleText.className = 'we-menu-text'
+  titleText.textContent = '文稿标题'
+  titleItem.append(titleText)
+  titleItem.addEventListener('mousedown', (event) => event.preventDefault())
+  titleItem.addEventListener('click', () => {
+    closeStyle()
+    options.onTitle()
+  })
+  const titleSeparator = document.createElement('div')
+  titleSeparator.className = 'we-menu-sep'
+  const numberingSeparator = document.createElement('div')
+  numberingSeparator.className = 'we-menu-sep'
+
+  // 编号: a checkbox on the heading at the caret. Off is 摘要 / 参考文献 / 致谢 —
+  // sections that stand outside the count.
+  const numberingItem = document.createElement('button')
+  numberingItem.type = 'button'
+  numberingItem.className = 'we-menu-item'
+  numberingItem.setAttribute('role', 'menuitemcheckbox')
+  numberingItem.dataset.numberingItem = 'true'
+  const numberingText = document.createElement('span')
+  numberingText.className = 'we-menu-text'
+  numberingText.textContent = '编号'
+  numberingItem.append(numberingText)
+  numberingItem.addEventListener('mousedown', (event) => event.preventDefault())
+  numberingItem.addEventListener('click', () => {
+    // The menu stays open: switching 编号 off and seeing the heading lose its
+    // number is one decision, and closing would hide the result behind a click.
+    options.onHeadingNumbered(!currentNumbered)
+  })
+  styleMenu.append(titleSeparator, titleItem, numberingSeparator, numberingItem)
   document.body.append(styleMenu)
+
+  function closeStyle(): void {
+    stylePanel.hide()
+    styleButton.setAttribute('aria-expanded', 'false')
+  }
   const stylePanel = attachPanel(styleMenu, () => styleButton.getBoundingClientRect(), () => ({
     bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
     align: 'start',
@@ -235,8 +299,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
       styleButton.setAttribute('aria-expanded', 'true')
       styleItems.find((item) => Number(item.dataset.level) === currentLevel)?.focus()
     } else {
-      stylePanel.hide()
-      styleButton.setAttribute('aria-expanded', 'false')
+      closeStyle()
     }
   })
 
@@ -263,6 +326,10 @@ export function createFormatBar(options: BarOptions): FormatBar {
   // for it, so there is one place that knows which objects are referenceable.
   const crossRefButton = button('cross-ref', LABELS['cross-ref'], () => options.onAction('cross-ref'))
 
+  // 目录 sits with the insertions: it is one block, like a table or a figure.
+  // The bar folds it into 更多 like any other group, so a narrow window still
+  // reaches it.
+  const tocButton = button('toc', LABELS.toc, () => options.onAction('toc'))
   const suggestButton = button('suggest', LABELS['suggest'], () => options.onAction('suggest'))
   suggestButton.classList.add('is-toggle')
 
@@ -310,7 +377,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
   const markGroup = group(...Object.values(markButtons))
   const blockGroup = group(...blockButtons)
   const objectGroup = group(...objectButtons)
-  const insertGroup = group(citeButton, crossRefButton, suggestButton, reviewButton)
+  const insertGroup = group(citeButton, crossRefButton, tocButton, suggestButton, reviewButton)
 
   // --- table strip ---------------------------------------------------------
   const strip = document.createElement('div')
@@ -400,6 +467,23 @@ export function createFormatBar(options: BarOptions): FormatBar {
           item.classList.toggle('is-checked', checked)
           moreMenu.append(item)
         }
+        // 文稿标题 and 编号 travel with the style rows: they act on the same
+        // block the style choice acts on, and both disappear when they do not
+        // apply — exactly as on the row.
+        if (!titleItem.hidden) {
+          const item = menuItem(null, '文稿标题', '', () => {
+            closeMore()
+            options.onTitle()
+          })
+          moreMenu.append(item)
+        }
+        if (!numberingItem.hidden) {
+          const item = menuItem(null, '编号', '', () => options.onHeadingNumbered(!currentNumbered))
+          item.setAttribute('role', 'menuitemcheckbox')
+          item.setAttribute('aria-checked', String(currentNumbered))
+          item.classList.toggle('is-checked', currentNumbered)
+          moreMenu.append(item)
+        }
         continue
       }
       for (const source of group.querySelectorAll<HTMLButtonElement>('button.we-bar-button')) {
@@ -452,6 +536,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
   }
 
   let currentLevel = 0
+  let currentNumbered = true
   let lastPending = -1
 
   // A menu opened from the More button anchors under it; a button still on the
@@ -468,15 +553,30 @@ export function createFormatBar(options: BarOptions): FormatBar {
         element.classList.toggle('is-active', state.marks[name as keyof typeof state.marks])
       }
       currentLevel = state.heading
-      styleLabel.textContent = STYLES[state.heading]?.label ?? STYLES[0].label
-      styleWrap.classList.toggle('is-heading', state.heading > 0)
+      currentNumbered = state.headingNumbered
+      // The title line has a style of its own, and it is not one of the four
+      // heading levels: an empty title reads 标题, not 正文.
+      styleLabel.textContent = state.onTitle ? '标题' : (STYLES[state.heading]?.label ?? STYLES[0].label)
+      styleWrap.classList.toggle('is-heading', state.onTitle || state.heading > 0)
       for (const item of styleItems) {
-        const checked = Number(item.dataset.level) === state.heading
+        // On the title line no level is the current one: it is neither a
+        // paragraph nor a heading until the reader picks something.
+        const checked = !state.onTitle && Number(item.dataset.level) === state.heading
         item.setAttribute('aria-checked', String(checked))
         item.classList.toggle('is-checked', checked)
       }
+      // 文稿标题 is offered only where it would act; 编号 only inside a heading.
+      titleItem.hidden = !state.canSetTitle
+      titleSeparator.hidden = !state.canSetTitle
+      numberingItem.hidden = !state.onHeading
+      numberingSeparator.hidden = !state.onHeading
+      numberingItem.setAttribute('aria-checked', String(state.headingNumbered))
+      numberingItem.classList.toggle('is-checked', state.headingNumbered)
       suggestButton.classList.toggle('is-active', state.recording)
       citeButton.disabled = !state.canCite
+      // One list per document: an existing one disables the item rather than
+      // inserting a second (which validation would refuse to save).
+      tocButton.disabled = state.hasToc
       reviewButton.disabled = state.pendingSuggestions === 0
       reviewBadge.textContent = state.pendingSuggestions ? String(state.pendingSuggestions) : ''
       reviewButton.classList.toggle('has-count', state.pendingSuggestions > 0)

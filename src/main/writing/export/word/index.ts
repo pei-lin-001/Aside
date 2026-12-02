@@ -55,7 +55,7 @@ import {
 } from 'docx'
 import { anchorName } from '../../../../shared/writing/citations/index.ts'
 import { equationNumber } from '../../../../shared/writing/schema/numbering.ts'
-import { buildPlan, type Block, type Cell, type MarkSet, type Plan, type Run, type Suggestion } from '../plan.ts'
+import { buildPlan, runsText, type Block, type Cell, type MarkSet, type Plan, type Run, type Suggestion, type TocEntry } from '../plan.ts'
 import type { ExportInput, ExportOutput, Exporter } from '../types.ts'
 import { fitImage, loadImage } from './assets.ts'
 import { latexToOmml } from './omml.ts'
@@ -77,9 +77,13 @@ import {
 
 export interface WordExportOptions {
   /**
-   * Insert a TOC field after the title. Off by default: an untitled draft has
-   * no headings worth listing yet, and the field only shows page numbers once
-   * Word updates it.
+   * Insert a TOC field after the title.
+   *
+   * Superseded by the document's own `toc` node: when the author put a table of
+   * contents somewhere, that is where it goes, and the old option no longer
+   * decides the position. It is kept so a caller that predates the node still
+   * gets a list (after the title, the old place); the app itself passes the
+   * node and never this flag.
    */
   toc?: boolean
   /** Override any of the style defaults (see STYLE_PRESETS). */
@@ -253,7 +257,7 @@ function listIndent(level: number): { left: number; hanging: number } {
 
 type ParagraphBlock = Extract<Block, { kind: 'paragraph' }>
 type InlineChild = ParagraphChild | ImportedXmlComponent
-type BlockChild = Paragraph | Table
+type BlockChild = Paragraph | Table | TableOfContents
 
 interface WriterInit {
   plan: Plan
@@ -295,16 +299,36 @@ class WordWriter {
     const out: FileChild[] = []
     let tocDone = false
     for (const block of this.init.plan.blocks) {
-      // The TOC sits after the title and before the first section: it is a
-      // front-matter page, and a title would otherwise be listed in it.
-      if (!tocDone && this.init.options.toc && block.kind !== 'title') {
-        out.push(...this.toc())
+      // `options.toc` is the pre-node way of asking for a list; the document's
+      // own `toc` node is the one the author placed. Either way there is at
+      // most one, and the option only fills in when the document has none.
+      if (!tocDone && this.init.options.toc && !this.hasTocNode() && block.kind !== 'title') {
+        out.push(...this.toc(block.kind === 'toc' ? block.entries : this.headingEntries()))
         tocDone = true
       }
       out.push(...this.block(block))
     }
-    if (this.init.options.toc && !tocDone) out.push(...this.toc())
+    if (this.init.options.toc && !tocDone && !this.hasTocNode()) out.push(...this.toc(this.headingEntries()))
     return out
+  }
+
+  private hasTocNode(): boolean {
+    return this.init.plan.blocks.some((block) => block.kind === 'toc')
+  }
+
+  /** The entries a list needs when it is the option, not the node, that asked. */
+  private headingEntries(): TocEntry[] {
+    return this.init.plan.blocks.flatMap((block) =>
+      block.kind === 'heading'
+        ? [
+            {
+              text: block.number ? `${block.number}\u3000${runsText(block.runs)}` : runsText(block.runs),
+              level: block.level,
+              id: block.id
+            }
+          ]
+        : []
+    )
   }
 
   private block(block: Block): BlockChild[] {
@@ -323,6 +347,8 @@ class WordWriter {
         return this.table(block)
       case 'equation':
         return [this.equation(block)]
+      case 'toc':
+        return this.toc(block.entries)
       case 'bibliography':
         return this.bibliography(block.entries)
       default:
@@ -508,16 +534,19 @@ class WordWriter {
     })
   }
 
-  private cellBlocks(blocks: Block[]): BlockChild[] {
-    const out: BlockChild[] = []
+  private cellBlocks(blocks: Block[]): Array<Paragraph | Table> {
+    const out: Array<Paragraph | Table> = []
     for (const block of blocks) {
       if (block.kind === 'paragraph') {
         out.push(new Paragraph({ style: 'TableText', children: this.runs(block.runs) }))
         continue
       }
       // A cell can hold any block; equations, code and figures all reduce to
-      // paragraphs, so only nested tables survive as tables here.
-      for (const child of this.block(block)) out.push(child)
+      // paragraphs, so only nested tables survive as tables here. A table of
+      // contents cannot be one of them: Word has no TOC field inside a cell,
+      // and its position is the document's, not a cell's.
+      if (block.kind === 'toc') continue
+      for (const child of this.block(block)) if (child instanceof Paragraph || child instanceof Table) out.push(child)
     }
     return out.length ? out : [new Paragraph({ style: 'TableText' })]
   }
@@ -622,6 +651,12 @@ class WordWriter {
         }
         case 'crossref': {
           if (run.suggestion) this.suggestionFallbacks += 1
+          // A heading with no number has no bookmark to point at, so the run is
+          // its words — the same text the other three exporters print.
+          if (run.unnumbered) {
+            out.push(new TextRun({ text: run.text ?? '' }))
+            break
+          }
           // The label is literal text, the number is a field: Word updates it
           // when the object moves. `\h` makes the field a hyperlink in Word.
           if (run.form === 'label' && run.label) out.push(new TextRun({ text: `${run.label} ` }))
@@ -730,14 +765,33 @@ class WordWriter {
 
   // --- table of contents ---------------------------------------------------
 
-  private toc(): FileChild[] {
+  /**
+   * The list of headings, at the place the document put it.
+   *
+   * A real `TOC` field over Heading 1–3, so Word's navigation pane and F9 both
+   * work; the entries are pre-filled from the plan's numbering, so the list
+   * reads correctly before Word has updated anything (and in a viewer that
+   * never does). The page numbers stay blank until Word counts them — no
+   * exporter can know them.
+   */
+  private toc(entries: TocEntry[]): BlockChild[] {
     this.fieldCount += 1
     const title = this.init.plan.lang === 'en' ? 'Contents' : '目录'
     return [
       // The TOC is front matter, so it starts on its own page; the heading is
       // a TOC Heading, not a Heading, so the list does not contain itself.
       new Paragraph({ style: 'TOCHeading', pageBreakBefore: true, children: [new TextRun({ text: title })] }),
-      new TableOfContents('Table of Contents', { hyperlink: true, headingStyleRange: '1-3', beginDirty: true }),
+      new TableOfContents('Table of Contents', {
+        hyperlink: true,
+        headingStyleRange: '1-3',
+        beginDirty: true,
+        cachedEntries: entries.map((entry) => ({
+          title: entry.text,
+          level: entry.level,
+          ...(entry.id ? { href: anchorName(entry.id) } : {})
+        })),
+        stylesWithLevels: []
+      }),
       new Paragraph({ children: [new PageBreak()] })
     ]
   }

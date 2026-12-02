@@ -68,7 +68,9 @@ class MarkdownWriter {
     // A YAML metadata block is what Pandoc reads as document metadata; the
     // title is in it rather than as an H1, or applying `title` would print two.
     parts.push('---')
-    parts.push(`title: "${this.plan.title.replace(/"/g, '\\"')}"`)
+    // An empty title line is a placeholder, not metadata: a `title: ""` would
+    // make Pandoc print an empty title block.
+    if (this.plan.title.trim()) parts.push(`title: "${this.plan.title.replace(/"/g, '\\"')}"`)
     parts.push(`lang: ${this.plan.lang === 'zh' ? 'zh-CN' : 'en-US'}`)
     parts.push('---')
     parts.push('')
@@ -118,10 +120,20 @@ class MarkdownWriter {
       case 'heading': {
         const level = Math.min(Math.max(block.level, 1), 3)
         // Pandoc numbers nothing on its own, so a numbered heading carries the
-        // plan's number as text; a cross reference then reads "1.1".
+        // plan's number as text; a cross reference then reads "1.1". An
+        // unnumbered heading is `.unnumbered`, Pandoc's own marker (`{-}` is its
+        // shorthand), so a reader that renders with `--number-sections` still
+        // leaves 摘要 out — and the source says the omission is deliberate.
         const number = block.number ? `${block.number} ` : ''
-        return `${'#'.repeat(level)} ${number}${this.runs(block.runs)}${block.id ? ` {#${mdId(block.id)}}` : ''}`
+        const attributes = [block.id ? `#${mdId(block.id)}` : '', block.numbered ? '' : '.unnumbered'].filter(Boolean)
+        const suffix = attributes.length ? ` {${attributes.join(' ')}}` : ''
+        return `${'#'.repeat(level)} ${number}${this.runs(block.runs)}${suffix}`
       }
+      case 'toc':
+        // A plain list of links, in the numbering the headings print. Pandoc
+        // has no `\tableofcontents` for Markdown: `--toc` is a flag of the
+        // conversion, not of the file, so the list is written out.
+        return block.entries.map((entry) => `${'  '.repeat(entry.level - 1)}- [${escapeMd(entry.text)}](#${mdId(entry.id)})`).join('\n')
       case 'paragraph':
         return block.style === 'quote' ? `> ${this.runs(block.runs)}` : this.runs(block.runs)
       case 'code':
@@ -236,13 +248,17 @@ class MarkdownWriter {
         // can re-render with a different CSL style. A cluster with a page
         // locator keeps it: `[@key, p. 3]` is what Pandoc reads.
         return run.keys.length ? run.keys.map((key) => `[@${key}]`).join(' ') : escapeMd(run.marker)
-      case 'crossref':
+      case 'crossref': {
         // An internal link to the object's anchor: clicking it jumps to the
         // figure, the same idea as a Word REF field. The label comes from the
         // plan for the same reason as everywhere else — the four exports must
         // read identically — but the samples already spell "如图", so only a
         // heading (whose sentence does not) gets one.
+        // A heading with no number is linked by its words: there is no number
+        // to print, and "见 摘要" is what the author wrote the reference for.
+        if (run.unnumbered) return `[${escapeMd(run.text ?? '')}](#${mdId(run.target)})`
         return run.form === 'label' ? `${run.label} [${run.number}](#${mdId(run.target)})` : `[${run.number}](#${mdId(run.target)})`
+      }
       case 'footnote':
         // Collected at the end: Pandoc requires the definition outside any block
         // that might be indented (a list, a quote, a table cell).

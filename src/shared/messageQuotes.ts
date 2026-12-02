@@ -37,6 +37,10 @@ export function quotePlace(locator: DocLocator): string {
       return pageOf(locator.page)
     case 'paperText':
       return locator.lang === 'zh' ? '' : '(原文)'
+    case 'manuscriptText':
+      // A manuscript has no stable line numbering: its section is the place a
+      // reader can name, and the whole section without marks is no place at all.
+      return locator.anchor.headingPath.at(-1) ?? ''
     default:
       return ''
   }

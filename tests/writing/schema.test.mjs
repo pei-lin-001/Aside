@@ -19,6 +19,7 @@ test('every node and mark in the contract exists with the documented name', () =
   const expectedNodes = [
     'doc',
     'title',
+    'toc',
     'text',
     'heading',
     'paragraph',
@@ -56,6 +57,28 @@ test('headings are limited to three levels and carry an id', () => {
   // The schema stops at 3 levels by design; a fourth is a schema error, not a
   // style choice, so an importer has to merge it.
   assert.equal(schema.nodes.heading.attrs.level.default, 2)
+})
+
+test('a heading is numbered unless it says otherwise, so old files read as numbered', () => {
+  // The default is the migration: a document written before the attribute
+  // existed has no `numbered` key, and ProseMirror fills it with true.
+  assert.equal(schema.nodes.heading.attrs.numbered.default, true)
+  const decoded = schema.nodeFromJSON({ type: 'heading', attrs: { level: 1, id: 'h' }, content: [{ type: 'text', text: '摘要' }] })
+  assert.equal(decoded.attrs.numbered, true)
+  const loose = node('heading', { level: 1, id: 'h', numbered: false }, [text('摘要')])
+  assert.equal(loose.attrs.numbered, false)
+})
+
+test('the table of contents is an empty, selectable block atom', () => {
+  const toc = node('toc')
+  assert.equal(toc.isLeaf, true)
+  assert.equal(toc.type.name, 'toc')
+  // It holds nothing, which is what lets deleting it lose no text and what
+  // keeps the entries derived rather than stored.
+  assert.equal(toc.content.size, 0)
+  assert.equal(schema.nodes.toc.spec.group, 'block')
+  const doc = node('doc', null, [node('title'), node('toc'), para('正文')])
+  assert.doesNotThrow(() => doc.check())
 })
 
 test('a figure holds exactly one image and an optional caption', () => {

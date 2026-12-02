@@ -1,16 +1,18 @@
 /**
- * The writing scenarios' prompts: nothing calls them yet.
+ * The writing scenarios' prompts.
  *
- * They are here ahead of their callers because the text is what was measured,
- * and rewriting it later to fit a function signature would be a second
- * experiment. Every constant is the task layer of one scenario; `WRITING_STYLE`
- * is the layer they share, and it is deliberately not `STYLE_RULES`: that one
- * is the spoken explanation voice, this one is academic Chinese. The two never
- * travel in the same system prompt, so their overlapping rules cannot disagree.
+ * They are here ahead of most of their callers because the text is what was
+ * measured, and rewriting it later to fit a function signature would be a
+ * second experiment. Every constant is the task layer of one scenario;
+ * `WRITING_STYLE` is the layer they share, and it is deliberately not
+ * `STYLE_RULES`: that one is the spoken explanation voice, this one is academic
+ * Chinese. The two never travel in the same system prompt, so their overlapping
+ * rules cannot disagree.
  *
  * The eight do not share one slot: `DEFAULT_PROMPTS` has the three the settings
  * page offers, and adding a writing slot is an interface change nobody asked
- * for yet. Until a caller exists, each one is used by name.
+ * for yet. Until a caller exists, each one is used by name: 10 from the
+ * manuscript's 改写, 11 from a question about a passage.
  */
 
 /**
@@ -384,3 +386,16 @@ export const WRITING_STYLE = [
   '',
   '这份文风不适用于：读者自己写的引文、专有名词、文献标题、需要逐字保留的术语。原文已经自然、准确、没有上述痕迹时，保留原文——不为改而改。'
 ].join('\n')
+
+/**
+ * Scenario 11's whole note layer: the task, then the voice it is written in.
+ *
+ * The two travel together and nowhere else — not in the system prompt, which
+ * stays byte-identical so the conversation keeps its cache — and they are put in
+ * front of the question that carries the manuscript material, so a question
+ * about the draft reads as one scenario rather than a conversation that
+ * happens to mention a document.
+ */
+export function manuscriptAskNote(): string {
+  return `${MANUSCRIPT_ASK_PROMPT}\n\n${WRITING_STYLE}`
+}

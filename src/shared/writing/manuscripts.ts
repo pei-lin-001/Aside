@@ -146,14 +146,22 @@ export interface ManuscriptContent {
   assets: string[]
 }
 
-/** The `document.json` a brand new manuscript gets: one empty paragraph. */
+/**
+ * The `document.json` a brand new manuscript gets: an empty title line above
+ * one empty paragraph.
+ *
+ * The title is a node, not a file name, so the first thing the reader types is
+ * the manuscript's own title — the head, the list and the export's default
+ * file name all read it. A title row that is empty shows its placeholder and
+ * exports nothing, which is why creating one first costs nothing.
+ */
 export function emptyDocument(): { schemaVersion: number; doc: unknown } {
   return {
     schemaVersion: 1,
     doc: {
       type: 'doc',
       attrs: { lang: 'zh', headingNumbering: true },
-      content: [{ type: 'paragraph' }]
+      content: [{ type: 'title' }, { type: 'paragraph' }]
     }
   }
 }

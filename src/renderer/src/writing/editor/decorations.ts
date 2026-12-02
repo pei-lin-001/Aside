@@ -165,11 +165,20 @@ export function buildDecorations(
       }
       case 'heading': {
         const object = numbering.objects.get(String(node.attrs.id))
-        if (!object || !object.number) return true
+        // An unnumbered heading has nothing to print before its words; the
+        // attribute would draw an empty number.
+        const number = object?.number && node.attrs.numbered !== false ? object.number : ''
+        if (!number) return true
         decorations.push(
-          Decoration.node(pos, pos + node.nodeSize, { 'data-number': object.number })
+          Decoration.node(pos, pos + node.nodeSize, { 'data-number': number })
         )
         return true
+      }
+      case 'toc': {
+        // The list is the node's own rendering (see `tocNodeView`), not a
+        // decoration: it has to react to every heading and be selectable as a
+        // whole, which a node view does and a widget cannot.
+        return false
       }
       case 'footnote': {
         const entry = numbering.footnotes.find((note) => note.id === node.attrs.id)
@@ -357,6 +366,80 @@ export function imageNodeView(resolveSrc: (src: string) => string) {
         apply(updated)
         return true
       }
+    }
+  }
+}
+
+/**
+ * The table of contents: the headings as they are right now, read-only.
+ *
+ * A node view rather than a decoration because the list *is* the node's whole
+ * appearance. It is `contentEditable = false` — the atom has no content to edit
+ * — but selectable: Delete with the node selected removes it, exactly like a
+ * figure.
+ *
+ * The entries are read from the view, and the editor calls the registered
+ * `render` on every transaction: a heading typed three pages down changes this
+ * list, and the node itself is not touched by that transaction, so relying on
+ * ProseMirror's own `update` would leave the list stale.
+ *
+ * Numbers come from the same `numbering` the exporters run, so a list on screen
+ * and a list in the .docx cannot disagree. Page numbers are the one thing
+ * missing: they exist only once someone lays the pages out, which is why Word
+ * asks to update the field and this surface prints none.
+ */
+export function tocNodeView(register: (render: () => void) => () => void) {
+  return (_node: PMNode, view: EditorView): NodeView => {
+    const dom = document.createElement('div')
+    dom.className = 'toc-atom'
+    dom.contentEditable = 'false'
+    const render = (): void => {
+      const state = view.state
+      const numbering = numberingOf(state)
+      const en = langOf(state.doc) === 'en'
+      const entries: Array<{ level: number; text: string }> = []
+      state.doc.forEach((block) => {
+        if (block.type.name !== 'heading') return
+        const id = String(block.attrs.id ?? '')
+        const number = numbering.objects.get(id)?.number ?? ''
+        // An unnumbered heading (摘要, 致谢) is still a section: the list shows
+        // its words, with no number in front.
+        entries.push({ level: Number(block.attrs.level ?? 1), text: block.textContent })
+        if (number) entries[entries.length - 1].text = `${number}\u3000${entries[entries.length - 1].text}`
+      })
+      const label = document.createElement('div')
+      label.className = 'toc-label'
+      label.textContent = en ? 'Contents' : '目录'
+      if (!entries.length) {
+        // A state, in the shape every empty list in the app has: what is
+        // absent, one line, in the quiet tone.
+        const empty = document.createElement('div')
+        empty.className = 'toc-empty'
+        empty.textContent = en ? 'No headings' : '暂无标题'
+        dom.replaceChildren(label, empty)
+        return
+      }
+      const list = document.createElement('ol')
+      list.className = 'toc-list'
+      for (const entry of entries) {
+        const item = document.createElement('li')
+        item.className = 'toc-entry'
+        item.style.setProperty('--toc-level', String(Math.max(1, entry.level)))
+        item.textContent = entry.text
+        list.append(item)
+      }
+      dom.replaceChildren(label, list)
+    }
+    render()
+    const off = register(render)
+    return {
+      dom,
+      update(updated: PMNode) {
+        if (updated.type.name !== 'toc') return false
+        render()
+        return true
+      },
+      destroy: off
     }
   }
 }

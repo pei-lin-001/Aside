@@ -139,6 +139,9 @@
 | `writing/ReferencePicker.tsx` | 「引用文献」浮层：搜索框 + 论文库行（`paperToReference`），底部 `从 .bib / .ris 导入` |
 | `writing/exportMenu.ts` | 导出菜单的四项（Word / PDF / LaTeX / Markdown）与扩展名，一处定义 |
 | `manuscriptList.ts` | 文稿列表的列文字：`1 234 字`、`项目 · 字数 · 时间` 一行 |
+| `writing/HistoryPanel.tsx` | `历史` 挂出的版本列表，和选一行之后换上来的只读比较页（`返回` / `恢复此版本`） |
+| `writing/historyGroups.ts` | 历史面板的纯逻辑：按读者自己的日子分组、相邻版的字数差、时间与原因的文字（`tests/writing/historyGroups.test.mjs`） |
+| `main/writing/importDocx.ts` | 导入 `.docx` 的纯逻辑：后缀检查、落盘的名字、读不完就不留文件夹（`tests/writing/importDocx.test.mjs`） |
 | `shared/writing/manuscripts.ts`、`writing/autosave.ts` | 文稿的纯逻辑：命名去重、标题、字数、排序筛选（`tests/manuscripts.test.mjs`），以及 800ms 去抖的保存（`tests/autosave.test.mjs`） |
 | `settings/Instruction.tsx` | 指令页的三个提示词槽位（主对话、分支、图示）：一行标题（名字 + 一颗状态标签 + token 数 + 一颗按钮）加一个与文字同高的 `textarea`；标签是 `内置` / `已修改` / `有新的内置版本`，按钮随之是 `恢复内置` / `改用内置` |
 | `shared/prompts.ts` 的 `hasNewerBuiltin()`、`settledOverrides()` | 槽位状态的纯逻辑：保存时给每个覆盖值记下当时内置文本的短哈希（`Preferences.promptBasis`），之后内置换版也能判准；`tests/prompts.test.mjs` 守着新写的、旧设置没有字段的、内置换版三种情况 |
@@ -162,6 +165,16 @@
 新增的界面资源：`aside://manuscript` 自定义协议（读文稿 `assets/`），`ManuscriptsView.tsx`、`ManuscriptView.tsx`、`writing/ReferencePicker.tsx`、`writing/exportMenu.ts`、`manuscriptList.ts`，样式在 `styles.css` 的「文稿」一节（`.manuscript-*`、`.reference-*`）。新增一个图标：工具条溢出的「更多」用 `more`（三点，`icons.ts`）。其余沿用：文稿入口用 `book`，新建用 `plus`，导出菜单的 `export`，引用用 `cite`，删除用 `trash`，列表行的更多用 `chevron`。
 
 截图（浅 / 深）：`/tmp/aside-e2e/shots/writing/` 下的 `manuscripts-*.png`、`manuscript-*.png`、`export-menu-*.png`、`reference-picker-*.png`，由 `e2e/writingShots.mjs` 生成。
+
+## 七之四、导入 Word 与版本历史（2026-12-02）
+
+列表页眉的 `新建文稿` 右边多了 `导入 Word`，用的是同一颗按钮的说法；把 `.docx` 拖到列表那张纸上也是同一条路（拖进来时纸的边缘亮起，别的后缀不接）。导入在纸上占一行，和文稿行同高：转圈 + 文件名，右边是它要落进的项目；失败的那一行把原因写成第二行（`--danger`，一行省略号），`×` 不悬停也常在，关掉这一行就回到原来的列表——错误留在读者正看着的地方，不弹提示。导入中列表不空：纸按「有这一行」的高度排，读者离开再回来，导入照常完成，不把人拉回文稿页。
+
+一份文稿的页眉里，`历史` 在 `导出` 左边，图标是 `restore`（回转箭头）。它挂出的面板是 `--shadow-pop` 的纸面、右边缘对齐按钮、`useDismiss`：一天一组（`今天` / `昨天` / `12 月 1 日`），一行是 `时间 原因 字数 增减`——`原因` 只说读者自己造成的那些（`手动`、`恢复前`、`导入`、`改写前`、`导出`），自动快照不写；`增减` 是相对下一行的字数差，最旧的一行是 `—`。选一行换上只读的比较页：同一条页眉下多一行 `返回 · 今天 15:40 恢复前 · 恢复此版本`，纸面几何和编辑器同一套（`writing/pageLayout.ts`），正文按块的增删和词级的增删两级标：新增是 `--accent-wash` 加一条下划，删除是 `--danger-wash` 加贯穿线，整段增删在行首多一条 2px 的色边。比较页替换纸面而不卸载编辑器，`返回` 回到原处（光标、撤销栈都在），`Esc` 是同一个动作。
+
+新增的界面资源：`ManuscriptsView` 的导入行与拖放，`ManuscriptView` 的 `历史` 按钮，`writing/HistoryPanel.tsx`（版本列表与只读比较），`writing/historyGroups.ts`（按读者自己的日子分组、字数增减、时间与原因的文字，`tests/writing/historyGroups.test.mjs` 守着），`manuscript-import-button`、`.manuscript-importing*`、`.history-*` 的样式在 `styles.css`。图标沿用 `restore`（`历史`）、`book`（`导入 Word` 和导入行）、`close`（关掉失败的那一行）。
+
+截图（浅 / 深）：`/tmp/aside-e2e/shots/io/` 下的 `manuscripts-import-*.png`、`manuscripts-importing-*.png`、`manuscripts-import-error-*.png`、`history-panel-*.png`、`history-compare-*.png`。
 
 ## 八、样张与截图
 

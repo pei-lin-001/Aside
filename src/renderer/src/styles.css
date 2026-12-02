@@ -8655,6 +8655,17 @@ button.branch-group-head:focus-visible {
 .manuscript-problems {
   flex: 0 0 auto;
   max-width: calc(var(--col) + 64px);
+/* The count of unaccepted suggestions sits under the formats, past a hairline:
+   it is about the file's content, not one more format to pick. */
+.manuscript-export-pending {
+  margin: 6px 0 0;
+  padding: 7px 8px 0;
+  border-top: 1px solid var(--hair);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
   margin: 8px auto;
   padding: 8px 16px;
   border-radius: var(--r-sm);
@@ -8670,6 +8681,13 @@ button.branch-group-head:focus-visible {
 /* 引用: the picker is a small sheet over the page, not a page of its own. */
 .reference-scrim {
   position: fixed;
+/* A comparison takes the page: the editor stays mounted underneath (so 返回
+   restores its place and undo history) but must not also be on screen. The
+   flex display above would otherwise beat the `hidden` attribute. */
+.manuscript-mount[hidden] {
+  display: none;
+}
+
   inset: 0;
   z-index: 70;
   display: grid;
@@ -8830,15 +8848,25 @@ button.branch-group-head:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* A draft being read: a row with no manuscript behind it yet. It says what is
-   happening with a spinner, and a failed one keeps the reason on the row. */
+/* A draft being read: a row with no manuscript behind it yet. Same row grammar
+   as any other — the file's name, then the project — with a spinner while it
+   runs and the reason in the second line when it stopped. */
 .manuscript-importing-main {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.manuscript-importing[data-import-state='failed'] .library-paper-title {
+
+/* The reason is the row's second line, so a long error is one ellipsised line
+   under the name rather than a sentence across the sheet. */
+.manuscript-importing-reason {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
   color: var(--danger);
 }
 
@@ -8883,6 +8911,10 @@ button.branch-group-head:focus-visible {
   color: var(--ink-3);
 }
 
+  min-width: 0;
+}
+
+.manuscript-importing-name {
 .history-days {
   display: flex;
   flex-direction: column;
@@ -8891,6 +8923,19 @@ button.branch-group-head:focus-visible {
 
 .history-day-label {
   margin: 0;
+.manuscript-importing-reason:empty {
+  display: none;
+}
+
+/* A failed import is the only row whose × must be visible without hovering:
+   the reason is on this row, so the way to clear it is too. The row's data
+   moves over the way it does on hover, so the × never sits on the project. */
+.manuscript-importing[data-import-state='failed'] .library-row-acts {
+  opacity: 1;
+}
+.manuscript-importing[data-import-state='failed'] .library-projects {
+  transform: translateX(-32px);
+}
   padding: 6px 8px 2px;
   font-family: var(--ui);
   font-size: var(--fs-2xs);
@@ -8908,6 +8953,11 @@ button.branch-group-head:focus-visible {
   padding: 4px 8px;
   border-radius: var(--r-sm);
   font-family: var(--ui);
+/* 导入 Word sits beside 新建文稿; both are quiet until looked at. */
+.manuscript-import-button {
+  flex: 0 0 auto;
+}
+
   font-size: var(--fs-2xs);
   color: var(--ink-2);
   text-align: left;
@@ -8942,9 +8992,9 @@ button.branch-group-head:focus-visible {
   color: var(--ink-2);
 }
 
-/* The column is three wide plus the reason, which most rows do not have. */
+/* Most rows are automatic, and 自动 says nothing; only a hand-made version
+   or one taken before a restore names itself. */
 .history-row-reason {
-  grid-column: 1 / -1;
   font-size: var(--fs-2xs);
   color: var(--ink-3);
 }
@@ -8970,6 +9020,12 @@ button.branch-group-head:focus-visible {
   margin: 0 auto;
   padding: 8px 0 4px;
 }
+.history-row-when {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
 
 .history-back {
   display: flex;
@@ -8982,21 +9038,23 @@ button.branch-group-head:focus-visible {
   font-size: var(--fs-2xs);
   color: var(--ink-2);
   transition: background var(--motion-instant) var(--ease-out),
+  justify-self: end;
     color var(--motion-instant) var(--ease-out);
+  text-align: right;
 }
 .history-back:hover {
   background: var(--fill-active);
   color: var(--ink);
 }
 
-.history-compare-title {
+.history-compare-when {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
-  font-family: var(--read);
-  font-size: var(--fs-sm);
+  font-family: var(--ui);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
   color: var(--ink-2);
 }
 
@@ -9028,7 +9086,7 @@ button.branch-group-head:focus-visible {
 }
 
 .history-ins {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: var(--accent-wash);
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
@@ -9036,12 +9094,15 @@ button.branch-group-head:focus-visible {
   color: var(--ink-3);
   text-decoration: line-through;
   text-decoration-thickness: 1px;
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  background: var(--danger-wash);
 }
 
 .history-block-ins {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  background: var(--accent-wash);
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   padding-left: 8px;
 }
 
@@ -9049,7 +9110,11 @@ button.branch-group-head:focus-visible {
   color: var(--ink-3);
   text-decoration: line-through;
   text-decoration-thickness: 1px;
-  background: color-mix(in srgb, var(--danger) 6%, transparent);
+  background: var(--danger-wash);
+.history-compare-reason {
+  color: var(--ink-3);
+}
+
   padding-left: 8px;
 }
 
@@ -9082,3 +9147,89 @@ button.branch-group-head:focus-visible {
     transition-timing-function: var(--ease-out) !important;
   }
 }
+/* 改写 ─────────────────────────────────────────────────────────────────────
+   The request row over a selected passage, and the states a rewrite reports at
+   the same place. It is a surface raised off the page, not a line drawn on it:
+   paper tone, soft shadow, the same radius family as the sheet it floats over.
+   The preset chips are labels — 润色 / 精简 / 译成英文 / 译成中文 — and the row
+   sits exactly where the chips were, so the reader's eye does not travel. */
+.rewrite-bar {
+  position: fixed;
+  z-index: 41;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--shade) 20%, transparent);
+}
+.rewrite-preset {
+  height: var(--ctl-sm);
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.rewrite-preset:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.rewrite-input {
+  width: 168px;
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--fill-hover);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+}
+.rewrite-status-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  /* The anchor is the passage's right edge; the row grows away from the text
+     instead of across the margin. */
+  transform: translateX(-100%);
+}
+.rewrite-input::placeholder {
+  color: var(--ink-3);
+}
+
+/* 改写中 is a state, so it keeps the aside's quiet surface rather than the
+   solid mark a choice wears: it can be pressed (that is 取消), but nothing is
+   being offered. */
+.rewrite-run {
+  background: var(--paper-raise);
+  color: var(--ink-2);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 18%, transparent);
+}
+.rewrite-run:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+/* A result or a failure, at the passage: a label with data in it, never a
+   sentence about what happened next. */
+.rewrite-state {
+  display: inline-flex;
+  align-items: center;
+  height: var(--ctl-sm);
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  background: var(--paper-raise);
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 18%, transparent);
+}
+.rewrite-state.is-failed {
+  color: var(--danger);
+}
+

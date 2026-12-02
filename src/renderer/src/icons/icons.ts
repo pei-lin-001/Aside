@@ -135,6 +135,9 @@ export const ICONS = {
     '<path d="M4.5 7.5h9M4.5 12h6M4.5 16.5h9"/><path d="M16.6 5.4v6.2M13.5 8h6.2"/><path d="M18.2 15.2l1.8 1.8-1.8 1.8-1.8-1.8z"/>',
   review:
     '<path d="M4.5 6.5A2 2 0 0 1 6.5 4.5h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6l-4.5 3.5v-3.5h0a2 2 0 0 1-2-2z"/><path d="M8.5 9.5h7M8.5 13h4.5"/>',
+  /* 目录: a title line over three indented lines, the way a contents page reads. */
+  toc:
+    '<path d="M4.5 6h6M4.5 12h2.5M4.5 18h2.5M9.5 12h10M9.5 18h10"/><path d="M13 6h6.5"/>',
 
   /* Table structure: the grid with one side extended, then the merge and the
      split in the same grid so the three read as one family. */

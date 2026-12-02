@@ -86,6 +86,26 @@ export async function loadLastExportDir(): Promise<void> {
 }
 
 /**
+ * The Word draft to import: one `.docx`, or null when the reader cancelled.
+ *
+ * Only the path is answered here. Reading it is the import's job, so a file
+ * that turns out to be corrupt or protected reaches the same error path a
+ * dropped file does, and the dialog never appears to have succeeded.
+ */
+export async function askDraftFile(): Promise<string | null> {
+  const picked = await dialog.showOpenDialog({
+    title: '导入 Word',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Word', extensions: ['docx'] },
+      { name: '全部文件', extensions: ['*'] }
+    ]
+  })
+  if (picked.canceled || !picked.filePaths.length) return null
+  return picked.filePaths[0]
+}
+
+/**
  * A `.bib` or `.ris` the reader picked, parsed into CSL-JSON. `null` when the
  * dialog was cancelled; an unreadable or empty file throws a reader-facing line.
  */

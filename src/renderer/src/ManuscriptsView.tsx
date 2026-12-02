@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ManuscriptRow, Project } from '../../shared/types'
+import type { ImportPlaceholder, ManuscriptRow, Project } from '../../shared/types'
 import {
   filterManuscripts,
   manuscriptCountText,
@@ -41,6 +41,15 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
   const remove = useChat((s) => s.removeManuscript)
   const reveal = useChat((s) => s.revealManuscript)
   const [creating, setCreating] = useState(false)
+  // import & history
+  // One import at a time: the placeholder is the row the reader watches while
+  // the .docx is read, and the button is disabled for exactly as long.
+  const importing = useChat((s) => s.manuscriptImport)
+  const importDraft = useChat((s) => s.importDraft)
+  const pickAndImportDraft = useChat((s) => s.pickAndImportDraft)
+  const dismissImport = useChat((s) => s.dismissImport)
+  const [dropping, setDropping] = useState(false)
+  // import & history end
   const [menu, setMenu] = useState<{ row: ManuscriptRow; x: number; y: number } | null>(null)
   const menuTrigger = useRef<HTMLElement | null>(null)
   const now = useNow()
@@ -109,12 +118,59 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
             {creating ? <Spinner label="正在新建" /> : <Icon name="plus" size="sm" />}
             新建文稿
           </button>
+          {/* import & history */}
+          <button
+            type="button"
+            className="btn btn-secondary manuscript-import-button"
+            onClick={() => void pickAndImportDraft()}
+            disabled={Boolean(importing) || projects.length === 0}
+          >
+            {importing ? <Spinner label="正在导入" /> : <Icon name="book" size="sm" />}
+            导入 Word
+          </button>
+          {/* import & history end */}
         </div>
         <FilterRow filter={filter} projects={projects} onPick={(next) => void setFilter(next)} />
       </header>
-      <div className="page-scroll library-scroll">
+      {/* import & history */}
+      <div
+        className={`page-scroll library-scroll${dropping ? ' is-dropping' : ''}`}
+        onDragOver={(event) => {
+          if (!carriesDraft(event)) return
+          event.preventDefault()
+          setDropping(true)
+        }}
+        onDragLeave={(event) => {
+          const related = event.relatedTarget
+          if (related instanceof Node && event.currentTarget.contains(related)) return
+          setDropping(false)
+        }}
+        onDrop={(event) => {
+          if (!carriesDraft(event)) return
+          event.preventDefault()
+          setDropping(false)
+          const paths = Array.from(event.dataTransfer.files)
+            .map((file) => window.api.pathForFile(file))
+            .filter(Boolean)
+          // The extension check here is only so a wrong file is refused at once;
+          // the main process checks again, because a path is not trusted just
+          // because the window looked at it.
+          const drafts = paths.filter((path) => /\.docx$/i.test(path))
+          // One import is one manuscript. A drop of several takes the first and
+          // says how many were left, rather than importing some and going quiet
+          // about the rest.
+          if (!drafts.length) {
+            void importDraft(paths[0] ?? '')
+            return
+          }
+          void importDraft(drafts[0], drafts.length - 1)
+        }}
+      >
         <div className="library-sheet">
-          {shown.length === 0 ? (
+          {/* import & history: a draft being read is a row, so the sheet cannot
+              fall back to its empty state while one is in flight — that would
+              hide the only sign the reader has. */}
+          {shown.length === 0 && !importing ? (
             <button
               type="button"
               className="library-drop"
@@ -126,6 +182,52 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
             </button>
           ) : (
             <PresenceList>
+              {/* import & history */}
+              {/* The draft being read takes a row of its own, at the top: the
+                  list is where the reader is, so it is where the answer goes.
+                  A failed one keeps the row with its reason and a way to drop
+                  it — a notice would be gone before they looked up. */}
+              {importing ? (
+                <Row key={importing.id} layout>
+                  <div
+                    className="library-row manuscript-row manuscript-importing"
+                    data-import-state={importRowText(importing).state}
+                  >
+                    <div className="library-main manuscript-importing-main">
+                      <span className="library-paper-title manuscript-importing-name">
+                        {importRowText(importing).state === 'running' ? (
+                          <Spinner label="正在导入" />
+                        ) : (
+                          <Icon name="book" size="sm" />
+                        )}
+                        {importing.fileName}
+                      </span>
+                      <span className="manuscript-importing-reason">
+                        {importRowText(importing).state === 'failed'
+                          ? importRowText(importing).label
+                          : null}
+                      </span>
+                    </div>
+                    <span className="library-projects manuscript-meta">
+                      {projectName(importing.projectId)}
+                    </span>
+                    <span className="library-row-acts">
+                      {importRowText(importing).state === 'failed' ? (
+                        <button
+                          type="button"
+                          className="library-act"
+                          aria-label="关闭"
+                          data-name="关闭"
+                          onClick={() => dismissImport()}
+                        >
+                          <Icon name="close" size="sm" />
+                        </button>
+                      ) : null}
+                    </span>
+                  </div>
+                </Row>
+              ) : null}
+              {/* import & history end */}
               {shown.map((row) => (
                 <Row key={`${row.projectId}:${row.folder}`} layout>
                   <div className="library-row manuscript-row" data-manuscript-folder={row.folder}>
@@ -180,6 +282,23 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
       />
     </>
   )
+}
+
+/**
+ * import & history: what a row says while a draft is being read.
+ *
+ * The same shape the main process's own `importRowText` answers, kept here as a
+ * three-line function rather than an import: the renderer must not reach into
+ * the main process's tree, and this is the whole of the rule.
+ */
+function importRowText(placeholder: ImportPlaceholder): { label: string; state: 'running' | 'failed' } {
+  if (placeholder.error) return { label: placeholder.error, state: 'failed' }
+  return { label: placeholder.fileName, state: 'running' }
+}
+
+/** Whether a drag carries files at all; the drop itself checks the extension. */
+function carriesDraft(event: React.DragEvent): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files')
 }
 
 /**

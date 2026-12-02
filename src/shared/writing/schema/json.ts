@@ -91,6 +91,8 @@ export function validate(doc: PMNode, options: CollectOptions): ValidationResult
   const warnings: Problem[] = []
   const ids = new Map<string, string>()
   const referenced = new Set<string>()
+  /** A document has at most one table of contents; a second would print twice. */
+  let tocCount = 0
 
   const walkInline = (node: PMNode, path: string, insideCode: boolean): void => {
     for (let i = 0; i < node.childCount; i += 1) {
@@ -136,6 +138,11 @@ export function validate(doc: PMNode, options: CollectOptions): ValidationResult
   // walk has to descend into tables too.
   const walkBlock = (node: PMNode, path: string): void => {
     const name = node.type.name
+    if (name === 'toc') {
+      tocCount += 1
+      if (tocCount > 1) errors.push({ path, message: 'a document has at most one table of contents' })
+      return
+    }
     if (REQUIRED_ID_NODES.has(name) && !node.attrs.id) {
       errors.push({ path, message: `${name} has no id, so it cannot be cross-referenced` })
     }

@@ -16,7 +16,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Node as PMNode } from 'prosemirror-model'
-import type { ManuscriptDocumentFile } from '../../shared/types'
+import type {
+  ManuscriptDocumentFile,
+  ManuscriptSnapshot,
+  ManuscriptSnapshotContent
+} from '../../shared/types'
 import type { ManuscriptRef } from './store/types'
 import type { Reference } from '../../shared/writing/schema/json'
 import { manuscriptSchema } from '../../shared/writing/schema/schema'
@@ -28,15 +32,38 @@ import { Spinner } from './Spinner'
 import { useChat } from './store'
 import { Autosave, bindAutosave, type SaveState } from './writing/autosave'
 import { createWritingEditor } from './writing/editor/index'
+import { pendingSuggestions } from './writing/editor/commands'
 import type { WritingEditor } from './writing/editor/api'
+import { ManuscriptActions } from './writing/ManuscriptActions'
+import { signatureOf } from './writing/manuscriptAsk'
+import { resolveAnchor } from '../../shared/writing/anchor'
 import { exportMenuItems, type ExportFormat } from './writing/exportMenu'
 import { ReferencePicker } from './writing/ReferencePicker'
+// history
+import { HistoryCompare, HistoryPanel } from './writing/HistoryPanel'
+// history end
 
 /** What one save carries: the document file and its reference list. */
 interface Payload {
   document: ManuscriptDocumentFile
   references: Reference[]
 }
+
+// history
+/**
+ * What one comparison is: the version being looked at, and the page it is
+ * compared against. Both sides are the same shape the editor loads and saves, so
+ * the diff module needs no conversion and a restore hands the editor exactly
+ * what a read from disk would.
+ */
+interface HistoryView {
+  id: string
+  /** The row the reader picked: its time and reason name the version. */
+  snapshot: ManuscriptSnapshot
+  version: ManuscriptSnapshotContent
+  current: ManuscriptSnapshotContent
+}
+// history end
 
 export function ManuscriptView({
   manuscript,
@@ -63,6 +90,19 @@ export function ManuscriptView({
   const [mount, setMount] = useState<HTMLDivElement | null>(null)
   const [busy, setBusy] = useState<ExportFormat | null>(null)
   const editor = useRef<WritingEditor | null>(null)
+  /**
+   * The editor as React can see it, with the manuscript it was built for. The
+   * key matters: on a switch the props name the new manuscript one render before
+   * the old editor is destroyed, and a jump read in that render would be applied
+   * to the wrong page.
+   */
+  const [live, setLive] = useState<{ key: string; editor: WritingEditor } | null>(null)
+  /** Bumped on every change, so a running rewrite follows the words. */
+  const [revision, setRevision] = useState(0)
+  const setManuscriptLive = useChat((s) => s.setManuscriptLive)
+  const docJump = useChat((s) => s.docJump)
+  const clearDocJump = useChat((s) => s.clearDocJump)
+  const manuscriptKey = `manuscript:${manuscript.projectId}:${manuscript.folder}`
   const writer = useRef<Autosave<Payload> | null>(null)
   // A picker request is shown here, not by the editor, so the overlay follows
   // this app's transient contract; the answer travels back through the promise.
@@ -78,6 +118,25 @@ export function ManuscriptView({
   // never past the head's right edge however narrow the pane is.
   const [menuAt, setMenuAt] = useState<{ right: number; y: number } | null>(null)
 
+  // history
+  // 历史 opens a panel of versions; choosing one replaces the editor with a
+  // read-only comparison of that version (on the left) against what is on screen
+  // (on the right). The editor stays mounted underneath, so 返回 puts the reader
+  // back exactly where they were — selection, undo history and all.
+  const listHistory = useChat((s) => s.listHistory)
+  const readHistory = useChat((s) => s.readHistory)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyAt, setHistoryAt] = useState<{ right: number; y: number } | null>(null)
+  const historyTrigger = useRef<HTMLButtonElement | null>(null)
+  const [compare, setCompare] = useState<HistoryView | null>(null)
+  const [restoring, setRestoring] = useState(false)
+  /**
+   * The document a restore put in place, waiting for the editor to be rebuilt
+   * from it. `null` means the manuscript read from disk is what the page shows.
+   */
+  const [restored, setRestored] = useState<ManuscriptSnapshotContent | null>(null)
+  // history end
+
   const status = open?.status
   const record = open?.record
   // The title the head prints: the document's own title, which the editor keeps
@@ -86,6 +145,16 @@ export function ManuscriptView({
   useEffect(() => {
     if (record?.title) setTitle(record.title)
   }, [record?.title])
+
+  // history
+  // One manuscript's restore is not another's page: leaving the view (or
+  // switching manuscripts) drops it, so the next editor is built from the file.
+  useEffect(() => {
+    setRestored(null)
+    setCompare(null)
+    setHistoryOpen(false)
+  }, [open?.key])
+  // history end
 
   const flush = useCallback(async () => {
     await writer.current?.flush()
@@ -119,24 +188,45 @@ export function ManuscriptView({
   // The editor itself: one per manuscript, never re-created for a save state.
   useEffect(() => {
     if (!mount || !record || (status !== 'ready' && status !== 'invalid')) return
+    // history
+    // A restore replaces the page the editor is built from; the mount is the
+    // same element, so the editor is torn down and made again from the old
+    // document — the path a read from disk takes.
+    const opening = restored ?? {
+      document: record.document,
+      references: record.references
+    }
+    // history end
     const instance = createWritingEditor({
       mount,
       manuscript: {
-        doc: PMNode.fromJSON(manuscriptSchema, record.document.doc),
-        references: record.references
+        doc: PMNode.fromJSON(manuscriptSchema, opening.document.doc),
+        references: opening.references
       },
       onChange: (changed) => {
+        const document: ManuscriptDocumentFile = {
+          schemaVersion: record.document.schemaVersion,
+          doc: changed.doc.toJSON()
+        }
         // Serialised at once: the queue holds plain JSON, so a save that lands
         // later cannot write a ProseMirror node the reader has since edited.
-        writer.current?.change({
-          document: {
-            schemaVersion: record.document.schemaVersion,
-            doc: changed.doc.toJSON()
-          },
-          references: changed.references
+        writer.current?.change({ document, references: changed.references })
+        // The right column's next question must see this keystroke, not the last
+        // autosave; the signature is what says whether the draft changed since
+        // the conversation was last given it.
+        setManuscriptLive({
+          document,
+          references: changed.references,
+          signature: signatureOf(document)
         })
+        setRevision((count) => count + 1)
         const next = manuscriptTitle(changed.doc)
-        if (next) setTitle(next)
+        // structure: an emptied title is not "no change" — the folder's name
+        // stands again, the same rule the list and the export's file name use
+        // (`titleOf`: the title's words, else the folder). `record.title` is
+        // what the title *was* when the page opened, which is exactly what must
+        // not come back here.
+        setTitle(next || manuscript.folder)
       },
       saveAsset: async (file) => {
         const bytes = new Uint8Array(await file.arrayBuffer())
@@ -158,11 +248,44 @@ export function ManuscriptView({
       }
     })
     editor.current = instance
+    setLive({ key: `manuscript:${manuscript.projectId}:${manuscript.folder}`, editor: instance })
+    // The page as read from disk is already the open document: a question asked
+    // before the first keystroke still carries what is on screen.
+    const opened = instance.getManuscript()
+    const document: ManuscriptDocumentFile = {
+      schemaVersion: record.document.schemaVersion,
+      doc: opened.doc.toJSON()
+    }
+    setManuscriptLive({ document, references: opened.references, signature: signatureOf(document) })
     return () => {
       instance.destroy()
+      setLive(null)
+      setManuscriptLive(null)
       if (editor.current === instance) editor.current = null
     }
-  }, [mount, record, status, manuscript.folder, manuscript.projectId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `restored` is the page
+  }, [mount, record, status, manuscript.folder, manuscript.projectId, restored])
+
+  // A quote in the conversation opens this manuscript and says where to land.
+  // The anchor is searched again in the document as it is now — the passage may
+  // have moved — and a passage that is gone is said out loud rather than landed
+  // on whatever the offsets point at today.
+  useEffect(() => {
+    if (!docJump || docJump.key !== manuscriptKey) return
+    if (!live || live.key !== manuscriptKey) return
+    const locator = docJump.locator
+    if (locator.kind !== 'manuscriptText') return
+    const jump = docJump
+    clearDocJump(jump)
+    const found = resolveAnchor(live.editor.getManuscript().doc, locator.anchor)
+    if (!found) {
+      notify('引文位置已改动')
+      return
+    }
+    // The next frame: the view has just been handed the jump, and the sheet may
+    // still be laying out.
+    requestAnimationFrame(() => live.editor.seek(found.from, found.to))
+  }, [docJump, manuscriptKey, live, clearDocJump, notify])
 
   // The window is hidden (a quit, the app behind another one) — the reader is
   // leaving, so the debounce is cut short rather than waiting for a timer that
@@ -179,6 +302,89 @@ export function ManuscriptView({
       window.removeEventListener('beforeunload', onUnload)
     }
   }, [flush])
+
+  // history
+  /**
+   * Shows one version against the page.
+   *
+   * Reading is one IPC call and the answer is held here, not in the store: the
+   * comparison belongs to this screen, and a store copy would outlive it. The
+   * save is flushed first, so the "current" side is what is really on disk —
+   * otherwise a comparison could show the reader their own last sentence as an
+   * addition the version already contains.
+   */
+  const openHistory = async (snapshot: ManuscriptSnapshot) => {
+    setHistoryOpen(false)
+    // The panel is gone before the read; a version read into a comparison the
+    // reader has already left would replace what they went back to.
+    await flush()
+    const held = editor.current?.getManuscript()
+    const current = held
+      ? {
+          document: { schemaVersion: record?.document.schemaVersion ?? 1, doc: held.doc.toJSON() },
+          references: held.references
+        }
+      : null
+    const version = await readHistory(manuscript, snapshot.id)
+    if (!version || !current) return
+    setCompare({ id: snapshot.id, snapshot, version, current })
+  }
+
+  /**
+   * Puts the chosen version back, and keeps the version it replaces.
+   *
+   * The order is the whole point, and it is the race the task names. A queued
+   * autosave is a timer that will fire with the text the reader typed *before*
+   * the restore; once the editor holds the restored document that timer would
+   * write the old text back over it. So:
+   *
+   * 1. flush — the debounce is written and the timer is gone (a write already in
+   *    flight is awaited), so no old text is left in the queue;
+   * 2. save what is on screen with `snapshot: 'before-restore'` — one call, so
+   *    the version and the file cannot disagree about what "before" was, and the
+   *    version the reader is about to lose stays in the list;
+   * 3. hand the old document to the editor and write it through the normal save
+   *    path, which is what makes `document.json` the old version and gives the
+   *    restore an `auto` version of its own.
+   *
+   * The editor is rebuilt from the restored document rather than mutated: the
+   * editor's own API is frozen and has no "replace the document", and a rebuild
+   * takes exactly the path a read from disk takes.
+   */
+  const restore = async (view: HistoryView) => {
+    if (restoring) return
+    setRestoring(true)
+    try {
+      await flush()
+      await window.api.writing.save({
+        projectId: manuscript.projectId,
+        folder: manuscript.folder,
+        document: view.current.document,
+        references: view.current.references,
+        snapshot: 'before-restore'
+      })
+      const restored = await readHistory(manuscript, view.id)
+      if (!restored) return
+      // 3. The restored document becomes the page *and* the file. The write is
+      //    explicit: the editor does not call `onChange` for the document it was
+      //    created with, so waiting for the reader's next keystroke would leave
+      //    the old text on disk until they typed.
+      await window.api.writing.save({
+        projectId: manuscript.projectId,
+        folder: manuscript.folder,
+        document: restored.document,
+        references: restored.references
+      })
+      setRestored(restored)
+      setCompare(null)
+      notify('已恢复')
+    } catch (error) {
+      notifyError(error, { what: '恢复版本' })
+    } finally {
+      setRestoring(false)
+    }
+  }
+  // history end
 
   const exportNow = async (format: ExportFormat) => {
     if (busy) return
@@ -258,6 +464,31 @@ export function ManuscriptView({
               对话
             </button>
           )}
+          {/* history */}
+          <button
+            type="button"
+            ref={historyTrigger}
+            className="btn btn-secondary manuscript-history"
+            aria-haspopup="menu"
+            aria-expanded={historyOpen}
+            aria-label="历史"
+            disabled={status !== 'ready' && status !== 'invalid'}
+            onClick={() => {
+              const box = historyTrigger.current?.getBoundingClientRect()
+              setHistoryAt(
+                box ? { right: window.innerWidth - box.right, y: box.bottom + 4 } : null
+              )
+              setHistoryOpen((open) => {
+                // Opening reads again: the panel's list is about now.
+                if (!open) void listHistory(manuscript)
+                return !open
+              })
+            }}
+          >
+            <Icon name="restore" size="sm" />
+            历史
+          </button>
+          {/* history end */}
           <button
             type="button"
             ref={menuTrigger}
@@ -288,8 +519,34 @@ export function ManuscriptView({
               </div>
             ) : null}
             {/* The editor owns the scroller and the paper sheet inside it; the
-                view only gives it the room the head left. */}
-            <div ref={setMount} className="manuscript-mount" />
+                view only gives it the room the head left. It stays mounted under
+                a comparison so 返回 needs no re-read and loses no place. */}
+            <div
+              ref={setMount}
+              className="manuscript-mount"
+              hidden={compare !== null}
+            />
+            {/* history */}
+            {compare ? (
+              <HistoryCompare
+                current={compare.current}
+                version={compare.version}
+                snapshot={compare.snapshot}
+                restoring={restoring}
+                onRestore={() => void restore(compare)}
+                onBack={() => setCompare(null)}
+              />
+            ) : null}
+            {/* history end */}
+            {/* The selection chips live above the sheet as portals: the page
+                itself is the editor's, and this layer only reads from it. */}
+            <ManuscriptActions
+              mount={mount}
+              editor={compare ? null : (live?.key === manuscriptKey ? live.editor : null)}
+              projectId={manuscript.projectId}
+              folder={manuscript.folder}
+              revision={revision}
+            />
           </>
         ) : (
           <div className="page-scroll manuscript-scroll">
@@ -330,12 +587,25 @@ export function ManuscriptView({
         at={menuAt}
         trigger={menuTrigger}
         busy={Boolean(busy)}
+        // structure: read when the menu opens, not on every keystroke — the
+        // number describes the file about to be written.
+        pending={menuOpen && editor.current ? pendingSuggestions(editor.current.getManuscript().doc).length : 0}
         onClose={() => setMenuOpen(false)}
         onPick={(format) => {
           setMenuOpen(false)
           void exportNow(format)
         }}
       />
+      {/* history */}
+      <HistoryPanel
+        open={historyOpen}
+        at={historyAt}
+        manuscript={manuscript}
+        trigger={historyTrigger}
+        onClose={() => setHistoryOpen(false)}
+        onPick={(snapshot) => void openHistory(snapshot)}
+      />
+      {/* history end */}
       <ReferencePicker open={pickerOpen} onClose={() => answer(null)} onPick={answer} />
     </>
   )
@@ -351,6 +621,7 @@ function ExportMenu({
   at,
   trigger,
   busy,
+  pending,
   onClose,
   onPick
 }: {
@@ -358,6 +629,8 @@ function ExportMenu({
   at: { right: number; y: number } | null
   trigger: { current: HTMLElement | null }
   busy: boolean
+  /** Unaccepted suggestions in the document; Word writes them as tracked changes. */
+  pending: number
   onClose: () => void
   onPick: (format: ExportFormat) => void
 }) {
@@ -395,6 +668,8 @@ function ExportMenu({
           <span className="manuscript-export-ext">{item.extension}</span>
         </button>
       ))}
+      {/* structure: a state of the document, not a sentence about exporting. */}
+      {pending > 0 && <p className="manuscript-export-pending">{`${pending} 条建议未处理`}</p>}
     </Presence>
   )
 }

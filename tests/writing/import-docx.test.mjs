@@ -53,7 +53,10 @@ function nodeText(node) {
 }
 
 function blockTypes(json) {
-  return (json.content ?? []).map((node) => node.type).filter((type) => type !== 'bibliography')
+  // A `toc` has no Word counterpart to read back: the field's result text is
+  // dropped on purpose (see the TOC test below), so a roundtrip cannot restore
+  // the node. `bibliography` is derived on export and likewise never written.
+  return (json.content ?? []).map((node) => node.type).filter((type) => type !== 'bibliography' && type !== 'toc')
 }
 
 function headings(json) {
@@ -263,6 +266,33 @@ test('Word-numbered headings are headings, and the manuscript stays numbered', a
   // A numbered heading must not turn into a one-item ordered list.
   assert.equal(json.content[0].type, 'heading')
   assert.equal(json.content[0].attrs.level, 1)
+  assert.equal(json.attrs.headingNumbering, true)
+})
+
+test('a heading with no number in Word is read as an unnumbered section', async () => {
+  const styles = stylesXml(
+    '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="Heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>'
+  )
+  const result = await importDocx(
+    packageOf({
+      // 摘要 carries no number and the section after it is "1 研究背景": the
+      // number is in the text, so the second heading is numbered and the first
+      // is not.
+      'word/document.xml': documentXml(
+        paragraph('摘要', 'Heading1') +
+          paragraph('研究背景', 'Heading1') +
+          paragraph('1 研究背景', 'Heading1')
+      ),
+      'word/styles.xml': styles
+    })
+  )
+  const json = result.manuscript.doc.toJSON()
+  const headings = json.content.filter((node) => node.type === 'heading')
+  assert.equal(headings[0].attrs.numbered, false, '摘要 被当成了编号的一节')
+  assert.equal(headings[1].attrs.numbered, false, '没有编号的标题应当不带号')
+  // The next numbered heading still counts from 1: the skipped one advanced
+  // nothing, which is the same rule the plan applies on export.
+  assert.equal(headings[2].attrs.numbered ?? true, true)
   assert.equal(json.attrs.headingNumbering, true)
 })
 

@@ -1,7 +1,8 @@
 import { normalizeExcerpt } from './docExcerpt.ts'
 import { normalizeDocRef } from './docRef.ts'
 import { isImageMime } from './attachments.ts'
-import type { Anchor, AttachmentRef, DocLocator, DocRect, DocRef, Session, Thread } from './types'
+import type { TextAnchor } from './writing/anchor/index.ts'
+import type { Anchor, AttachmentRef, DocLocator, DocRect, DocRef, MessageManuscript, Session, Thread } from './types'
 
 // Moved to `docRef.ts` with the key and the label; re-exported because the
 // session format is read through this module.
@@ -103,6 +104,22 @@ function captureOf(value: unknown): AttachmentRef | undefined {
   return value as unknown as AttachmentRef
 }
 
+/**
+ * A manuscript passage's anchor, read defensively. The text is what makes it
+ * resolvable at all; the context fields only rank the occurrences, so a file
+ * written without them still lands on a passage rather than losing it.
+ */
+function manuscriptAnchor(value: unknown): TextAnchor | undefined {
+  if (!isRecord(value)) return undefined
+  if (value.version !== 1) return undefined
+  const { exact, prefix, suffix, blockIndex, headingPath } = value
+  if (typeof exact !== 'string' || !exact.trim()) return undefined
+  if (typeof prefix !== 'string' || typeof suffix !== 'string') return undefined
+  if (!integer(blockIndex) || blockIndex < 0) return undefined
+  const path = Array.isArray(headingPath) ? headingPath.filter((part) => typeof part === 'string') : []
+  return { version: 1, exact, prefix, suffix, blockIndex, headingPath: path as string[] }
+}
+
 /** A text locator, trusted field by field: arithmetic on a missing offset lies. */
 function textLocator(value: Record<string, unknown>): DocLocator | undefined {
   const { start, end, lineStart, lineEnd, text, before, after, docHash } = value
@@ -152,6 +169,12 @@ function anchorFrom(value: unknown, sessionDoc: DocRef | undefined): Anchor | un
         ? { after: value.after }
         : {}
   if (locator.kind === 'whole') return { kind: 'doc', doc, locator: { kind: 'whole' }, ...after }
+  if (locator.kind === 'manuscriptText') {
+    // The anchor is either there or the locator is not: a passage that cannot
+    // be found again would put a mark on the wrong sentence.
+    const anchor = manuscriptAnchor(locator.anchor)
+    return anchor ? { kind: 'doc', doc, locator: { kind: 'manuscriptText', anchor }, ...after } : undefined
+  }
   if (locator.kind === 'text') {
     const text = textLocator(locator)
     return text ? { kind: 'doc', doc, locator: text, ...after } : undefined
@@ -226,15 +249,48 @@ export function normalizeSession(stored: unknown): Session | null {
     const thread = normalizeThread(value, document)
     if (thread) threads[id] = thread
   }
-  const { schema, doc, threads: _threads, paper: rawPaper, ...rest } = stored
+  const { schema, doc, threads: _threads, paper: rawPaper, nodes: rawNodes, ...rest } = stored
   const paper = paperOf(rawPaper)
   return {
     ...(rest as unknown as Session),
     schema: finite(schema) ? schema : 1,
+    nodes: nodesOf(rawNodes),
     threads,
     ...(document ? { doc: document } : {}),
     ...(paper ? { paper } : {})
   }
+}
+
+/**
+ * The messages, with one field read defensively.
+ *
+ * Everything else in a node is passed through untouched — a rebuild would lose
+ * whichever field it forgot, and the map itself keeps its identity so a caller
+ * can still compare it. Only a manuscript value that is not one is dropped: it
+ * is new enough that an older or hand-edited file may hold anything there, and
+ * `nodeMessages` reads `.text` directly.
+ */
+function nodesOf(value: Record<string, unknown>): Session['nodes'] {
+  const nodes = value as unknown as Session['nodes']
+  let repaired: Session['nodes'] | null = null
+  for (const [id, raw] of Object.entries(value)) {
+    if (!isRecord(raw)) continue
+    if (raw.manuscript === undefined || manuscriptOf(raw.manuscript)) continue
+    repaired ??= { ...nodes }
+    const { manuscript: _bad, ...rest } = raw
+    repaired[id] = rest as unknown as Session['nodes'][string]
+  }
+  return repaired ?? nodes
+}
+
+/** One question's manuscript material, or undefined when it is not one. */
+function manuscriptOf(value: unknown): MessageManuscript | undefined {
+  if (!isRecord(value)) return undefined
+  const { folder, title, mode, text, signature } = value
+  if (!filled(folder) || typeof title !== 'string' || typeof text !== 'string') return undefined
+  if (mode !== 'full' && mode !== 'selection') return undefined
+  if (typeof signature !== 'string') return undefined
+  return { folder, title, mode, text, signature }
 }
 
 /**

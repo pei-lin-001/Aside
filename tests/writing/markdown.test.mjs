@@ -10,6 +10,7 @@ import {
   mdId
 } from '../../src/main/writing/export/text/markdown.ts'
 import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
+import { manuscriptSchema as schema } from '../../src/shared/writing/schema/schema.ts'
 
 const FIXTURES = join(import.meta.dirname, '..', 'fixtures', 'writing')
 const ASSETS = join(FIXTURES, 'assets')
@@ -105,8 +106,34 @@ test('there is exactly one bibliography, as a plain numbered list', () => {
   assert.ok(bibliographyAt > 0)
   const tail = markdown.slice(bibliographyAt)
   assert.doesNotMatch(tail, /\[@\w+\]/)
-  // The heading appears once, so the list belongs to one section only.
-  assert.equal(markdown.split('参考文献').length - 1, 1)
+  // The heading appears once as a heading (the toc block lists it separately,
+  // as a link), so the list belongs to one section only.
+  const headings = markdown.split('\n').filter((line) => /^# \d+ 参考文献 \{#/.test(line))
+  assert.equal(headings.length, 1, '参考文献 is one heading')
+})
+
+test('the toc block is a list of links in the printed numbering, and a loose heading is plain', () => {
+  const { markdown } = generateMarkdown(inputOf('zh-proposal'))
+  // The list is written out: Markdown has no field, and `--toc` is a flag of
+  // the conversion rather than something the file can carry.
+  assert.match(markdown, /^- \[摘要\]\(#m-zh-h1-abstract\)$/m)
+  assert.match(markdown, /^- \[1　研究背景与意义\]\(#m-zh-h1-background\)$/m)
+  assert.match(markdown, /^ {2}- \[1\\\.1　国内外研究现状\]\(#m-zh-h2-related\)$/m)
+
+  const doc = schema.node('doc', { lang: 'zh', headingNumbering: true }, [
+    schema.node('heading', { level: 1, id: 'abs', numbered: false }, [schema.text('摘要')]),
+    schema.node('heading', { level: 1, id: 'h1' }, [schema.text('正文')]),
+    schema.node('paragraph', null, [
+      schema.text('见'),
+      schema.node('cross_ref', { target: 'abs', form: 'label' })
+    ])
+  ])
+  const loose = generateMarkdown({ doc, references: [] }).markdown
+  // `.unnumbered` is Pandoc's marker for "deliberately outside the count"; the
+  // number is absent either way.
+  assert.match(loose, /^# 摘要 \{#m-abs \.unnumbered\}$/m)
+  // And a reference to it links its words rather than a number that is not there.
+  assert.match(loose, /\[摘要\]\(#m-abs\)/)
 })
 
 test('footnotes are collected in one block at the end', () => {
@@ -174,4 +201,15 @@ test('every fixture exports as valid-looking Pandoc Markdown', async () => {
     // Unclosed emphasis is the other failure that silently eats text.
     assert.equal((text.match(/\*\*/g) ?? []).length % 2, 0, `${name} has balanced bold`)
   }
+})
+
+test('an empty title line leaves the metadata block without a title', async () => {
+  const doc = schema.node('doc', { lang: 'zh', headingNumbering: true }, [
+    schema.node('title'),
+    schema.node('paragraph', null, [schema.text('正文')])
+  ])
+  const { markdown } = await generateMarkdown({ doc, references: [], assetsDir: ASSETS, baseName: '未命名文稿' })
+  assert.doesNotMatch(markdown, /^title:/m, '空标题被写成了 title: ""')
+  assert.match(markdown, /^---\nlang: zh-CN\n---/m)
+  assert.match(markdown, /正文/)
 })

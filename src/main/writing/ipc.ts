@@ -30,7 +30,21 @@ import {
   type SaveManuscriptInput
 } from './store.ts'
 import { runExport, type ExportRequest, type ExportResult } from './export/index.ts'
-import { askExportTarget, askReferenceFile, loadLastExportDir } from './dialogs.ts'
+import { registerRewriteIpc } from './rewrite.ts'
+import { askDraftFile, askExportTarget, askReferenceFile, loadLastExportDir } from './dialogs.ts'
+import { importManuscript } from './importDocx.ts'
+import {
+  listSnapshots,
+  readSnapshot,
+  takeAutoSnapshot,
+  takeSnapshot,
+  type SnapshotReason
+} from './history/index.ts'
+import {
+  parseManuscript,
+  serializeManuscript,
+  type ManuscriptFile
+} from '../../shared/writing/schema/json.ts'
 
 /** Every project's folder, resolved the one way that trusts only the list. */
 async function projectRoot(projectId: string): Promise<string> {
@@ -46,6 +60,9 @@ export interface ExportReply extends Partial<ExportResult> {
 export function registerWritingIpc(): void {
   // The first export reads the remembered folder; every later one has it already.
   loadLastExportDir()
+  // rewrite: 改写 runs on the main conversation's provider; its handlers live in
+  // `rewrite.ts` so this file only wires the namespace.
+  registerRewriteIpc()
 
   ipcMain.handle('writing:list', async (_e, filter: ManuscriptFilter) => {
     const projects = await listProjects()
@@ -83,14 +100,33 @@ export function registerWritingIpc(): void {
         folder: string
         document: SaveManuscriptInput['document']
         references?: Reference[]
+        /**
+         * Take a version of the text being replaced, with this reason. The
+         * editor sets `before-restore` for the save it makes just before a
+         * restore: the version a reader is about to overwrite is exactly the one
+         * worth keeping.
+         */
+        snapshot?: SnapshotReason
       }
     ) => {
       const root = await projectRoot(request.projectId)
-      return saveManuscript(root, {
+      const saved = await saveManuscript(root, {
         folder: request.folder,
         document: request.document,
         references: request.references
       })
+      // A version of every autosave, throttled inside `takeAutoSnapshot`; a
+      // failed snapshot never fails the save it follows, because the reader's
+      // words are already on disk at this point.
+      const references = request.references ?? (await readReferences(root, request.folder))
+      const manuscript = parseManuscript(request.document, references)
+      const dir = manuscriptPath(root, request.folder)
+      if (request.snapshot) {
+        await takeSnapshot(dir, { manuscript, references }, request.snapshot).catch(() => null)
+      } else {
+        await takeAutoSnapshot(dir, { manuscript, references }).catch(() => null)
+      }
+      return saved
     }
   )
 
@@ -190,4 +226,94 @@ export function registerWritingIpc(): void {
       return { ...result, folder: dirname(result.path) }
     }
   )
+
+  // import & history ---------------------------------------------------------
+  // Same rule as every other channel here: the window names a project and a
+  // manuscript folder, and both are resolved against the project list.
+
+  ipcMain.handle('writing:import-pick', () => askDraftFile())
+
+  ipcMain.handle(
+    'writing:import',
+    async (_e, request: { projectId: string; path: string }) => {
+      const root = await projectRoot(request.projectId)
+      const imported = await importManuscript(root, request.projectId, request.path)
+      const dir = manuscriptPath(root, imported.folder)
+      const references = await readReferences(root, imported.folder)
+      // The first version is the draft as Word had it: a restore back to it is
+      // the same thing as importing again, and it is the only version that
+      // exists before anyone types.
+      await takeSnapshot(
+        dir,
+        {
+          manuscript: parseManuscript(await documentOf(root, imported.folder), references),
+          references
+        },
+        'before-import'
+      ).catch(() => null)
+      return imported
+    }
+  )
+
+  ipcMain.handle(
+    'writing:history-list',
+    async (_e, request: { projectId: string; folder: string }) => {
+      const root = await projectRoot(request.projectId)
+      return listSnapshots(manuscriptPath(root, request.folder))
+    }
+  )
+
+  ipcMain.handle(
+    'writing:history-read',
+    async (_e, request: { projectId: string; folder: string; id: string }) => {
+      const root = await projectRoot(request.projectId)
+      const snapshot = await readSnapshot(manuscriptPath(root, request.folder), request.id)
+      return serializeManuscript(snapshot.manuscript)
+    }
+  )
+
+  ipcMain.handle(
+    'writing:history-snapshot',
+    async (
+      _e,
+      request: {
+        projectId: string
+        folder: string
+        document: ManuscriptFile
+        references?: Reference[]
+        reason: SnapshotReason
+      }
+    ) => {
+      const root = await projectRoot(request.projectId)
+      const references = request.references ?? (await readReferences(root, request.folder))
+      const manuscript = parseManuscript(request.document, references)
+      const meta = await takeSnapshot(
+        manuscriptPath(root, request.folder),
+        { manuscript, references },
+        request.reason
+      )
+      return { written: meta !== null }
+    }
+  )
+}
+
+/**
+ * A manuscript's `document.json` as the main process reads it, for the one
+ * caller that needs the stored text (the import's first version). The file was
+ * just written by the import, so a read failure here is a disk problem, not a
+ * missing manuscript, and it is reported as such.
+ */
+async function documentOf(root: string, folder: string): Promise<ManuscriptFile> {
+  const read = await readManuscript(root, folder)
+  if (read.status === 'missing') throw new Error(`导入后的文稿不见了：${folder}`)
+  if (read.status === 'version')
+    throw new Error(`导入后的文稿是版本 ${String(read.found)}，这一版读不了`)
+  return read.record.document
+}
+
+/** `references.json` when the caller did not send one; a broken file reads empty. */
+async function readReferences(root: string, folder: string): Promise<Reference[]> {
+  const read = await readManuscript(root, folder).catch(() => null)
+  if (!read || read.status === 'missing' || read.status === 'version') return []
+  return read.record.references
 }

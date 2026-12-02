@@ -8,6 +8,7 @@ import { generateTypst } from '../../src/main/writing/export/typst/source.ts'
 import { exportPdf, exportPdfWith, fontWarnings, pdfEnvironment } from '../../src/main/writing/export/typst/index.ts'
 import { translateMath } from '../../src/main/writing/export/typst/latexMath.ts'
 import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
+import { manuscriptSchema } from '../../src/shared/writing/schema/schema.ts'
 import { minDuration } from '../helpers/timing.mjs'
 
 const FIXTURES = join(import.meta.dirname, '..', 'fixtures', 'writing')
@@ -52,12 +53,63 @@ test('headings are numbered from Typst counters, not from the plan', () => {
   const { source, plan } = generateTypst(inputOf('zh-proposal'))
   assert.match(source, /numbering: "1\.1\.1"/)
   // A heading is written as `= text <label>`; the level of the `=` signs is the
-  // only thing that decides 1 / 1.1 / 1.1.1.
-  const first = plan.blocks.find((block) => block.kind === 'heading')
-  assert.match(source, new RegExp(`^= ${first.runs[0].text}`, 'm'))
+  // only thing that decides 1 / 1.1 / 1.1.1. The fixture opens with an
+  // unnumbered 摘要, so the first `=` heading is 1 研究背景与意义.
+  const numbered = plan.blocks.filter((block) => block.kind === 'heading' && block.numbered)
+  assert.match(source, new RegExp(`^= ${numbered[0].runs[0].text}`, 'm'))
   // The number itself must not be in the source: two sources of numbering is
   // exactly how a PDF and a .docx drift apart.
-  assert.doesNotMatch(source, new RegExp(`^= ${first.number}\\s`, 'm'))
+  for (const block of numbered) {
+    assert.doesNotMatch(source, new RegExp(`^= ${block.number}\\s`, 'm'))
+  }
+})
+
+test('an unnumbered heading is written with numbering: none, and the counter resumes after it', () => {
+  const { source, plan } = generateTypst(inputOf('zh-proposal'))
+  const loose = plan.blocks.find((block) => block.kind === 'heading' && !block.numbered)
+  assert.ok(loose, 'the fixture has an unnumbered 摘要')
+  assert.match(source, new RegExp(`^#heading\\(numbering: none, level: 1\\)\\[${loose.runs[0].text}\\]`, 'm'))
+  // The next numbered section must still read 1. Typst steps the counter at the
+  // heading, so the restored value is the one *before* it — 0 for section 1.
+  const next = plan.blocks.find((block) => block.kind === 'heading' && block.numbered)
+  assert.equal(next.number, '1')
+  assert.match(source, /#counter\(heading\)\.update\(\(0,\)\)/)
+})
+
+test('a skipped number restores the counter one step back, at any level', () => {
+  // Generated from a small document rather than the fixture: the interesting
+  // shape is an unnumbered *second*-level heading whose next numbered heading is
+  // 1.1, where "restore the next number" and "restore one before it" differ by a
+  // whole section. Measured against the compiler — see the PDF check.
+  const doc = manuscriptSchema.nodeFromJSON({
+    type: 'doc',
+    attrs: { lang: 'zh', headingNumbering: true },
+    content: [
+      { type: 'heading', attrs: { level: 1, id: 'h1' }, content: [{ type: 'text', text: '一' }] },
+      { type: 'heading', attrs: { level: 2, id: 'h2', numbered: false }, content: [{ type: 'text', text: '附注' }] },
+      { type: 'heading', attrs: { level: 2, id: 'h3' }, content: [{ type: 'text', text: '一节' }] }
+    ]
+  })
+  const generated = generateTypst({ doc, references: [], assetsDir: '/tmp', baseName: 'counter' })
+  // 附注 sits under section 1 and the heading after it is 1.1: the restored
+  // counter is (1, 0), so the next heading steps to 1.1 and not 1.2.
+  assert.match(generated.source, /#counter\(heading\)\.update\(\(1, 0,\)\)/)
+})
+
+test('the toc block becomes #outline at the place the author put it', () => {
+  const { source, plan } = generateTypst(inputOf('zh-proposal'))
+  // Front matter starts its own page, but weakly: a list that is already the
+  // first block must not leave a blank page in front of it.
+  assert.match(source, /#pagebreak\(weak: true\)\n#outline\(depth: 3\)/)
+  // The outline sits right where the toc node is: after the title, before the
+  // first section, and it prints no heading of its own.
+  const title = source.indexOf('#align(center)')
+  const outline = source.indexOf('#outline(')
+  const abstract = source.indexOf('#heading(numbering: none')
+  assert.ok(title < outline && outline < abstract)
+  // The list's own entries are not written as text: Typst derives them.
+  assert.doesNotMatch(source, /1\\u3000研究背景与意义/)
+  void plan
 })
 
 test('a long table repeats its header row on every page', () => {

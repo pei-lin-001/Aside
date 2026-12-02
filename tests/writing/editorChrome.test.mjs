@@ -265,6 +265,7 @@ test('the bar offers every action the editor implements, and nothing else', () =
     '审阅',
     '更多',
     '引用文献',
+    '目录',
     '建议模式',
     '引文块 ⇧⌘.',
     '斜体 ⌘I',
@@ -295,7 +296,9 @@ test('the paragraph style control reads the current style and offers no more tha
   // The menu is a sibling on `body`, not a child of the bar.
   const menu = globalThis.document.body.all('we-menu')[0]
   assert.ok(menu, 'the style menu exists')
-  const items = menu.all('we-menu-item')
+  // The four levels; 文稿标题 and 编号 are other rows of the same menu, shown in
+  // their own state (they have no shortcut).
+  const items = menu.all('we-menu-item').filter((item) => item.dataset.level !== undefined)
   assert.deepEqual(items.map((item) => item.all('we-menu-text')[0].textContent), ['正文', '标题 1', '标题 2', '标题 3'])
   assert.deepEqual(items.map((item) => item.all('we-menu-hint')[0].textContent), ['⌥⌘0', '⌥⌘1', '⌥⌘2', '⌥⌘3'])
   // The chosen one is marked, and only it.

@@ -214,15 +214,19 @@ test('cross references are REF fields, and every one of them has a bookmark', as
   assert.ok(names.includes('am_st_fig_1'))
 })
 
-test('an unnumbered heading still gets a bookmark, so its REF is not an error', async () => {
+test('a document without heading numbering writes text, not a REF to an empty bookmark', async () => {
   const doc = schema.node('doc', { lang: 'en', headingNumbering: false }, [
     schema.node('heading', { level: 1, id: 'intro' }, [schema.text('Introduction')]),
     schema.node('paragraph', null, [schema.text('See '), schema.node('cross_ref', { target: 'intro', form: 'number' })])
   ])
   const { data } = await buildDocx({ doc, references: [], assetsDir: ASSETS, baseName: 'unnumbered' })
   const document = documentOf(data)
-  assert.ok(document.includes('w:name="am_intro"'))
-  assert.ok(document.includes('REF am_intro \\h'))
+  // A REF to a bookmark that holds nothing prints "Error! Reference source not
+  // found." in Word, so an unnumbered heading is referenced by its words: the
+  // plan resolved them, and all four exports print the same.
+  assert.ok(document.includes('w:name="am_intro"'), 'the heading is still an anchor for the TOC')
+  assert.ok(!document.includes('REF am_intro'), 'no field to a heading with no number')
+  assert.match(document, /<w:t[^>]*>Introduction<\/w:t>/)
 })
 
 test('a REF to a deleted object degrades to plain text instead of an error message', async () => {
@@ -480,20 +484,59 @@ test('the bibliography prints the citation module’s entries with a hanging ind
 // Table of contents (opt-in)
 // ---------------------------------------------------------------------------
 
-test('the TOC is off by default and becomes a Heading 1–3 field when asked for', async () => {
-  const off = await build('zh-proposal')
-  assert.ok(!documentOf(off.data).includes('TOC \\h'))
-
-  const on = await build('zh-proposal', { toc: true })
-  const document = documentOf(on.data)
+test('the toc node puts a Heading 1–3 field where the author placed it, filled from the headings', async () => {
+  // The fixture's `toc` sits right after the title, which is where a proposal
+  // puts it; the field is a real Word TOC over Heading 1–3.
+  const built = await build('zh-proposal')
+  const document = documentOf(built.data)
   assert.ok(document.includes('TOC \\h \\o &quot;1-3&quot;'), 'a real TOC field over Heading 1–3')
   assert.ok(document.includes('<w:pageBreakBefore/>'), 'the TOC starts on its own page')
   assert.ok(document.includes('<w:t xml:space="preserve">目录</w:t>'))
-  assert.ok(document.includes('1　研究背景与意义'), 'entries are filled from the headings')
-  assert.ok(document.includes('_Toc'), 'headings are bookmarked for the TOC')
+  // Filled before Word updates it: the entries carry the numbering the body prints.
+  assert.ok(document.includes('研究背景与意义'), 'entries are filled from the headings')
+  assert.ok(document.includes('摘要'), 'an unnumbered heading is listed by its words')
   const toc = document.slice(document.indexOf('w:sdt'), document.indexOf('</w:sdt>'))
-  assert.ok(!toc.includes('目录'), 'the TOC does not list its own title')
-  assert.ok(on.fields > off.fields, 'the TOC counts as a field')
+  assert.ok(!toc.includes('>目录<'), 'the TOC does not list its own title')
+  // The pre-filled entries link to the headings' own bookmarks, so a click in
+  // the list jumps to the section before Word has ever updated the field.
+  assert.match(toc, /w:anchor="am_zh_h1_background"/)
+  assert.ok(document.includes('w:name="am_zh_h1_background"'), 'the heading carries the bookmark')
+
+  // No node, no list: the document says where its front matter is.
+  const withoutNode = schema.node('doc', { lang: 'zh', headingNumbering: true }, [
+    schema.node('title', null, [schema.text('无目录')]),
+    schema.node('heading', { level: 1, id: 'h' }, [schema.text('一')]),
+    schema.node('paragraph', null, [schema.text('正文')])
+  ])
+  const bare = await buildDocx({ doc: withoutNode, references: [], assetsDir: ASSETS, baseName: 'bare' })
+  assert.ok(!documentOf(bare.data).includes('TOC \\h'), 'no toc node, no field')
+
+  // The old option still works for a caller that predates the node.
+  const asked = await buildDocx({ doc: withoutNode, references: [], assetsDir: ASSETS, baseName: 'bare' }, { toc: true })
+  assert.ok(documentOf(asked.data).includes('TOC \\h'), 'options.toc still inserts one')
+})
+
+test('an unnumbered heading gets no number in Word, and a cross-ref to it prints its words', async () => {
+  const doc = schema.node('doc', { lang: 'zh', headingNumbering: true }, [
+    schema.node('heading', { level: 1, id: 'a' }, [schema.text('一')]),
+    schema.node('heading', { level: 1, id: 'abs', numbered: false }, [schema.text('摘要')]),
+    schema.node('heading', { level: 1, id: 'b' }, [schema.text('二')]),
+    schema.node('paragraph', null, [
+      schema.text('见'),
+      schema.node('cross_ref', { target: 'abs', form: 'label' })
+    ])
+  ])
+  const result = await buildDocx({ doc, references: [], assetsDir: ASSETS, baseName: 'loose' })
+  const document = documentOf(result.data)
+  const headings = [...document.matchAll(/<w:pStyle w:val="Heading1"\/>([\s\S]*?)<\/w:p>/g)].map((match) =>
+    [...match[1].matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g)].map((run) => run[1]).join('')
+  )
+  assert.deepEqual(headings, ['1　一', '摘要', '2　二'], 'the unnumbered heading prints no number')
+  // The field has no bookmark for a heading without a number, so the run is
+  // literal text: "见摘要" and never "见节 ".
+  assert.match(document, /<w:t[^>]*>摘要<\/w:t>/)
+  // Word cannot REF a heading's words, so no bookmark is written for it.
+  assert.ok(!document.includes('REF _Ref'), 'no REF field to a numberless heading')
 })
 
 // ---------------------------------------------------------------------------

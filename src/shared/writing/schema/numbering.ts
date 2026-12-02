@@ -14,7 +14,7 @@ export type ObjectKind = 'figure' | 'table' | 'equation' | 'heading'
 export interface NumberedObject {
   id: string
   kind: ObjectKind
-  /** "3", "2.1", "1.1.2" — already formatted for display. */
+  /** "3", "2.1", "1.1.2" — already formatted for display. Empty when unnumbered. */
   number: string
   /** Caption text (figures/tables) or heading text; used by cross-refs and lists. */
   text: string
@@ -73,9 +73,15 @@ export function numberDocument(doc: PMNode, options: NumberingOptions = {}): Num
     switch (node.type.name) {
       case 'heading': {
         const level = Math.min(Math.max(Number(node.attrs.level) || 1, 1), 3)
-        headingCounters[level - 1] += 1
-        for (let deeper = level; deeper < headingCounters.length; deeper += 1) headingCounters[deeper] = 0
-        const number = headingNumbering ? headingCounters.slice(0, level).join('.') : ''
+        // An unnumbered heading (摘要, 参考文献) is a section that stands outside
+        // the count: it takes no number and leaves the counters alone, so the
+        // numbered headings after it stay consecutive.
+        const counts = node.attrs.numbered !== false
+        if (counts) {
+          headingCounters[level - 1] += 1
+          for (let deeper = level; deeper < headingCounters.length; deeper += 1) headingCounters[deeper] = 0
+        }
+        const number = counts && headingNumbering ? headingCounters.slice(0, level).join('.') : ''
         if (node.attrs.id) {
           objects.set(node.attrs.id, { id: node.attrs.id, kind: 'heading', number, text: plainText(node) })
         }
@@ -175,6 +181,10 @@ export function kindLabel(kind: ObjectKind, lang: Lang): string {
 /**
  * What a `cross_ref` shows. `label` → "图 3"; `number` → "3".
  *
+ * A heading with no number is pointed at by its text instead: "见 摘要" is what
+ * an author writing "见摘要" means, and an unnumbered section has no number to
+ * print. The two forms agree there — both answer the heading's own words.
+ *
  * A missing target renders as "??" — the same thing Word and LaTeX print —
  * rather than throwing, because a deleted figure must not break the whole
  * document render.
@@ -187,6 +197,12 @@ export function crossRefText(
 ): string {
   const object = target ? numbering.objects.get(target) : undefined
   if (!object) return '??'
+  if (!object.number) {
+    if (object.kind === 'heading') return object.text || '??'
+    // Only a heading can lack a number; an object that somehow has none keeps
+    // printing its label rather than an empty string.
+    return form === 'number' ? object.text : kindLabel(object.kind, lang)
+  }
   if (form === 'number') return object.number
   return object.number ? `${kindLabel(object.kind, lang)} ${object.number}` : kindLabel(object.kind, lang)
 }

@@ -12,7 +12,7 @@ import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from
 import { keymap } from 'prosemirror-keymap'
 import type { MarkType, Schema } from 'prosemirror-model'
 import { closeHistory } from 'prosemirror-history'
-import type { EditorState, Plugin, Transaction } from 'prosemirror-state'
+import { TextSelection, type EditorState, type Plugin, type Transaction } from 'prosemirror-state'
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list'
 import { goToNextCell } from 'prosemirror-tables'
 import {
@@ -108,6 +108,30 @@ function markRule(pattern: RegExp, mark: MarkType): InputRule {
  */
 export function manuscriptKeymap(schema: Schema, context: KeyContext) {
   const listItem = schema.nodes.list_item
+  const titleType = schema.nodes.title
+
+  /**
+   * The title line has no neighbour to merge with, and ProseMirror's own
+   * Backspace at its start is "unhandled", which leaves the key to Chromium —
+   * and Chromium merges the empty `<h1>` away, taking the first paragraph with
+   * it. Word behaves the way a reader expects: the first line simply stays.
+   * Delete at the end of the title is the same rule from the other side, where
+   * the paragraph below would be swallowed into the title instead.
+   */
+  function titleEdge(state: EditorState, edge: 'start' | 'end'): boolean {
+    const { $from, empty } = state.selection
+    if (!empty) return false
+    if ($from.depth === 1 && $from.parent.type === titleType) {
+      return edge === 'start'
+        ? $from.parentOffset === 0
+        : $from.parentOffset === $from.parent.content.size
+    }
+    // An empty block takes the caret as a gap beside it rather than inside it
+    // (`gapCursor` is in the plugin list), which is the state a brand-new
+    // manuscript starts in. The same two edges are then the document's own.
+    if ($from.depth !== 0) return false
+    return edge === 'start' ? $from.nodeAfter?.type === titleType : $from.nodeBefore?.type === titleType
+  }
 
   return keymap({
     // --- suggestions take priority over the normal editing keys -----------
@@ -116,6 +140,10 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
       // it here would both break the input method and record a deletion the
       // author never made.
       if (composing(state, view)) return false
+      // The title's first line does not merge into anything: claiming the key
+      // here is what keeps Chromium from removing the empty `<h1>` (and the
+      // paragraph under it) on its own.
+      if (titleEdge(state, 'start')) return true
       if (!context.isRecording()) return false
       const tr = extendDeletion(state, context.suggestion(), 'back')
       if (!tr) return false
@@ -124,6 +152,9 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
     },
     Delete: (state, dispatch, view) => {
       if (composing(state, view)) return false
+      // Same rule at the other end: Delete on the title's last character would
+      // pull the first paragraph into the title.
+      if (titleEdge(state, 'end')) return true
       if (!context.isRecording()) return false
       const tr = extendDeletion(state, context.suggestion(), 'forward')
       if (!tr) return false
@@ -132,6 +163,26 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
     },
 
     Enter: chainCommands(
+      // The title is not a paragraph: Enter on the title line moves into the
+      // first body paragraph (making one when the document has none), instead
+      // of splitting the title into two titles. Typing a title and pressing
+      // Enter is how anyone writes a document.
+      (state, dispatch) => {
+        const { $from } = state.selection
+        if ($from.parent.type.name !== 'title') return false
+        if (!dispatch) return true
+        const titleEnd = $from.after($from.depth)
+        const after = state.doc.nodeAt(titleEnd)
+        const tr = state.tr
+        if (after && after.isTextblock) {
+          tr.setSelection(TextSelection.near(tr.doc.resolve(titleEnd + 1)))
+        } else {
+          tr.insert(titleEnd, schema.nodes.paragraph.create())
+          tr.setSelection(TextSelection.near(tr.doc.resolve(titleEnd + 1)))
+        }
+        dispatch(tr.scrollIntoView())
+        return true
+      },
       // Inside a heading or paragraph in a list, Enter splits the item.
       (state, dispatch) => {
         if (state.selection.$from.parent.type.name === 'figure_caption' || state.selection.$from.parent.type.name === 'table_caption') {

@@ -117,5 +117,7 @@ test('文稿文件夹的名字是固定的一个，新建时的空文档能通�
   assert.equal(MANUSCRIPTS_DIR, '文稿')
   const file = emptyDocument()
   assert.equal(file.schemaVersion, 1)
-  assert.deepEqual(file.doc.content, [{ type: 'paragraph' }])
+  // A new manuscript opens on its title line, with one empty paragraph under
+  // it to be written into.
+  assert.deepEqual(file.doc.content, [{ type: 'title' }, { type: 'paragraph' }])
 })

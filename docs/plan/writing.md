@@ -157,7 +157,7 @@
 
 | 缺 | 为什么现在没做 |
 |---|---|
-| 目录（TOC） | 需要一个排版后的页码来源；Word 用 TOC 域，Typst/LaTeX 各自生成，属于导出器各自的事 |
+| ~~目录（TOC）~~ | 2026-12-02 已做：文档里的 `toc` 节点（「更多」→「目录」）标位置，Word 写 TOC 域（页码需在 Word 里更新域）、Typst `#outline()`、LaTeX `\tableofcontents`、Markdown 链接列表 |
 | 图表的「见下页」与浮动体位置 | Typst 与 LaTeX 各自处理；Word 里靠段落顺序 |
 | 参考文献去重与「同一条被引两次」 | citeproc 免费得到，自写后要自己实现 |
 | 表格跨页断行、表头重复 | `docx` 支持 `cantSplit`、Typst 支持 `table.header`，都没接 |

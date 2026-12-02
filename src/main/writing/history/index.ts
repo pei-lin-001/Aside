@@ -43,6 +43,13 @@ export type SnapshotReason =
   | 'manual'
   | 'before-restore'
 
+/**
+ * What the window may ask for. `before-suggestions` and `export` belong to the
+ * rewrite and export flows; this build takes versions on its own saves, before a
+ * restore and when a draft arrives.
+ */
+export type RequestedSnapshotReason = 'auto' | 'before-restore' | 'before-import' | 'manual'
+
 export interface SnapshotMeta {
   /** File name without `.json.gz`. */
   id: string
@@ -93,15 +100,68 @@ export function takeSnapshot(
   data: { manuscript: Manuscript; references: Reference[] },
   reason: SnapshotReason
 ): Promise<SnapshotMeta | null> {
-  const key = resolve(draftDir)
-  const previous = queues.get(key) ?? Promise.resolve()
-  const operation = previous.catch(() => undefined).then(() => takeSnapshotNow(draftDir, data, reason))
-  queues.set(key, operation)
-  const cleanup = (): void => {
-    if (queues.get(key) === operation) queues.delete(key)
-  }
-  void operation.then(cleanup, cleanup)
-  return operation
+  return enqueue(draftDir, () => takeSnapshotNow(draftDir, data, reason))
+}
+
+// ---------------------------------------------------------------------------
+// Autosave throttling
+// ---------------------------------------------------------------------------
+
+/**
+ * How long after an `auto` snapshot the next one may be written.
+ *
+ * The editor debounces a save by 800 ms, so a reader typing steadily saves
+ * every ~1.6 s. Without a floor here every one of those saves would be its own
+ * version, and an hour of writing would fill `.history/` with hundreds of
+ * near-identical snapshots whose retention policy then has to throw most away.
+ * Three minutes keeps a version per real pause in the writing, which is what a
+ * reader means by "the version before I rewrote that section".
+ */
+export const AUTO_SNAPSHOT_INTERVAL = 3 * 60 * 1000
+
+/**
+ * Whether an autosave is allowed to write a snapshot now.
+ *
+ * Pure, so the rule can be read and tested without a disk: `auto` is throttled
+ * by `AUTO_SNAPSHOT_INTERVAL` from the newest snapshot of any kind (a restore or
+ * an import just took a version of its own, so the auto one would be a copy),
+ * and every other reason is always allowed — those are the versions a reader
+ * asked for or is about to overwrite.
+ *
+ * `newestAt` is the newest snapshot's ISO time, or null when the folder has
+ * none. A clock that went backwards (a laptop woken with a wrong date) reads as
+ * "too soon", which is the safe direction: it can only lose an auto version,
+ * never overwrite a kept one.
+ */
+export function shouldSnapshot(
+  reason: SnapshotReason,
+  newestAt: string | null,
+  now: number,
+  interval = AUTO_SNAPSHOT_INTERVAL
+): boolean {
+  if (reason !== 'auto') return true
+  if (!newestAt) return true
+  const last = Date.parse(newestAt)
+  if (!Number.isFinite(last)) return true
+  return now - last >= interval
+}
+
+/**
+ * Takes an `auto` snapshot only if the throttle allows it.
+ *
+ * Reads the newest snapshot's time from the listing, which already skips
+ * corrupt files; that is one directory read per save, not a decompression. The
+ * content comparison inside `takeSnapshot` still runs afterwards, so a save that
+ * changed nothing writes nothing even after the interval.
+ */
+export async function takeAutoSnapshot(
+  draftDir: string,
+  data: { manuscript: Manuscript; references: Reference[] },
+  now: number = Date.now()
+): Promise<SnapshotMeta | null> {
+  const newest = (await listSnapshots(draftDir))[0]?.at ?? null
+  if (!shouldSnapshot('auto', newest, now)) return null
+  return takeSnapshot(draftDir, data, 'auto')
 }
 
 /** Newest first. Unreadable or corrupt files are skipped, never thrown. */
@@ -207,6 +267,19 @@ export async function pruneSnapshots(draftDir: string, now: Date = new Date()): 
 
 const queues = new Map<string, Promise<unknown>>()
 let tempCounter = 0
+
+/** Serialises every write of one draft, so two saves cannot interleave. */
+function enqueue<T>(draftDir: string, operation: () => Promise<T>): Promise<T> {
+  const key = resolve(draftDir)
+  const previous = queues.get(key) ?? Promise.resolve()
+  const next = previous.catch(() => undefined).then(operation)
+  queues.set(key, next)
+  const cleanup = (): void => {
+    if (queues.get(key) === next) queues.delete(key)
+  }
+  void next.then(cleanup, cleanup)
+  return next
+}
 
 async function takeSnapshotNow(
   draftDir: string,

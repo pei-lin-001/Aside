@@ -72,7 +72,23 @@ const writing: WritingApi = {
   trash: (request) => ipcRenderer.invoke('writing:trash', request),
   revealFile: (path: string) => ipcRenderer.invoke('writing:reveal-file', path),
   pickReferenceFile: () => ipcRenderer.invoke('writing:reference-file'),
-  export: (request) => ipcRenderer.invoke('writing:export', request)
+  export: (request) => ipcRenderer.invoke('writing:export', request),
+
+  // rewrite ------------------------------------------------------------------
+  // 改写 is one request and one 取消; the answer is the whole rewritten passage
+  // as text, which the editor turns into suggestions and never applies itself.
+  rewrite: (request) => ipcRenderer.invoke('writing:rewrite', request),
+  cancelRewrite: (requestId: string) => ipcRenderer.send('writing:rewrite-cancel', requestId),
+
+  // import & history ---------------------------------------------------------
+  // The dialog answers a path, the import reads it: two calls rather than one,
+  // so a cancelled dialog is not an import that never finished, and a dropped
+  // file takes the same path as a picked one.
+  pickDraft: () => ipcRenderer.invoke('writing:import-pick'),
+  importDraft: (request) => ipcRenderer.invoke('writing:import', request),
+  listHistory: (request) => ipcRenderer.invoke('writing:history-list', request),
+  readHistory: (request) => ipcRenderer.invoke('writing:history-read', request),
+  snapshotHistory: (request) => ipcRenderer.invoke('writing:history-snapshot', request)
 }
 
 const api: Api = {

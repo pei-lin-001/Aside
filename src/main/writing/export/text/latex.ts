@@ -307,14 +307,22 @@ class LatexWriter {
       case 'heading': {
         const level = Math.min(Math.max(block.level, 1), 3)
         const command = ['section', 'subsection', 'subsubsection'][level - 1]
-        // A starred section is unnumbered, which is what the plan's empty
-        // number means: the author switched heading numbering off.
-        const star = block.number ? '' : '*'
         const label = block.id ? `\\label{${texLabel(block.id)}}` : ''
         // The printed number is LaTeX's own counter, so a heading inserted
         // later renumbers everything, exactly as in Word and Typst.
-        return `\\${command}${star}{${this.runs(block.runs)}}${label}`
+        if (block.number) return `\\${command}{${this.runs(block.runs)}}${label}`
+        // \section* prints no number but does not advance the counter either —
+        // which is exactly 摘要 / 参考文献 / 致谢. The `addcontentsline` is what
+        // still lists it in \tableofcontents, as Word's TOC field and Typst's
+        // outline do.
+        const entry = `\\addcontentsline{toc}{${command}}{${this.plainRuns(block.runs)}}`
+        return [`\\${command}*{${this.runs(block.runs)}}`, label, entry].filter(Boolean).join('\n')
       }
+      case 'toc':
+        // The list itself; hyperref makes the entries links. The `clearpage`
+        // matches Word's page break and Typst's `#pagebreak(weak: true)`: front
+        // matter starts a page. `\tableofcontents` prints ctex's own 目录.
+        return '\\clearpage\n\\tableofcontents'
       case 'paragraph':
         return this.paragraph(block)
       case 'code':
@@ -437,6 +445,34 @@ class LatexWriter {
     return [`\\begin{thebibliography}{99}`, ...items, `\\end{thebibliography}`].join('\n')
   }
 
+  /**
+   * The text of a run list with the markup dropped, for an argument that is
+   * written to the `.toc` file: `\addcontentsline` braces cannot carry
+   * `\textbf{}` reliably, and a list entry is a plain line anyway.
+   */
+  private plainRuns(runs: Run[]): string {
+    return escapeTex(
+      runs
+        .map((run) => {
+          switch (run.kind) {
+            case 'text':
+              return run.text
+            case 'math':
+              return `$${run.latex}$`
+            case 'citation':
+              return run.marker
+            case 'crossref':
+              return run.form === 'label' ? `${run.label} ${run.number}`.trim() : run.number
+            case 'footnote':
+              return ''
+            default:
+              return ''
+          }
+        })
+        .join('')
+    )
+  }
+
   /** Inline content. */
   runs(runs: Run[]): string {
     return runs.map((run) => this.run(run)).join('')
@@ -458,6 +494,12 @@ class LatexWriter {
         // The label is literal text and the number is `\ref`, so the four
         // exports read the same: `\ref` alone prints the number, and Word and
         // the PDF both print "图 3" for the label form.
+        //
+        // A heading with no number cannot be `\ref`ed: a starred section has
+        // nothing to print, and LaTeX would put its own section number there
+        // instead, which is exactly the number the author switched off. The
+        // plan already resolved its words ("摘要"), so that is the text.
+        if (run.unnumbered) return escapeTex(run.label ? `${run.label} ${run.text ?? ''}` : (run.text ?? ''))
         return run.form === 'label' && run.label
           ? `${escapeTex(run.label)}~\\ref{${texLabel(run.target)}}`
           : `\\ref{${texLabel(run.target)}}`

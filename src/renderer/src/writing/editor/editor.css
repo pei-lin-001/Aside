@@ -267,6 +267,13 @@
     color var(--motion-instant) var(--ease-out);
 }
 
+/* A row that does not apply is hidden; `display: flex` above would otherwise
+   beat the `hidden` attribute's own `display: none`. */
+.we-menu-item[hidden],
+.we-menu-sep[hidden] {
+  display: none;
+}
+
 .we-menu-item:hover,
 .we-menu-item:focus-visible {
   background: var(--fill-hover);
@@ -282,6 +289,15 @@
 .we-menu-item.is-checked {
   color: var(--ink);
   font-weight: 600;
+}
+
+/* Every row of the style menu reserves the mark's column; only a ticked one
+   paints it. */
+.we-menu-style .we-menu-item::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
 }
 
 .we-menu-item.is-checked::before {
@@ -498,6 +514,25 @@
   text-indent: 0;
 }
 
+/* The placeholder of a title line that has no text yet. A `::before`, not a
+   node: nothing goes into the document, so an empty title exports as no title
+   at all (and the manuscript keeps its folder's name).
+   
+   `:empty` never matches an editor block — ProseMirror keeps an empty one as a
+   trailing `<br>` so the caret has a line — so the test is that break being the
+   only child. The break is then hidden: with the placeholder in front of it,
+   the caret already has a line, and the break would add a second one. */
+.we-prose .manuscript-title:has(> br.ProseMirror-trailingBreak:only-child)::before {
+  content: '标题';
+  color: var(--ink-3);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.we-prose .manuscript-title:has(> br.ProseMirror-trailingBreak:only-child) > br.ProseMirror-trailingBreak {
+  display: none;
+}
+
 /* Headings carry their number as an attribute so the number never enters the
    text: deleting a section renumbers the rest, and nothing has to be edited. */
 .we-prose h2,
@@ -684,6 +719,51 @@
   pointer-events: none;
 }
 
+/* --- the table of contents ---------------------------------------------- */
+
+/* A block of its own on the sheet: a quiet list of the headings as they are.
+   Grey on purpose — the list is derived, and the words the author wrote are the
+   ones that should read as ink. */
+.we-prose .toc-atom {
+  margin: 1.4em 0;
+  padding: 0.7em 0.9em 0.8em;
+  border-radius: var(--r-md);
+  background: var(--hair);
+  color: var(--ink-3);
+  font-size: 11pt;
+  line-height: 1.55;
+  text-indent: 0;
+}
+
+.we-prose .toc-atom.ProseMirror-selectednode {
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.we-prose .toc-label {
+  margin-bottom: 0.35em;
+  font-family: var(--stack-sans);
+  font-size: 10.5pt;
+  color: var(--ink-3);
+}
+
+.we-prose .toc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.we-prose .toc-entry {
+  padding-left: calc((var(--toc-level, 1) - 1) * 1.4em);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.we-prose .toc-empty {
+  color: var(--ink-3);
+}
+
 /* The "图 1" / "表 2" an editor adds to a caption is derived, and quieter than
    the words the author wrote. */
 .we-prose .caption-prefix {
@@ -820,6 +900,9 @@
   color: var(--ink-3);
   text-decoration: line-through;
   text-decoration-thickness: 1px;
+  /* A 1px strike in --ink-3 disappears on the dark sheet; mixing in the
+     danger tone keeps it legible in both themes. */
+  text-decoration-color: color-mix(in srgb, var(--danger) 65%, var(--ink-3));
   background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 

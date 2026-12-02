@@ -26,6 +26,22 @@ import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.m
 import { frames, launchApp } from './harness.mjs'
 
 const SHOTS = '/tmp/aside-e2e/shots'
+
+/**
+ * One toolbar action by name, whether the button is on the row or folded into
+ * 更多 — at a narrow window the last group moves into the menu, and a shot that
+ * clicks a hidden button hangs until its timeout instead of failing honestly.
+ */
+async function barAction(page, name) {
+  const onRow = await page.evaluate(
+    (label) => Boolean(document.querySelector(`.we-bar-button[aria-label="${label}"]`)?.offsetParent),
+    name
+  )
+  if (onRow) return page.locator(`.we-bar-button[aria-label="${name}"]`).click({ timeout: 5000 })
+  await page.locator('.we-bar-more button').click({ timeout: 5000 })
+  await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+  return page.locator('.we-menu-more .we-menu-item', { hasText: name }).click({ timeout: 5000 })
+}
 const KEEP = join(SHOTS, 'writing')
 
 const PROPOSAL = {
@@ -35,6 +51,16 @@ const PROPOSAL = {
     attrs: { lang: 'zh', headingNumbering: true },
     content: [
       { type: 'title', content: [{ type: 'text', text: '面向长文档的增量排版方法研究' }] },
+      { type: 'toc' },
+      {
+        type: 'heading',
+        attrs: { level: 1, id: 'h0', numbered: false },
+        content: [{ type: 'text', text: '摘要' }]
+      },
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: '本文研究面向长文档的增量排版方法，把一次改动的重新排版开销限制在它影响的范围内。' }]
+      },
       { type: 'heading', attrs: { level: 1, id: 'h1' }, content: [{ type: 'text', text: '研究背景与意义' }] },
       {
         type: 'paragraph',
@@ -122,6 +148,17 @@ async function run(theme) {
     await page.waitForTimeout(400)
     await shot(app, `manuscripts-${theme}`)
 
+    // A brand-new manuscript: the empty title line with its 标题 placeholder.
+    await page.locator('.library-import').click({ timeout: 10000 })
+    await page.waitForSelector('.we-prose', { timeout: 10000 })
+    await page.waitForTimeout(500)
+    await shot(app, `manuscript-new-${theme}`)
+    await page.locator('.manuscript-back').click({ timeout: 5000 })
+    await page.waitForSelector('.manuscript-row', { timeout: 10000 })
+    // The new one is first in the list now; the proposal is still there.
+    await page.waitForTimeout(300)
+    await shot(app, `manuscripts-after-new-${theme}`)
+
     // One manuscript open.
     await page
       .locator('.manuscript-row[data-manuscript-folder="开题报告"] .library-main')
@@ -138,8 +175,17 @@ async function run(theme) {
     await page.keyboard.press('Escape')
     await page.waitForTimeout(300)
 
+    // The style menu, on the abstract heading: 编号 shown ticked off.
+    await page.locator('.we-prose h2').first().click({ timeout: 5000 })
+    await page.locator('.we-bar-style-button').click({ timeout: 5000 })
+    await page.waitForSelector('.we-menu:not(.we-menu-more):not([hidden])', { timeout: 5000 })
+    await page.waitForTimeout(300)
+    await shot(app, `style-menu-${theme}`)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(200)
+
     // The reference picker.
-    await page.locator('.we-bar-button[aria-label="引用文献"]').click({ timeout: 5000 })
+    await barAction(page, '引用文献')
     await page.waitForSelector('.reference-sheet', { timeout: 5000 })
     await page.waitForTimeout(500)
     await shot(app, `reference-picker-${theme}`)

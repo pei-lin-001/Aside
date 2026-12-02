@@ -64,14 +64,23 @@ const nodes: Record<string, NodeSpec> = {
    * Section heading, levels 1–3 only. The plan deliberately stops at 3: a
    * proposal needs three levels, and every extra level costs a style in
    * Word, Typst and LaTeX.
+   *
+   * `numbered: false` is a heading that is a section without being part of the
+   * count: 摘要, 参考文献, 致谢. It takes no number and does not advance the
+   * counter, so the numbered sections after it stay consecutive. A document
+   * written before this attribute existed leaves it at the default, true.
    */
   heading: {
-    attrs: { level: { default: 2 }, id: { default: null } },
+    attrs: { level: { default: 2 }, id: { default: null }, numbered: { default: true } },
     content: 'inline*',
     group: 'block',
     defining: true,
     parseDOM: [1, 2, 3].map((level) => ({ tag: `h${level + 1}`, attrs: { level } })),
-    toDOM: (node): DOMOutputSpec => [`h${node.attrs.level + 1}`, { 'data-level': node.attrs.level }, 0]
+    toDOM: (node): DOMOutputSpec => [
+      `h${node.attrs.level + 1}`,
+      { 'data-level': node.attrs.level, 'data-numbered': node.attrs.numbered === false ? 'false' : 'true' },
+      0
+    ]
   },
 
   paragraph: {
@@ -130,6 +139,26 @@ const nodes: Record<string, NodeSpec> = {
    * number is derived, so the node itself contains nothing editable. The
    * editor renders it with KaTeX and a derived "(3)" on the right.
    */
+  /**
+   * The table of contents, at most one per document.
+   *
+   * An atom: in the editor it renders as the current heading list (read-only,
+   * derived on every render) and carries nothing itself. What it *means* is
+   * "the exports put their own table of contents here", so the entries can
+   * never disagree with the headings — Word writes a TOC field, Typst
+   * `#outline()`, LaTeX `\tableofcontents`, Markdown a list. It holds no
+   * content, which is why deleting it can never lose text.
+   */
+  toc: {
+    inline: false,
+    atom: true,
+    selectable: true,
+    group: 'block',
+    parseDOM: [{ tag: 'div[data-toc]' }],
+    toDOM: (): DOMOutputSpec => ['div', { 'data-toc': '' }, 0],
+    leafText: () => '目录'
+  },
+
   math_display: {
     inline: false,
     atom: true,

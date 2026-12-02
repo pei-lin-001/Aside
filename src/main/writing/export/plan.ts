@@ -20,6 +20,7 @@ import {
   crossRefText,
   kindLabel,
   numberDocument,
+  plainText,
   type Lang,
   type Numbering
 } from '../../../shared/writing/schema/numbering.ts'
@@ -64,6 +65,14 @@ export type Run =
       form: 'label' | 'number'
       label: string
       number: string
+      /**
+       * The heading a reference points at has no number (摘要, 参考文献): the
+       * run prints its words, because there is no number a field or `\ref`
+       * could resolve to.
+       */
+      unnumbered?: boolean
+      /** The target's own words, for the exporters that print text instead of a number. */
+      text?: string
       suggestion?: Suggestion
     }
   | { kind: 'footnote'; number: number; blocks: Block[]; suggestion?: Suggestion }
@@ -89,7 +98,21 @@ export interface Cell {
 
 export type Block =
   | { kind: 'title'; runs: Run[] }
-  | { kind: 'heading'; level: number; id: string; number: string; runs: Run[] }
+  | {
+      kind: 'heading'
+      level: number
+      id: string
+      /** Empty for an unnumbered heading (摘要, 参考文献, 致谢). */
+      number: string
+      /** False when the author switched 编号 off for this heading. */
+      numbered: boolean
+      runs: Run[]
+    }
+  | {
+      kind: 'toc'
+      /** The current headings, with their derived numbers — what Word pre-fills and Markdown prints. */
+      entries: TocEntry[]
+    }
   | {
       kind: 'paragraph'
       runs: Run[]
@@ -130,6 +153,15 @@ export interface Plan {
   mathFailures: string[]
 }
 
+/** One line of the table of contents. */
+export interface TocEntry {
+  /** The heading's printed line: its number, a gap, then its words. */
+  text: string
+  level: number
+  /** The heading's id, for Word's hyperlink and Markdown's anchor. */
+  id: string
+}
+
 export interface PlanOptions {
   /** Force the reference list to the end even if no such heading exists. */
   appendBibliography?: boolean
@@ -158,9 +190,20 @@ export function buildPlan(
 
   const blocks: Block[] = []
   let title = ''
+  // The table of contents lists the headings that exist *before* the plan inserts
+  // the derived bibliography heading: an entry for a heading the author did not
+  // write (and that only exists in the export) would be a line in the list with
+  // nothing to point at on screen.
+  const tocEntries = tocEntriesOf(doc, numbering)
   doc.forEach((child) => {
-    if (child.type.name === 'title') title = child.textContent
-    blocks.push(...builder.block(child))
+    if (child.type.name === 'title') {
+      title = child.textContent
+      // An empty title line is a placeholder on screen, not content: exporting
+      // it would leave a blank centred line (and an empty metadata title) in
+      // every format. The readers' own file name is what stands in for it.
+      if (!title.trim()) return
+    }
+    blocks.push(...builder.block(child, tocEntries))
   })
 
   const withBibliography = insertBibliography(blocks, citation, lang, options)
@@ -186,10 +229,12 @@ class PlanBuilder {
     this.init = init
   }
 
-  block(node: PMNode): Block[] {
+  block(node: PMNode, tocEntries: TocEntry[] = []): Block[] {
     switch (node.type.name) {
       case 'title':
         return [{ kind: 'title', runs: this.inline(node) }]
+      case 'toc':
+        return [{ kind: 'toc', entries: tocEntries }]
       case 'heading': {
         const object = this.init.numbering.objects.get(String(node.attrs.id))
         return [
@@ -198,6 +243,7 @@ class PlanBuilder {
             level: Math.min(Math.max(Number(node.attrs.level) || 1, 1), 3),
             id: String(node.attrs.id ?? ''),
             number: object?.number ?? '',
+            numbered: node.attrs.numbered !== false,
             runs: this.inline(node)
           }
         ]
@@ -378,6 +424,9 @@ class PlanBuilder {
               crossRefText(this.init.numbering, target, 'number', this.init.lang) === '??'
                 ? '??'
                 : (object?.number ?? '??'),
+            ...(object && !object.number
+              ? { unnumbered: true, text: crossRefText(this.init.numbering, target, 'label', this.init.lang) }
+              : {}),
             suggestion: readSuggestion(node)
           })
           break
@@ -459,6 +508,11 @@ function acceptAll(blocks: Block[]): Block[] {
       case 'heading':
       case 'paragraph':
         return { ...block, runs: acceptRuns(block.runs) }
+      case 'toc':
+        // The entries are the headings' own text; a heading whose words carried
+        // an undecided suggestion reads as accepted here for the same reason it
+        // does in the heading itself.
+        return block
       case 'figure':
         return { ...block, caption: acceptRuns(block.caption) }
       case 'table':
@@ -481,6 +535,34 @@ function acceptRuns(runs: Run[]): Run[] {
     out.push(run.suggestion ? { ...run, suggestion: undefined } : run)
   }
   return out
+}
+
+/**
+ * The headings the table of contents lists, in document order — the same
+ * numbering the body prints, so an entry can never disagree with its heading.
+ *
+ * Footnote bodies are not walked: a heading cannot live inside one, and a list
+ * entry read out of a note would point at a line that is not on the page.
+ */
+export function tocEntriesOf(doc: PMNode, numbering: Numbering): TocEntry[] {
+  const entries: TocEntry[] = []
+  doc.descendants((node) => {
+    if (node.type.name === 'footnote') return false
+    if (node.type.name !== 'heading') return true
+    const level = Math.min(Math.max(Number(node.attrs.level) || 1, 1), 3)
+    const object = node.attrs.id ? numbering.objects.get(String(node.attrs.id)) : undefined
+    const number = object?.number ?? ''
+    const text = plainText(node)
+    entries.push({
+      // The form Word prints in its own TOC: the number, a gap, then the
+      // heading's words. An unnumbered heading is just its words.
+      text: number ? `${number}\u3000${text}` : text,
+      level,
+      id: String(node.attrs.id ?? '')
+    })
+    return true
+  })
+  return entries
 }
 
 /** GB/T 7714 numbers citations as a superscript; other CSL styles don't. */
@@ -545,6 +627,10 @@ function insertBibliography(
     level: 1,
     id: 'bibliography',
     number: '',
+    // The derived reference heading is a section outside the count, like the
+    // one the author writes for themselves: numbering it would print 6 参考文献
+    // in a document whose author switched numbering off by hand.
+    numbered: false,
     runs: [{ kind: 'text', text: lang === 'en' ? 'References' : '参考文献', marks: {} }]
   }
   return [...blocks, heading, marker]

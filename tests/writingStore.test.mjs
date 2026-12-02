@@ -62,7 +62,9 @@ test('新建文稿：文件夹名是未命名文稿，重名加序号，document
   assert.deepEqual(JSON.parse(await readFile(join(dir, 'references.json'), 'utf8')), [])
   const file = JSON.parse(await readFile(join(dir, 'document.json'), 'utf8'))
   assert.equal(file.schemaVersion, SCHEMA_VERSION)
-  assert.equal(file.doc.content[0].type, 'paragraph')
+  // The title line, and one paragraph to write into.
+  assert.equal(file.doc.content[0].type, 'title')
+  assert.equal(file.doc.content[1].type, 'paragraph')
 })
 
 test('列表：读 document.json 的标题与字数；没有 document.json 的文件夹不当成文稿', async (t) => {

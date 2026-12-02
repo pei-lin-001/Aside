@@ -216,9 +216,82 @@ test('normalizeDocRef 只认形状，不改写路径', () => {
   })
   assert.deepEqual(normalizeDocRef({ kind: 'paper', paperId: 'x' }), { kind: 'paper', paperId: 'x' })
   assert.deepEqual(normalizeDocRef({ kind: 'draft', draftId: 'x' }), { kind: 'draft', draftId: 'x' })
+  assert.deepEqual(normalizeDocRef({ kind: 'manuscript', projectId: 'p', folder: '开题报告' }), {
+    kind: 'manuscript',
+    projectId: 'p',
+    folder: '开题报告'
+  })
+  assert.equal(normalizeDocRef({ kind: 'manuscript', projectId: 'p' }), undefined)
   assert.equal(normalizeDocRef(undefined), undefined)
   assert.equal(normalizeDocRef({ kind: 'file', projectId: 'p', path: 42 }), undefined)
   assert.equal(normalizeDocRef({ kind: 'page', page: 1 }), undefined)
+})
+
+/** A manuscript passage's anchor: the selected text and enough of its context. */
+const MANUSCRIPT_ANCHOR = {
+  version: 1,
+  exact: '长文档的排版一直是核心难题',
+  prefix: '一、研究背景',
+  suffix: '。本文',
+  blockIndex: 3,
+  headingPath: ['研究背景', '国内外现状']
+}
+
+/** A file this build writes: a manuscript quote and a manuscript-anchored aside. */
+function manuscriptFile() {
+  const doc = { kind: 'manuscript', projectId: 'p1', folder: '开题报告' }
+  const locator = { kind: 'manuscriptText', anchor: { ...MANUSCRIPT_ANCHOR } }
+  return {
+    id: 'ms',
+    schema: SESSION_SCHEMA,
+    title: '写开题报告',
+    createdAt: 5,
+    updatedAt: 6,
+    projectId: 'p1',
+    nodes: {
+      q1: node('q1', 'user', '这段怎么改', { quotes: [{ doc, locator, text: '长文档的排版一直是核心难题' }] })
+    },
+    threads: {
+      main: { id: 'main', parentThreadId: null, nodeIds: ['q1'], createdAt: 5 },
+      aside: {
+        id: 'aside',
+        parentThreadId: 'main',
+        anchor: { kind: 'doc', doc, locator, after: 'q1' },
+        quote: '长文档的排版一直是核心难题',
+        nodeIds: [],
+        createdAt: 6
+      }
+    },
+    mainThreadId: 'main'
+  }
+}
+
+test('文稿引文与文稿锚点：写回再读回是同一份', () => {
+  const file = manuscriptFile()
+  const session = normalizeSession(file)
+  assert.deepEqual(session, file)
+  // The writer must not drop the new kinds on the way out either: a manuscript
+  // quote that comes back as a file quote would point at nothing.
+  const stored = JSON.parse(JSON.stringify(storedSession(session)))
+  assert.deepEqual(normalizeSession(stored), file)
+  assert.equal(stored.threads.aside.forkFromNodeId, null)
+})
+
+test('文稿锚点缺原文或版本不认识时，锚点独自丢掉，消息和引文留着', () => {
+  for (const anchor of [
+    { ...MANUSCRIPT_ANCHOR, exact: '  ' },
+    { ...MANUSCRIPT_ANCHOR, version: 2 },
+    { ...MANUSCRIPT_ANCHOR, blockIndex: -1 },
+    null
+  ]) {
+    const file = manuscriptFile()
+    file.threads.aside.anchor.locator = { kind: 'manuscriptText', anchor }
+    const session = normalizeSession(file)
+    assert.equal(session.threads.aside.anchor, undefined, JSON.stringify(anchor))
+    // Everything else survives: the branch keeps its quote and its parent.
+    assert.equal(session.threads.aside.quote, '长文档的排版一直是核心难题')
+    assert.deepEqual(session.nodes.q1, file.nodes.q1)
+  }
 })
 
 test('不是对象或没有节点/线程表时返回 null', () => {

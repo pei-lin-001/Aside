@@ -416,6 +416,78 @@ test('Backspace in suggestion mode strikes a character instead of deleting it', 
   assert.equal(pendingSuggestions(state.doc)[0].deleted, 'ab')
 })
 
+test('Enter on the title line moves into the paragraph below, making one when there is none', () => {
+  const binding = manuscriptKeymap(schema, {
+    isRecording: () => false,
+    suggestion: () => ({ author: '模型', time: 't' })
+  })
+  const enter = (current) => {
+    let transaction = null
+    const handled = binding.props.handleKeyDown.call(
+      binding,
+      { state: current, dispatch: (tr) => (transaction = tr), composing: false },
+      { key: 'Enter', preventDefault() {} }
+    )
+    assert.equal(handled, true, 'Enter on the title was not handled')
+    return current.apply(transaction)
+  }
+
+  // A paragraph exists: the caret lands in it, and the title keeps its text.
+  const withBody = docOf([node('title', null, [text('题目')]), para('正文')])
+  const moved = enter(at(EditorState.create({ doc: withBody }), 3))
+  assert.deepEqual(
+    moved.doc.toJSON().content.map((item) => item.type),
+    ['title', 'paragraph']
+  )
+  assert.equal(moved.doc.firstChild.textContent, '题目', 'the title was split')
+  assert.equal(moved.selection.$from.parent.textContent, '正文', 'the caret did not move into the body')
+
+  // Only a title: Enter makes the paragraph, so a new manuscript can be written.
+  const bare = docOf([node('title')])
+  const created = enter(EditorState.create({ doc: bare }))
+  assert.deepEqual(
+    created.doc.toJSON().content.map((item) => item.type),
+    ['title', 'paragraph']
+  )
+})
+
+test('the title line cannot be merged away by Backspace or Delete', () => {
+  // The document starts on its title line, empty, with one paragraph under it.
+  const binding = manuscriptKeymap(schema, {
+    isRecording: () => false,
+    suggestion: () => ({ author: '模型', time: 't' })
+  })
+  /** Presses `key` on the keymap's own handler, returning whether it claimed it. */
+  const press = (current, key) => {
+    let transaction = null
+    const handled = binding.props.handleKeyDown.call(
+      binding,
+      { state: current, dispatch: (tr) => (transaction = tr), composing: false },
+      { key, preventDefault() {} }
+    )
+    return { handled, transaction }
+  }
+
+  // Caret inside the empty title, which is what clicking the line gives.
+  const empty = at(EditorState.create({ doc: docOf([node('title'), para('正文')]) }), 1)
+  const start = press(empty, 'Backspace')
+  assert.equal(start.handled, true, 'the browser would merge the title, and 正文, away')
+  assert.equal(start.transaction, null, 'nothing is dispatched')
+
+  // Same at the end of a written title: Delete must not swallow 正文.
+  const written = docOf([node('title', null, [text('题')]), para('正文')])
+  const end = press(at(EditorState.create({ doc: written }), 2), 'Delete')
+  assert.equal(end.handled, true)
+  assert.equal(end.transaction, null)
+
+  // A Backspace in the body is not affected.
+  assert.equal(
+    press(at(EditorState.create({ doc: written }), 4), 'Backspace').handled,
+    false,
+    'Backspace in the body still deletes'
+  )
+})
+
 test('suggest() records both halves of a replacement as one decision', () => {
   const state = at(recordingState([para('这句话需要润色。')], false), 2)
   const transaction = suggestReplacement(state, { from: 1, to: 5, text: '这一段', author: '模型', time: 't' })

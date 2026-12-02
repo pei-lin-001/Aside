@@ -35,7 +35,9 @@ import type { Manuscript } from '../../../../shared/writing/schema/json.ts'
 import { kindLabel, numberDocument } from '../../../../shared/writing/schema/numbering.ts'
 import { formatCitations } from '../../../../shared/writing/citations/index.ts'
 
-import type { CreateWritingEditor, WritingEditor, WritingEditorOptions } from './api.ts'
+import type { CreateWritingEditor, SelectionBox, WritingEditor, WritingEditorOptions } from './api.ts'
+import type { SuggestionStep } from '../../../../shared/writing/rewrite/index.ts'
+import { landSteps } from '../rewriteLanding.ts'
 import './editor.css'
 import { sheetStyle } from '../pageLayout.ts'
 import {
@@ -58,7 +60,13 @@ import {
   toggleList,
   toggleMark,
   type PendingSuggestion,
-  type SuggestionOptions
+  type SuggestionOptions,
+  currentHeading,
+  hasToc,
+  insertToc,
+  setHeadingNumbered,
+  setTitle,
+  titleNode
 } from './commands.ts'
 import { suggestionHistoryPlugin } from './history.ts'
 import { base, manuscriptInputRules, manuscriptKeymap } from './keymap.ts'
@@ -70,7 +78,8 @@ import {
   headingIdsPlugin,
   mathNodeView,
   numberingOf,
-  numberingPlugin
+  numberingPlugin,
+  tocNodeView
 } from './decorations.ts'
 import { recordingKey, recordingPlugin } from './recording.ts'
 import { beginComposition, compositionPlugin, finishComposition as finishCompositionTransaction } from './composition.ts'
@@ -152,6 +161,10 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     ]
   })
 
+  // Set by the `toc` node view; called from `refresh()` so the list follows the
+  // headings rather than the node.
+  const tocRenders = new Set<() => void>()
+
   const view = new EditorView(docHost, {
     state,
     dispatchTransaction(transaction: Transaction) {
@@ -200,7 +213,13 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       math_inline: mathNodeView(false, (position, latex) => openMath(position, latex, false)),
       math_display: mathNodeView(true, (position, latex) => openMath(position, latex, true)),
       footnote: footnoteNodeView(),
-      image: imageNodeView((src) => options.assetUrl(src))
+      image: imageNodeView((src) => options.assetUrl(src)),
+      // The entries are re-read on every transaction: a heading typed anywhere
+      // else changes this list without touching the node.
+      toc: tocNodeView((render) => {
+        tocRenders.add(render)
+        return () => tocRenders.delete(render)
+      })
     }
   })
 
@@ -208,6 +227,14 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     onAction: (action) => runAction(action),
     onHeading: (level) => {
       apply(setHeading(view.state, level as 0 | 1 | 2 | 3))
+      view.focus()
+    },
+    onTitle: () => {
+      apply(setTitle(view.state))
+      view.focus()
+    },
+    onHeadingNumbered: (numbered) => {
+      apply(setHeadingNumbered(view.state, numbered))
       view.focus()
     },
     onTable: (action) => runTable(action),
@@ -271,11 +298,17 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
         code: isMarkActive(view.state, 'code')
       },
       heading: headingLevel(view.state),
+      onTitle: onTitle(view.state),
+      canSetTitle: canSetTitle(view.state),
+      onHeading: currentHeading(view.state) !== null,
+      headingNumbered: currentHeading(view.state)?.attrs.numbered !== false,
+      hasToc: hasToc(view.state.doc),
       recording,
       canCite: Boolean(options.pickReference),
       pendingSuggestions: pending.length
     })
     bar.setTableVisible(inTable(view.state))
+    for (const render of tocRenders) render()
     review.render(pending)
     updateBubble(pending)
     renderBib()
@@ -306,6 +339,25 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   function apply(transaction: Transaction | null): void {
     if (!transaction) return
     view.dispatch(transaction)
+  }
+
+  /** The caret is on the title line, which the style button names 标题. */
+  function onTitle(current: EditorState): boolean {
+    const { $from } = current.selection
+    return $from.depth === 1 && $from.index(0) === 0 && $from.parent.type.name === 'title'
+  }
+
+  /**
+   * The first block can become the title: a paragraph at the very start, in a
+   * document that has no title yet. Computed here, once, from the same rule the
+   * command applies — the menu must not offer an action that would do nothing.
+   */
+  function canSetTitle(current: EditorState): boolean {
+    if (titleNode(current.doc)) return false
+    const first = current.doc.firstChild
+    if (!first || first.type.name !== 'paragraph') return false
+    const { $from } = current.selection
+    return $from.depth === 1 && $from.index(0) === 0
   }
 
   function headingLevel(current: EditorState): number {
@@ -378,6 +430,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       case 'cross-ref':
         openCrossRefs()
         return
+      case 'toc':
+        apply(insertToc(view.state))
+        break
       case 'suggest':
         setRecording(!recording)
         return
@@ -591,6 +646,41 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     return found
   }
 
+  // --- rewrite and quotes --------------------------------------------------
+  /**
+   * The place on screen of a document range, in viewport coordinates.
+   *
+   * The box of the range's *last* line: the chip hangs under the end of the
+   * words it acts on, which is also where the reader's eye is after selecting.
+   * Asked live rather than cached, because scrolling or a figure finishing its
+   * layout moves the words without the document changing.
+   */
+  function boxOf(from: number, to: number): SelectionBox | null {
+    const size = view.state.doc.content.size
+    if (from < 0 || to > size || from > to) return null
+    const end = view.coordsAtPos(to)
+    const start = view.coordsAtPos(from)
+    if (!end || !start) return null
+    if (end.bottom - end.top <= 0) return null
+    return { top: start.top, bottom: end.bottom, right: end.right, left: start.left }
+  }
+
+  function land(steps: SuggestionStep[]): number {
+    const landing = landSteps(view.state, steps, { author: '模型', time: new Date().toISOString() })
+    if (!landing.count) return 0
+    apply(landing.transaction)
+    refresh()
+    return landing.count
+  }
+
+  function seek(from: number, to: number): void {
+    const size = view.state.doc.content.size
+    const start = Math.min(Math.max(from, 1), size)
+    const end = Math.min(Math.max(to, start), size)
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, start, end)).scrollIntoView())
+    view.focus()
+  }
+
   // --- teardown ------------------------------------------------------------
   function destroy(): void {
     destroyed = true
@@ -620,6 +710,13 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       if (empty) return null
       return { from, to, text: view.state.doc.textBetween(from, to, '\n') }
     },
+    boxOf,
+    selectionBox: () => {
+      const { from, to, empty } = view.state.selection
+      return empty ? null : boxOf(from, to)
+    },
+    land,
+    seek,
     suggest: (from: number, to: number, text: string) => {
       const transaction = suggestReplacement(view.state, { from, to, text, ...suggestion() })
       if (!transaction) return

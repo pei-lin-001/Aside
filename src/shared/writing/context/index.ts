@@ -40,6 +40,18 @@ export interface ManuscriptContext {
 export interface ContextOptions {
   /** Characters of rendered text. Default 12000. */
   budgetChars?: number
+  /**
+   * What the excerpt is for, which decides what is worth sending:
+   *
+   * - `section` (default): the current chapter in full around the marked
+   *   selection, for a rewrite or a question about one passage.
+   * - `selection`: only the blocks the selection touches and the headings above
+   *   them. Used when the whole manuscript was already given earlier in the
+   *   conversation and nothing has changed since.
+   * - `document`: the whole manuscript within the budget, with nothing marked —
+   *   a question about the draft as a whole rather than about a passage.
+   */
+  scope?: 'section' | 'selection' | 'document'
 }
 
 export const OPEN_MARK = '⟦选中⟧'
@@ -85,12 +97,20 @@ export function manuscriptContext(
   // The current chapter in full, plus every paragraph the selection touches.
   // A block's range is [start, end): a heading at the selection's start is not
   // part of it, and the block just before the selection must not be pulled in.
+  const scope = options.scope ?? 'section'
   const required = new Set<number>()
   const requiredSections = new Set(ancestorsOf(currentSection))
   blocks.forEach((block, index) => {
-    if (requiredSections.has(block.section)) required.add(index)
+    if (scope === 'document') {
+      required.add(index)
+      return
+    }
+    if (scope === 'section' && requiredSections.has(block.section)) required.add(index)
     if (block.start < to && block.end > from) required.add(index)
     if (from === to && block.start <= from && from < block.end) required.add(index)
+    // The headings the passage hangs under: a paragraph printed without its
+    // chapter reads as a fragment of the wrong one, and that costs 20 characters.
+    if (scope === 'selection' && block.heading && requiredSections.has(block.section)) required.add(index)
   })
   if (!required.size) for (let index = 0; index < blocks.length; index += 1) required.add(index)
 
@@ -101,7 +121,8 @@ export function manuscriptContext(
 
   // Nearest sections first — the one after, then the one before, outwards — so
   // a small budget buys the neighbourhood, not the first chapter of the paper.
-  for (const section of sectionsInOrder([...sections.keys()], currentSection)) {
+  // `selection` adds nothing: the reader's message said the rest was given.
+  for (const section of scope === 'selection' ? [] : sectionsInOrder([...sections.keys()], currentSection)) {
     if (section === currentSection) continue
     const indexes = sections.get(section) ?? []
     if (!indexes.length) continue
@@ -148,7 +169,10 @@ export function manuscriptContext(
       }
       continue
     }
-    const marked = withMarkers(block, from, to, !opened, !closed)
+    const marked: { text: string; opened: boolean; closed: boolean } =
+      scope === 'document'
+        ? { text: block.raw, opened: false, closed: false }
+        : withMarkers(block, from, to, !opened, !closed)
     // Both marks are inserted once for the whole output: the block that holds
     // `from` opens, the block that holds `to` closes, and a block between them
     // writes neither.
@@ -162,15 +186,17 @@ export function manuscriptContext(
   }
 
   let body = parts.join('').trimEnd()
-  // A block whose caption was trimmed away gives its mark an offset past the
-  // end; pull it back so the fence never floats onto a neighbouring line.
-  body = body.replace(/\n*⟦选中⟧\n*(\n|$)/g, OPEN_MARK).replace(/^\n*⟦\/选中⟧/, CLOSE_MARK)
-  if (opened && !closed) {
-    body += CLOSE_MARK
-  } else if (!opened) {
-    // The selection fell outside everything that survived: still mark it, so
-    // the model cannot mistake the whole excerpt for the selection.
-    body = `${OPEN_MARK}${body}${CLOSE_MARK}`
+  if (scope !== 'document') {
+    // A block whose caption was trimmed away gives its mark an offset past the
+    // end; pull it back so the fence never floats onto a neighbouring line.
+    body = body.replace(/\n*⟦选中⟧\n*(\n|$)/g, OPEN_MARK).replace(/^\n*⟦\/选中⟧/, CLOSE_MARK)
+    if (opened && !closed) {
+      body += CLOSE_MARK
+    } else if (!opened) {
+      // The selection fell outside everything that survived: still mark it, so
+      // the model cannot mistake the whole excerpt for the selection.
+      body = `${OPEN_MARK}${body}${CLOSE_MARK}`
+    }
   }
 
   const notes = footnotes.length
@@ -236,6 +262,11 @@ function renderBlocks(doc: PMNode, context: RenderContext): RenderedBlock[] {
   const chain: string[] = []
 
   doc.forEach((node, offset) => {
+    // The table of contents is a placeholder the exports expand; it has no
+    // text of its own, so in a context the model reads it would be an empty
+    // paragraph between two sections. It is skipped whole — including as a
+    // target for the selection marks.
+    if (node.type.name === 'toc') return
     if (node.type.name === 'heading') {
       const level = Math.min(Math.max(Number(node.attrs.level) || 1, 1), 3)
       chain.length = Math.min(chain.length, level - 1)
@@ -387,7 +418,10 @@ function renderNode(node: PMNode, offset: number, block: BlockState, context: Re
     case 'heading': {
       const level = Math.min(Math.max(Number(node.attrs.level) || 1, 1), 3)
       const object = context.numbering.objects.get(String(node.attrs.id ?? ''))
-      const number = object?.number ? `${object.number} ` : ''
+      // `numbered: false` (摘要, 参考文献) takes no number and prints none: the
+      // numbering pass already leaves `number` empty, so only the heading whose
+      // attribute says it counts may print one.
+      const number = object?.number && node.attrs.numbered !== false ? `${object.number} ` : ''
       out.write(`${'#'.repeat(level + 1)} ${number}`)
       renderInline(node, offset, block, context)
       out.write(BLOCK_SEPARATOR)

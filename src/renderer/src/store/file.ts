@@ -452,10 +452,11 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // passage of a file is a question to the conversation reading beside it.
       const key = draftKey(session.id, session.mainThreadId)
       addQuote(key, { doc, locator, text })
-      // The composer has to be on screen to take the keyboard. While a file is
-      // open the main conversation is the right column's conversation layer, so
-      // show that layer; a focused aside stays in the tree, only the view moves.
-      if (view.kind === 'file' && (!get().convoOpen || focusThreadId))
+      // The composer has to be on screen to take the keyboard. While a document
+      // is open the main conversation is the right column's conversation layer,
+      // so show that layer; a focused aside stays in the tree, only the view
+      // moves. A manuscript is a document here in exactly the same way.
+      if ((view.kind === 'file' || view.kind === 'manuscript') && (!get().convoOpen || focusThreadId))
         set({ convoOpen: true, focusThreadId: null })
       requestQuoteFocus(key)
     },
@@ -464,6 +465,16 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       const key = docKey(doc)
       const { view } = get()
       set({ docJump: { key, locator } })
+      // A manuscript is opened, not read: `openManuscript` follows its project
+      // and mounts the editor, and the view resolves the anchor on the page it
+      // builds. Jumping to the manuscript already open keeps the editor, its
+      // selection and its undo history.
+      if (doc.kind === 'manuscript') {
+        const open = view.kind === 'manuscript' ? view.doc : null
+        if (!open || open.projectId !== doc.projectId || open.folder !== doc.folder)
+          void get().openManuscript({ projectId: doc.projectId, folder: doc.folder })
+        return
+      }
       // Already on the file (or opening it again is a no-op): the view reads
       // the jump itself. Otherwise the file is read before the jump can land.
       if (view.kind !== 'file' || docKey(view.doc) !== key) void get().openFile(doc)

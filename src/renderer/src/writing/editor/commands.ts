@@ -153,8 +153,23 @@ export function resolveSuggestions(state: EditorState, ids: string[], decision: 
   const struck = state.schema.marks.suggestion_delete
   const inserted = state.schema.marks.suggestion_insert
   const wanted = new Set(ids)
-  const ranges: Array<{ from: number; to: number; marks: readonly Mark[] }> = []
-  state.doc.descendants((node, pos) => {
+  // The text this decision takes out of the document: struck text on accept,
+  // inserted text on reject.
+  const goes = decision === 'accept' ? struck : inserted
+  const removes = (marks: readonly Mark[]): boolean =>
+    marks.some((mark) => mark.type === goes && wanted.has(String(mark.attrs.id)))
+  const ranges: Array<{ from: number; to: number; marks: readonly Mark[]; block?: true }> = []
+  state.doc.descendants((node, pos, parent) => {
+    // A block whose whole content goes is removed as a block, so no empty
+    // paragraph (or empty list) is left behind. The parent keeps at least one
+    // child: when all of them would go, the first stays and only its text goes.
+    if (node.isBlock && parent && fullyRemoved(node, removes)) {
+      const siblingStays = !fullyRemoved(parent, removes)
+      if (siblingStays || parent.firstChild !== node) {
+        ranges.push({ from: pos, to: pos + node.nodeSize, marks: [], block: true })
+        return false
+      }
+    }
     for (const mark of node.marks) {
       if (!wanted.has(String(mark.attrs.id))) continue
       ranges.push({ from: pos, to: pos + node.nodeSize, marks: node.marks })
@@ -163,6 +178,10 @@ export function resolveSuggestions(state: EditorState, ids: string[], decision: 
   })
   // Apply from the end backwards, so earlier positions stay valid.
   for (const range of ranges.reverse()) {
+    if (range.block) {
+      tr.delete(range.from, range.to)
+      continue
+    }
     const deletion = range.marks.some((mark) => mark.type === struck)
     const insertion = range.marks.some((mark) => mark.type === inserted)
     if (decision === 'accept') {
@@ -176,6 +195,18 @@ export function resolveSuggestions(state: EditorState, ids: string[], decision: 
   // Nothing found is not a decision: an empty transaction would still seal the
   // history group for something that did not happen.
   return ranges.length ? isolatedStep(tr) : tr
+}
+
+/** True when every piece of inline content under `node` is taken out by the decision. */
+function fullyRemoved(node: PMNode, removes: (marks: readonly Mark[]) => boolean): boolean {
+  if (!node.childCount) return false
+  let all = true
+  node.forEach((child) => {
+    if (!all) return
+    if (node.isTextblock) all = removes(child.marks)
+    else all = fullyRemoved(child, removes)
+  })
+  return all
 }
 
 export interface PendingSuggestion {
@@ -324,16 +355,30 @@ export function currentBlock(state: EditorState): { node: PMNode; pos: number } 
  *
  * The id is created here, once, and kept across level changes: a cross
  * reference points at the section, not at its depth.
+ *
+ * The manuscript's title is one of the styles in the same menu: picking 正文 on
+ * it makes it an ordinary paragraph (and the document then has no title, which
+ * is a shape old manuscripts have), and picking a heading level makes it that
+ * heading. `setTitle` is the other direction, for a manuscript written before
+ * the title node existed.
  */
 export function setHeading(state: EditorState, level: number | 0, options: { id?: string } = {}): Transaction | null {
   const block = currentBlock(state)
   if (!block) return null
   const { node, pos } = block
-  // The manuscript's title is its own kind of block — an h1 with no number, no
-  // level and no section around it. Turning it into a paragraph (or a heading)
-  // would lose the thing that makes it a title, so the style menu leaves it be.
-  if (node.type.name === 'title') return null
   const tr = state.tr
+  if (node.type.name === 'title') {
+    if (level === 0) {
+      tr.setBlockType(pos, pos + node.nodeSize, state.schema.nodes.paragraph)
+      return tr
+    }
+    tr.setBlockType(pos, pos + node.nodeSize, state.schema.nodes.heading, {
+      level,
+      id: options.id ?? newId('h'),
+      numbered: true
+    })
+    return tr
+  }
   if (level === 0) {
     if (node.type.name !== 'heading') return null
     tr.setBlockType(pos, pos + node.nodeSize, state.schema.nodes.paragraph)
@@ -345,10 +390,81 @@ export function setHeading(state: EditorState, level: number | 0, options: { id?
   } else {
     tr.setBlockType(pos, pos + node.nodeSize, state.schema.nodes.heading, {
       level,
-      id: options.id ?? newId('h')
+      id: options.id ?? newId('h'),
+      numbered: true
     })
   }
   return tr
+}
+
+/** The document's title node, if it has one. */
+export function titleNode(doc: PMNode): PMNode | null {
+  const first = doc.firstChild
+  return first && first.type.name === 'title' ? first : null
+}
+
+/**
+ * The first block becomes the manuscript's title — the way in for a manuscript
+ * written before the title node existed.
+ *
+ * Only a paragraph, and only when the document has no title: a heading has an
+ * id other objects may point at, and turning it into a title would leave those
+ * references pointing at nothing.
+ */
+export function setTitle(state: EditorState): Transaction | null {
+  if (titleNode(state.doc)) return null
+  const first = state.doc.firstChild
+  if (!first || first.type.name !== 'paragraph') return null
+  const { $from } = state.selection
+  // The caret has to be in that first block: the menu offers the item only
+  // there, and a command that acted on a different block than the one the
+  // reader is typing in would be a surprise.
+  if ($from.depth !== 1 || $from.index(0) !== 0) return null
+  // The first block starts at 0, not at 1: `setBlockType` takes the range
+  // around the block, the same way `currentBlock` reports it.
+  return state.tr.setBlockType(0, first.nodeSize, state.schema.nodes.title)
+}
+
+/** The heading at the caret, when the caret is in one. */
+export function currentHeading(state: EditorState): PMNode | null {
+  const block = currentBlock(state)
+  return block && block.node.type.name === 'heading' ? block.node : null
+}
+
+/**
+ * 编号 on a heading: off is 摘要, 参考文献, 致谢 — sections that stand outside the
+ * count. The flag is an attribute, so switching it back renumbers the rest.
+ */
+export function setHeadingNumbered(state: EditorState, numbered: boolean): Transaction | null {
+  const heading = currentHeading(state)
+  if (!heading) return null
+  const block = currentBlock(state)
+  if (!block) return null
+  return state.tr.setNodeMarkup(block.pos, heading.type, { ...heading.attrs, numbered })
+}
+
+/** True when the document already has its table of contents. */
+export function hasToc(doc: PMNode): boolean {
+  let found = false
+  doc.forEach((child) => {
+    if (child.type.name === 'toc') found = true
+  })
+  return found
+}
+
+/**
+ * Inserts the table of contents after the block the caret is in.
+ *
+ * One per document, so an existing one means no transaction: the menu disables
+ * the item, and a second entry point cannot make a second list. It is an atom
+ * that holds nothing, so the transaction only ever adds a marker.
+ */
+export function insertToc(state: EditorState): Transaction | null {
+  if (hasToc(state.doc)) return null
+  const at = objectPosition(state)
+  const tr = state.tr.insert(at, state.schema.nodes.toc.create())
+  tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(at + 1, tr.doc.content.size))))
+  return tr.scrollIntoView()
 }
 
 /** Wraps the selection in a bullet/ordered list, or lifts it out of one. */

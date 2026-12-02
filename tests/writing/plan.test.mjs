@@ -29,11 +29,16 @@ test('zh manuscript: one walk numbers headings, figures, tables and equations', 
   const plan = planOf('zh-proposal')
   assert.equal(plan.lang, 'zh')
   assert.equal(plan.title, '面向长文档的增量排版方法研究')
+  // The proposal opens with an unnumbered 摘要: it takes no number, and the
+  // numbered sections after it still start at 1.
   assert.deepEqual(
     ofKind(plan, 'heading').map((block) => block.number),
-    ['1', '1.1', '1.2', '2', '2.1', '2.2', '3', '4', '5']
+    ['', '1', '1.1', '1.2', '2', '2.1', '2.2', '3', '4', '5']
   )
-  assert.deepEqual(ofKind(plan, 'heading').map((block) => block.level), [1, 2, 2, 1, 2, 2, 1, 1, 1])
+  assert.deepEqual(ofKind(plan, 'heading').map((block) => block.numbered), [
+    false, true, true, true, true, true, true, true, true, true
+  ])
+  assert.deepEqual(ofKind(plan, 'heading').map((block) => block.level), [1, 1, 2, 2, 1, 2, 2, 1, 1, 1])
   assert.deepEqual(ofKind(plan, 'equation').map((block) => block.number), ['1'])
   assert.deepEqual(
     ofKind(plan, 'figure').map((block) => ({ number: block.number, label: block.label, src: block.image?.src })),
@@ -202,6 +207,47 @@ test('merged cells, code blocks and quotes survive the plan unchanged', () => {
   assert.ok(ofKind(plan, 'paragraph').some((block) => block.style === 'quote'))
 })
 
+test('a toc block carries the headings that exist, with their derived numbers', () => {
+  const plan = planOf('zh-proposal')
+  const toc = plan.blocks.find((block) => block.kind === 'toc')
+  assert.ok(toc, 'the fixture has a table of contents')
+  assert.deepEqual(
+    toc.entries.map((entry) => entry.level),
+    [1, 1, 2, 2, 1, 2, 2, 1, 1, 1]
+  )
+  // The unnumbered 摘要 is listed by its words; every other entry carries the
+  // number the heading prints, so the list and the body cannot disagree.
+  assert.equal(toc.entries[0].text, '摘要')
+  assert.equal(toc.entries[1].text, '1\u3000研究背景与意义')
+  assert.equal(toc.entries[2].text, '1.1\u3000国内外研究现状')
+  assert.equal(toc.entries.at(-1).id, 'zh-h1-references')
+
+  // The derived bibliography heading the plan appends for a manuscript without
+  // one is not in the list: the author did not write it.
+  const bare = schema.node('doc', { lang: 'zh', headingNumbering: true }, [
+    schema.node('toc'),
+    schema.node('paragraph', null, [schema.text('引用'), schema.node('citation', { ids: ['wang2018'] })])
+  ])
+  const entries = buildPlan(bare, load('zh-proposal').references).blocks.find((block) => block.kind === 'toc').entries
+  assert.deepEqual(entries, [])
+})
+
+test('an unnumbered heading is listed by its words, not by an empty number', () => {
+  const doc = schema.node('doc', { lang: 'zh', headingNumbering: true }, [
+    schema.node('toc'),
+    schema.node('heading', { level: 1, id: 'a', numbered: false }, [schema.text('致谢')]),
+    schema.node('heading', { level: 1, id: 'b' }, [schema.text('结论')])
+  ])
+  const toc = buildPlan(doc, []).blocks.find((block) => block.kind === 'toc')
+  assert.deepEqual(
+    toc.entries.map((entry) => [entry.text, entry.level]),
+    [
+      ['致谢', 1],
+      ['1\u3000结论', 1]
+    ]
+  )
+})
+
 test('the plan itself never reports a conversion failure; that is the exporter’s job', () => {
   for (const name of ['zh-proposal', 'en-paper', 'stress']) {
     assert.deepEqual(planOf(name).mathFailures, [])
@@ -234,4 +280,18 @@ test('a plan accepts suggestions unless Word asks to keep them', () => {
     ]
   )
   assert.equal(kept.blocks[1].runs[0].suggestion?.id, 'm1')
+})
+
+test('an empty title line exports as no title at all', () => {
+  const doc = schema.nodeFromJSON({
+    type: 'doc',
+    attrs: { lang: 'zh', headingNumbering: true },
+    content: [{ type: 'title' }, { type: 'paragraph', content: [{ type: 'text', text: '正文' }] }]
+  })
+  const plan = buildPlan(doc, [])
+  assert.equal(
+    plan.blocks.some((block) => block.kind === 'title'),
+    false
+  )
+  assert.equal(plan.title, '')
 })

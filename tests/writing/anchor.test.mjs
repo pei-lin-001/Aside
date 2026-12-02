@@ -68,6 +68,21 @@ function rangeOf(doc, needle, occurrence = 0) {
   return found
 }
 
+/**
+ * Index of the top-level paragraph whose text contains `needle`.
+ *
+ * By content, not by a constant: the fixture is edited by other work too, and a
+ * hard-coded index silently points at the wrong block afterwards.
+ */
+function blockIndexOf(docOrFile, needle) {
+  const content = (docOrFile.doc ?? docOrFile).content
+  const index = content.findIndex(
+    (node) => node.type === 'paragraph' && JSON.stringify(node).includes(needle)
+  )
+  assert.ok(index >= 0, `no paragraph holds "${needle}"`)
+  return index
+}
+
 /** The edit that a future ProseMirror transaction would make: rebuild, reparse. */
 function edited(file, mutate) {
   const clone = structuredClone(file)
@@ -89,7 +104,7 @@ function blockText(doc, index) {
 // ---------------------------------------------------------------------------
 
 test('a fresh anchor resolves to exactly the range it was made from', () => {
-  const { doc } = load('zh-proposal')
+  const { file, doc } = load('zh-proposal')
   const { from, to } = rangeOf(doc, '传统的所见即所得编辑器')
   const anchor = createAnchor(doc, from, to)
   assert.equal(anchor.version, 1)
@@ -97,7 +112,7 @@ test('a fresh anchor resolves to exactly the range it was made from', () => {
   assert.equal(anchor.prefix.length, 32)
   assert.equal(anchor.suffix.length, 32)
   assert.deepEqual(anchor.headingPath, ['研究背景与意义'])
-  assert.equal(anchor.blockIndex, 2)
+  assert.equal(anchor.blockIndex, blockIndexOf(file, '传统的所见即所得编辑器'))
 
   const resolved = resolveAnchor(doc, anchor)
   assert.deepEqual(resolved, { from, to, exact: true })
@@ -185,7 +200,7 @@ test('a few characters changed inside the selection resolve approximately', () =
   const anchor = createAnchor(doc, from, to)
 
   const after = edited(file, (doc) => {
-    const paragraph = doc.content[2]
+    const paragraph = doc.content[blockIndexOf(doc, '传统的所见即所得编辑器')]
     const text = paragraph.content.find((node) => node.type === 'text')
     text.text = text.text.replace('所见即所得编辑器把结构', '所见即所得编辑器将结构')
   })
@@ -243,8 +258,8 @@ test('a selection whose paragraph was deleted does not resolve at all', () => {
   const { from, to } = rangeOf(doc, '传统的所见即所得编辑器')
   const anchor = createAnchor(doc, from, to)
   const after = edited(file, (doc) => {
-    // The paragraph and the whole chapter it belongs to.
-    doc.content.splice(1, 2)
+    // The chapter heading, the paragraph, and its 摘要 neighbour above it.
+    doc.content.splice(blockIndexOf(doc, '传统的所见即所得编辑器') - 1, 2)
   })
   assert.equal(resolveAnchor(after, anchor), null)
 })

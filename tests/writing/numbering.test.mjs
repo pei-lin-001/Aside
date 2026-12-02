@@ -125,6 +125,44 @@ test('cross references resolve to label or number form, and to "??" when missing
   assert.equal(crossRefText(numbering, null, 'number', 'zh'), '??')
 })
 
+test('an unnumbered heading takes no number and leaves the count alone', () => {
+  const doc = docOf([
+    node('heading', { level: 1, id: 'h1' }, [text('研究背景')]),
+    node('heading', { level: 2, id: 'h11' }, [text('现状')]),
+    // 参考文献 sits between two numbered sections and must not shift them.
+    node('heading', { level: 1, id: 'refs', numbered: false }, [text('参考文献')]),
+    node('heading', { level: 1, id: 'h2' }, [text('研究方法')]),
+    node('heading', { level: 2, id: 'h21' }, [text('模型')]),
+    node('heading', { level: 1, id: 'thanks', numbered: false }, [text('致谢')]),
+    node('heading', { level: 1, id: 'h3' }, [text('结论')])
+  ])
+  const numbering = numberDocument(doc)
+  const numbers = (id) => numbering.objects.get(id)?.number
+  assert.deepEqual(['h1', 'h11', 'h2', 'h21', 'h3'].map(numbers), ['1', '1.1', '2', '2.1', '3'])
+  assert.deepEqual(['refs', 'thanks'].map(numbers), ['', ''], 'an unnumbered heading has no number')
+
+  // A cross reference to it prints the heading's own words; a numbered one
+  // still prints its number.
+  assert.equal(crossRefText(numbering, 'refs', 'label', 'zh'), '参考文献')
+  assert.equal(crossRefText(numbering, 'refs', 'number', 'zh'), '参考文献')
+  assert.equal(crossRefText(numbering, 'h2', 'label', 'zh'), '节 2')
+})
+
+test('switching a heading back to numbered renumbers it and the sections after it', () => {
+  const hold = node('heading', { level: 1, id: 'h1' }, [text('一')])
+  const loose = node('heading', { level: 1, id: 'h2', numbered: false }, [text('摘要')])
+  const tail = node('heading', { level: 1, id: 'h3' }, [text('三')])
+  assert.deepEqual(
+    ['h1', 'h2', 'h3'].map((id) => numberDocument(docOf([hold, loose, tail])).objects.get(id).number),
+    ['1', '', '2']
+  )
+  const back = node('heading', { level: 1, id: 'h2', numbered: true }, [text('摘要')])
+  assert.deepEqual(
+    ['h1', 'h2', 'h3'].map((id) => numberDocument(docOf([hold, back, tail])).objects.get(id).number),
+    ['1', '2', '3']
+  )
+})
+
 test('kind labels and display forms are the ones every exporter prints', () => {
   assert.deepEqual(['figure', 'table', 'equation', 'heading'].map((kind) => kindLabel(kind, 'zh')), ['图', '表', '式', '节'])
   assert.deepEqual(['figure', 'table', 'equation', 'heading'].map((kind) => kindLabel(kind, 'en')), [

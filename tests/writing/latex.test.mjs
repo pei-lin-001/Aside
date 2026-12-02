@@ -8,6 +8,7 @@ import test from 'node:test'
 import { escapeTex, generateLatex, texCiteKey, texLabel, texPath } from '../../src/main/writing/export/text/latex.ts'
 import { bibtex } from '../../src/main/writing/export/text/bibtex.ts'
 import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
+import { manuscriptSchema as schema } from '../../src/shared/writing/schema/schema.ts'
 
 const FIXTURES = join(import.meta.dirname, '..', 'fixtures', 'writing')
 const ASSETS = join(FIXTURES, 'assets')
@@ -65,6 +66,36 @@ test('headings are numbered by LaTeX, in 黑体, without the ctex prefix', () =>
   // The plan numbers headings; LaTeX must number them itself or the two disagree
   // after an edit.
   assert.doesNotMatch(tex, /\\section\{1\s/)
+})
+
+test('an unnumbered heading is \\section*, still in the toc, and the count resumes after it', () => {
+  const { tex } = generateLatex(inputOf('zh-proposal'))
+  // 摘要 is the fixture's unnumbered opening section.
+  assert.match(tex, /\\section\*\{摘要\}/)
+  // The starred section takes no number but is listed, which is what Word's TOC
+  // field and Typst's outline also do.
+  assert.match(tex, /\\addcontentsline\{toc\}\{section\}\{摘要\}/)
+  // The numbered sections after it are still 1, 2, …: a starred section does
+  // not step LaTeX's counter.
+  assert.match(tex, /\\section\{研究背景与意义\}/)
+})
+
+test('the toc node becomes \\tableofcontents, and a cross-ref to a loose heading prints its words', () => {
+  const doc = schema.node('doc', { lang: 'zh', headingNumbering: true }, [
+    schema.node('toc'),
+    schema.node('heading', { level: 1, id: 'abs', numbered: false }, [schema.text('摘要')]),
+    schema.node('heading', { level: 1, id: 'h1' }, [schema.text('正文')]),
+    schema.node('paragraph', null, [
+      schema.text('见'),
+      schema.node('cross_ref', { target: 'abs', form: 'label' })
+    ])
+  ])
+  const { tex } = generateLatex({ doc, references: [] })
+  assert.match(tex, /\\tableofcontents/)
+  // A \\ref to a starred section would print the *next* section's number, so the
+  // resolved words are written instead.
+  assert.doesNotMatch(tex, /\\ref\{m_abs\}/)
+  assert.match(tex, /摘要/)
 })
 
 test('labels are sanitised so a manuscript id is always a legal \\label', () => {

@@ -8,8 +8,18 @@ import type { StreamRun } from '../streamRuns'
 import type { PaperEvent, PaperImportResult, PaperMeta, PaperId } from '../../../shared/paper'
 import type { PaperFilter } from '../papersList'
 import type { ManuscriptFilter } from '../../../shared/writing/manuscripts'
-import type { ManuscriptRecord, ManuscriptRow } from '../../../shared/types'
+import type {
+  ManuscriptDocumentFile,
+  ManuscriptImportResult,
+  ImportPlaceholder,
+  ManuscriptRecord,
+  ManuscriptRow,
+  ManuscriptSnapshot,
+  ManuscriptSnapshotContent,
+  ManuscriptSnapshotReason
+} from '../../../shared/types'
 import type { SaveState } from '../writing/autosave'
+import type { ManuscriptLive } from '../writing/manuscriptAsk'
 import type {
   AttachmentRef,
   CloudAccount,
@@ -74,6 +84,12 @@ interface OpenDoc {
   status: 'loading' | 'ready' | 'missing' | 'error'
   /** Present only when status is 'ready'. */
   file?: DocFile
+  /**
+   * A manuscript's live document, present when the manuscript is the open one.
+   * The editor writes it on every change, so a question sent between two
+   * autosaves carries what is on screen rather than what was last saved.
+   */
+  manuscript?: ManuscriptLive
   /** The translated reason for status 'error'. */
   error?: string
 }
@@ -182,6 +198,11 @@ interface Store {
   manuscriptDoc: OpenManuscript | null
   /** The head's save line: 已保存 / 保存中 / 保存失败. */
   manuscriptSave: SaveState
+  /**
+   * The draft being imported, while the list is on screen: a placeholder row
+   * that runs, then either goes away into a real row or stays with its reason.
+   */
+  manuscriptImport: ImportPlaceholder | null
 
   boot(): Promise<void>
   /**
@@ -350,10 +371,39 @@ interface Store {
   flushManuscript(): Promise<void>
   /** Records the head's save state (the autosave owns the writes). */
   setManuscriptSave(save: SaveState): void
+  /**
+   * Records what the editor is holding, for the next question to the right
+   * column. Written on every change, so the conversation never reads a draft
+   * the debounce has not saved yet.
+   */
+  setManuscriptLive(live: ManuscriptLive | null): void
   /** Moves the folder to the trash and drops the row. */
   removeManuscript(row: ManuscriptRow): Promise<void>
   /** Shows the manuscript's folder in Finder. */
   revealManuscript(row: ManuscriptRow): void
+
+  // import & history --------------------------------------------------------
+  /**
+   * Reads one `.docx` into the list's project; resolves null when it did not
+   * arrive. `others` is how many further drafts a drop carried and this one left
+   * alone — the notice says so instead of going quiet about them.
+   */
+  importDraft(path: string, others?: number): Promise<ManuscriptImportResult | null>
+  /** 导入 Word: the native picker, then the same import a drop takes. */
+  pickAndImportDraft(): Promise<ManuscriptImportResult | null>
+  /** Drops a failed import's row. */
+  dismissImport(): void
+  /** One manuscript's versions, newest first. */
+  listHistory(ref: ManuscriptRef): Promise<ManuscriptSnapshot[]>
+  /** One version read back; null when it could not be read. */
+  readHistory(ref: ManuscriptRef, id: string): Promise<ManuscriptSnapshotContent | null>
+  /** Takes a version of what the editor holds, before it is replaced. */
+  snapshotHistory(
+    ref: ManuscriptRef,
+    document: ManuscriptDocumentFile,
+    references: import('../../../shared/writing/schema/json').Reference[],
+    reason: ManuscriptSnapshotReason
+  ): Promise<boolean>
 }
 
 export type { Browser, OpenDir, OpenDoc, Store, View }
@@ -451,8 +501,15 @@ export type ManuscriptSlice = Pick<
   | 'closeManuscript'
   | 'flushManuscript'
   | 'setManuscriptSave'
+  | 'setManuscriptLive'
   | 'removeManuscript'
   | 'revealManuscript'
+  | 'importDraft'
+  | 'pickAndImportDraft'
+  | 'dismissImport'
+  | 'listHistory'
+  | 'readHistory'
+  | 'snapshotHistory'
 >
 
 export type PapersSlice = Pick<

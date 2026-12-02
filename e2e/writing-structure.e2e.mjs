@@ -1,0 +1,570 @@
+/**
+ * 文稿的结构, end to end: the title line, headings that carry no number, the
+ * table of contents, and what the four exports write for them.
+ *
+ * The assertions are on the file the app wrote (`document.json`), and on the
+ * export's own bytes — a menu that offers 目录 while the document has no `toc`
+ * node, or a heading that still prints "1" in the .docx after 编号 was switched
+ * off, would pass every screen check and fail the reader at the deadline.
+ *
+ *   ASIDE_E2E_OUT=out-e2e-struct node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
+ *     --test e2e/writing-structure.e2e.mjs
+ */
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+import { strFromU8, unzipSync } from 'fflate'
+
+import { makeSession, projectRow, settingsFor, writeProject, writeSession, writeSettings } from './fixtures.mjs'
+import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
+import { launchApp } from './harness.mjs'
+
+async function boot(t, label, seed) {
+  const app = await launchApp({
+    label,
+    seed: async ({ userData, fake, folder }) => {
+      await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
+      await writeSession(userData, makeSession({ id: 'conv-a', title: '写作', projectId: 'p1' }))
+      const project = await makeFolder(folder, 'manuscripts')
+      await writeProject(userData, projectRow({ id: 'p1', name: 'NOBLE', root: project }))
+      return { project, ...((await seed?.({ userData, root: project })) ?? {}) }
+    }
+  })
+  t.after(() => app.close())
+  const page = app.page
+  await page.waitForSelector('.rail-mark', { timeout: 20000 })
+  return { app, page }
+}
+
+const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
+
+async function openList(page, rows) {
+  await entry(page, '文稿').click()
+  await page.waitForSelector('.library-sheet', { timeout: 5000 })
+  await page.waitForFunction(
+    (count) => document.querySelectorAll('.manuscript-row').length === count,
+    rows,
+    { timeout: 10000 }
+  )
+}
+
+async function openManuscript(page, folder) {
+  await page.locator(`.manuscript-row[data-manuscript-folder="${folder}"] .library-main`).click()
+  await page.waitForSelector('.we-prose', { timeout: 10000 })
+}
+
+/** Waits until `document.json` satisfies `check`, then returns the parsed file. */
+async function documentSays(app, folder, check, timeout = 10000) {
+  const path = join(app.seed.project, '文稿', folder, 'document.json')
+  const deadline = Date.now() + timeout
+  let last = ''
+  for (;;) {
+    try {
+      last = await readFile(path, 'utf8')
+      const file = JSON.parse(last)
+      if (check(file)) return file
+    } catch {
+      // A save in flight can leave the file unreadable for a moment.
+    }
+    if (Date.now() > deadline) throw new Error(`document.json 不符合预期：${last.slice(0, 600)}`)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+/**
+ * One toolbar action by name, whether the button is on the row or folded into
+ * 更多. Both are the reader's own paths and a narrow window takes the second.
+ */
+async function barAction(page, name) {
+  const onRow = await page.evaluate(
+    (label) => Boolean(document.querySelector(`.we-bar-button[aria-label="${label}"]`)?.offsetParent),
+    name
+  )
+  if (onRow) {
+    await page.locator(`.we-bar-button[aria-label="${name}"]`).click({ timeout: 5000 })
+    return
+  }
+  await page.locator('.we-bar-more button').click({ timeout: 5000 })
+  await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+  await page.locator('.we-menu-more .we-menu-item', { hasText: name }).click({ timeout: 5000 })
+}
+
+/** The paragraph-style menu, opened from the row. */
+async function openStyleMenu(page) {
+  await page.locator('.we-bar-style-button').click({ timeout: 5000 })
+  await page.waitForSelector('.we-menu:not(.we-menu-more):not([hidden])', { timeout: 5000 })
+}
+
+const styleMenu = '.we-menu:not(.we-menu-more):not(.we-menu-list)'
+
+test('新建：空标题行带占位符，输入标题后页眉和列表都跟着变', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'structure-new', null)
+  try {
+    await openList(page, 0)
+    await page.locator('.library-import').click({ timeout: 10000 })
+    await page.waitForSelector('.we-prose', { timeout: 10000 })
+
+    // The caret is on the title line, which is empty and says 标题.
+    await page.waitForFunction(
+      () => {
+        const node = window.getSelection()?.anchorNode
+        const element = node?.nodeType === 1 ? node : node?.parentElement
+        return Boolean(element?.closest('.manuscript-title'))
+      },
+      undefined,
+      { timeout: 5000 }
+    )
+    const placeholder = await page.evaluate(() => {
+      const title = document.querySelector('.manuscript-title')
+      return getComputedStyle(title, '::before').content
+    })
+    assert.match(placeholder, /标题/, '空标题行没有占位符')
+    // The head shows the folder's name until there is a title.
+    assert.equal(await page.locator('.manuscript-head-title').innerText(), '未命名文稿')
+
+    await page.keyboard.type('开题报告')
+    await page.waitForFunction(
+      () => document.querySelector('.manuscript-head-title')?.textContent === '开题报告',
+      undefined,
+      { timeout: 5000 }
+    )
+
+    const file = await documentSays(
+      app,
+      '未命名文稿',
+      (json) => json.doc.content[0]?.content?.[0]?.text === '开题报告'
+    )
+    assert.equal(file.doc.content[1].type, 'paragraph', '标题下面没有正文段落')
+
+    // The list reads the same file: the row is the title, not the folder.
+    await page.locator('.manuscript-back').click({ timeout: 5000 })
+    await page.waitForSelector('.library-sheet', { timeout: 5000 })
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('.manuscript-row')
+          ?.textContent?.includes('开题报告'),
+      undefined,
+      { timeout: 10000 }
+    )
+  } catch (error) {
+    console.log(await app.screenshot('structure-new-fail'))
+    throw error
+  }
+})
+
+test('标题行里回车：进第一段，不把标题拆成两个', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'structure-enter', async ({ root }) => {
+    await writeManuscript(root, '甲', manuscript('甲文稿', '甲的第一段'))
+    return {}
+  })
+  try {
+    await openList(page, 1)
+    await openManuscript(page, '甲')
+    await page.locator('.manuscript-title').click({ timeout: 5000 })
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('新的一段。')
+
+    const file = await documentSays(app, '甲', (json) =>
+      JSON.stringify(json).includes('新的一段')
+    )
+    const blocks = file.doc.content.map((node) => node.type)
+    // One title, one paragraph: Enter moves into the paragraph below instead of
+    // splitting the title into two.
+    assert.deepEqual(blocks, ['title', 'paragraph'], `块序列是 ${blocks.join(',')}`)
+    assert.equal(file.doc.content[0].content[0].text, '甲文稿', '标题被拆开了')
+    assert.match(file.doc.content[1].content[0].text, /^新的一段/, '回车没有落在第一段')
+  } catch (error) {
+    console.log(await app.screenshot('structure-enter-fail'))
+    throw error
+  }
+})
+
+test('旧文稿没有标题节点：样式菜单里的「文稿标题」把它变成标题', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, 'structure-title-old', async ({ root }) => {
+    // A manuscript written before the title node existed: a paragraph first.
+    await writeManuscript(root, '旧文稿', {
+      schemaVersion: 1,
+      doc: {
+        type: 'doc',
+        attrs: { lang: 'zh', headingNumbering: true },
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: '旧稿的题目' }] }]
+      }
+    })
+    return {}
+  })
+  try {
+    await openList(page, 1)
+    await openManuscript(page, '旧文稿')
+    await page.locator('.we-prose p').first().click({ timeout: 5000 })
+    await openStyleMenu(page)
+    const titleItem = page.locator(`${styleMenu} [data-title-item]`)
+    await titleItem.waitFor({ timeout: 5000 })
+    assert.equal(await titleItem.isVisible(), true, '第一段上没出现「文稿标题」')
+    await titleItem.click({ timeout: 5000 })
+
+    const file = await documentSays(app, '旧文稿', (json) => json.doc.content[0]?.type === 'title')
+    assert.equal(file.doc.content[0].content[0].text, '旧稿的题目')
+    assert.equal(file.doc.content.length, 1, '多出来的块：' + JSON.stringify(file.doc.content.slice(1)))
+    await page.waitForFunction(
+      () => document.querySelector('.manuscript-head-title')?.textContent === '旧稿的题目',
+      undefined,
+      { timeout: 5000 }
+    )
+
+    // Once it is the title, the item is gone: the document has one.
+    await openStyleMenu(page)
+    assert.equal(await page.locator(`${styleMenu} [data-title-item]`).isVisible(), false)
+    await page.keyboard.press('Escape')
+  } catch (error) {
+    console.log(await app.screenshot('structure-title-old-fail'))
+    throw error
+  }
+})
+
+test('编号关掉：标题不带号，导出的 Markdown 与 Word 也不再带', { timeout: 120_000 }, async (t) => {
+  const { app, page } = await boot(t, 'structure-numbering', async ({ root }) => {
+    await writeManuscript(root, '开题报告', {
+      schemaVersion: 1,
+      doc: {
+        type: 'doc',
+        attrs: { lang: 'zh', headingNumbering: true },
+        content: [
+          { type: 'title', content: [{ type: 'text', text: '开题报告' }] },
+          { type: 'heading', attrs: { level: 1, id: 'h-abstract' }, content: [{ type: 'text', text: '摘要' }] },
+          {
+            type: 'paragraph',
+            content: [{ type: 'text', text: '摘要的一段。' }]
+          },
+          { type: 'heading', attrs: { level: 1, id: 'h-bg' }, content: [{ type: 'text', text: '研究背景' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: '背景的一段。' }] }
+        ]
+      }
+    })
+    return {}
+  })
+  try {
+    await openList(page, 1)
+    await openManuscript(page, '开题报告')
+    // The first heading prints its number; the abstract is about to lose it.
+    await page.locator('.we-prose h2').first().click({ timeout: 5000 })
+    await openStyleMenu(page)
+    const numbering = page.locator(`${styleMenu} [data-numbering-item]`)
+    await numbering.waitFor({ timeout: 5000 })
+    assert.equal(await numbering.isVisible(), true, '标题上没出现「编号」')
+    assert.equal(await numbering.getAttribute('aria-checked'), 'true')
+    await numbering.click({ timeout: 5000 })
+    await page.waitForFunction(
+      () => document.querySelector('.we-menu [data-numbering-item]')?.getAttribute('aria-checked') === 'false',
+      undefined,
+      { timeout: 5000 }
+    )
+    await page.keyboard.press('Escape')
+
+    const file = await documentSays(app, '开题报告', (json) => {
+      const heading = json.doc.content.find((node) => node.attrs?.id === 'h-abstract')
+      return heading?.attrs?.numbered === false
+    })
+    assert.equal(
+      file.doc.content.find((node) => node.attrs?.id === 'h-bg').attrs.numbered ?? true,
+      true
+    )
+
+    // The next heading keeps counting from 1: the abstract consumed no number.
+    const numbers = await page.evaluate(() =>
+      [...document.querySelectorAll('.we-prose h2')].map((node) => node.dataset.number ?? '')
+    )
+    assert.deepEqual(numbers, ['', '1'], `屏幕上的编号是 ${numbers.join(',')}`)
+
+    const out = join(app.userData, 'exports')
+    for (const [label, name] of [
+      ['Markdown', '编号.md'],
+      ['Word', '编号.docx']
+    ]) {
+      const target = join(out, name)
+      await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
+      await page.locator('.manuscript-export').click({ timeout: 5000 })
+      await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+      await page
+        .locator('.manuscript-export-menu .library-menu-row', { hasText: label })
+        .click({ timeout: 5000 })
+      if (label === 'Markdown') {
+        const text = await readFile(target, 'utf8').catch(() => '')
+        const deadline = Date.now() + 20000
+        let read = text
+        while (!read && Date.now() < deadline) {
+          await page.waitForTimeout(100)
+          read = await readFile(target, 'utf8').catch(() => '')
+        }
+        assert.ok(read, `${label} 没有写出文件`)
+        assert.equal(read.includes('# 1 摘要'), false, '摘要带了编号')
+        assert.match(read, /# 摘要/, '摘要的标题不见了')
+        assert.match(read, /# 1 研究背景/, '下一个标题没有从 1 开始')
+      } else {
+        const deadline = Date.now() + 30000
+        let bytes = null
+        while (!bytes && Date.now() < deadline) {
+          bytes = await readFile(target).catch(() => null)
+          if (!bytes) await page.waitForTimeout(100)
+        }
+        assert.ok(bytes, `${label} 没有写出文件`)
+        const xml = strFromU8(unzipSync(new Uint8Array(bytes))['word/document.xml'])
+        const text = [...xml.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('')
+        assert.ok(text.includes('摘要'), 'docx 里没有摘要')
+        assert.equal(/1\s*摘要/.test(text), false, 'docx 里的摘要带了编号')
+        assert.match(text, /1\s*研究背景/, 'docx 里的下一个标题没有从 1 开始')
+      }
+      await page.waitForFunction(() => !document.querySelector('.notice.is-state'), undefined, {
+        timeout: 8000
+      })
+    }
+  } catch (error) {
+    console.log(await app.screenshot('structure-numbering-fail'))
+    throw error
+  }
+})
+
+test('目录：只能有一处，插在光标所在的块后面，屏幕上跟着标题走', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'structure-toc', async ({ root }) => {
+    await writeManuscript(root, '开题报告', {
+      schemaVersion: 1,
+      doc: {
+        type: 'doc',
+        attrs: { lang: 'zh', headingNumbering: true },
+        content: [
+          { type: 'title', content: [{ type: 'text', text: '开题报告' }] },
+          { type: 'heading', attrs: { level: 1, id: 'h-bg' }, content: [{ type: 'text', text: '研究背景' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: '背景的一段。' }] }
+        ]
+      }
+    })
+    return {}
+  })
+  try {
+    await openList(page, 1)
+    await openManuscript(page, '开题报告')
+    await page.locator('.manuscript-title').click({ timeout: 5000 })
+    await barAction(page, '目录')
+
+    const file = await documentSays(app, '开题报告', (json) =>
+      json.doc.content.some((node) => node.type === 'toc')
+    )
+    assert.equal(file.doc.content[1].type, 'toc', '目录不在标题后面')
+    assert.equal(
+      file.doc.content.filter((node) => node.type === 'toc').length,
+      1,
+      '目录不止一处'
+    )
+
+    // On screen: the heading list, and the item that would add a second one is
+    // disabled.
+    await page.waitForSelector('.we-prose .toc-atom', { timeout: 5000 })
+    const shown = await page.locator('.we-prose .toc-entry').allInnerTexts()
+    assert.deepEqual(shown, ['1　研究背景'])
+
+    // A heading typed below shows up in the list without touching it.
+    await page.locator('.we-prose p').last().click({ timeout: 5000 })
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('新的小节')
+    await openStyleMenu(page)
+    await page.locator(`${styleMenu} .we-menu-item[data-level="1"]`).click({ timeout: 5000 })
+    await page.waitForFunction(
+      () => document.querySelectorAll('.we-prose .toc-entry').length === 2,
+      undefined,
+      { timeout: 5000 }
+    )
+    assert.deepEqual(await page.locator('.we-prose .toc-entry').allInnerTexts(), [
+      '1　研究背景',
+      '2　新的小节'
+    ])
+
+    const disabled = await page.evaluate(() => {
+      const direct = document.querySelector('.we-bar-button[aria-label="目录"]')
+      if (direct?.offsetParent) return direct.disabled
+      return null
+    })
+    if (disabled !== null) assert.equal(disabled, true, '已有目录时「目录」仍可点击')
+
+    // Selecting the block as a whole and pressing Delete removes it.
+    await page.locator('.we-prose .toc-atom').click({ timeout: 5000 })
+    await page.keyboard.press('Delete')
+    await documentSays(app, '开题报告', (json) => !json.doc.content.some((node) => node.type === 'toc'))
+  } catch (error) {
+    console.log(await app.screenshot('structure-toc-fail'))
+    throw error
+  }
+})
+
+test('导出菜单：有未处理建议时写「N 条建议未处理」，Word 仍是修订', { timeout: 120_000 }, async (t) => {
+  const { app, page } = await boot(t, 'structure-suggestions', async ({ root }) => {
+    await writeManuscript(root, '开题报告', manuscript('开题报告', '原来的句子。'))
+    return {}
+  })
+  try {
+    await openList(page, 1)
+    await openManuscript(page, '开题报告')
+
+    // A suggestion to count: 建议模式, then one typed sentence.
+    await barAction(page, '建议模式')
+    await page.locator('.we-prose p').last().click({ timeout: 5000 })
+    await page.keyboard.press('End')
+    await page.keyboard.type('加一句。')
+    await page.waitForFunction(
+      () => Boolean(document.querySelector('.we-prose .suggestion-insert')),
+      undefined,
+      { timeout: 5000 }
+    )
+
+    await page.locator('.manuscript-export').click({ timeout: 5000 })
+    await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    const status = await page.locator('.manuscript-export-pending').innerText({ timeout: 5000 })
+    assert.equal(status, '1 条建议未处理')
+
+    const target = join(app.userData, 'exports', '建议.docx')
+    await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
+    await page
+      .locator('.manuscript-export-menu .library-menu-row', { hasText: 'Word' })
+      .click({ timeout: 5000 })
+    const deadline = Date.now() + 30000
+    let bytes = null
+    while (!bytes && Date.now() < deadline) {
+      bytes = await readFile(target).catch(() => null)
+      if (!bytes) await page.waitForTimeout(100)
+    }
+    assert.ok(bytes, 'Word 没有写出文件')
+    const xml = strFromU8(unzipSync(new Uint8Array(bytes))['word/document.xml'])
+    assert.match(xml, /<w:ins [^>]*w:author="/, 'Word 里没有修订插入')
+    assert.match(xml, /加一句/)
+  } catch (error) {
+    console.log(await app.screenshot('structure-suggestions-fail'))
+    throw error
+  }
+})
+
+test('空标题导出：文件按文件夹名，正文照常；清空标题后页眉回到文件夹名', { timeout: 120_000 }, async (t) => {
+  const { app, page } = await boot(t, 'structure-empty-title', null)
+  try {
+    await openList(page, 0)
+    await page.locator('.library-import').click({ timeout: 10000 })
+    await page.waitForSelector('.we-prose', { timeout: 10000 })
+
+    // A body without a title: the line stays empty and the folder's name is the
+    // file's, exactly as the header says.
+    await page.locator('.we-prose p').first().click({ timeout: 5000 })
+    await page.keyboard.type('没有题目的正文。')
+    const target = join(app.userData, 'exports', '未命名文稿.md')
+    await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
+    await page.locator('.manuscript-export').click({ timeout: 5000 })
+    await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    await page.locator('.manuscript-export-menu .library-menu-row', { hasText: 'Markdown' }).click({
+      timeout: 5000
+    })
+    const deadline = Date.now() + 30000
+    let written = ''
+    while (!written && Date.now() < deadline) {
+      written = await readFile(target, 'utf8').catch(() => '')
+      if (!written) await page.waitForTimeout(100)
+    }
+    assert.ok(written, '空标题的导出没有写出文件')
+    assert.match(written, /没有题目的正文/)
+    // No empty heading at the top: the placeholder is a screen-only affordance.
+    assert.equal(/^#\s*$/m.test(written), false, '空标题被导出成一个空标题行')
+
+    // A title typed and then cleared is the same state from the other side: the
+    // header falls back to the folder's name and the file keeps its body.
+    await page.locator('.manuscript-title').click({ timeout: 5000 })
+    await page.keyboard.type('临时的题目')
+    await page.waitForFunction(
+      () => document.querySelector('.manuscript-head-title')?.textContent === '临时的题目',
+      undefined,
+      { timeout: 5000 }
+    )
+    for (let i = 0; i < 5; i += 1) await page.keyboard.press('Backspace')
+    await page.waitForFunction(
+      () => document.querySelector('.manuscript-head-title')?.textContent === '未命名文稿',
+      undefined,
+      { timeout: 5000 }
+    )
+    // The title block stays (an empty line at the top), so typing a title again
+    // is one click away instead of a menu.
+    const file = await documentSays(app, '未命名文稿', (json) => json.doc.content[0]?.type === 'title')
+    assert.equal(file.doc.content[0].content, undefined, '标题没有清空')
+    assert.equal(file.doc.content[1].type, 'paragraph', '正文那一段不见了')
+  } catch (error) {
+    console.log(await app.screenshot('structure-empty-title-fail'))
+    throw error
+  }
+})
+
+test('窄窗口：目录在「更多」里，样式菜单里也有编号', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'structure-narrow', async ({ root }) => {
+    await writeManuscript(root, '开题报告', {
+      schemaVersion: 1,
+      doc: {
+        type: 'doc',
+        attrs: { lang: 'zh', headingNumbering: true },
+        content: [
+          { type: 'title', content: [{ type: 'text', text: '开题报告' }] },
+          { type: 'heading', attrs: { level: 1, id: 'h-bg' }, content: [{ type: 'text', text: '研究背景' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: '背景的一段。' }] }
+        ]
+      }
+    })
+    return {}
+  })
+  try {
+    // The window the app opens at, with the right pane open: the insert group
+    // folds into 更多, and that path has to reach the new item.
+    await openList(page, 1)
+    await openManuscript(page, '开题报告')
+    const folded = await page.evaluate(
+      () => !document.querySelector('.we-bar-button[aria-label="目录"]')?.offsetParent
+    )
+    if (folded) {
+      // In 更多, not only in the row it stands for.
+      await page.locator('.we-bar-more button').click({ timeout: 5000 })
+      await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+      assert.equal(
+        await page.locator('.we-menu-more .we-menu-item', { hasText: '目录' }).count(),
+        1,
+        '「更多」里没有「目录」'
+      )
+      await page.keyboard.press('Escape')
+    }
+    await barAction(page, '目录')
+    await page.waitForSelector('.we-prose .toc-atom', { timeout: 5000 })
+
+    // A second 目录 is not offered, through either door.
+    const secondFolded = await page.evaluate(
+      () => !document.querySelector('.we-bar-button[aria-label="目录"]')?.offsetParent
+    )
+    if (secondFolded) {
+      await page.locator('.we-bar-more button').click({ timeout: 5000 })
+      await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+      assert.equal(
+        await page.locator('.we-menu-more .we-menu-item', { hasText: '目录' }).isDisabled(),
+        true,
+        '已有目录时「更多」里的「目录」还能点'
+      )
+      await page.keyboard.press('Escape')
+    } else {
+      assert.equal(
+        await page.evaluate(() => document.querySelector('.we-bar-button[aria-label="目录"]')?.disabled),
+        true,
+        '已有目录时行上的「目录」还能点'
+      )
+    }
+
+    // The heading's 编号 is in the style menu, folded or not.
+    await page.locator('.we-prose h2').first().click({ timeout: 5000 })
+    await openStyleMenu(page)
+    assert.equal(await page.locator(`${styleMenu} [data-numbering-item]`).isVisible(), true)
+    await page.keyboard.press('Escape')
+  } catch (error) {
+    console.log(await app.screenshot('structure-narrow-fail'))
+    throw error
+  }
+})

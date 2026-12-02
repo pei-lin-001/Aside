@@ -269,6 +269,38 @@ class TypstWriter {
     return 0.85 * this.layout.lineSpacing
   }
 
+  /**
+   * The counter value the next numbered heading must see, after an unnumbered
+   * one.
+   *
+   * The plan already holds the number the next section prints — `1.2` after an
+   * unnumbered heading inside section 1 — so instead of stepping the counter
+   * backwards (which a `context` block inside a `show` rule cannot do safely
+   * when the value is 0), Typst is simply told what the counter is. The value
+   * is the one the plan computed, and the body and the list stay in step with
+   * Word, LaTeX and Markdown by construction.
+   */
+  private counterAfter(block: Extract<Block, { kind: 'heading' }>): string | null {
+    const next = this.nextNumberedHeading(block)
+    if (!next?.number) return null
+    // The value *before* that heading steps, not its own: Typst increments the
+    // counter at the heading and prints the result, so restoring "1" in front of
+    // a section numbered 1 would print 2. Measured, not assumed — the first
+    // version of this line did exactly that.
+    const parts = next.number.split('.').map((part) => Number(part) || 0)
+    parts[parts.length - 1] = Math.max(0, parts[parts.length - 1] - 1)
+    return `#counter(heading).update((${parts.join(', ')},))`
+  }
+
+  /** The first numbered heading after this one, from the plan's own block list. */
+  private nextNumberedHeading(block: Extract<Block, { kind: 'heading' }>): { number: string } | null {
+    const at = this.init.plan.blocks.indexOf(block)
+    for (const candidate of this.init.plan.blocks.slice(at + 1)) {
+      if (candidate.kind === 'heading' && candidate.numbered && candidate.number) return candidate
+    }
+    return null
+  }
+
   // --- blocks --------------------------------------------------------------
 
   blocks(blocks: Block[]): string {
@@ -291,10 +323,26 @@ class TypstWriter {
         return `#align(center)[#text(size: ${this.layout.titleSizePt}pt, weight: "bold")[${this.runs(block.runs)}]]`
       case 'heading': {
         const level = Math.min(Math.max(block.level, 1), 3)
+        const marks = block.id ? ` <${label(block.id)}>` : ''
         // Typst prints the number itself when the heading is numbered, so the
-        // plan's own number must not be written again.
-        return `${'='.repeat(level)} ${this.runs(block.runs)}${block.id ? ` <${label(block.id)}>` : ''}`
+        // plan's own number must not be written again. An unnumbered heading
+        // takes `numbering: none` and is followed by the counter the *next*
+        // numbered heading must see — Typst steps `heading` before it looks at
+        // `numbering`, so without that line a skipped 摘要 would leave every
+        // section after it one too high.
+        if (!block.numbered) {
+          const restore = this.counterAfter(block)
+          const head = `#heading(numbering: none, level: ${level})[${this.runs(block.runs)}]${marks}`
+          return restore ? `${head}\n${restore}` : head
+        }
+        return `${'='.repeat(level)} ${this.runs(block.runs)}${marks}`
       }
+      case 'toc':
+        // Front matter starts a page of its own, as Word's TOC field does; the
+        // break is `weak`, so an outline as the document's very first block does
+        // not leave a blank page before it. Depth 3 is every level the schema
+        // has, and the heading is the outline's own localised one (目录).
+        return '#pagebreak(weak: true)\n#outline(depth: 3)'
       case 'paragraph':
         return this.paragraph(block)
       case 'code':

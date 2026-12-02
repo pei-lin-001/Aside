@@ -411,7 +411,32 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
   const dropped = state.fields.endParagraph() || droppingAtStart || state.fields.dropping
   if (!out.length && dropped) return []
   if (out.length === 1 && out[0].type === 'paragraph' && out[0].inline.length === 0 && dropped) return []
+  // A paragraph holding nothing but a page break is the break itself: the
+  // manuscript has no pagination, so an empty line where the break was is worse
+  // than nothing — it follows a dropped TOC as a stray blank paragraph.
+  const blank = out.length === 0 || (out.length === 1 && out[0].type === 'paragraph' && out[0].inline.length === 0)
+  if (blank && onlyPageBreak(p)) return []
   return out.length ? out : [paragraphEntry([], style, list, '')]
+}
+
+/**
+ * True when the paragraph's only content is a page or column break: no text, no
+ * picture, no note. Such a paragraph is the break standing in for pagination,
+ * which the manuscript does not keep.
+ */
+function onlyPageBreak(p: El): boolean {
+  let breaks = 0
+  let others = false
+  const walk = (node: El): void => {
+    for (const child of elementChildren(node)) {
+      if (child.localName === 'br' && ['page', 'column'].includes(wAttr(child, 'type') ?? '')) breaks += 1
+      else if (child.localName === 'r' || child.localName === 'pPr' || child.localName === 'hyperlink' || child.localName === 'smartTag') walk(child)
+      else if (child.localName === 'rPr' || child.localName === 'tabs') continue
+      else others = true
+    }
+  }
+  walk(p)
+  return breaks > 0 && !others
 }
 
 /** `w:pPr/w:rPr/w:ins` and `w:del` mark the paragraph mark itself as changed. */
@@ -1151,27 +1176,38 @@ function sameList(a: ListInfo, b: ListInfo): boolean {
 function headingNode(entry: RawParagraph, state: ImportState): BlockJson {
   const level = Math.max(1, Math.min(entry.style.level, 9))
   const counters = state.headingCounters
-  counters[level - 1] += 1
-  for (let deeper = level; deeper < counters.length; deeper += 1) counters[deeper] = 0
-  const expected = counters.slice(0, level).join('.')
+  // Counted before they are committed: a heading that turns out to carry no
+  // number (摘要, 致谢) must leave the count where it was, because the plan's
+  // numbering does the same — an unnumbered section consumes no number, so the
+  // next one stays consecutive.
+  const next = counters.slice()
+  next[level - 1] += 1
+  for (let deeper = level; deeper < next.length; deeper += 1) next[deeper] = 0
+  const expected = next.slice(0, level).join('.')
   let inline = entry.inline
   let text = entry.text
+  let numbered = false
   if (text.startsWith(expected)) {
     const separator = /^[\s　]+/.exec(text.slice(expected.length))
     if (separator) {
       const strip = expected.length + separator[0].length
       inline = stripInlinePrefix(inline, strip)
       text = text.slice(strip)
+      numbered = true
       state.strippedHeading = true
     }
   }
   if (entry.style.level > 3) state.warnings.count('headings')
   // A heading carrying Word numbering has no number in its text: the document
   // is numbered, and the manuscript should keep numbering its headings.
-  if (entry.list && entry.list.kind === 'ordered') state.strippedHeading = true
+  if (entry.list && entry.list.kind === 'ordered') {
+    numbered = true
+    state.strippedHeading = true
+  }
+  if (numbered) counters.splice(0, counters.length, ...next)
   return {
     type: 'heading',
-    attrs: { level: Math.min(level, 3), id: newId('h') },
+    attrs: { level: Math.min(level, 3), id: newId('h'), ...(numbered ? {} : { numbered: false }) },
     content: inline
   }
 }

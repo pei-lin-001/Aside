@@ -53,7 +53,8 @@ const initialState = {
   manuscriptsReady: false,
   manuscriptFilter: ALL_MANUSCRIPTS,
   manuscriptDoc: null,
-  manuscriptSave: { state: 'idle' } as const
+  manuscriptSave: { state: 'idle' } as const,
+  manuscriptImport: null
 }
 
 export const useChat = create<Store>()((set, get, api) => ({

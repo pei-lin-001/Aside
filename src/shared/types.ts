@@ -3,6 +3,7 @@ import type { PaperApi, PaperTranslateModel } from './paper'
 import type { PermissionMode } from './permissions'
 import type { PromptBasis, PromptOverrides } from './prompts'
 import type { ThemePreference } from './theme'
+import type { TextAnchor } from './writing/anchor/index'
 import type { TextEncoding } from './textEncoding'
 
 export type ProviderKind = 'openai' | 'openai-responses' | 'anthropic' | 'google' | 'ollama'
@@ -166,6 +167,12 @@ export interface MessageNode {
    * lets a click find it in the file again.
    */
   quotes?: MessageQuote[]
+
+  /**
+   * The manuscript material this question carried, stored so a retry replays the
+   * same bytes instead of re-rendering a draft that has since changed.
+   */
+  manuscript?: MessageManuscript
   /**
    * Images, text files and PDFs the reader attached to this question. The bytes
    * live in `userData/attachments`; a session file only ever holds the refs.
@@ -270,6 +277,27 @@ export interface MessageQuote {
 }
 
 /**
+ * The manuscript text one question carried, rendered by `manuscriptContext` when
+ * the question was asked. Stored on the message rather than rebuilt: a retry has
+ * to send the same prefix, and the draft may have changed since.
+ */
+export interface MessageManuscript {
+  /** The manuscript's folder; a question about another manuscript is other material. */
+  folder: string
+  /** The title as it stood, so a message still says which draft it was about. */
+  title: string
+  /**
+   * `full`: the draft or its chapter was attached. `selection`: only the quoted
+   * passage, because the same version was already given earlier in this thread.
+   */
+  mode: 'full' | 'selection'
+  /** `manuscriptContext`'s markdown, `⟦选中⟧` around the quoted passage when there was one. */
+  text: string
+  /** The document this was rendered from, so 「变过没有」 is one string comparison. */
+  signature: string
+}
+
+/**
  * A rectangle on a displayed page or image, normalised to 0–1 with the origin
  * at the top-left. Normalised because the page width follows the window, the
  * right column and the reading width: CSS pixels would be wrong after a resize.
@@ -285,6 +313,8 @@ export interface DocRect {
 export type DocLocator =
   /** Ask about the whole text: no position and no marks. */
   | { kind: 'whole' }
+  /** A passage of a manuscript, found again after edits by its anchor. */
+  | { kind: 'manuscriptText'; anchor: TextAnchor }
   | {
       kind: 'text'
       /** Offset in the decoded, newline-normalised text; UTF-16 code units. */
@@ -434,6 +464,7 @@ export type DocRef =
   | { kind: 'file'; projectId: string; path: string } // relative to the project root, '/'-separated
   | { kind: 'paper'; paperId: string }
   | { kind: 'draft'; draftId: string }
+  | { kind: 'manuscript'; projectId: string; folder: string }
 
 /** One read of a project file, as the file view receives it. Never persisted. */
 export type DocFile = DocTextFile | DocBinaryFile
@@ -893,6 +924,61 @@ export interface ManuscriptExportRequest {
   target?: string
 }
 
+/** What one import answered: the folder it created and what it could not keep. */
+export interface ManuscriptImportResult {
+  projectId: string
+  folder: string
+  title: string
+  /** Introduced pictures written into `assets/`. */
+  assets: number
+  /** Already in Chinese, each one a line the notice lists. */
+  warnings: string[]
+}
+
+/**
+ * Why a version was taken. `auto` is the save throttle's; the rest are moments
+ * a reader asked for — before a restore replaces the text, when a Word draft
+ * arrives — and are never thrown away by the retention policy.
+ *
+ * The history module also keeps `before-suggestions` and `export` versions
+ * written by the flows that own them; the window only ever asks for these four.
+ */
+export type ManuscriptSnapshotReason =
+  | 'auto'
+  | 'before-restore'
+  | 'before-import'
+  | 'manual'
+
+/**
+ * An import in flight, as the list shows it before the folder exists: one
+ * placeholder row with the file's name, or the reason it stopped.
+ */
+export interface ImportPlaceholder {
+  /** The row's key while the folder does not exist yet. */
+  id: string
+  projectId: string
+  /** The file being read, as the row names it before a title exists. */
+  fileName: string
+  /** Set when the import failed; the row keeps saying so until dismissed. */
+  error?: string
+}
+
+/** One version of a manuscript, as the history panel lists it. */
+export interface ManuscriptSnapshot {
+  id: string
+  /** ISO timestamp. */
+  at: string
+  reason: ManuscriptSnapshotReason
+  /** Body words: Chinese by character, Western text by word. */
+  words: number
+}
+
+/** A version read back: exactly what the editor loads and saves. */
+export interface ManuscriptSnapshotContent {
+  document: ManuscriptDocumentFile
+  references: import('./writing/schema/json').Reference[]
+}
+
 /** The manuscript half of `window.api`. */
 export interface WritingApi {
   /** Every manuscript, or one project's; rows for the list. */
@@ -904,6 +990,8 @@ export interface WritingApi {
     folder: string
     document: ManuscriptDocumentFile
     references?: import('./writing/schema/json').Reference[]
+    /** Also keep this version of the document being replaced. */
+    snapshot?: ManuscriptSnapshotReason
   }): Promise<{ title: string; updatedAt: number }>
   /** Stores one pasted or dropped image; resolves to `assets/<hash>.<ext>`. */
   saveAsset(request: {
@@ -929,4 +1017,55 @@ export interface WritingApi {
   /** The native picker, then `.bib` / `.ris` parsed into CSL-JSON; null on cancel. */
   pickReferenceFile(): Promise<import('./writing/schema/json').Reference[] | null>
   export(request: ManuscriptExportRequest): Promise<ManuscriptExportResult>
+
+  // rewrite ------------------------------------------------------------------
+  /**
+   * 改写 one manuscript selection on the main conversation's provider. Resolves
+   * the whole rewritten passage as text — the editor parses and plans it — or
+   * `canceled` when 取消 (or a closed window) stopped the stream.
+   */
+  rewrite(request: {
+    requestId: string
+    provider: Provider
+    model: string
+    /** `manuscriptContext`'s prose: the selection marked with ⟦选中⟧ plus its chapter. */
+    context: string
+    /** The reader's own requirement: 润色 / 精简 / a free sentence. */
+    instruction: string
+  }): Promise<{ status: 'ok'; text: string } | { status: 'canceled' }>
+  /** Stops one rewrite; the pending `rewrite` call resolves `canceled`. */
+  cancelRewrite(requestId: string): void
+
+  // import & history -------------------------------------------------------
+  /**
+   * The native picker for one `.docx`; null when the reader cancelled. The
+   * import itself is `importDraft`, so a dialog that never opened can never be
+   * half an import.
+   */
+  pickDraft(): Promise<string | null>
+  /**
+   * Reads one `.docx` into the project's manuscripts and answers the new row.
+   * Throws a reader-facing message when the draft cannot be imported; nothing
+   * is left on disk in that case.
+   */
+  importDraft(request: { projectId: string; path: string }): Promise<ManuscriptImportResult>
+  /** One manuscript's snapshots, newest first. Corrupt files are skipped. */
+  listHistory(request: { projectId: string; folder: string }): Promise<ManuscriptSnapshot[]>
+  /** One snapshot, parsed back into the editor's own document shape. */
+  readHistory(request: {
+    projectId: string
+    folder: string
+    id: string
+  }): Promise<ManuscriptSnapshotContent>
+  /**
+   * Takes a version of what the editor holds right now, before it is replaced.
+   * The caller saves first, so the snapshot and the file agree.
+   */
+  snapshotHistory(request: {
+    projectId: string
+    folder: string
+    document: ManuscriptDocumentFile
+    references?: import('./writing/schema/json').Reference[]
+    reason: ManuscriptSnapshotReason
+  }): Promise<{ written: boolean }>
 }
