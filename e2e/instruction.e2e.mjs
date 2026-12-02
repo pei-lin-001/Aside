@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { DEFAULT_PROMPTS, builtinStamp } from '../src/shared/prompts.ts'
 import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
-import { gone, launchApp } from './harness.mjs'
+import { gone, launchApp, waitUntil } from './harness.mjs'
 
 /**
  * 设置 → 指令 is where the reader's three prompt slots live, and the only place
@@ -52,16 +52,23 @@ async function openInstruction(page) {
 
 /** Polls the settings file until `done` accepts its preferences; returns them. */
 async function waitForSettings(read, done, timeout = 10_000) {
-  const until = Date.now() + timeout
-  for (;;) {
-    try {
-      const prefs = JSON.parse(await read())?.preferences
-      if (done(prefs)) return prefs
-    } catch {
-      // A save in flight can be caught mid-write; read again.
-    }
-    if (Date.now() > until) throw new Error('settings.json 没有等到期望的内容')
-    await new Promise((resolve) => setTimeout(resolve, 100))
+  try {
+    // The file is the fact: the save is debounced, so the page looks still
+    // while the write is still to come. A read caught mid-write is not an
+    // answer, which is why a throw here means "not yet".
+    return await waitUntil(
+      async () => {
+        try {
+          const prefs = JSON.parse(await read())?.preferences
+          return done(prefs) ? prefs : null
+        } catch {
+          return null
+        }
+      },
+      { timeoutMs: timeout, what: 'settings.json' }
+    )
+  } catch {
+    throw new Error('settings.json 没有等到期望的内容')
   }
 }
 

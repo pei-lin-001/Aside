@@ -46,7 +46,9 @@ export function chunkText(text, count) {
   return out.length ? out : ['']
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// The fake server's answer delay: the slow stream a scenario asks for with
+// `plan({ delay })` is the thing under test, so the wait is the subject.
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) // time-is-the-subject: 假服务器按 plan.delay 故意慢的流
 
 /** One SSE data frame; the blank line is what the app's parser splits on. */
 function frame(res, payload) {

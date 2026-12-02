@@ -6,7 +6,7 @@ import test from 'node:test'
 
 import { makeSession, projectRow, settingsFor, writeProject, writeSession, writeSettings } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { ask, launchApp, setWindowSize, waitForIdle } from './harness.mjs'
+import { ask, launchApp, setWindowSize, waitForIdle, waitUntil } from './harness.mjs'
 
 /**
  * The local diagnostics log, end to end (docs/plan/debug-harness.md §D and the
@@ -24,12 +24,12 @@ import { ask, launchApp, setWindowSize, waitForIdle } from './harness.mjs'
 
 const SENTINEL = 'SENTINEL-7f3a 机密正文'
 const MANUSCRIPT_TITLE = '开题报告'
+/** Every kind of entry this run must have written by the time it quit. */
+const KINDS = ['error', 'ipc', 'stream', 'longtask', 'startup']
 /** The busy loop the long-task entry is about, and how far off it may be. */
 const LONG_TASK_MS = 80
 /** The slow call the IPC entry is about. */
 const SLOW_IPC_MS = 300
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Every entry written so far, read off the disk the app wrote to. */
 async function diagEntries(userData) {
@@ -52,15 +52,14 @@ async function diagEntries(userData) {
 
 /** Waits until `pick` returns something; the failure prints what the log holds. */
 async function until(userData, label, pick, timeout = 10_000) {
-  const deadline = Date.now() + timeout
-  let seen = []
-  for (;;) {
-    seen = await diagEntries(userData)
-    const hit = pick(seen)
-    if (hit) return hit
-    if (Date.now() > deadline)
-      throw new Error(`没有等到「${label}」。日志里现在是：${JSON.stringify(seen).slice(0, 2000)}`)
-    await sleep(100)
+  try {
+    // The file is the fact: the writer is buffered, so the entry exists on the
+    // disk some time after the app reported it, and polling the folder is how
+    // that wait sees it land.
+    return await waitUntil(async () => pick(await diagEntries(userData)), { timeoutMs: timeout, what: label })
+  } catch {
+    const seen = await diagEntries(userData)
+    throw new Error(`没有等到「${label}」。日志里现在是：${JSON.stringify(seen).slice(0, 2000)}`)
   }
 }
 
@@ -274,10 +273,16 @@ test('诊断日志：渲染进程错误、慢 IPC、流式失败、长任务；�
     // below is everything this run will ever write.
     closed = true
     await app.close()
-    await sleep(200)
+    // `close()` resolves when the process is gone, and the quit flushed
+    // synchronously; the wait is on the folder holding what the run wrote.
+    await until(
+      userData,
+      '退出前写的日志全部落盘',
+      (entries) => KINDS.every((kind) => entries.some((entry) => entry.kind === kind))
+    )
 
     const entries = await diagEntries(userData)
-    for (const kind of ['error', 'ipc', 'stream', 'longtask', 'startup']) {
+    for (const kind of KINDS) {
       assert.ok(
         entries.some((entry) => entry.kind === kind),
         `日志里没有 ${kind}：${JSON.stringify(entries).slice(0, 1500)}`

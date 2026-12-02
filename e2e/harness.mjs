@@ -15,6 +15,7 @@ import { startFakeModel } from './fakeModel.mjs'
 import { startFakeMineru } from './fakeMineru.mjs'
 import { startFakeDoi } from './fakeDoi.mjs'
 import { resolveSeed } from './seeds/index.mjs'
+import { waitUntil } from '../scripts/debug/harnessHelpers.mjs'
 import { registerApp } from '../scripts/debug/testHook.mjs'
 
 /**
@@ -426,7 +427,9 @@ export function railRow(page, ref) {
  * The rail row turns active from the store before the session file is read, so
  * the row alone is not proof; the column is. Either column counts: a file can
  * stay open across a switch inside one project, and a conversation fills the
- * middle column when there is none.
+ * middle column when there is none. A file column is also drawn — empty — while
+ * the file it restores is still being read, so an empty one is the read in
+ * flight, not the page; its end is what this waits for after the column.
  */
 export async function switchTo(page, id) {
   await railRow(page, id).locator('.rail-open').click()
@@ -434,14 +437,15 @@ export async function switchTo(page, id) {
     (sessionId) => {
       const active = document.querySelector('.rail-item.is-active')?.getAttribute('data-session-id')
       if (active !== sessionId) return false
-      return Boolean(document.querySelector('.file-head') || document.querySelector('.composer-page'))
+      if (!document.querySelector('.file-head') && !document.querySelector('.composer-page')) return false
+      const scroller = document.querySelector('.file-scroll')
+      if (!scroller || scroller.childElementCount > 0) return true
+      // An empty column is only the end if the file it names cannot fill it.
+      return Boolean(document.querySelector('.file-head .file-gone'))
     },
     id,
     { timeout: 15000 }
   )
-  // A column can be in place while the session file is still being read; the
-  // rail row's spinner and the file read are the two slow paths, both short.
-  await page.waitForTimeout(150)
 }
 
 /**
@@ -550,12 +554,19 @@ export async function copyWith(app, page, action, timeout = 5000) {
   const SENTINEL = `aside-e2e-${Date.now()}`
   await app.app.evaluate(({ clipboard }, text) => clipboard.writeText(text), SENTINEL)
   await action()
-  const deadline = Date.now() + timeout
-  for (;;) {
-    const text = await clipboardText(app.app)
-    if (text && text !== SENTINEL) return text
-    if (Date.now() > deadline) throw new Error('剪贴板没有更新：复制事件没有写出内容')
-    await page.waitForTimeout(50)
+  // The fact is the clipboard's text; polling it is how the wait sees the copy
+  // event land. `page` stays in the signature for the callers that pass it.
+  void page
+  try {
+    return await waitUntil(
+      async () => {
+        const text = await clipboardText(app.app)
+        return text && text !== SENTINEL ? text : null
+      },
+      { timeoutMs: timeout, intervalMs: 50, what: '剪贴板更新' }
+    )
+  } catch {
+    throw new Error('剪贴板没有更新：复制事件没有写出内容')
   }
 }
 

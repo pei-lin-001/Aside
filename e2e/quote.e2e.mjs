@@ -126,8 +126,14 @@ test('引用一段带公式的正文：折叠行、展开、发送、点回文�
       timeout: 4000
     })
     assert.equal(await hasJumpWash(page), true)
-    // 1.2 s at full strength plus a 0.8 s fade: gone by 2.5 s.
-    await page.waitForTimeout(2500)
+    // 1.2 s at full strength plus a 0.8 s fade: gone by 2.5 s. The end of the
+    // fade is the fact and the design's 2.5 s is the promise, so the wait's own
+    // timeout is that window rather than a sleep that hopes it was enough.
+    await page.waitForFunction(
+      () => !window.CSS?.highlights?.get('jump-wash') && !document.querySelector('.jump-wash-layer'),
+      undefined,
+      { timeout: 2500 }
+    )
     assert.equal(await hasJumpWash(page), false, '2.5 秒之后高亮已经退掉')
     assert.equal(await page.locator('.jump-wash-layer').count(), 0, '覆盖层也一起清掉了')
 

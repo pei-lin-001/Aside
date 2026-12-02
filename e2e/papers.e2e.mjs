@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { writePdf, settingsFor, writeSession, makeSession, writeSettings } from './fixtures.mjs'
-import { launchApp } from './harness.mjs'
+import { launchApp, waitUntil } from './harness.mjs'
 
 /**
  * The papers pipeline, end to end.
@@ -29,16 +29,22 @@ const recordOf = (page, id) => page.evaluate((paperId) => window.api.papers.get(
 
 async function waitForStatus(page, id, statuses, timeout = 40000) {
   const wanted = new Set(statuses)
-  const deadline = Date.now() + timeout
-  for (;;) {
+  const label = `论文 ${id} 到达 ${[...wanted].join('/')}`
+  try {
+    return await waitUntil(
+      async () => {
+        const record = await recordOf(page, id)
+        return record && wanted.has(record.meta.status) ? record : null
+      },
+      { timeoutMs: timeout, what: label }
+    )
+  } catch {
+    // The status it did reach, and why, is what makes a timeout readable.
     const record = await recordOf(page, id)
-    if (record && wanted.has(record.meta.status)) return record
-    if (Date.now() > deadline)
-      throw new Error(
-        `论文 ${id} 没有到达 ${[...wanted].join('/')}，现在是 ${record?.meta.status ?? '不存在'}` +
-          (record?.meta.error ? `（${record.meta.error}）` : '')
-      )
-    await page.waitForTimeout(100)
+    throw new Error(
+      `${label}，现在是 ${record?.meta.status ?? '不存在'}` +
+        (record?.meta.error ? `（${record.meta.error}）` : '')
+    )
   }
 }
 
@@ -132,14 +138,14 @@ test('解析中退出：重启后接着同一个 MinerU 批次跑完', async (t)
     // Waiting for the batch id itself is waiting for the write that makes the
     // restart continue this upload instead of starting another.
     const metaPath = join(first.userData, 'library', paperId, 'meta.json')
-    const deadline = Date.now() + 10000
-    let meta = {}
-    while (!meta.job?.batchId) {
-      meta = JSON.parse(await readFile(metaPath, 'utf8'))
-      if (meta.job?.batchId) break
-      assert.ok(Date.now() < deadline, '解析中的论文没有把 MinerU 批次 id 写进 meta')
-      await page.waitForTimeout(50)
-    }
+    const meta = await waitUntil(
+      async () => {
+        // A write caught mid-way is a parse error, not a failure: read again.
+        const read = JSON.parse(await readFile(metaPath, 'utf8'))
+        return read.job?.batchId ? read : null
+      },
+      { timeoutMs: 10000, what: '解析中的论文把 MinerU 批次 id 写进 meta' }
+    )
     const batchId = meta.job.batchId
 
     // Only the app goes away; its fake services stay up so the next run still
