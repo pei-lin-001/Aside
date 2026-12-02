@@ -394,14 +394,19 @@ async function insidePoints(watch, page, clusters, timeout) {
 }
 
 /**
- * One view's sample: every control's box (centre, four corners, four edge
- * midpoints, 1px inside), plus the toolbar's own box and the seams between its
- * buttons.
+ * One view's sample: every control's box (four corners 1px inside, four edge
+ * midpoints, the centre — nine points, deduped), plus the toolbar's own box and
+ * the seams between its buttons.
  *
  * A control can hang into a strip with one edge and still answer `:hover` at
  * its centre, which is why the centre alone is not enough. Boxes are clipped by
  * their scrollers first, so a row scrolled out of a list is not sampled at a
  * point that now belongs to something else.
+ *
+ * `distinctPoints` is what the caller's self-check reads: the number of
+ * different pixels the controls of this view were sampled at. A sampler that
+ * collapses its grid (every point landing on the same pixel) still returns a
+ * healthy-looking cluster list, so the count is the only cheap way to notice.
  */
 function collectSample(page, { selector, barSelector }) {
   return page.evaluate(
@@ -438,37 +443,37 @@ function collectSample(page, { selector, barSelector }) {
 
       const raw = []
       /**
-       * One sample point, rounded to a pixel the box really covers.
+       * One sample point, snapped to a whole pixel the box really covers.
        *
        * A box can start on a half pixel (a flex row rounds its children to
        * fractions), and a plain `round` at 0.02 of it would then pick the pixel
        * just outside — which is the drag strip beside it, reported against the
-       * control. So the x and y are clamped into the box and snapped to whole
-       * pixels *inside* it, and the far edge is pulled back one pixel for the
-       * same reason.
+       * control. So the point is clamped into `[ceil(left), floor(right)-1]` ×
+       * `[ceil(top), floor(bottom)-1]`: the left/top edge rounds up, the
+       * right/bottom edge pulls back one pixel.
+       *
+       * The clamp is max-then-min. With the ceiling as an extra `min` bound
+       * instead, every point of a box wider than one pixel came back as the
+       * box's top-left pixel: the whole 3×3 grid collapsed onto one point, and a
+       * strip that covered a button's right half or its bottom edge was never
+       * probed.
        */
       const push = (x, y, el, kind, box) => {
         const inside = {
-          x: Math.min(Math.ceil(box.left), Math.floor(box.right) - 1, Math.max(box.left, x)),
-          y: Math.min(Math.ceil(box.top), Math.floor(box.bottom) - 1, Math.max(box.top, y))
+          x: Math.min(Math.floor(box.right) - 1, Math.max(Math.ceil(box.left), x)),
+          y: Math.min(Math.floor(box.bottom) - 1, Math.max(Math.ceil(box.top), y))
         }
         if (!(inside.x >= 0 && inside.y >= 0 && inside.x < innerWidth && inside.y < innerHeight))
           return
         raw.push({ x: inside.x, y: inside.y, kind, control: describe(el), label: name(el) })
       }
-      const grids = [0.02, 0.5, 0.98]
+      /** The nine points of a box: both edges 1px in, plus the middle, per axis. */
+      const thirds = (start, end) => [start + 1, (start + end) / 2, end - 1]
       const sampleBox = (el, kind) => {
         const box = clip(el)
         if (!box) return false
-        for (const fx of grids)
-          for (const fy of grids)
-            push(
-              box.left + (box.right - box.left) * fx,
-              box.top + (box.bottom - box.top) * fy,
-              el,
-              kind,
-              box
-            )
+        for (const x of thirds(box.left, box.right))
+          for (const y of thirds(box.top, box.bottom)) push(x, y, el, kind, box)
         return true
       }
 
@@ -489,26 +494,43 @@ function collectSample(page, { selector, barSelector }) {
           const after = buttons[index].box
           const gap = after.left - before.right
           if (gap < 2) continue
-          for (const fy of grids)
-            push(
-              before.right + gap * 0.5,
-              before.top + (before.bottom - before.top) * fy,
-              bar,
-              '按钮之间的缝',
-              { left: before.right, right: after.left, top: before.top, bottom: before.bottom }
-            )
+          for (const y of thirds(before.top, before.bottom))
+            push(before.right + gap * 0.5, y, bar, '按钮之间的缝', {
+              left: before.right,
+              right: after.left,
+              top: before.top,
+              bottom: before.bottom
+            })
         }
       }
 
+      // One probe point per pixel, not per 5px neighbourhood. Nine points per
+      // box put two neighbouring buttons' edge columns 2px apart, and merging
+      // anything that close does two wrong things at once: it probes one pixel
+      // instead of two — so a strip over the pixel that got merged away is
+      // never seen — and a hit then names the neighbour whose box never reached
+      // the strip. A clean page costs the same either way (one probe for the
+      // whole view); only a page with something to report walks the points.
       const clusters = []
+      const byPixel = new Map()
       for (const point of raw) {
-        const near = clusters.find(
-          (cluster) => Math.abs(cluster.x - point.x) < 5 && Math.abs(cluster.y - point.y) < 5
-        )
-        if (near) near.members.push(point)
-        else clusters.push({ x: point.x, y: point.y, members: [point] })
+        const key = `${point.x},${point.y}`
+        const known = byPixel.get(key)
+        if (known) {
+          // Two boxes covering the same pixel: both are sampled here.
+          known.members.push(point)
+          continue
+        }
+        const cluster = { x: point.x, y: point.y, members: [point] }
+        byPixel.set(key, cluster)
+        clusters.push(cluster)
       }
-      return { clusters, controls }
+      // Distinct pixels under controls, so the caller can tell a real grid from
+      // nine points collapsed onto one.
+      const controlPixels = new Set()
+      for (const point of raw)
+        if (point.kind === '控件') controlPixels.add(`${point.x},${point.y}`)
+      return { clusters, controls, distinctPoints: controlPixels.size }
     },
     { selector, barSelector }
   )
@@ -782,10 +804,37 @@ test('macOS 拖窗区：每个控件的整个盒子都不在窗口的拖动区�
     })
   }
 
+  // The second proof, this one for the sampling: a drag strip over the right
+  // half of one button, with its top-left corner outside.
+  //
+  // `::after` is a box of the button itself, painted after it, so the window's
+  // subtraction sees `drag` over the right half and `no-drag` (the button's own
+  // region) under the left one — the same shape as the fade that once covered
+  // the upper half of the toolbar. Of the nine points a button is sampled at,
+  // six fall in that half (the right column and the centre one); a sampler that
+  // snaps every point onto the box's top-left pixel reports this page clean, and
+  // a sampler that covers the whole box reports it red and names the button.
+  //
+  // 加粗 is the bar's leftmost button, so it is on screen at every width. A
+  // button further right (引用文献, 审阅, …) is folded into 更多 below some width
+  // and has no box to sample, which makes the injection a silent no-op — the
+  // shape of hole this scenario exists to avoid.
+  //
+  // `ASIDE_DRAG_NEGATIVE=edge` expects it to fail.
+  if (process.env.ASIDE_DRAG_NEGATIVE === 'edge') {
+    await page.addStyleTag({
+      content:
+        "[data-platform='darwin'] .we-bar-button[aria-label='加粗 ⌘B']::after { content: ''; position: absolute; left: 50%; top: 0; right: 0; bottom: 0; -webkit-app-region: drag !important }"
+    })
+  }
+
   /** One view: what must not be draggable, and where dragging must survive. */
   const check = async (view, { selector = SAMPLE_SELECTOR, bar, blanks = false } = {}) => {
     const started = Date.now()
-    const { clusters, controls } = await collectSample(page, { selector, barSelector: bar })
+    const { clusters, controls, distinctPoints } = await collectSample(page, {
+      selector,
+      barSelector: bar
+    })
     const offenders = await insidePoints(watch, page, clusters, 8000)
     // The other half of the guard: the empty band of a head must still drag the
     // window. Without it, deleting every drag strip would pass the sample.
@@ -795,9 +844,13 @@ test('macOS 拖窗区：每个控件的整个盒子都不在窗口的拖动区�
       view,
       controls,
       points: clusters.length,
+      // Distinct pixels the controls were sampled at: nine per control unless
+      // the box is narrow, so this is what tells a grid from a point.
+      distinct: distinctPoints,
       // One line per control: the same button is sampled at nine points, and a
-      // strip over its top edge catches four of them. Grouping keeps the
-      // failure readable and still names every control that is caught.
+      // strip over its top edge catches three of them (its top row). Grouping
+      // keeps the failure readable and still names every control that is
+      // caught.
       offenders: dedupe(offenders.flatMap((point) => point.members)),
       blankPoints: empty.length,
       lost: empty.filter(
@@ -884,6 +937,18 @@ test('macOS 拖窗区：每个控件的整个盒子都不在窗口的拖动区�
     const samples = reports.filter((report) => report.points < 6).map((report) => report.view)
     assert.deepEqual(samples, [], `这些页面采样点太少，守卫会空过：${samples.join('、')}`)
 
+    // The sampler's own guard, and the only one that could see the grid collapse
+    // onto the top-left pixel: nine points per control, and five of them left
+    // after dedupe for anything wider and taller than 2px (a narrow box folds
+    // its corners onto its centre). Far below five means the points came back
+    // as one pixel per control, whatever the boxes actually measure.
+    const collapsed = reports.filter((report) => report.distinct < report.controls * 5)
+    assert.deepEqual(
+      collapsed.map((report) => `${report.view}：${report.controls} 个控件只采到 ${report.distinct} 个像素`),
+      [],
+      '采样点塌缩了，控件的整个盒子没有被量到'
+    )
+
     const offenders = reports.flatMap((report) =>
       report.offenders.map((point) => ({ view: report.view, ...point }))
     )
@@ -916,7 +981,7 @@ test('macOS 拖窗区：每个控件的整个盒子都不在窗口的拖动区�
       reports
         .map(
           (report) =>
-            `${report.view}: controls=${report.controls} points=${report.points} offenders=${report.offenders.length} blank=${report.blankPoints}/${report.lost.length}`
+            `${report.view}: controls=${report.controls} points=${report.points} pixels=${report.distinct} offenders=${report.offenders.length} blank=${report.blankPoints}/${report.lost.length}`
         )
         .join('\n')
     )
@@ -925,7 +990,7 @@ test('macOS 拖窗区：每个控件的整个盒子都不在窗口的拖动区�
 
   for (const report of reports) {
     console.log(
-      `${report.view.padEnd(14)} 控件 ${String(report.controls).padStart(3)}  采样点 ${String(report.points).padStart(4)}  越界 ${String(report.offenders.length).padStart(3)}  页头空白 ${String(report.blankPoints).padStart(3)}（仍可拖动 ${report.blankPoints - report.lost.length}）  ${report.ms}ms`
+      `${report.view.padEnd(14)} 控件 ${String(report.controls).padStart(3)}  采样点 ${String(report.points).padStart(4)}  像素 ${String(report.distinct).padStart(4)}  越界 ${String(report.offenders.length).padStart(3)}  页头空白 ${String(report.blankPoints).padStart(3)}（仍可拖动 ${report.blankPoints - report.lost.length}）  ${report.ms}ms`
     )
   }
 })
