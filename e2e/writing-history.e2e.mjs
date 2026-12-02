@@ -13,7 +13,7 @@ import {
   writeSettings
 } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { frames, launchApp } from './harness.mjs'
+import { act, goto, launchApp, settle, waitUntil } from './harness.mjs'
 
 /**
  * 历史, end to end: a version per save, the panel, the comparison and a restore.
@@ -45,31 +45,26 @@ async function boot(t, label, { seed, session = true } = {}) {
   return { app, page }
 }
 
-const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
-
 async function openList(page, rows) {
-  await entry(page, '文稿').click({ timeout: 5000 })
-  await page.waitForSelector('.library-sheet', { timeout: 5000 })
+  await goto(page, 'manuscripts')
   await page.waitForFunction(
     (count) => document.querySelectorAll('.manuscript-row').length === count,
     rows,
     { timeout: 10000 }
   )
+  await settle(page)
 }
 
-async function openManuscript(page, folder) {
-  // The list is read before its rows can be counted, so the row is waited for
-  // by name; a count taken before the first read is zero and would pass.
-  await entry(page, '文稿').click({ timeout: 5000 })
-  await page.waitForSelector('.library-sheet', { timeout: 5000 })
+async function openManuscript(page, folder, projectId = 'p1') {
+  // `goto` is the same action the list row calls. The row is still waited for
+  // by name first: a list read before it has landed would be an empty one.
+  await act(page, 'click:rail control=文稿')
   await page.waitForFunction(
     (name) => Boolean(document.querySelector(`.manuscript-row[data-manuscript-folder="${name}"]`)),
     folder,
     { timeout: 15000 }
   )
-  await page.locator(`.manuscript-row[data-manuscript-folder="${folder}"] .library-main`).click({
-    timeout: 5000
-  })
+  await goto(page, { kind: 'manuscript', projectId, folder })
   await page.waitForSelector('.we-page', { timeout: 10000 })
 }
 
@@ -78,21 +73,32 @@ async function shot(app, name) {
   await app.page.screenshot({ path: join(SHOTS, `${name}.png`) }).catch(() => undefined)
 }
 
+/**
+ * Waits until the manuscript on disk says what `predicate` asks.
+ *
+ * The file is the fact: the page can look still while the debounced save is
+ * still queued, so this polls the disk rather than sleeping.
+ */
 async function waitForDocument(path, predicate, timeout = 10000) {
-  const deadline = Date.now() + timeout
   let last = ''
-  for (;;) {
-    last = await readFile(path, 'utf8').catch(() => '')
-    let text = ''
-    try {
-      text = textOf(JSON.parse(last))
-    } catch {
-      // still being written
-    }
-    if (text && predicate(text)) return last
-    if (Date.now() > deadline) throw new Error(`${timeout} ms 内没等到：现在 ${text.slice(0, 200)}`)
-    await new Promise((resolve) => setTimeout(resolve, 100))
+  let text = ''
+  try {
+    await waitUntil(
+      async () => {
+        last = await readFile(path, 'utf8').catch(() => '')
+        try {
+          text = last ? textOf(JSON.parse(last)) : ''
+        } catch {
+          text = '' // still being written
+        }
+        return Boolean(text && predicate(text))
+      },
+      { timeoutMs: timeout, what: 'document.json 的新内容' }
+    )
+  } catch {
+    throw new Error(`${timeout} ms 内没等到：现在 ${text.slice(0, 200)}`)
   }
+  return last
 }
 
 function textOf(stored) {
@@ -120,14 +126,18 @@ async function saved(page) {
   )
 }
 
+/** The 历史 button opens the panel; the panel is the reader's next surface. */
 async function openHistory(page) {
-  await page.locator('.manuscript-history').click({ timeout: 5000 })
+  await act(page, 'click:page-head control=历史')
   await page.waitForSelector('.history-panel', { timeout: 5000 })
 }
 
 /** Types at the end of the last paragraph of the open manuscript. */
 async function typeAtEnd(page, text) {
-  await page.locator('.we-page p').last().click({ timeout: 5000 })
+  await act(page, 'click:sheet-text')
+  // The editor is the thing being typed into: its caret is the state the next
+  // keystrokes land on.
+  await settle(page)
   // The end of the document, not of the visual line the click landed on: a
   // narrower sheet wraps the last paragraph and End would stop mid-sentence.
   await page.keyboard.press('Meta+ArrowDown')
@@ -347,10 +357,14 @@ test('恢复后撤销：旧文字不会因为一次撤销又回到文件里', { 
 
     // Undo is a new editor's history: it cannot reach across the restore and
     // put the old text back. The way back is the version in history.
-    await page.locator('.we-page p').last().click()
+    await act(page, 'click:sheet-text')
     await page.keyboard.press('Meta+z')
-    await frames(page, 4)
-    await page.waitForTimeout(1200)
+    // Nothing is being waited for here: the assertion is that the undo does NOT
+    // reach the file, so the page has to be given the chance to write whatever
+    // it was going to write. The old text would arrive in the queued autosave,
+    // i.e. inside the debounce window, so this is the wait whose whole subject
+    // is elapsed time.
+    await page.waitForTimeout(1200) // time-is-the-subject: 撤销后给排队中的自动保存跑完，才能断言旧文字没有被写回文件
     const stored = textOf(JSON.parse(await readFile(file, 'utf8')))
     assert.match(stored, /原始正文/)
     assert.equal(stored.includes('新加的一段'), false, `撤销把旧文字带回来了：${stored}`)
@@ -377,9 +391,7 @@ test('历史面板开着时切换文稿：面板关掉，比较视图不属于�
 
     await page.locator('.manuscript-back').click({ timeout: 5000 })
     await openList(page, 2)
-    await page.locator('.manuscript-row[data-manuscript-folder="乙"] .library-main').click({
-      timeout: 5000
-    })
+    await goto(page, { kind: 'manuscript', projectId: 'p1', folder: '乙' })
     await page.waitForSelector('.we-prose', { timeout: 10000 })
 
     assert.equal(await page.locator('.history-panel').count(), 0, '历史面板应该随着文稿关掉')

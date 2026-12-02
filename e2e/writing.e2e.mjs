@@ -5,7 +5,7 @@ import test from 'node:test'
 
 import { makeSession, projectRow, settingsFor, writeProject, writeSession, writeSettings } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { launchApp } from './harness.mjs'
+import { act, goto, launchApp, settle, waitUntil } from './harness.mjs'
 
 /**
  * 文稿, end to end: the rail entry, the list, 新建, and what a save leaves on
@@ -21,15 +21,19 @@ const SETTINGS = (fake) => settingsFor({ baseURL: fake.baseURL })
 
 /** Waits until `document.json` says `needle`, or fails with what it does say. */
 async function documentSays(page, path, needle, timeout = 8000) {
-  const deadline = Date.now() + timeout
   let last = ''
-  for (;;) {
-    last = await page.evaluate((file) => window.api.e2e.readFile(file), path).catch(() => '')
-    if (last.includes(needle)) return last
-    if (Date.now() > deadline)
-      throw new Error(`document.json 里没有「${needle}」，现在是：${last.slice(0, 400)}`)
-    await page.waitForTimeout(100)
+  try {
+    await waitUntil(
+      async () => {
+        last = await page.evaluate((file) => window.api.e2e.readFile(file), path).catch(() => '')
+        return last.includes(needle)
+      },
+      { timeoutMs: timeout, what: `document.json 里出现「${needle}」` }
+    )
+  } catch {
+    throw new Error(`document.json 里没有「${needle}」，现在是：${last.slice(0, 400)}`)
   }
+  return last
 }
 
 async function boot(t, label, { seed, session = true } = {}) {
@@ -68,30 +72,57 @@ async function manuscriptSessions(userData) {
   return sessions
 }
 
-/** Waits for the conversation a question under `folder` wrote, and answers it. */
+/**
+ * Waits for the conversation a question under `folder` wrote, and answers it.
+ *
+ * The session file is the fact: the page can look still while the first
+ * question is still being written, so this polls the folder, not a timer.
+ */
 async function manuscriptSession(userData, folder, timeout = 8000) {
-  const deadline = Date.now() + timeout
-  for (;;) {
-    const found = (await manuscriptSessions(userData)).find(
-      (session) => session.manuscript.folder === folder
-    )
-    if (found) return found
-    if (Date.now() > deadline) throw new Error(`没有找到「${folder}」的会话文件`)
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  }
+  return waitUntil(
+    async () =>
+      (await manuscriptSessions(userData)).find((session) => session.manuscript.folder === folder),
+    { timeoutMs: timeout, intervalMs: 20, what: `「${folder}」的会话文件` }
+  )
 }
 
 const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
 
+/**
+ * 文稿: the list fills the middle column and its rows are the reader's click.
+ *
+ * `goto` takes the same store action the rail entry calls, so the place is
+ * reached the reader's way without depending on where the pointer happens to
+ * be; the row count is still a condition, because a list drawn empty and filled
+ * a frame later is not the list.
+ */
 async function openList(page, rows) {
-  console.error('[step] open list')
-  await entry(page, '文稿').click()
-  await page.waitForSelector('.library-sheet', { timeout: 5000 })
+  await goto(page, 'manuscripts')
   await page.waitForFunction(
     (count) => document.querySelectorAll('.manuscript-row').length === count,
     rows,
     { timeout: 10000 }
   )
+  await settle(page)
+}
+
+/** A list row by folder; the row is the landmark, the name is the seed's. */
+async function rowIndex(page, folder) {
+  const index = await page.evaluate(
+    (name) =>
+      [...document.querySelectorAll('.manuscript-row')].findIndex(
+        (row) => row.dataset.manuscriptFolder === name
+      ),
+    folder
+  )
+  assert.ok(index >= 0, `文稿列表里没有「${folder}」`)
+  return index
+}
+
+/** Opens one manuscript from the list the way the reader does: its main button. */
+async function openManuscriptRow(page, folder) {
+  await act(page, { kind: 'click', landmark: 'manuscript-row', index: await rowIndex(page, folder) })
+  await page.waitForSelector('.we-page', { timeout: 10000 })
 }
 
 test('左栏进文稿列表：一行是标题、项目、字数、时间；空的列表只有新建', { timeout: 60_000 }, async (t) => {
@@ -136,6 +167,8 @@ test('新建文稿：建在当前筛选的项目里，立刻打开，名字不�
   })
   try {
     await openList(page, 1)
+    // `act` names a control by its aria-label and 新建文稿 is named by its own
+    // words, so this press is the locator's (see the report).
     await page.locator('.library-import').click()
     // The new one opens at once: a list that stays put after 新建 is a click
     // with nothing to show for it.
@@ -161,26 +194,24 @@ test('输入后自动保存到磁盘；重开内容还在', { timeout: 60_000 },
   })
   try {
     await openList(page, 1)
-    await page.locator('.manuscript-row .library-main').click()
-    await page.waitForSelector('.we-page', { timeout: 5000 })
+    await openManuscriptRow(page, '开题报告')
     const file = join(app.seed.project, '文稿', '开题报告', 'document.json')
 
     // Typing lands in the document, and the debounced save writes it.
-    await page.locator('.we-page p').last().click()
+    await act(page, 'click:sheet-text')
     await page.keyboard.press('End')
     await page.keyboard.type('加一句。')
+    await documentSays(page, file, '加一句')
     await page.waitForFunction(
       () => document.querySelector('.manuscript-save')?.textContent?.includes('已保存'),
       undefined,
       { timeout: 5000 }
     )
-    await documentSays(page, file, '加一句')
 
     // Reopening reads what is on disk: the file is the manuscript, not the view.
-    await page.locator('.manuscript-back').click()
+    await act(page, 'click:page-head control=文稿')
     await openList(page, 1)
-    await page.locator('.manuscript-row .library-main').click()
-    await page.waitForSelector('.we-page', { timeout: 5000 })
+    await openManuscriptRow(page, '开题报告')
     await page.waitForFunction(
       () => document.querySelector('.we-page')?.textContent?.includes('加一句'),
       undefined,
@@ -201,18 +232,16 @@ test('保存中切到别的文稿：先写完再走，两边都对', { timeout: 
   })
   try {
     await openList(page, 2)
-    await page.locator('.manuscript-row[data-manuscript-folder="甲"] .library-main').click()
-    await page.waitForSelector('.we-page', { timeout: 5000 })
-    await page.locator('.we-page p').last().click()
+    await openManuscriptRow(page, '甲')
+    await act(page, 'click:sheet-text')
     await page.keyboard.press('End')
     await page.keyboard.type('交代一句。')
     // Leave before the 800 ms debounce has had time to fire.
-    await page.locator('.manuscript-back').click()
+    await act(page, 'click:page-head control=文稿')
     await openList(page, 2)
     await documentSays(page, join(app.seed.project, '文稿', '甲', 'document.json'), '交代一句')
     // The next manuscript is its own: nothing from 甲 leaked into it.
-    await page.locator('.manuscript-row[data-manuscript-folder="乙"] .library-main').click()
-    await page.waitForSelector('.we-page', { timeout: 5000 })
+    await openManuscriptRow(page, '乙')
     const shown = await page.locator('.we-page').innerText()
     assert.match(shown, /乙的正文/)
     assert.equal(shown.includes('交代一句'), false)
@@ -229,14 +258,13 @@ test('文稿文件夹被外面删掉：视图显示缺失，不重建文件夹',
   })
   try {
     await openList(page, 1)
-    await page.locator('.manuscript-row .library-main').click()
-    await page.waitForSelector('.we-page', { timeout: 5000 })
+    await openManuscriptRow(page, '开题报告')
     const dir = join(app.seed.project, '文稿', '开题报告')
     await page.evaluate((target) => window.api.e2e.remove(target), dir)
 
     // Back to the list: the row is gone, because a folder without a
     // document.json is not a row that could be opened.
-    await page.locator('.manuscript-back').click()
+    await act(page, 'click:page-head control=文稿')
     await page.waitForSelector('.library-sheet', { timeout: 10000 })
     await page.waitForFunction(
       () => document.querySelectorAll('.manuscript-row').length === 0,
@@ -269,10 +297,16 @@ test('删除：二次确认后文件夹进废纸篓，行和视图都让位', { 
   })
   try {
     await openList(page, 2)
-    await page.locator('.manuscript-row[data-manuscript-folder="要删的"]').hover()
-    await page
-      .locator('.manuscript-row[data-manuscript-folder="要删的"] .library-act[aria-label="更多"]')
-      .click()
+    // The row's menu button is revealed on hover; a row the pointer is not on
+    // draws it transparent, and a transparent control is not a control the
+    // reader can press.
+    await act(page, { kind: 'hover', landmark: 'manuscript-row', index: await rowIndex(page, '要删的') })
+    await act(page, {
+      kind: 'click',
+      landmark: 'manuscript-row',
+      index: await rowIndex(page, '要删的'),
+      control: '更多'
+    })
     await page.locator('.manuscript-menu [role="menuitem"]', { hasText: '删除' }).click()
     await page.waitForSelector('.scrim-confirm', { timeout: 5000 })
     assert.match(await page.locator('.scrim-confirm').innerText(), /要删的/)
@@ -306,17 +340,16 @@ test('Esc：文稿视图里不关视图，浮层里的 Esc 只关浮层', { time
   })
   try {
     await openList(page, 1)
-    await page.locator('.manuscript-row .library-main').click()
-    await page.waitForSelector('.we-page', { timeout: 5000 })
+    await openManuscriptRow(page, '开题报告')
 
     // The editor needs Escape (it closes a suggestion, a formula panel); the
     // view itself is not a surface and must stay.
-    await page.locator('.we-page p').first().click()
+    await act(page, 'click:sheet-text')
     await page.keyboard.press('Escape')
     assert.ok(await page.locator('.we-page').count(), 'Esc 把文稿关掉了')
 
     // A menu closed by Escape leaves the view alone too.
-    await page.locator('.manuscript-export').click()
+    await act(page, 'click:page-head control=导出')
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
     await page.keyboard.press('Escape')
     await page.waitForFunction(
@@ -361,7 +394,7 @@ test('没有打开的对话：新建文稿直接进编辑器，能写字', { tim
     assert.equal(await page.locator('.rail-item.is-active').count(), 0, '文稿的对话不在左栏')
     assert.equal(await page.locator('.rail-item').count(), 1, '左栏还是启动时那一场空对话')
 
-    await page.locator('.we-page p').last().click()
+    await act(page, 'click:sheet-text')
     await page.keyboard.press('End')
     await page.keyboard.type('刚建的一份。')
     await documentSays(page, join(app.seed.project, '文稿', '未命名文稿', 'document.json'), '刚建的一份。')
@@ -415,10 +448,7 @@ test('对话在项目 A：打开项目 B 的文稿，右侧是这篇文稿自己
       { timeout: 10000 }
     )
     await openList(page, 1)
-    await page
-      .locator('.manuscript-row[data-manuscript-folder="B 的文稿"] .library-main')
-      .click()
-    await page.waitForSelector('.we-page', { timeout: 10000 })
+    await openManuscriptRow(page, 'B 的文稿')
 
     assert.equal(await page.locator('.rail-item.is-active').count(), 0, '文稿的对话不在左栏')
     assert.equal(await page.locator('.rail-item').count(), 3, 'A 和 B 的三场普通对话还在')
@@ -469,10 +499,7 @@ test('文稿自己的对话：空白输入框，提问后才落盘', { timeout: 
   })
   try {
     await openList(page, 1)
-    await page
-      .locator('.manuscript-row[data-manuscript-folder="B 的文稿"] .library-main')
-      .click()
-    await page.waitForSelector('.we-page', { timeout: 10000 })
+    await openManuscriptRow(page, 'B 的文稿')
 
     // Blank, and nothing is on disk yet: an unwritten conversation that never
     // gets a question must leave no trace.
@@ -496,8 +523,9 @@ test('文稿自己的对话：空白输入框，提问后才落盘', { timeout: 
     assert.equal(session.projectId, 'p2', '文稿的对话不在文稿的项目里')
 
     // A closed layer comes back from the head's 对话, exactly as on a file, and
-    // it is the same conversation.
-    await page.locator('.margin .close[aria-label="关闭对话"]').click()
+    // it is the same conversation. (That button has no aria-label — it is named
+    // by its own words — so its press is a locator's; see the report.)
+    await act(page, 'click:right-pane control=关闭对话')
     const talk = page.locator('.manuscript-head .file-act')
     await talk.waitFor({ timeout: 5000 })
     await talk.click()
@@ -526,14 +554,15 @@ test('文稿自己的对话：空白输入框，提问后才落盘', { timeout: 
  * The writing view's geometry, read only once it has stopped moving.
  *
  * Resizing the window, opening the right pane and reopening a manuscript all
- * animate; a fixed wait can land between two frames and catch the bar and the
- * paper from different layouts, which reads as the shared-edge rule failing.
- * Three identical frames in a row is the point where the numbers can be
- * asserted. `pane` is the scroller's content box — the box the paper is centred
- * in — not `.page`, so a classic scrollbar does not shift the compared centre.
+ * animate, so the numbers are taken after `settle` has seen the layout stop: a
+ * fixed wait can land between two frames and catch the bar and the paper from
+ * different layouts, which reads as the shared-edge rule failing. `pane` is the
+ * scroller's content box — the box the paper is centred in — not `.page`, so a
+ * classic scrollbar does not shift the compared centre.
  */
 async function settledLayout(page) {
-  return page.evaluate(async () => {
+  await settle(page)
+  return page.evaluate(() => {
     const snapshot = () => {
       const edge = (selector) => {
         const node = document.querySelector(selector)
@@ -576,17 +605,7 @@ async function settledLayout(page) {
         more: !document.querySelector('.we-bar-more').hidden
       }
     }
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-    let last = snapshot()
-    let stable = 0
-    const deadline = performance.now() + 3000
-    while (stable < 3 && performance.now() < deadline) {
-      await new Promise((resolve) => requestAnimationFrame(() => resolve()))
-      const next = snapshot()
-      stable = same(next, last) ? stable + 1 : 0
-      last = next
-    }
-    return last
+    return snapshot()
   })
 }
 
@@ -601,7 +620,7 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
   })
   try {
     await openList(page, 1)
-    await page.locator('.manuscript-row .library-main').click()
+    await openManuscriptRow(page, '开题报告')
     await page.waitForSelector('.we-prose', { timeout: 10000 })
 
     // Opening a blank page puts the caret at its first line; there is no
@@ -629,15 +648,15 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
     }
 
     await check('右栏开着')
-    await page.locator('.margin .close[aria-label="关闭对话"]').click()
+    await act(page, 'click:right-pane control=关闭对话')
     await page.waitForFunction(() => !document.querySelector('.margin'), undefined, { timeout: 5000 })
     await check('右栏收起')
     await page.locator('.manuscript-head .file-act').click()
     await page.waitForSelector('.margin textarea.composer-input', { timeout: 5000 })
     await check('右栏叫回')
-    await page.locator('.manuscript-back').click()
+    await act(page, 'click:page-head control=文稿')
     await page.waitForSelector('.manuscript-row', { timeout: 5000 })
-    await page.locator('.manuscript-row .library-main').click()
+    await openManuscriptRow(page, '开题报告')
     await page.waitForSelector('.we-prose', { timeout: 10000 })
     await check('列表来回')
 
@@ -690,7 +709,7 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
     }))
     assert.equal(fold.more, true, '1024 右栏开着时没有出现「更多」')
     assert.ok(fold.folded > 0, '「更多」出现了，却没有分组收起')
-    await page.locator('.we-bar-more button').click()
+    await act(page, 'click:toolbar control=更多')
     await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
     const moreItems = await page.evaluate(() => {
       const menu = document.querySelector('.we-menu-more')
@@ -718,7 +737,7 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
     })
     // Choosing an item runs the button it stands for: 建议模式 flips the bar's
     // own state, so the click is visible in the DOM that made it.
-    await page.locator('.we-bar-more button').click()
+    await act(page, 'click:toolbar control=更多')
     await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
     await page.locator('.we-menu-more .we-menu-item', { hasText: '建议模式' }).click()
     await page.waitForFunction(
@@ -727,7 +746,7 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
       { timeout: 5000 }
     )
     // Turn it back off through the same menu, then check the row survived it.
-    await page.locator('.we-bar-more button').click()
+    await act(page, 'click:toolbar control=更多')
     await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
     await page.locator('.we-menu-more .we-menu-item', { hasText: '建议模式' }).click()
     await page.waitForFunction(
@@ -760,7 +779,7 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
 
     // 导出菜单: real Escape and a real press outside both close it, and it
     // grows left from the button so its right edge stays inside the head.
-    await page.locator('.manuscript-export').click()
+    await act(page, 'click:page-head control=导出')
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
     const menu = await page.evaluate(() => {
       const box = document.querySelector('.manuscript-export-menu').getBoundingClientRect()
@@ -774,7 +793,7 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
       timeout: 5000
     })
 
-    await page.locator('.manuscript-export').click()
+    await act(page, 'click:page-head control=导出')
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
     await page.mouse.click(menu.headRight - 40, menu.top + 200)
     await page.waitForFunction(() => !document.querySelector('.manuscript-export-menu'), undefined, {

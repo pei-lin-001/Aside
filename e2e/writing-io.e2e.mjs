@@ -18,7 +18,7 @@ import {
   tinyPdf
 } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { launchApp } from './harness.mjs'
+import { act, goto, launchApp, settle, waitUntil } from './harness.mjs'
 
 /**
  * 文稿 and the world around it: pictures pasted in, the four 导出 formats, the
@@ -167,29 +167,26 @@ function docxText(xml) {
 
 /** Waits for a file the app writes, with the export's own budget. */
 async function waitForFile(path, timeout = 20000) {
-  const deadline = Date.now() + timeout
-  for (;;) {
-    try {
-      return await readFile(path)
-    } catch {
-      if (Date.now() > deadline) throw new Error(`${timeout} ms 内没有写出 ${path}`)
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-  }
+  return waitUntil(() => readFile(path), {
+    timeoutMs: timeout,
+    what: `写出 ${path}`
+  })
 }
 
-async function openManuscript(page, folder) {
-  await entry(page, '文稿').click({ timeout: 5000 })
-  await page.waitForSelector('.library-sheet', { timeout: 5000 })
-  await page.waitForFunction(
-    (name) => Boolean(document.querySelector(`.manuscript-row[data-manuscript-folder="${name}"]`)),
-    folder,
-    { timeout: 10000 }
-  )
-  await page.locator(`.manuscript-row[data-manuscript-folder="${folder}"] .library-main`).click({
-    timeout: 5000
-  })
-  await page.waitForSelector('.we-page', { timeout: 5000 })
+/** A manuscript by folder: `goto` takes the same action the list row calls. */
+async function openManuscript(page, folder, projectId = 'p1') {
+  await goto(page, { kind: 'manuscript', projectId, folder })
+  await page.waitForSelector('.we-page', { timeout: 10000 })
+  await settle(page)
+}
+
+/** The 引用文献 button, or the same item inside 更多 when the bar has folded. */
+async function clickCite(page) {
+  if (await page.locator('.we-bar-button[aria-label="引用文献"]').isVisible())
+    return act(page, 'click:toolbar control=引用文献')
+  await act(page, 'click:toolbar control=更多')
+  await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+  await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click()
 }
 
 test('粘贴图片：落到 assets/<内容哈希>.<扩展名>，文档里引的是它', { timeout: 60_000 }, async (t) => {
@@ -281,7 +278,7 @@ test('导出四种格式：主文件真实可读，陪衬文件在旁边，提�
     for (const format of formats) {
       const target = join(out, format.file)
       await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
-      await page.locator('.manuscript-export').click({ timeout: 5000 })
+      await act(page, 'click:page-head control=导出')
       await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
       await page
         .locator('.manuscript-export-menu .library-menu-row', { hasText: format.label })
@@ -416,14 +413,14 @@ test('导出中切走：导出照常完成，提示仍出现', { timeout: 90_000
 
     const target = join(app.userData, 'out', '要导出的.md')
     await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
-    await page.locator('.manuscript-export').click({ timeout: 5000 })
+    await act(page, 'click:page-head control=导出')
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
     await page
       .locator('.manuscript-export-menu .library-menu-row', { hasText: 'Markdown' })
       .click({ timeout: 5000 })
     // Leave the view while the export is running. Its work belongs to the
     // manuscript, not to the screen, so it must finish and report either way.
-    await page.locator('.manuscript-back').click({ timeout: 5000 })
+    await act(page, 'click:page-head control=文稿')
     await page.waitForSelector('.library-sheet', { timeout: 5000 })
 
     const written = await waitForFile(target, 20_000)
@@ -516,16 +513,21 @@ test('渲染进程不回话：超时后照样退得出去', { timeout: 60_000 },
     const started = Date.now()
     const pid = app.app.process().pid
     await app.app.evaluate(({ app }) => app.quit())
-    let aliveFor = -1
-    for (let i = 0; i < 60; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 250))
-      try {
-        process.kill(pid, 0)
-      } catch {
-        aliveFor = Date.now() - started
-        break
-      }
-    }
+    // The wait is for a process to disappear, not for the page: there is no
+    // page left to ask. Each turn asks the kernel (`kill(pid, 0)`) whether the
+    // app is still alive, and `aliveFor` is the answer the assertions read.
+    const ended = await waitUntil(
+      () => {
+        try {
+          process.kill(pid, 0)
+          return false
+        } catch {
+          return true
+        }
+      },
+      { timeoutMs: 15_000, intervalMs: 250, what: '应用退出（进程消失）' }
+    ).then(() => true, () => false)
+    const aliveFor = ended ? Date.now() - started : -1
     // 3 s grace plus the time Electron needs to tear down; anything near the
     // harness's own 8 s kill would mean the grace is not doing the work.
     assert.ok(aliveFor >= 0, '应用在超时后仍然活着')
@@ -565,16 +567,12 @@ test('两个快速新建：名字不冲突，各是各的文件夹', { timeout: 
   }
 })
 
-/** The citation button, which folds into 更多 when the bar is narrow. */
-async function clickCite(page) {
-  const button = page.locator('.we-bar-button[aria-label="引用文献"]')
-  if (await button.isVisible()) return button.click({ timeout: 5000 })
-  await page.locator('.we-bar-more button').click()
-  await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
-  await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click()
-}
+/**
+ * The citation picker, opened from the editor's own door: the sheet's rows are
+ * a popover with no landmark of their own, so those presses stay locators.
+ */
 
-test('选文献浮层：论文库里的论文能选，.bib 能导入', { timeout: 60_000 }, async (t) => {
+ test('选文献浮层：论文库里的论文能选，.bib 能导入', { timeout: 60_000 }, async (t) => {
   const { app, page } = await boot(t, 'writing-reference', {
     papers: true,
     seed: async ({ root, userData }) => {

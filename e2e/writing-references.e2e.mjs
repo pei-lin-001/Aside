@@ -15,7 +15,7 @@ import {
   writeSettings
 } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { frames, gone, launchApp } from './harness.mjs'
+import { act, goto, launchApp, settle, waitUntil } from './harness.mjs'
 
 /**
  * 参考文献: the library's paper becomes a complete GB/T entry, or the reader
@@ -118,26 +118,21 @@ async function boot(t, label, papers, { theme } = {}) {
   return { app, page: app.page }
 }
 
-const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
-
 async function openManuscript(page, folder) {
-  await entry(page, '文稿').click({ timeout: 5000 })
-  await page.waitForSelector('.library-sheet', { timeout: 5000 })
+  await act(page, 'click:rail control=文稿')
   await page.waitForFunction(
     (name) => Boolean(document.querySelector(`.manuscript-row[data-manuscript-folder="${name}"]`)),
     folder,
     { timeout: 10000 }
   )
-  await page
-    .locator(`.manuscript-row[data-manuscript-folder="${folder}"] .library-main`)
-    .click({ timeout: 5000 })
+  await goto(page, { kind: 'manuscript', projectId: 'p1', folder })
   await page.waitForSelector('.we-prose', { timeout: 15000 })
 }
 
 async function clickCite(page) {
-  const button = page.locator('.we-bar-button[aria-label="引用文献"]')
-  if (await button.isVisible()) return button.click({ timeout: 5000 })
-  await page.locator('.we-bar-more button').click({ timeout: 5000 })
+  if (await page.locator('.we-bar-button[aria-label="引用文献"]').isVisible())
+    return act(page, 'click:toolbar control=引用文献')
+  await act(page, 'click:toolbar control=更多')
   await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
   await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })
 }
@@ -158,7 +153,7 @@ async function citePaper(page, title) {
     { timeout: 10000 }
   )
   await page.locator('.reference-row', { hasText: title }).first().click({ timeout: 5000 })
-  await gone(page, '.reference-sheet')
+  await page.locator('.reference-sheet').waitFor({ state: 'detached', timeout: 5000 })
 }
 
 function manuscriptDir(project, folder = '开题报告') {
@@ -169,20 +164,31 @@ function referencesPath(project, folder = '开题报告') {
   return join(manuscriptDir(project, folder), 'references.json')
 }
 
+/**
+ * Waits for `references.json` to say what `predicate` asks.
+ *
+ * The file is the only fact: a citation is inserted first and the metadata
+ * arrives later, and the page looks still while the write is queued.
+ */
 async function waitForReferences(project, predicate, timeout = 12000, folder = '开题报告') {
   const path = referencesPath(project, folder)
-  const end = Date.now() + timeout
   let last = null
-  for (;;) {
-    try {
-      const parsed = JSON.parse(await readFile(path, 'utf8'))
-      last = parsed
-      if (predicate(parsed)) return parsed
-    } catch (error) {
-      last = error
-    }
-    if (Date.now() > end) throw new Error(`references.json 没有等到预期的内容：${JSON.stringify(last)}`)
-    await new Promise((resolve) => setTimeout(resolve, 100))
+  try {
+    return await waitUntil(
+      async () => {
+        try {
+          const parsed = JSON.parse(await readFile(path, 'utf8'))
+          last = parsed
+          return predicate(parsed) ? parsed : false
+        } catch (error) {
+          last = error
+          return false
+        }
+      },
+      { timeoutMs: timeout, what: 'references.json 的预期内容' }
+    )
+  } catch {
+    throw new Error(`references.json 没有等到预期的内容：${JSON.stringify(last)}`)
   }
 }
 
@@ -197,16 +203,9 @@ function docxText(xml) {
     .replace(/&amp;/g, '&')
 }
 
+/** Waits for a file the app writes, with the export's own budget. */
 async function waitForFile(path, timeout = 20000) {
-  const end = Date.now() + timeout
-  for (;;) {
-    try {
-      return await readFile(path)
-    } catch {
-      if (Date.now() > end) throw new Error(`${timeout} ms 内没有写出 ${path}`)
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-  }
+  return waitUntil(() => readFile(path), { timeoutMs: timeout, what: `写出 ${path}` })
 }
 
 test('论文库引用先插入，后台把 DOI 元数据补进条目和磁盘', { timeout: 90_000 }, async (t) => {
@@ -257,9 +256,15 @@ test('自动补全回来时读者已经改过这条：自动结果作废', { tim
     await page.waitForSelector('.reference-edit', { timeout: 5000 })
     await page.locator('#reference-title').fill('编辑过的题名', { timeout: 5000 })
     await page.locator('.reference-edit-actions .btn-primary').click({ timeout: 5000 })
-    await gone(page, '.reference-edit')
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
 
-    await page.waitForTimeout(2600)
+    // The autofill for this DOI is answered two seconds after the request; the
+    // assertion is that it does NOT land. The request itself is the fact that
+    // can be watched, so the test waits for the answer to have been sent and
+    // then gives the page the time it declared before reading the disk — the
+    // window is the subject, not a guess about how long a save takes.
+    await waitForRecord(app, 'slow')
+    await page.waitForTimeout(2600) // time-is-the-subject: 假服务 2 秒后才答，这之后才是「自动结果没有覆盖」可被证伪的时刻
     const references = JSON.parse(await readFile(referencesPath(app.seed.project), 'utf8'))
     assert.equal(references[0].title, '编辑过的题名', '自动补全覆盖了读者改过的题名')
     assert.equal(references[0]['container-title'], undefined, '自动补全把期刊写了回来')
@@ -298,7 +303,7 @@ test('缺字段的条目带标签，按标题查找选候选后标签消失、�
     assert.match(await page.locator('.reference-candidate').first().innerText(), /A Found Fixture/)
     await page.locator('.reference-candidate').first().click({ timeout: 5000 })
     await page.locator('.reference-edit-actions .btn-primary').click({ timeout: 5000 })
-    await gone(page, '.reference-edit')
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
 
     await page.waitForFunction(() => !document.querySelector('.we-bib-missing'), undefined, {
       timeout: 12000
@@ -348,7 +353,7 @@ test('按标题查找：Crossref 的垃圾条目被排到后面，预印本印�
     assert.equal(await page.locator('#reference-venue').inputValue(), '')
     assert.equal(await page.locator('#reference-url').inputValue(), 'https://arxiv.org/abs/1706.03762')
     await page.locator('.reference-edit-actions .btn-primary').click({ timeout: 5000 })
-    await gone(page, '.reference-edit')
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
 
     await page.waitForFunction(
       () => document.querySelector('.we-bib-item')?.textContent?.includes('Attention Is All You Need'),
@@ -383,8 +388,12 @@ test('文献编辑：Esc 丢弃，⌘Enter 保存并写进 references.json', { t
     await page.waitForSelector('.reference-edit', { timeout: 5000 })
     await page.locator('#reference-venue').fill('改过的刊名', { timeout: 5000 })
     await page.keyboard.press('Escape')
-    await gone(page, '.reference-edit')
-    await page.waitForTimeout(1200)
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
+    // Esc discarded the field; the assertion is that nothing reached the disk.
+    // A write queued by the discard would land inside the save debounce, so the
+    // debounce window is elapsed time that has to pass before the file can be
+    // read as the answer.
+    await page.waitForTimeout(1200) // time-is-the-subject: 越过自动保存的 800ms 去抖窗口，才能断言 Esc 一个字段也没写进磁盘
     const afterEscape = JSON.parse(await readFile(referencesPath(app.seed.project), 'utf8'))
     assert.equal(afterEscape[0]['container-title'], undefined, 'Esc 之后字段仍然写进了磁盘')
 
@@ -392,7 +401,7 @@ test('文献编辑：Esc 丢弃，⌘Enter 保存并写进 references.json', { t
     await page.waitForSelector('.reference-edit', { timeout: 5000 })
     await page.locator('#reference-venue').fill('期刊乙', { timeout: 5000 })
     await page.keyboard.press('Meta+Enter')
-    await gone(page, '.reference-edit')
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
     const saved = await waitForReferences(
       app.seed.project,
       (list) => list[0]?.['container-title'] === '期刊乙'
@@ -411,14 +420,17 @@ test('引用页码：正文 [1]23，⌘Z 撤回，重做后导出 .docx 带上�
     await citePaper(page, 'A Complete Fixture')
     await page.waitForSelector('.citation-run', { timeout: 10000 })
     // A person opens the sheet and types a page after the citation is on the
-    // page; the pause is what keeps the two edits in different undo groups.
-    await page.waitForTimeout(700)
+    // page; the pause is what keeps the two edits in different undo groups,
+    // because ProseMirror's history groups changes within 500 ms of each other.
+    // The grouping is the subject here: no condition in the page can be polled
+    // for "the history has now separated the two edits".
+    await page.waitForTimeout(700) // time-is-the-subject: 200ms<700ms 的石阶，让插入引用与改页码落进两个撤销组
 
     await page.locator('.citation-run').first().click({ timeout: 5000 })
     await page.waitForSelector('.citation-sheet', { timeout: 5000 })
     await page.locator('#citation-locator').fill('23', { timeout: 5000 })
     await page.keyboard.press('Enter')
-    await gone(page, '.citation-sheet')
+    await page.locator('.citation-sheet').waitFor({ state: 'detached', timeout: 5000 })
     await page.waitForFunction(
       () => document.querySelector('.citation-run')?.getAttribute('data-marker') === '[1]23',
       undefined,
@@ -515,11 +527,14 @@ test('查找中关浮层、换文稿：迟到的结果不写；再点查找只�
     await page.locator('.reference-edit-find').click({ timeout: 5000 })
     await waitForRecord(app, 'slow')
     await page.keyboard.press('Escape')
-    await gone(page, '.reference-edit')
-    await page.waitForTimeout(2400)
-    let references = JSON.parse(await readFile(referencesPath(app.seed.project), 'utf8'))
-    assert.equal(references[0].title, 'A Bare Fixture')
-    assert.equal(references[0]['container-title'], undefined)
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
+    // The fake answers two seconds after the request. The claim is that the
+    // late answer writes nothing, so the answer's own moment has to pass first:
+    // 2400 ms is past the fake's two seconds plus the save debounce.
+    await page.waitForTimeout(2400) // time-is-the-subject: 等假服务 2s 的迟到答案真的发完，才能断言它什么也没写
+    const beforeReplace = JSON.parse(await readFile(referencesPath(app.seed.project), 'utf8'))
+    assert.equal(beforeReplace[0].title, 'A Bare Fixture')
+    assert.equal(beforeReplace[0]['container-title'], undefined)
 
     // 2. Two presses: the slow one is replaced by the fast one.
     await page.locator('.we-bib-item').first().click({ timeout: 5000 })
@@ -534,19 +549,21 @@ test('查找中关浮层、换文稿：迟到的结果不写；再点查找只�
       undefined,
       { timeout: 8000 }
     )
-    await page.waitForTimeout(2400)
+    // And the slow answer is still on its way: the sheet has to keep the fast
+    // one for the rest of the window the fake declared.
+    await page.waitForTimeout(2400) // time-is-the-subject: 让被替换的那次慢查真正迟到，才能断言它没有覆盖后一次
     assert.equal(
       await page.locator('#reference-title').inputValue(),
       'A Complete Fixture',
       '迟到的慢结果覆盖了后一次查找'
     )
     await page.locator('.reference-edit-actions .btn-primary').click({ timeout: 5000 })
-    await gone(page, '.reference-edit')
-    references = await waitForReferences(
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
+    const saved = await waitForReferences(
       app.seed.project,
       (list) => list[0]?.title === 'A Complete Fixture'
     )
-    assert.equal(references[0]['container-title'], 'Journal of Fixtures')
+    assert.equal(saved[0]['container-title'], 'Journal of Fixtures')
 
     // 3. Switching manuscripts while a lookup is running cancels it.
     await page.locator('.we-bib-item').first().click({ timeout: 5000 })
@@ -554,18 +571,18 @@ test('查找中关浮层、换文稿：迟到的结果不写；再点查找只�
     await page.locator('#reference-doi').fill('10.1000/slow', { timeout: 5000 })
     await page.locator('.reference-edit-find').click({ timeout: 5000 })
     await waitForRecord(app, 'slow', 3)
-    await page.locator('.manuscript-back').click({ timeout: 5000 })
+    await act(page, 'click:page-head control=文稿')
     await page.waitForSelector('.library-sheet', { timeout: 5000 })
     await page.waitForFunction(
       () => Boolean(document.querySelector('.manuscript-row[data-manuscript-folder="第二篇"]')),
       undefined,
       { timeout: 8000 }
     )
-    await page
-      .locator('.manuscript-row[data-manuscript-folder="第二篇"] .library-main')
-      .click({ timeout: 5000 })
+    await goto(page, { kind: 'manuscript', projectId: 'p1', folder: '第二篇' })
     await page.waitForSelector('.we-prose', { timeout: 15000 })
-    await page.waitForTimeout(2400)
+    // The lookup was cancelled by the switch; the answer the fake still sends
+    // two seconds later is the thing that must not land anywhere.
+    await page.waitForTimeout(2400) // time-is-the-subject: 等被取消的那次查询的答案真的到达，才能断言切文稿后它什么也没写
     const afterSwitch = JSON.parse(await readFile(referencesPath(app.seed.project), 'utf8'))
     assert.equal(afterSwitch[0].title, 'A Complete Fixture')
   } catch (error) {
@@ -574,14 +591,18 @@ test('查找中关浮层、换文稿：迟到的结果不写；再点查找只�
   }
 })
 
-/** Waits until the fake service has seen the n-th request for one DOI. */async function waitForRecord(app, needle, count = 1, timeout = 5000) {
-  const end = Date.now() + timeout
-  for (;;) {
-    const seen = app.doi.records.filter((record) => record.path.includes(needle)).length
-    if (seen >= count) return
-    if (Date.now() > end) throw new Error(`假服务没有收到第 ${count} 次 ${needle} 请求`)
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  }
+/**
+ * Waits until the fake service has seen the n-th request for one DOI.
+ *
+ * The server's own record is the fact: it says the request left the app, which
+ * is what a cancellation or a replacement is proved against. The 50 ms poll is
+ * the default of `waitUntil`, not a claim about how long the request takes.
+ */
+async function waitForRecord(app, needle, count = 1, timeout = 5000) {
+  return waitUntil(
+    () => app.doi.records.filter((record) => record.path.includes(needle)).length >= count,
+    { timeoutMs: timeout, what: `假服务收到第 ${count} 次 ${needle} 请求` }
+  )
 }
 
 /**
@@ -652,7 +673,7 @@ test('900 宽：两个浮层都在窗口里，不被裁', { timeout: 90_000 }, a
     assert.ok(edit.x >= 0 && edit.x + edit.width <= 900, `文献浮层横向出界：${JSON.stringify(edit)}`)
     assert.ok(edit.y >= 0 && edit.y + edit.height <= 900, `文献浮层纵向出界：${JSON.stringify(edit)}`)
     await page.keyboard.press('Escape')
-    await gone(page, '.reference-edit')
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
 
     await page.locator('.citation-run').first().click({ timeout: 5000 })
     await page.waitForSelector('.citation-sheet', { timeout: 5000 })
@@ -689,7 +710,7 @@ test('参考文献截图（浅 / 深、1280 / 900）', { timeout: 180_000, skip:
           { timeout: 3000 }
         )
         .catch(() => undefined)
-      await frames(page, 2)
+      await settle(page)
       await page.screenshot({ path: join(dir, `${name}.png`), animations: 'disabled' })
     }
 
@@ -705,19 +726,19 @@ test('参考文献截图（浅 / 深、1280 / 900）', { timeout: 180_000, skip:
     )
     await shot(`reference-candidates-1280-${theme}`)
     await page.keyboard.press('Escape')
-    await gone(page, '.reference-edit')
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
 
     await page.locator('.citation-run').first().click({ timeout: 5000 })
     await page.waitForSelector('.citation-sheet', { timeout: 5000 })
     await shot(`citation-sheet-1280-${theme}`)
     await page.keyboard.press('Escape')
-    await gone(page, '.citation-sheet')
+    await page.locator('.citation-sheet').waitFor({ state: 'detached', timeout: 5000 })
 
     await page.locator('.manuscript-export').click({ timeout: 5000 })
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
     await shot(`export-missing-1280-${theme}`)
     await page.keyboard.press('Escape')
-    await gone(page, '.manuscript-export-menu')
+    await page.locator('.manuscript-export-menu').waitFor({ state: 'detached', timeout: 5000 })
 
     await page.setViewportSize({ width: 900, height: 900 })
     await page.waitForFunction(() => window.innerWidth === 900, undefined, { timeout: 10000 })
@@ -726,7 +747,7 @@ test('参考文献截图（浅 / 深、1280 / 900）', { timeout: 180_000, skip:
     await assertColumns(page)
     await shot(`reference-edit-900-${theme}`)
     await page.keyboard.press('Escape')
-    await gone(page, '.reference-edit')
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
 
     await page.locator('.citation-run').first().click({ timeout: 5000 })
     await page.waitForSelector('.citation-sheet', { timeout: 5000 })
