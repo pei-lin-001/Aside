@@ -24,7 +24,7 @@
  * per-page ledger and merged into the record's `settleMs` by
  * `scripts/debug/testHook.mjs`.
  */
-import { parseAct } from './args.mjs'
+import { parseAct, parsePlace } from './args.mjs'
 
 /** The bridge's own presence check, in the page: a string, as `evaluate` needs. */
 const BRIDGE = 'typeof window.__asideDebug === "object" && window.__asideDebug !== null'
@@ -42,10 +42,12 @@ async function bridgeCall(page, method, args = []) {
   let answer
   try {
     answer = await page.evaluate(
-      ([name, list]) => {
+      // async + await: settle/goto/act return promises, and a promise nested in
+      // the returned object serialises as `{}`; it must resolve in the page.
+      async ([name, list]) => {
         const bridge = window.__asideDebug
         if (!bridge || typeof bridge[name] !== 'function') return { missing: true }
-        return { value: bridge[name].apply(bridge, list) }
+        return { value: await bridge[name].apply(bridge, list) }
       },
       [method, args]
     )
@@ -204,11 +206,25 @@ export async function waitUntil(check, { timeoutMs = 5000, intervalMs = 50, what
 }
 
 /**
+ * A `Place` object as is, or a shorthand that needs no lookup in the seed:
+ * `settings:阅读`, `library`, `manuscripts`, `notes:all`. Places named by a
+ * title (`conversation:…`, `paper:…`) need the seed's ids; pass the object
+ * (`{ kind: 'paper', paperId }`) — the dbg CLI is what resolves titles.
+ */
+function placeOf(place) {
+  if (place && typeof place === 'object' && typeof place.kind === 'string') return place
+  const parsed = parsePlace(place)
+  if ('ref' in parsed || parsed.kind === 'projectFile')
+    throw new Error(`goto 的简写 ${place} 需要 id：传 Place 对象，例如 { kind: '${parsed.kind}', … }`)
+  return parsed
+}
+
+/**
  * `goto(page, place, state?)`: the bridge's `goto`, then the same quiet check
  * `settle` makes. Returns the `SettleResult`.
  */
 export async function goto(page, place, state) {
-  const result = await bridgeCall(page, 'goto', [place, state ?? { kind: 'rest' }])
+  const result = await bridgeCall(page, 'goto', [placeOf(place), state ?? { kind: 'rest' }])
   return checkSettled(page, result)
 }
 

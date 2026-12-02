@@ -220,6 +220,10 @@ async function goPlace(place: Place): Promise<void> {
       return goNotes(place)
     case 'settings':
       return goSettings(place)
+    default:
+      // A wrong place must fail loudly: a no-op here returns a quiet settle at
+      // the old place, and the test then measures somewhere it never meant to.
+      throw new Error(`goto: unknown place ${JSON.stringify(place)}`)
   }
 }
 
