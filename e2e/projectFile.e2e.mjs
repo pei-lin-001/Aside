@@ -210,6 +210,14 @@ test('分隔条：悬停与拖动的高亮只在分界线上，热区仍然够�
     await switchTo(page, 'proj-1')
     await openFromPopover(page, 'p1', 'notes.md')
 
+    // The right column's ceiling is the window minus the rail and the middle
+    // column's reserve (`clampWidth` in Margin.tsx). At the default 1280 with a
+    // file open the column is already at that ceiling, so a drag to widen it
+    // has nowhere to go. Give the window the room the drag is meant to use.
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 1600, undefined, { timeout: 10000 })
+    await settled(page)
+
     const grip = page.locator('.margin-grip')
     const box = await grip.boundingBox()
     assert.ok(box, '分隔条在')

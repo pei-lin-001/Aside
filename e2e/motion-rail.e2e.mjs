@@ -25,8 +25,16 @@ import { ask, frames, gone, launchApp, railRow, settled, switchTo, waitForIdle }
 
 const ANSWER = '一段回答，用来让笔记与对话列表有东西可显示。第二句稍长一些，好让页面里有可以点的位置。'
 
-/** An empty draft conversation, written straight to disk. */
-async function boot(t, { label = 'motion-rail', sessions = 4, project = false } = {}) {
+/**
+ * Seeded conversations written straight to disk. `used` gives the first one a
+ * message: 新建 only adds a row when no conversation in the same scope is blank
+ * (docs/interaction.md §4.4), so a scenario that needs the button to create
+ * something must start from one that is not empty.
+ */
+async function boot(
+  t,
+  { label = 'motion-rail', sessions = 4, project = false, used = false } = {}
+) {
   const folder = project ? await makeProjectFolder(label) : null
   if (folder) {
     await writeFile(join(folder, 'notes.md'), '# 笔记\n\n一段正文，用来打开一个文件。\n')
@@ -44,6 +52,9 @@ async function boot(t, { label = 'motion-rail', sessions = 4, project = false } 
           makeSession({
             id: `conv-${i}`,
             title: `对话 ${i}`,
+            ...(used && i === 0
+              ? { nodes: { u1: { id: 'u1', role: 'user', content: '已经问过的一句。' } } }
+              : {}),
             ...(folder && i === 0 ? { projectId: 'p1' } : {})
           })
         )
@@ -371,7 +382,13 @@ test('减少动态效果：左栏、设置、笔记都不位移，只有不透�
 })
 
 test('减少动态效果：新增的对话只是出现，不升起', async (t) => {
-  const { app, page } = await boot(t, { label: 'motion-rail-calm-2', sessions: 1 })
+  // The seeded conversation has been used, so 新建 really creates a row instead
+  // of switching back to it: an empty one would be reused (interaction.md §4.4).
+  const { app, page } = await boot(t, {
+    label: 'motion-rail-calm-2',
+    sessions: 1,
+    used: true
+  })
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const before = await page.locator('.rail-item').count()
   await page.locator('.rail-new').click()
