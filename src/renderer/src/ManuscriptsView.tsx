@@ -10,7 +10,7 @@ import { relativeStamp } from '../../shared/notes'
 import { askConfirm } from './Confirm'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
-import { rowMeta } from './manuscriptList'
+import { duplicateTitles, rowMeta, rowStamp } from './manuscriptList'
 import { MOTION } from './motion'
 import { useHeld } from './pop'
 import { Presence } from './Presence'
@@ -60,6 +60,9 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
     () => filterManuscripts(rows, resolveManuscriptFilter(filter, projects.map((p) => p.id))),
     [rows, filter, projects]
   )
+  // Two drafts from one file have one title: those rows show the clock instead
+  // of `刚刚`, so the one just imported can be told from the one before it.
+  const duplicates = useMemo(() => duplicateTitles(shown), [shown])
 
   // Projects change while the view is open (the rail adds and removes them);
   // asking the store for the resolved filter keeps the two in step.
@@ -121,11 +124,11 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
           {/* import & history */}
           <button
             type="button"
-            className="btn btn-secondary manuscript-import-button"
+            className="btn btn-quiet manuscript-import-button"
             onClick={() => void pickAndImportDraft()}
             disabled={Boolean(importing) || projects.length === 0}
           >
-            {importing ? <Spinner label="正在导入" /> : <Icon name="book" size="sm" />}
+            {importing ? <Spinner label="正在导入" /> : <Icon name="file-plus" size="sm" />}
             导入 Word
           </button>
           {/* import & history end */}
@@ -201,6 +204,9 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
                           <Icon name="book" size="sm" />
                         )}
                         {importing.fileName}
+                        {importRowText(importing).state === 'running' ? (
+                          <span className="manuscript-importing-state">正在读取</span>
+                        ) : null}
                       </span>
                       <span className="manuscript-importing-reason">
                         {importRowText(importing).state === 'failed'
@@ -240,7 +246,7 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
                       <span className="library-paper-title">{row.title}</span>
                     </button>
                     <span className="library-projects manuscript-meta">
-                      {rowMeta(row, projectName(row.projectId), relativeStamp(row.updatedAt, now))}
+                      {rowMeta(row, projectName(row.projectId), rowStamp(row, duplicates, relativeStamp(row.updatedAt, now)))}
                     </span>
                     <span className="library-row-acts">
                       <button

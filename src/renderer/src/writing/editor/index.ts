@@ -62,11 +62,14 @@ import {
   type PendingSuggestion,
   type SuggestionOptions,
   currentHeading,
+  endingWithParagraph,
   hasToc,
   insertToc,
   setHeadingNumbered,
+  manualNumberingPlugin,
   setTitle,
-  titleNode
+  titleNode,
+  trailingParagraphPlugin
 } from './commands.ts'
 import { suggestionHistoryPlugin } from './history.ts'
 import { base, manuscriptInputRules, manuscriptKeymap } from './keymap.ts'
@@ -140,7 +143,10 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   options.mount.replaceChildren(root)
 
   const state = EditorState.create({
-    doc: options.manuscript.doc,
+    // A page always ends where a caret can stand: a document whose last block
+    // is a table (or a figure, or an equation) gets the empty paragraph every
+    // word processor keeps there, so clicking below it works.
+    doc: endingWithParagraph(options.manuscript.doc, schema),
     plugins: [
       // Input rules first: `# ` has to become a heading before Enter splits it.
       manuscriptInputRules(schema),
@@ -157,6 +163,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       numberingPlugin(),
       decorationsPlugin(() => references),
       headingIdsPlugin(),
+      // A heading the author numbered by hand keeps its own number and no other.
+      manualNumberingPlugin(),
+      trailingParagraphPlugin(schema),
       recordingPlugin({ on: false, author: '模型', time: new Date().toISOString() })
     ]
   })
@@ -171,7 +180,11 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       if (destroyed) return
       view.updateState(view.state.apply(transaction))
       if (transaction.docChanged) options.onChange({ doc: view.state.doc, references })
-      refresh()
+      // Only what a keystroke can change is rebuilt for one: the bibliography
+      // and the review list are documents of their own, and re-creating them on
+      // every caret move is the largest avoidable cost of typing in a long
+      // manuscript.
+      refresh(transaction.docChanged)
     },
     attributes: { class: 'we-prose', spellcheck: 'false', role: 'textbox', 'aria-multiline': 'true' },
     // A property, not a DOM listener the view owns: the bubble is the editor's
@@ -286,7 +299,18 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   }
 
   // --- chrome --------------------------------------------------------------
-  function refresh(): void {
+  /** What the review list was last told, so an unchanged set costs nothing. */
+  let reviewed: string | null = null
+
+  /**
+   * Brings the editor's chrome in step with the document and the caret.
+   *
+   * `derived` marks the work that can only differ when the *text* changed: the
+   * review list and the bibliography under the sheet. A selection-only
+   * transaction (arrow keys, a click, a word selected to rewrite) still needs
+   * the bar, the heading numbers and the suggestion popover, and nothing else.
+   */
+  function refresh(derived = true): void {
     if (destroyed) return
     const pending = pendingSuggestions(view.state.doc)
     bar.setState({
@@ -309,8 +333,15 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     })
     bar.setTableVisible(inTable(view.state))
     for (const render of tocRenders) render()
-    review.render(pending)
     updateBubble(pending)
+    if (!derived) return
+    // Only when the list it draws actually changed: typing next to a suggestion
+    // leaves it identical, and rebuilding a card per character is churn.
+    const key = pending.map((item) => `${item.id}\u0000${item.deleted}\u0000${item.inserted}`).join('\u0001')
+    if (key !== reviewed || reviewed === null) {
+      reviewed = key
+      review.render(pending)
+    }
     renderBib()
   }
 
@@ -483,10 +514,20 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   // --- references ----------------------------------------------------------
   async function insertReference(): Promise<void> {
     if (!options.pickReference) return
+    // The selection the reader means is the one they had when they pressed the
+    // button. The picker is a dialog: its search field takes the keyboard, and
+    // whatever the editor's selection does while it is open must not move where
+    // the citation lands.
+    const span = { from: view.state.selection.from, to: view.state.selection.to }
     const reference = await options.pickReference()
     if (!reference || destroyed) return
     if (!references.some((item) => item.id === reference.id)) references = [...references, reference]
-    apply(insertCitation(view.state, [reference.id]))
+    const current = view.state
+    const size = current.doc.content.size
+    const from = Math.min(span.from, size)
+    const to = Math.min(Math.max(span.to, from), size)
+    const aimed = current.apply(current.tr.setSelection(TextSelection.create(current.doc, from, to)))
+    apply(insertCitation(aimed, [reference.id]))
     // The marker numbers depend on which references exist, so the decorations
     // are told to rebuild even though only the document changed here.
     view.dispatch(view.state.tr.setMeta(decorationsKey, 'refresh'))
@@ -701,7 +742,22 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   view.dispatch(view.state.tr.setSelection(TextSelection.atStart(view.state.doc)))
   view.focus()
 
+  /**
+   * The number of suggestions the document is holding.
+   *
+   * The 审阅 badge, the review list and the chip over the passage must print one
+   * number, and the document is the only place that number lives: a chip that
+   * counts what a reply *wrote* keeps saying "4 处建议" after three of them were
+   * accepted. `land()` applies its batch before it returns, so the number is
+   * already the post-landing one when the caller asks right after it.
+   */
+  const pendingSuggestionCount = (): number => pendingSuggestions(view.state.doc).length
+
   return {
+    pendingSuggestionCount,
+    // The list the toolbar button owns, for the export menu's 先审阅: one list at
+    // one place, reached from two doors.
+    openReview: () => bar.openReview(),
     destroy,
     focus: () => view.focus(),
     getManuscript: (): Manuscript => ({ doc: view.state.doc, references }),

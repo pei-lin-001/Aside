@@ -92,6 +92,7 @@ function chipAt(
 
 export function ManuscriptActions({
   mount,
+  band,
   editor,
   projectId,
   folder,
@@ -99,6 +100,14 @@ export function ManuscriptActions({
 }: {
   /** The editor's own element: the layer watches selections inside it. */
   mount: HTMLElement | null
+  /**
+   * The row's place in the page: above the editor, below the head.
+   *
+   * It has to be in the flow rather than floating over the sheet — a request,
+   * a count or a failure that sits over the passage is the one thing this layer
+   * must not do. `null` until the page's head has mounted.
+   */
+  band: HTMLElement | null
   /** The current editor; null while the manuscript is being read or rebuilt. */
   editor: WritingEditor | null
   projectId: string
@@ -120,9 +129,6 @@ export function ManuscriptActions({
   const [run, setRun] = useState<Run | null>(null)
   const runRef = useRef<Run | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
-  const barRef = useRef<HTMLDivElement | null>(null)
-  /** The row's own width, measured: its left edge is chosen to keep it inside. */
-  const [barWidth, setBarWidth] = useState(0)
   /**
    * True while a surface of this layer owns the selection: the request row has
    * the keyboard and ProseMirror has let go of it, so the browser's selection is
@@ -176,20 +182,31 @@ export function ManuscriptActions({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision, editor, remember])
 
-  // The row is wider than a chip, so its x is decided from its measured width:
-  // centred under the passage, never past either edge of the window.
+  // The row is in the flow of the page now, so it takes room instead of a
+  // place: when it appears or leaves, the editor's viewport starts that much
+  // lower, and every pixel the page gains is given back by scrolling by the
+  // same amount — in the same frame, before paint, or the passage the reader is
+  // looking at would jump. `scroll-behavior: smooth` is the editor's own; it has
+  // to stand aside for that one assignment or the compensation animates too.
   useLayoutEffect(() => {
-    if (!asking) return
-    setBarWidth(barRef.current?.offsetWidth ?? 0)
-  }, [asking])
-
-  // The row grows left from the passage's right edge: it stays on the sheet the
-  // reader is writing on, instead of running off it towards the conversation.
-  const barLeft = ((): number => {
-    const edge = pickAt?.right ?? pickAt?.x ?? 0
-    if (!barWidth) return Math.max(16, edge - 460)
-    return Math.max(16, Math.min(edge - barWidth, window.innerWidth - barWidth - 16))
-  })()
+    const scroller = mount?.querySelector<HTMLElement>('.we-scroll')
+    if (!band || !scroller) return
+    let last = band.offsetHeight
+    const observer = new ResizeObserver(() => {
+      const height = band.offsetHeight
+      const delta = height - last
+      if (!delta) return
+      last = height
+      const behavior = scroller.style.scrollBehavior
+      scroller.style.scrollBehavior = 'auto'
+      scroller.scrollTop += delta
+      scroller.style.scrollBehavior = behavior
+    })
+    observer.observe(band)
+    return () => observer.disconnect()
+    // `editor` is a dependency because the scroller inside `mount` does not
+    // exist until the editor has been built into it.
+  }, [band, mount, editor])
 
   // A count is read once. It leaves by itself, so 处建议 never becomes furniture
   // over the text; a failure stays, because it is the only place 重试 exists.
@@ -205,6 +222,17 @@ export function ManuscriptActions({
     window.api.writing.cancelRewrite(current.requestId)
     remember(null)
   }, [remember])
+
+  // The page is gone (a comparison, a switch): the row goes with it, and a
+  // request in flight is cancelled rather than landing on a document nobody is
+  // looking at.
+  useEffect(() => {
+    if (editor) return
+    setAsking(false)
+    setInstruction('')
+    cancel()
+    remember(null)
+  }, [editor, cancel, remember])
 
   // A press outside the request row closes it. Not `onBlur`: pressing a preset
   // moves focus to that button, and a blur-driven close would unmount the row
@@ -388,7 +416,13 @@ export function ManuscriptActions({
       remember({ ...current, phase: 'done', message: '没有要改的地方', at: current.at })
       return
     }
-    const count = editor.land(steps)
+    // `land` returns what it wrote, which is the count until the editor can count
+    // the document itself; when it can, its number is the one the 审阅 badge
+    // shows, and the two must agree.
+    const written = editor.land(steps)
+    const handle = editor as WritingEditor & { pendingSuggestionCount?: () => number }
+    const count =
+      typeof handle.pendingSuggestionCount === 'function' ? handle.pendingSuggestionCount() : written
     const left = parsed.warnings.length
     remember({
       ...current,
@@ -410,7 +444,7 @@ export function ManuscriptActions({
     <>
       {createPortal(
         <PickChip open={Boolean(pick) && !asking && !run} at={pickAt}>
-          <div className="pick-acts">
+          <div className="pick-acts write-acts">
             <button
               type="button"
               className="fork-pick quote-pick"
@@ -436,84 +470,105 @@ export function ManuscriptActions({
         document.body
       )}
 
-      {createPortal(
-        <Presence
-          open={asking}
-          kind="pop"
-          ref={barRef}
-          className="rewrite-bar"
-          initial
-          // Above the passage, not below it: the row is the surface the reader
-          // types in, and the lines under a selection are the ones still to read.
-          style={{ left: barLeft, top: Math.max(8, (pickAt?.top ?? 0) - 46) }}
-        >
-          {PRESETS.map((preset) => (
-            <button
-              key={preset.label}
-              type="button"
-              className="rewrite-preset"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => start(preset.instruction)}
-            >
-              {preset.label}
-            </button>
-          ))}
-          <input
-            ref={inputRef}
-            className="rewrite-input"
-            value={instruction}
-            placeholder="改写要求"
-            aria-label="改写要求"
-            onChange={(event) => setInstruction(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-              event.preventDefault()
-              const text = instruction.trim()
-              if (text) start(text)
-            }}
-          />
-        </Presence>,
-        document.body
-      )}
-
-      {createPortal(
-        <PickChip open={Boolean(run) && (run?.phase !== 'failed' || Boolean(run.at))} at={run?.at ?? pickAt}>
-          {/* Grown left from the passage's right edge: a message and its 重试
-              must not run off the sheet towards the conversation. */}
-          <div className="rewrite-status-row">
-            {run?.phase === 'running' ? (
-              <button type="button" className="fork-pick rewrite-run" onClick={cancel}>
-                <Spinner label="改写中" /> 改写中
-              </button>
-            ) : run?.phase === 'failed' ? (
-              <>
-                <span className="rewrite-state is-failed">{run.message}</span>
-                <button
-                  type="button"
-                  className="fork-pick quote-pick"
-                  onClick={() => {
-                    if (!editor) return
-                    remember(null)
-                    void rewrite({
-                      anchor: run.anchor,
-                      text: run.text,
-                      instruction: run.instruction,
-                      at: run.at
-                    })
+      {/* One row for the request and every state of it, in the page's band: the
+          reader asks, waits and reads the answer in the same place, and that
+          place never sits on the passage it is about. */}
+      {band
+        ? createPortal(
+            <div className="we-actions">
+              <Presence open={asking} kind="pop" className="we-actions-row rewrite-bar" initial>
+                {PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className="rewrite-preset"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => start(preset.instruction)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+                <input
+                  ref={inputRef}
+                  className="rewrite-input"
+                  value={instruction}
+                  placeholder="改写要求"
+                  aria-label="改写要求"
+                  onChange={(event) => setInstruction(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                    event.preventDefault()
+                    const text = instruction.trim()
+                    if (text) start(text)
                   }}
-                >
-                  重试
-                </button>
-              </>
-            ) : run ? (
-              <button type="button" className="rewrite-state" onClick={() => remember(null)}>
-                {run.message}
-              </button>
-            ) : null}
-          </div>
-        </PickChip>,
-        document.body
-      )}
+                />
+              </Presence>
+              <Presence open={Boolean(run)} kind="pop" className="we-actions-row" initial>
+                {/* The same anchor the chips use, placed in the band instead of at
+                    the passage: the state belongs to the selection, and every
+                    selector that finds a chip under a selection still finds it. */}
+                <div className="chip-anchor chip-inline">
+                  <div className="rewrite-status-row">
+                    {run?.phase === 'running' ? (
+                      <>
+                        {/* The ring is the sign that work is happening; the text
+                            names it. It stays a state, not a button — 取消 is
+                            the action beside it. */}
+                        <span className="rewrite-state">
+                          <Spinner />
+                          {run.message}
+                        </span>
+                        <button type="button" className="fork-pick rewrite-run" onClick={cancel}>
+                          取消
+                        </button>
+                      </>
+                    ) : run?.phase === 'failed' ? (
+                      <>
+                        <span className="rewrite-state is-failed">{run.message}</span>
+                        <button
+                          type="button"
+                          className="fork-pick quote-pick"
+                          onClick={() => {
+                            if (!editor) return
+                            remember(null)
+                            void rewrite({
+                              anchor: run.anchor,
+                              text: run.text,
+                              instruction: run.instruction,
+                              at: run.at
+                            })
+                          }}
+                        >
+                          重试
+                        </button>
+                      </>
+                    ) : run ? (
+                      <>
+                        <span className="rewrite-state">{run.message}</span>
+                        {/* A count is not a place: 定位 takes the reader to the
+                            first suggestion, and the row steps aside. */}
+                        <button
+                          type="button"
+                          className="fork-pick"
+                          onClick={() => {
+                            const found = editor
+                              ? resolveAnchor(editor.getManuscript().doc, run.anchor)
+                              : null
+                            if (editor && found) editor.seek(found.from, found.to)
+                            remember(null)
+                          }}
+                        >
+                          定位
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              </Presence>
+            </div>,
+            band
+          )
+        : null}
     </>
   )
 }

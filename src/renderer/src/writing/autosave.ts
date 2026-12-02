@@ -49,16 +49,32 @@ export class Autosave<T = unknown> {
   /** One write at a time: a second save while one is in flight waits for it. */
   private writing: Promise<void> | null = null
   private disposed = false
+  /**
+   * The state the head was last told, so a repeat costs nothing.
+   *
+   * `change` announces 保存中 on every keystroke, which is already the state the
+   * head is showing. Each announcement is a store write, and a store write asks
+   * every subscribed component in the window — including the conversation
+   * beside the sheet — for its new value. One per save, not one per character.
+   */
+  private announced: SaveState['state'] | null = null
 
   constructor(hooks: AutosaveHooks<T>) {
     this.hooks = hooks
+  }
+
+  /** Announces a state, once: the head already showing it has nothing to redraw. */
+  private announce(state: SaveState): void {
+    if (this.announced === state.state) return
+    this.announced = state.state
+    this.hooks.onState(state)
   }
 
   /** The editor changed; the manuscript is written once the typing stops. */
   change(payload: T): void {
     if (this.disposed) return
     this.pending = payload
-    this.hooks.onState({ state: 'saving' })
+    this.announce({ state: 'saving' })
     if (this.timer !== null) clearTimeout(this.timer)
     this.timer = setTimeout(() => {
       this.timer = null
@@ -103,7 +119,7 @@ export class Autosave<T = unknown> {
     const payload = this.pending
     if (payload === null) return
     this.pending = null
-    this.hooks.onState({ state: 'saving' })
+    this.announce({ state: 'saving' })
     const operation = this.hooks
       .save(payload)
       .then(() => undefined)
@@ -111,7 +127,7 @@ export class Autosave<T = unknown> {
         // The manuscript goes back into the queue: a flush on the way out
         // retries it, and the head offers the retry button in the meantime.
         this.pending ??= payload
-        this.hooks.onState({
+        this.announce({
           state: 'failed',
           message: error instanceof Error ? error.message : String(error)
         })
@@ -125,7 +141,7 @@ export class Autosave<T = unknown> {
     } finally {
       if (this.writing === operation) this.writing = null
     }
-    if (this.pending === null) this.hooks.onState({ state: 'idle' })
+    if (this.pending === null) this.announce({ state: 'idle' })
   }
 }
 

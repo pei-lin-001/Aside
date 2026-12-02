@@ -25,6 +25,7 @@ import type {
   ManuscriptSnapshotReason
 } from '../../../shared/types'
 import { diffManuscripts, diffText, type BlockChange, type TextChange } from '../../../shared/writing/diff'
+import { numberDocument, type Numbering } from '../../../shared/writing/schema/numbering'
 import { manuscriptSchema } from '../../../shared/writing/schema/schema'
 import { useDismiss } from '../dismiss'
 import { Icon } from '../icons/Icon'
@@ -191,10 +192,18 @@ export function HistoryCompare({
   onRestore: () => void
   onBack: () => void
 }) {
-  const changes = useMemo(
-    () => diffManuscripts(toManuscript(current), toManuscript(version)),
-    [current, version]
+  const later = useMemo(() => toManuscript(version), [version])
+  const changes = useMemo(() => diffManuscripts(toManuscript(current), later), [current, later])
+  // The same walk the editor draws its numbers from: the comparison is another
+  // reading of the same page, so a heading carries the number it has there.
+  const numbering = useMemo(
+    () =>
+      numberDocument(later.doc, {
+        headingNumbering: later.doc.attrs?.headingNumbering !== false
+      }),
+    [later]
   )
+  const toc = useMemo(() => tocEntries(later.doc, numbering), [later, numbering])
   const back = useRef<HTMLButtonElement | null>(null)
 
   // The comparison replaces the page, so it takes Esc itself; the panel it was
@@ -250,7 +259,14 @@ export function HistoryCompare({
             <div className="we-prose history-prose" aria-readonly="true">
               {changes.length === 0 ? <p className="history-same">无变化</p> : null}
               {changes.map((change, index) => (
-                <CompareBlock key={index} change={change} before={current} after={version} />
+                <CompareBlock
+                  key={index}
+                  change={change}
+                  before={current}
+                  after={version}
+                  numbering={numbering}
+                  toc={toc}
+                />
               ))}
             </div>
           </div>
@@ -264,11 +280,15 @@ export function HistoryCompare({
 function CompareBlock({
   change,
   before,
-  after
+  after,
+  numbering,
+  toc
 }: {
   change: BlockChange
   before: ManuscriptSnapshotContent
   after: ManuscriptSnapshotContent
+  numbering: Numbering
+  toc: TocEntry[]
 }) {
   // A changed block is the one case that needs the second level: its words are
   // diffed so the reader sees the sentence that moved, not the whole paragraph
@@ -288,7 +308,7 @@ function CompareBlock({
   const kind = change.kind === 'added' ? 'added' : change.kind === 'removed' ? 'removed' : undefined
   const node =
     change.kind === 'added' ? blockAt(after, change.after) : blockAt(before, change.before)
-  if (node) return <BlockNode node={node} kind={kind} />
+  if (node) return <BlockNode node={node} kind={kind} numbering={numbering} toc={toc} />
   return null
 }
 
@@ -298,18 +318,82 @@ function opClass(op: TextChange): string {
   return 'history-eq'
 }
 
+interface TocEntry {
+  level: number
+  /** The heading's words with its number in front, as the manuscript's list has it. */
+  text: string
+}
+
+/** The contents a `toc` block stands for, read from the version being shown. */
+function tocEntries(doc: PMNode, numbering: Numbering): TocEntry[] {
+  const entries: TocEntry[] = []
+  doc.forEach((block) => {
+    if (block.type.name !== 'heading') return
+    const number = numbering.objects.get(String(block.attrs.id ?? ''))?.number ?? ''
+    entries.push({
+      level: Math.max(1, Number(block.attrs.level ?? 1)),
+      // An unnumbered heading (摘要, 致谢) is still a section: its words, no number.
+      text: number ? `${number}\u3000${block.textContent}` : block.textContent
+    })
+  })
+  return entries
+}
+
 /**
  * A whole block the comparison shows as is, with the shape it had: a heading
- * keeps its level, a list stays a list. A block that never had text (an empty
- * paragraph, a bare formula) draws nothing rather than an empty line.
+ * keeps its level, a list stays a list, the title is the title and the contents
+ * are the contents. A block that never had text (an empty paragraph, a bare
+ * formula) draws nothing rather than an empty line.
  */
-function BlockNode({ node, kind }: { node: PMNode; kind?: 'added' | 'removed' }) {
+function BlockNode({
+  node,
+  kind,
+  numbering,
+  toc
+}: {
+  node: PMNode
+  kind?: 'added' | 'removed'
+  numbering: Numbering
+  toc: TocEntry[]
+}) {
   const cls = kind === 'added' ? 'history-block-ins' : kind === 'removed' ? 'history-block-del' : ''
   const name = node.type.name
+  // The title and the contents are blocks of the page, not paragraphs of it:
+  // the comparison draws them the way the manuscript does, so a reader flipping
+  // between the two is not looking at two different papers.
+  if (name === 'title') return <h1 className="manuscript-title">{node.textContent}</h1>
+  if (name === 'toc') {
+    return (
+      <div className={`toc-atom ${cls}`.trim()}>
+        <div className="toc-label">目录</div>
+        {toc.length ? (
+          <ol className="toc-list">
+            {toc.map((entry, index) => (
+              <li
+                key={index}
+                className="toc-entry"
+                style={{ '--toc-level': String(entry.level) } as React.CSSProperties}
+              >
+                {entry.text}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <div className="toc-empty">暂无标题</div>
+        )}
+      </div>
+    )
+  }
   if (name === 'heading') {
     const level = Math.min(Math.max(Number(node.attrs.level) || 1, 1), 3)
     const Tag = `h${level + 1}` as 'h2'
-    return <Tag className={cls}>{node.textContent}</Tag>
+    const number = numbering.objects.get(String(node.attrs.id ?? ''))?.number ?? ''
+    const dataNumber = node.attrs.numbered === false || !number ? undefined : number
+    return (
+      <Tag className={cls} data-number={dataNumber}>
+        {node.textContent}
+      </Tag>
+    )
   }
   if (name === 'bullet_list' || name === 'ordered_list') {
     const Tag = name === 'bullet_list' ? 'ul' : 'ol'

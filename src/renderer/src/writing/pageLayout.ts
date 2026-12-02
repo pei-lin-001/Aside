@@ -45,6 +45,21 @@ export function sheetSideMargin(): string {
   return `clamp(${MIN_SIDE_MARGIN_PX}px, calc((min(100%, var(--sheet-w)) - var(--sheet-text)) / 2), var(--sheet-margin))`
 }
 
+/**
+ * The narrowest sheet that is still a page.
+ *
+ * The printed measure is 16 cm, which a window column cannot always hold beside
+ * a rail and a conversation. Below that the side margins give way first, and this
+ * is where they stop being a page at all: the sheet's own floor, which the
+ * window's other columns have to leave room for. The right column's clamp
+ * reserves it (`Margin.tsx`); only a window too narrow for every column gets a
+ * narrower sheet.
+ */
+export const MIN_SHEET_PX = 400
+
+/** The scroller's padding around the sheet at its widest; reserved with it. */
+export const SHEET_SIDE_PX = 28
+
 const PX_PER_CM = 96 / 2.54
 
 /**

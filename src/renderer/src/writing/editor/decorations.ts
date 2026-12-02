@@ -259,9 +259,11 @@ export function decorationsPlugin(getReferences: () => Reference[], options: Dec
       apply(tr, previous, _old, newState) {
         // `references` can change without a transaction (the library picker
         // returns while the document is untouched), so the plugin also
-        // recomputes when the caller says so.
+        // recomputes when the caller says so. A selection change alone cannot
+        // change a decoration — none of them reads the selection — so moving the
+        // caret through a long document no longer walks it.
         const forced = tr.getMeta(decorationsKey) === 'refresh'
-        if (!tr.docChanged && !tr.selectionSet && !forced) return previous
+        if (!tr.docChanged && !forced) return previous
         return buildDecorations(newState, getReferences(), options)
       }
     },
@@ -393,6 +395,8 @@ export function tocNodeView(register: (render: () => void) => () => void) {
     const dom = document.createElement('div')
     dom.className = 'toc-atom'
     dom.contentEditable = 'false'
+    /** The list as last drawn; typing in a paragraph cannot change it. */
+    let drawn = ''
     const render = (): void => {
       const state = view.state
       const numbering = numberingOf(state)
@@ -407,6 +411,12 @@ export function tocNodeView(register: (render: () => void) => () => void) {
         entries.push({ level: Number(block.attrs.level ?? 1), text: block.textContent })
         if (number) entries[entries.length - 1].text = `${number}\u3000${entries[entries.length - 1].text}`
       })
+      // The editor calls this on every transaction, and every keystroke in the
+      // body rebuilds a list that did not change: one comparison instead of
+      // twenty-four new elements, per character typed.
+      const signature = `${en}\u0002${entries.map((entry) => `${entry.level}\u0000${entry.text}`).join('\u0001')}`
+      if (signature === drawn) return
+      drawn = signature
       const label = document.createElement('div')
       label.className = 'toc-label'
       label.textContent = en ? 'Contents' : '目录'

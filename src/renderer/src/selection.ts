@@ -116,8 +116,11 @@ function hide(how: 'dismiss' | 'quiet' = 'quiet') {
     cancelAnimationFrame(pending)
     pending = null
   }
-  if (how === 'dismiss') gate = pickHidden(gate, markOf(selectedRange()))
+  // Nothing on screen means nothing to dismiss: reading the selection to learn
+  // which passage it stood on (`toString()`, a forced layout) would be paid on
+  // every press on a page with no chip up.
   if (!showing) return
+  if (how === 'dismiss') gate = pickHidden(gate, markOf(selectedRange()))
   showing.show(null)
   showing = null
 }

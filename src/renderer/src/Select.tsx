@@ -30,8 +30,16 @@ interface Props {
    * collapses (a bare chevron would say nothing).
    */
   icon?: ReactNode
+  /**
+   * One character for the narrowest composer, where the word does not fit and
+   * the glyph no longer says which control it is: 主 for 主思考, 默 for 默认.
+   * Shown in place of the icon, never beside it.
+   */
+  initial?: string
   /** The hover name; the aria-label stays the control's own name. */
   title?: string
+  /** The same name through the app's own hover tips, instead of the system's. */
+  name?: string
 }
 
 interface Anchor {
@@ -89,7 +97,9 @@ export function Select({
   variant = 'field',
   searchable = false,
   icon,
-  title
+  initial,
+  title,
+  name
 }: Props) {
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -214,6 +224,7 @@ export function Select({
         aria-expanded={open}
         aria-label={ariaLabel}
         {...(title ? { title } : {})}
+        {...(name ? { 'data-name': name } : {})}
         // One click, both halves: an open popup closes, a closed one opens. The
         // press that preceded it was inside the trigger, so nothing closed it
         // first and this click is the only thing that changes the state.
@@ -229,6 +240,12 @@ export function Select({
             {icon}
           </span>
         )}
+        {initial ? (
+          /* Drawn by CSS from the attribute: the button's own text stays empty,
+             so a character here cannot be mistaken for the control's label by a
+             screen reader or by the page's text. */
+          <span className="select-initial" aria-hidden="true" data-initial={initial} />
+        ) : null}
         <SelectValue label={selected?.label ?? '—'} />
         <Icon name="chevron" size="sm" className="select-chevron" />
       </button>

@@ -35,7 +35,7 @@ export async function importDocx(data: Uint8Array, options: DocxImportOptions = 
   const documentXml = partXml(pkg, 'word/document.xml')
   const root = documentXml?.documentElement
   const body = root ? kid(root, NS.w, 'body') : null
-  if (!body) throw new Error('无法读取这个 .docx 文件：找不到正文（word/document.xml 里没有 w:body）。')
+  if (!body) throw new Error('文档里没有正文')
 
   const state = createState({
     pkg,

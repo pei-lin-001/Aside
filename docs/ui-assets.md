@@ -176,6 +176,37 @@
 
 截图（浅 / 深）：`/tmp/aside-e2e/shots/io/` 下的 `manuscripts-import-*.png`、`manuscripts-importing-*.png`、`manuscripts-import-error-*.png`、`history-panel-*.png`、`history-compare-*.png`。
 
+## 七之四、写作界面打磨（2026-12-02）
+
+这一轮只动写作相关的那几块：一份文稿的页眉、工具条、纸面与目录，选区的 `改写` / `问` 与改写的每个状态，版本比较页，文稿列表的导入行，输入框的三个选择器与未配置模型的状态，设置里「未填 Key」。规则按 Apple HIG 与 `design.md`：同心圆角、网格间距、只动 `motion.md` 清单里的动效、只用现有令牌（没有新增变量）。
+
+- **一条左边缘**：工具条、页眉、操作带、比较页页眉和纸上的正文共用同一条左右边。实现上不用 `--sheet-pad` 直接当 `padding`——这个令牌里的 `100%` 会按元素的包含块（中栏）算，而纸面按自己的宽度算，两者差一条滚动条的宽度；工具条、操作带和比较页页眉改成从自己的宽度重写同一条 `clamp()`（`editor.css` 的 `.we-bar`，`styles.css` 的 `.we-actions`、`.history-compare-bar`）。工具条右侧的 12px 只算宽度预算：控件是从左排满的，右边从不贴字。
+- **页眉窄宽**：`.manuscript-head` 是容器查询的容器；≤620px 时 `历史` / `导出` 只剩图标（`aria-label` + `title` 带着名字），`已保存` 收成一个 6px 的点（`title` 与无障碍名保留），标题最小 56px，不再被挤成 0 宽。页眉、工具条、纸面都加进 `min-width: 0` 的链条，纸面另有 `max-width: 100%`：宽表格在纸内横向滚，纸不再被撑出栏外。
+- **目录**：从灰底卡片改成纸排——无底色、无圆角，宋体、与正文同一套行距，标题行 `目录` 用小号黑体 `--ink-3`；选中时只加一层 `--accent-wash`。
+- **样式菜单**：在标题行时行上的标签仍是 `标题`；文稿标题这一项只在它能生效时出现（在标题行上它以行上的标签表示，不再作为一项菜单）。
+- **`更多`菜单**：每一段前面有分组名 `样式 / 格式 / 结构 / 插入 / 审阅 / 表格`（同一类只出现一次）；工具条从 4px 间距收到 2px，分组分隔线两侧各收 1px，窄栏时最后那组不再无谓地折进菜单；折起的组要回行上时需要多 16px 的余量（`FOLD_SLACK`），徽标或禁用态不会让一个控件在行上与菜单之间反复跳。
+- **浮层**：工具条的三套浮层（样式、更多、审阅、引用）入场从按钮的位置长出来（`--origin-x/y`），`--motion-pop-in` + 弹簧；面板仍是 `--paper-raise` + `--shadow-pop` + `--r-md`。
+- **选区与改写操作带**：`改写` / `问` 是纸面 chip（不再是实底朱红；`问` 带引号图标）。点 `改写` 之后，请求行与它的每个状态（`改写中 取消`、`N 处建议 定位`、`改写失败 重试`）都在页眉与工具条之间的**操作带**里（`.we-actions`），不再浮在选段上：任何宽度下都不盖住一行字。操作带占用编辑器视口的高度，编辑器在同一个 `ResizeObserver` 回调里按同样的像素补偿 `scrollTop`（`scroll-behavior` 让开一帧），所以被选中的那一段在打开、关闭时都不动（e2e 断言 ≤2px）。窄栏时预设一行、输入框另占一行。
+- **建议样式**：插入的下划线从 1px/45% 加到 1.5px/55%：纸上的 12pt 汉字下面，1px 的线读成了作者自己画的下划线。
+- **比较页**：标题用编辑器的 `.manuscript-title`（宋体 20pt/700 居中），章节编号来自 `numberDocument`（`data-number`，`摘要` 这类 `numbered:false` 的不带），目录按新的纸排样式渲染，整页淡入 0.16s；页眉与正文同一列，`恢复此版本` 与 `导出` 同一右沿。块间距不再有比较页自己的一套（原先把段、标题、列表压到 `0 0 0.55em`）：`.history-prose` 上的那组覆盖删掉，段 `0.55em`、标题 `1.5em`、列表 `0.5em` / 项 `0.2em` 全部来自 `.we-prose` 的同一套规则（e2e 在编辑器与比较页各量一次，差 ≤0.5px）。
+- **文稿列表**：`导入 Word` 降一级（`btn-quiet` + `file-plus`，最小宽 114px，转圈时不跳）；导入中那一行左侧 2px 的 `--accent` 竖边、文件名后 `正在读取`；失败那一行换成 `--danger` 竖边，重试/关闭仍在原处；拖放时纸的边缘亮起一层 `--accent` 40% 的环并把阴影加深一档（原来只深一档底色，等于看不出）；同一标题出现两次时，行的末段从相对时间换成 `HH:mm`（`duplicateTitles` / `rowStamp`，`tests/manuscriptList.test.mjs`）。
+- **输入框**：没有可用的模型时不再拿一块「未配置模型 / 去设置」顶掉发送盘——发送位置没有可按的东西，状态和它的门放在输入框下面那一行（`.stats-line.composer-unready`，与用量行互斥）；窄栏（≤400px）三个选择器各显示一个汉字（`主` / `默` / `只`…，`select-initial` 用 `::after` 画，按钮文字保持为空），26×26、`--r-sm`，悬停名仍是 `title`。
+- **设置**：「未填 Key」的点由空心改实心 `--ink-3`（实心＝有状态，空心＝没有），三个状态都在行的第一行基线上，离 `›` 12px。
+
+新增与改动的界面资源：`writing/ManuscriptActions.tsx` 的操作带（`.we-actions`、`.write-acts`），编辑器工具条的 `.we-menu-group` 与 `--origin-x/y`，`manuscriptList.ts` 的 `duplicateTitles` / `clockTime` / `rowStamp`，`Select.tsx` 的 `initial`，`setting` 页的 `.key-state`。没有新增令牌，也没有新增图标（沿用 `file-plus`、`quote`）。
+
+截图（浅 / 深，900 / 1280 / 1728）：改前在 `/tmp/aside-e2e/shots/ui/before/`，改后在 `/tmp/aside-e2e/shots/ui/after/`，同一组名字一一对应：`ui-manuscript*`、`ui-manuscript-900/1728-*`、`ui-more-menu-*`、`ui-style-menu-*`、`ui-export-pending-*`、`ui-selection-*`、`ui-rewrite-bar*`、`ui-rewrite-running-*`、`ui-rewrite-failed*`、`ui-suggestions-*`、`ui-history*`、`ui-list*`、`ui-list-drop-*`、`ui-importing-*`、`ui-import-error*`、`ui-composer*`、`ui-settings-key*`，由 `e2e/writingShots.mjs` 生成（`ASIDE_SHOTS_DIR` 指定目录）。几何与状态的断言在 `e2e/ui-polish.e2e.mjs`（真实点击；工具条/页眉/正文同一条边、操作带与选段的行交集为 0、选段位移 ≤2px、比较页的标题块与编号与块间距、文稿列表三处的左沿、导入失败行的竖边与拖放环、三处建议数同源、未配置模型的统计行、同名两行用时刻区分）。
+
+验收（同一天二轮）改了五处：
+
+- **改写要求输入框**：原来没有写 `border`，浅色下露出 UA 的字段边框，叠上聚焦的 1px 内环就成了双线深框。现在静止 `1px solid var(--hair)`、聚焦只把这条线换成 `--accent`（`outline: none`，无内阴影），深浅两色是同一条 1px 线。
+- **建议数一处说法**：导出菜单底部的 `1 条建议未处理` 改成与操作带一致的 `1 处建议`；`先审阅` 从下划线链接改成 `btn-quiet`（20px 高、菜单的 4px 步长），不再是第五种按钮形态。
+- **文稿列表一条左沿**：页眉行与筛选行的内边从 32/28px 收到卡片行自己的 16px，`文稿`、第一个筛选词、第一行的标题在 900 / 1280 / 1728 三个宽度上都落在纸面左沿 +16（e2e 断言 ≤1px）。
+- **`改写中` 的转圈**：状态行里重新放进 `Spinner`（`aria-hidden`，文字是名字），截图脚本的三个 `screenshot` 都加了 `animations: 'allow'`——Playwright 默认 `disabled` 会把无限循环动画按到初始帧，静态的环看起来像没在转。
+- **比较页的块间距**：见上面「比较页」一条。
+
+两处依赖已经接上：编辑器句柄的 `pendingSuggestionCount()` / `openReview()`（导出菜单的 `先审阅` 现在打开工具条的审阅面板，三处建议数读同一个函数）和主进程 `package.ts` 的短文案（`不是有效的 Word 文档`）。仍未处理：`Margin.tsx` 的默认宽度从 360 改成 430 之后，1280 宽时工具条最后一组会折进 `更多`；折叠的判定在 `ResizeObserver` 里跑，而右侧面板的入场动画会让栏宽在头两百毫秒内变化，e2e 的「先查 `offsetParent` 再点」可能落在这段中间（`writing-structure` 的 `barAction`）。这一轮把工具条的组间距从 4px 收到 2px、分隔线两侧各收 1px，让同一宽度下最后一组仍留在行上；面板宽度本身不在这份资产里。
+
 ## 八、样张与截图
 
 | 项 | 位置 |

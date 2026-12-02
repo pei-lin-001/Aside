@@ -73,6 +73,14 @@ export interface FormatBar {
   setState(state: BarState): void
   /** Shows the cross-reference list under its button; `onPick` gets the object id. */
   openCrossRefs(entries: Array<{ id: string; label: string }>, onPick: (id: string) => void): void
+  /**
+   * Opens the review list, which the 审阅 button owns.
+   *
+   * Exposed because the list is not the button's private thing: the export menu
+   * offers `先审阅` on a manuscript with pending suggestions, and it has to be
+   * the same list, at the same place, reached from somewhere else.
+   */
+  openReview(): void
   closePopover(): void
   /** The table strip is only shown while the caret is in a table. */
   setTableVisible(visible: boolean): void
@@ -186,6 +194,15 @@ function splitLabel(label: string): [string, string] {
   return match ? [match[1], match[2]] : [label, '']
 }
 
+/**
+ * The spare room a group needs before it comes back onto the row.
+ *
+ * Two grid steps, so the decision is not made by a single pixel: a badge, a
+ * disabled item or a longer style label changes the row by one or two, and the
+ * control must not move between the row and 更多 while the reader types.
+ */
+const FOLD_SLACK = 16
+
 export function createFormatBar(options: BarOptions): FormatBar {
   const root = document.createElement('div')
   root.className = 'we-bar'
@@ -254,6 +271,9 @@ export function createFormatBar(options: BarOptions): FormatBar {
   titleItem.append(titleText)
   titleItem.addEventListener('mousedown', (event) => event.preventDefault())
   titleItem.addEventListener('click', () => {
+    // On the title line the row is the current style, not a way in: it neither
+    // closes the menu nor asks for a title that exists.
+    if (titleItem.disabled) return
     closeStyle()
     options.onTitle()
   })
@@ -296,6 +316,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
     const open = styleMenu.hidden
     if (open) {
       stylePanel.show()
+      setOrigin(styleMenu, styleButton)
       styleButton.setAttribute('aria-expanded', 'true')
       styleItems.find((item) => Number(item.dataset.level) === currentLevel)?.focus()
     } else {
@@ -362,6 +383,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
     if (reviewSurface.hidden) {
       if (!options.review.count()) return
       reviewPanel.show()
+      setOrigin(reviewSurface, anchorFor(reviewButton))
       reviewButton.setAttribute('aria-expanded', 'true')
     } else {
       closeReview()
@@ -444,18 +466,38 @@ export function createFormatBar(options: BarOptions): FormatBar {
     return item
   }
 
+  // What each folded group is called once it is in the list. On the row the
+  // glyphs and the separators carry the grouping; a column of names needs the
+  // names, or 引用 reads as a peer of 加粗.
+  const GROUP_LABEL = new Map<HTMLElement, string>([
+    [styleGroup, '样式'],
+    [markGroup, '格式'],
+    [blockGroup, '格式'],
+    [objectGroup, '结构'],
+    [insertGroup, '插入'],
+    [strip, '表格']
+  ])
+
   function fillMoreMenu(): void {
     moreMenu.replaceChildren()
     const folded = [styleGroup, markGroup, blockGroup, objectGroup, insertGroup, strip].filter((group) =>
       group.classList.contains('is-folded')
     )
-    for (const [index, group] of folded.entries()) {
-      if (index) {
-        const separator = document.createElement('div')
-        separator.className = 'we-menu-sep'
-        moreMenu.append(separator)
-      }
+    // One heading per change of kind: 加粗 and 列表 are both 格式, so they share
+    // one.
+    let labeled = ''
+    const name = (label: string): void => {
+      if (!label || label === labeled) return
+      labeled = label
+      const heading = document.createElement('div')
+      heading.className = 'we-menu-group'
+      heading.setAttribute('role', 'presentation')
+      heading.textContent = label
+      moreMenu.append(heading)
+    }
+    for (const group of folded) {
       if (group === styleGroup) {
+        name(GROUP_LABEL.get(group) ?? '')
         for (const style of STYLES) {
           const checked = style.level === currentLevel
           const item = menuItem(icon('text-heading'), style.label, style.shortcut, () => {
@@ -473,8 +515,12 @@ export function createFormatBar(options: BarOptions): FormatBar {
         if (!titleItem.hidden) {
           const item = menuItem(null, '文稿标题', '', () => {
             closeMore()
-            options.onTitle()
+            if (!item.disabled) options.onTitle()
           })
+          item.setAttribute('role', 'menuitemradio')
+          item.setAttribute('aria-checked', String(currentOnTitle))
+          item.classList.toggle('is-checked', currentOnTitle)
+          item.disabled = currentOnTitle
           moreMenu.append(item)
         }
         if (!numberingItem.hidden) {
@@ -487,6 +533,9 @@ export function createFormatBar(options: BarOptions): FormatBar {
         continue
       }
       for (const source of group.querySelectorAll<HTMLButtonElement>('button.we-bar-button')) {
+        // 审阅 is its own kind inside 插入: it opens a list rather than
+        // inserting anything.
+        name(source === reviewButton ? '审阅' : (GROUP_LABEL.get(group) ?? ''))
         const [label, hint] = splitLabel(source.dataset.name ?? '')
         const glyph = source.querySelector('svg')?.cloneNode(true) ?? null
         const item = menuItem(glyph, label, hint, () => {
@@ -505,6 +554,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
   function openMore(): void {
     fillMoreMenu()
     morePanel.show()
+    setOrigin(moreMenu, anchorFor(moreButton))
     moreButton.setAttribute('aria-expanded', 'true')
   }
 
@@ -536,6 +586,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
   }
 
   let currentLevel = 0
+  let currentOnTitle = false
   let currentNumbered = true
   let lastPending = -1
 
@@ -546,6 +597,27 @@ export function createFormatBar(options: BarOptions): FormatBar {
     return source.offsetParent === null ? moreButton : source
   }
 
+  /**
+   * The corner a panel grows out of.
+   *
+   * Set once the panel is placed, because it is measured against its own box
+   * afterwards: a panel that flipped above its button grows from its bottom
+   * edge, one below from its top, and always from the anchor's side — not from
+   * the middle of the panel, which would read as the menu arriving from nowhere.
+   */
+  function setOrigin(panel: HTMLElement, source: HTMLElement): void {
+    // The unit tests' DOM has no style object to set a property on; the origin
+    // only decides where the entrance grows from, so leaving it out is harmless
+    // there.
+    if (typeof panel.style?.setProperty !== 'function') return
+    const rect = panel.getBoundingClientRect()
+    const anchor = source.getBoundingClientRect()
+    const x = Math.round(Math.min(Math.max(anchor.left + 12 - rect.left, 0), rect.width))
+    const y = panel.dataset.side === 'above' ? Math.round(rect.height) : 0
+    panel.style.setProperty('--origin-x', `${x}px`)
+    panel.style.setProperty('--origin-y', `${y}px`)
+  }
+
   const bar: FormatBar = {
     element: root,
     setState(state) {
@@ -553,6 +625,7 @@ export function createFormatBar(options: BarOptions): FormatBar {
         element.classList.toggle('is-active', state.marks[name as keyof typeof state.marks])
       }
       currentLevel = state.heading
+      currentOnTitle = state.onTitle
       currentNumbered = state.headingNumbered
       // The title line has a style of its own, and it is not one of the four
       // heading levels: an empty title reads 标题, not 正文.
@@ -565,7 +638,10 @@ export function createFormatBar(options: BarOptions): FormatBar {
         item.setAttribute('aria-checked', String(checked))
         item.classList.toggle('is-checked', checked)
       }
-      // 文稿标题 is offered only where it would act; 编号 only inside a heading.
+      // 文稿标题 is offered only where it would act. On the title line the style
+      // is named by the row's own label (标题), not by a menu item: an entry
+      // that is the current state rather than an action reads as a choice that
+      // would change something, and the reader has no reason to press it.
       titleItem.hidden = !state.canSetTitle
       titleSeparator.hidden = !state.canSetTitle
       numberingItem.hidden = !state.onHeading
@@ -609,7 +685,9 @@ export function createFormatBar(options: BarOptions): FormatBar {
         popover.append(item)
       }
       popoverPanel.show()
+      setOrigin(popover, anchorFor(crossRefButton))
     },
+    openReview,
     closePopover() {
       close()
       closeMore()
@@ -618,8 +696,13 @@ export function createFormatBar(options: BarOptions): FormatBar {
       closeReview()
     },
     setTableVisible(visible) {
+      // The editor calls this on every transaction, and the answer is `false`
+      // for almost all of them. The strip is the only thing here that changes
+      // the row's widths — so re-measuring is owed to its arrival and its
+      // departure, not to every keystroke (`fit()` walks and re-measures every
+      // group; 200 keystrokes spent 118–140 ms in it).
+      if (strip.classList.contains('is-visible') === visible) return
       strip.classList.toggle('is-visible', visible)
-      // The strip takes room in the same row; the fold re-decides.
       fit()
     },
     destroy() {
@@ -701,6 +784,10 @@ export function createFormatBar(options: BarOptions): FormatBar {
     if (fitting || !root.isConnected || !root.clientWidth) return
     fitting = true
     try {
+      // Where the row stood before this fit: folding is decided by the budget,
+      // unfolding also needs a step of room (see `FOLD_SLACK`).
+      const settled = rowGroups.findIndex((group) => group.classList.contains('is-folded'))
+      const wasKeeping = settled === -1 ? rowGroups.length : settled
       for (const group of [...rowGroups, strip]) group.classList.remove('is-folded')
       moreWrap.hidden = true
       const barStyle = getComputedStyle(root)
@@ -726,6 +813,12 @@ export function createFormatBar(options: BarOptions): FormatBar {
         keep -= 1
         total -= widths[keep]
       }
+      // A group that fits by a pixel must not come back on the row and leave it
+      // again with the next keystroke: the review badge, a disabled item and a
+      // changed style label all move the row by one or two pixels, and a control
+      // that keeps crossing between the row and 更多 is a control the reader
+      // cannot aim at. Unfolding therefore keeps a small reserve.
+      if (keep > wasKeeping && total + FOLD_SLACK > budget) keep = wasKeeping
       rowGroups.forEach((group, index) => group.classList.toggle('is-folded', index >= keep))
       // The strip is context, not an action: it leaves only after every general
       // group has, and only if what remains still overflows.

@@ -915,14 +915,37 @@ export function threadOutline(session: Session): ThreadRow[] {
  * rather than as the excerpt's own first words.
  */
 export function questionBefore(session: Session, nodeId: string): string {
+  return questionsOf(session).get(nodeId) ?? ''
+}
+
+/**
+ * The question for every answer, one map per session object.
+ *
+ * `questionBefore` is read from a store selector, i.e. once per message on
+ * every store update — and a streamed frame is a store update. Indexing a
+ * thread's node list each time made that quadratic in the conversation (200
+ * answers × 200 frames × a linear `indexOf`). A session is immutable: every
+ * delta builds a new one, so the map lives exactly as long as the session it
+ * describes and is thrown away with it.
+ *
+ * Only answers that follow something are recorded, which is what the linear
+ * walk returned: a node at the head of its thread has no question.
+ */
+const questions = new WeakMap<Session, Map<string, string>>()
+
+function questionsOf(session: Session): Map<string, string> {
+  const cached = questions.get(session)
+  if (cached) return cached
+  const map = new Map<string, string>()
   for (const thread of Object.values(session.threads)) {
-    const at = thread.nodeIds.indexOf(nodeId)
-    if (at <= 0) continue
-    const node = session.nodes[thread.nodeIds[at - 1]]
-    if (node?.role === 'user' && node.content.trim()) return node.content
-    return ''
+    thread.nodeIds.forEach((id, index) => {
+      if (index === 0 || map.has(id)) return
+      const before = session.nodes[thread.nodeIds[index - 1]]
+      map.set(id, before?.role === 'user' && before.content.trim() ? before.content : '')
+    })
   }
-  return ''
+  questions.set(session, map)
+  return map
 }
 
 /** The thread itself or its nearest ancestor that is anchored in the document. */

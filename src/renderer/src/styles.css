@@ -1734,6 +1734,33 @@
   /* The row is what is placed; a chip inside it is not fixed again. */
   position: static;
 }
+/* 改写 and 问 are paper chips, not the aside's filled mark: asking aside is the
+   vermilion action, and a passage can be acted on without entering the
+   conversation. 改写 is the one a reader selects for, so it gets the stronger
+   ink rather than a fill. Scoped to the writing page: 分支 in a reply keeps the
+   solid mark, because that one is asking aside. */
+.write-acts .fork-pick,
+.write-acts .fork-pick.quote-pick {
+  height: var(--ctl-sm);
+  padding: 0 10px;
+  background: var(--paper-raise);
+  color: var(--ink-2);
+  font-weight: 500;
+  /* The same lift a paper chip has over a passage (note-pick): the sheet's paper
+     and the chip's are one tone apart, so the shadow is what makes the edge. */
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 20%, transparent);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.write-acts .fork-pick:hover,
+.write-acts .fork-pick.quote-pick:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+/* 改写 is the one a reader selects for, so it carries the stronger ink. */
+.write-acts .quote-pick {
+  color: var(--ink);
+}
 /* The note action sits beside 分支 as a paper chip: it is not asking aside, so
    it must not wear the grey-blue that means 旁问. */
 .note-pick {
@@ -3488,20 +3515,29 @@ button.branch-doc:hover {
   cursor: not-allowed;
 }
 
-/* A preset that cannot send yet: a state and its one door, in the send disc's
-   place. The line keeps the foot's height, so nothing jumps when the reader
-   comes back from settings with a working model. */
+/* A preset that cannot send yet: the disc stays where it is, disabled, and the
+   reason takes the stats row — a state in the place a state belongs. The row is
+   already 16px tall, so arriving from settings moves nothing. */
 .composer-unready {
-  flex: 0 0 auto;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   min-width: 0;
+  animation: content-in var(--motion-content) var(--ease-out);
 }
 .composer-unready-label {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-2xs);
   color: var(--ink-3);
   white-space: nowrap;
+}
+/* The door beside the state, in the stats row's own type: a quiet button, not a
+   bordered one, so the line reads as one sentence. */
+.composer-unready .btn-quiet {
+  height: 16px;
+  padding: 0 4px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-2);
 }
 
 /* Stop keeps the same disc but turns into a soft danger tint with a danger
@@ -3903,10 +3939,22 @@ button.branch-doc:hover {
   color: var(--ink);
 }
 
-/* A narrow composer foot keeps the three pickers as glyph-only buttons. A
-   half-cut label (「⌄工 ⌄」) is neither readable nor a button the reader can
-   aim at; here each control is the same 26px circle it was, with its name in
-   the hover title and its full word one press away in the menu. */
+/* 主 / 默 / 只: the narrowest composer names each picker with one character.
+   A glyph could not say which control it is (the slider and the gear are both
+   generic), and a half-cut word is worse than either. */
+.select-initial {
+  display: none;
+  line-height: 1;
+}
+/* The character is drawn, not written: the button's text stays empty, so the
+   state inside it is never read as a label. */
+.select-initial::after {
+  content: attr(data-initial);
+}
+
+/* A narrow composer foot keeps the three pickers as 26px squares with one
+   character each: the same corner the toolbar's buttons have, and the same
+   name in the app's own hover tip (never the system's `title`). */
 @container (max-width: 400px) {
   .composer-picks .select-quiet .select-button {
     width: var(--ctl-sm);
@@ -3914,10 +3962,18 @@ button.branch-doc:hover {
     padding: 0;
     justify-content: center;
     gap: 0;
+    border-radius: var(--r-sm);
   }
   .composer-picks .select-quiet .select-value,
-  .composer-picks .select-quiet .select-chevron {
+  .composer-picks .select-quiet .select-chevron,
+  .composer-picks .select-quiet .select-icon {
     display: none;
+  }
+  .composer-picks .select-quiet .select-initial {
+    display: inline;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: var(--ink-2);
   }
   .composer-picks .think-pick .select-quiet .select-button {
     padding: 0;
@@ -4504,6 +4560,11 @@ button.crumb:hover {
 .btn-quiet {
   padding: 0 8px;
   color: var(--ink-3);
+}
+/* A control that cannot act is dimmed, everywhere, by the same amount the icon
+   buttons already use: one rule instead of a state per component. */
+.btn:disabled {
+  opacity: 0.4;
 }
 .btn-quiet:hover {
   background: var(--fill-hover);
@@ -5998,22 +6059,34 @@ button.branch-group-head:focus-visible {
   white-space: nowrap;
 }
 
-/* Key state is a dot AND a word: the color alone would not survive color-blindness. */
+/* Key state is a dot AND a word: the color alone would not survive color-blindness.
+
+   The state belongs to the provider's name line, not to the middle of a
+   two-line row: it sits on that baseline, 12px clear of the chevron, so it
+   reads as a fact about this provider rather than as a note on the address
+   under it. */
 .key-state {
   flex: 0 0 auto;
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-top: 2px;
+  margin-right: 4px;
   font-size: var(--fs-xs);
+  line-height: 1.4;
   color: var(--ink-2);
 }
 
+/* A dot is filled when there is a state and hollow when there is none: 未填 Key
+   is the one that wants an action, so it is the one that must be seen. */
 .key-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   box-sizing: border-box;
   border: 1.5px solid var(--ink-3);
+  background: var(--ink-3);
 }
 
 .key-state.is-ok .key-dot {
@@ -8239,12 +8312,15 @@ button.branch-group-head:focus-visible {
   padding-bottom: 4px;
 }
 
+/* The head, the filter row and the sheet share one column and one inner edge:
+   16px is the row's own padding, so the title, the first filter word and the
+   first row's text stand on the same line down the page. */
 .library-head-row {
   display: flex;
   align-items: flex-end;
   gap: 12px;
   max-width: calc(var(--col) + 64px);
-  padding-inline: 32px;
+  padding-inline: 16px;
   margin-inline: auto;
   -webkit-app-region: no-drag;
 }
@@ -8281,7 +8357,9 @@ button.branch-group-head:focus-visible {
   gap: 2px;
   max-width: calc(var(--col) + 64px);
   margin: 10px auto 0;
-  padding-inline: 28px;
+  /* The button's own 8px padding takes the word in to 24; the box is what lines
+     up with the title and the rows (see .library-head-row). */
+  padding-inline: 16px;
 }
 
 .library-filter button {
@@ -8321,10 +8399,15 @@ button.branch-group-head:focus-visible {
   transition: background var(--motion-instant) var(--ease-out);
 }
 
-/* A drop takes the sheet's tone one step deeper, the same way the composer's
-   box answers a dragged file: no dashed frame, no copy. */
+/* A drop lights the sheet's edge in the accent and deepens its shadow, the way
+   the composer's box answers a dragged file: no dashed frame, no copy. A tone
+   one step deeper alone was invisible on paper. */
 .library-scroll.is-dropping .library-sheet {
   background: color-mix(in srgb, var(--ink) 3%, var(--paper-raise));
+  box-shadow: var(--shadow-sheet), 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 22px 48px -22px color-mix(in srgb, var(--shade) 32%, transparent);
+  transition: background var(--motion-instant) var(--ease-out),
+    box-shadow var(--motion-instant) var(--ease-out);
 }
 
 /* An empty library: one control on the sheet, the same 导入 the head carries,
@@ -8570,7 +8653,14 @@ button.branch-group-head:focus-visible {
 
 .manuscript-head {
   padding-bottom: 4px;
+  /* The head is asked how much room it has, not the window: with the margin open
+     the column is half the window, and it is the column the head must fit. */
+  container-type: inline-size;
 }
+
+/* The band the selection layer draws in is part of the head's paper: it sits
+   between the head and the sheet with no surface of its own (styles.css: the
+   selection band). */
 
 .manuscript-head-row {
   display: flex;
@@ -8605,7 +8695,9 @@ button.branch-group-head:focus-visible {
 
 .manuscript-head-title {
   flex: 1;
-  min-width: 0;
+  /* Never narrower than three characters: a title squeezed to an ellipsis in a
+     one-character box says nothing, so the row gives up the other labels first. */
+  min-width: 56px;
   margin: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -8629,8 +8721,42 @@ button.branch-group-head:focus-visible {
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
+/* The state as a dot, for the width where the words step out: 已保存 is the
+   steady state and needs no reading, 保存中 keeps its spinner, 保存失败 keeps
+   its 重试. */
+.manuscript-save-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
 .manuscript-save.is-failed {
   color: var(--danger);
+}
+
+/* Narrow head: the two menus keep their glyph, lose their word. The label is a
+   span so it can leave while the icon stays, and `aria-label`/`title` already
+   carry the name. */
+@container (max-width: 620px) {
+  .manuscript-act-label {
+    display: none;
+  }
+  .manuscript-history,
+  .manuscript-export {
+    width: var(--ctl);
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+/* Narrower still: 已保存 becomes the dot. */
+@container (max-width: 430px) {
+  .manuscript-save:not(.is-failed) .manuscript-save-text {
+    display: none;
+  }
+  .manuscript-save:not(.is-failed) {
+    min-width: 0;
+  }
 }
 
 .manuscript-retry {
@@ -8656,14 +8782,34 @@ button.branch-group-head:focus-visible {
 }
 
 /* The count of unaccepted suggestions sits under the formats, past a hairline:
-   it is about the file's content, not one more format to pick. */
-.manuscript-export-pending {
+   it is about the file's content, not one more format to pick. The way in —
+   先审阅 — keeps the count on one line. */
+.manuscript-export-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 6px 0 0;
   padding: 7px 8px 0;
   border-top: 1px solid var(--hair);
+}
+.manuscript-export-pending {
+  flex: 1;
   font-size: var(--fs-2xs);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
+}
+/* A quiet button, not a link: the menu's footer carries the same control as the
+   band's 审阅, and the app has one shape for that (its padding is the menu's
+   step, so it does not read as a 30px button inside a 24px row). */
+.manuscript-export-review {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 4px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-2);
+}
+.manuscript-export-review:hover {
+  color: var(--ink);
 }
 
 /* The editor is a column of its own (`writing/editor/editor.css`): the view
@@ -8901,8 +9047,37 @@ button.branch-group-head:focus-visible {
 /* A draft being read: a row with no manuscript behind it yet. Same row grammar
    as any other — the file's name, then the project — with a spinner while it
    runs and the reason in the second line when it stopped. */
+/* A draft being read is a row the list is working on: a 2px edge on its left,
+   the same mark a changed block wears. Failure takes the danger tone; the row
+   itself never re-enters, so only the colour changes. */
+.manuscript-importing {
+  position: relative;
+}
+.manuscript-importing::before {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  content: '';
+  transition: background var(--motion-instant) var(--ease-out);
+}
+.manuscript-importing[data-import-state='failed']::before {
+  background: var(--danger);
+}
 .manuscript-importing-main {
   min-width: 0;
+}
+
+/* 正在读取 sits after the file's name, not under it: it is a state of this row,
+   and the row's second line is reserved for what went wrong. */
+.manuscript-importing-state {
+  flex: 0 0 auto;
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  color: var(--ink-3);
 }
 
 .manuscript-importing-name {
@@ -8956,6 +9131,10 @@ button.branch-group-head:focus-visible {
 /* 导入 Word sits beside 新建文稿; both are quiet until looked at. */
 .manuscript-import-button {
   flex: 0 0 auto;
+  /* Quiet, but the same width whether it shows a glyph or the spinner: a
+     control that resizes while it works moves the row under the pointer. */
+  min-width: 114px;
+  color: var(--ink-2);
 }
 
 .history-panel {
@@ -8966,7 +9145,8 @@ button.branch-group-head:focus-visible {
   max-width: 300px;
   max-height: min(420px, calc(100vh - 120px));
   overflow-y: auto;
-  padding: 6px;
+  /* 4px, like every other menu: the rows are already 8px in from their own box. */
+  padding: 4px;
   border-radius: var(--r-md);
   background: var(--paper-raise);
   box-shadow: var(--shadow-pop);
@@ -8986,23 +9166,29 @@ button.branch-group-head:focus-visible {
 .history-days {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
+/* 今天 / 昨天 is a heading over its rows, not another data line: weighted and
+   spaced as one, 4px off the grid. */
 .history-day-label {
   margin: 0;
-  padding: 6px 8px 2px;
+  padding: 8px 8px 4px;
   font-family: var(--ui);
   font-size: var(--fs-2xs);
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
 }
 
+/* Three columns with fixed widths for the two that are numbers: a delta of +12
+   and one of −8 line up under each other, and the word count keeps its right
+   edge so a column of them can be read down. */
 .history-row {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto 1fr 40px;
   align-items: baseline;
-  gap: 8px;
+  gap: 12px;
   width: 100%;
   min-height: var(--ctl-sm);
   padding: 4px 8px;
@@ -9011,6 +9197,7 @@ button.branch-group-head:focus-visible {
   font-size: var(--fs-2xs);
   color: var(--ink-2);
   text-align: left;
+  font-variant-numeric: tabular-nums;
   transition: background var(--motion-instant) var(--ease-out),
     color var(--motion-instant) var(--ease-out);
 }
@@ -9032,6 +9219,8 @@ button.branch-group-head:focus-visible {
 }
 
 .history-row-words {
+  /* A number in a column: the right edge is what lines up. */
+  justify-self: end;
   font-variant-numeric: tabular-nums;
 }
 
@@ -9068,6 +9257,9 @@ button.branch-group-head:focus-visible {
   flex-direction: column;
   min-height: 0;
   background: var(--margin);
+  /* The page replaces the editor, so it arrives like a change of content — one
+     fade, not a slide: 返回 gives the editor straight back, with no reverse. */
+  animation: content-in var(--motion-content) var(--ease-out);
 }
 
 .history-compare-bar {
@@ -9076,7 +9268,18 @@ button.branch-group-head:focus-visible {
   gap: 12px;
   width: min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm));
   margin: 0 auto;
-  padding: 8px 0 4px;
+  /* The bar's buttons start on the paper's text edge, as the toolbar's do; the
+     margin is read against the bar's own width, exactly as the paper reads it. */
+  padding: 8px
+    clamp(
+      24px,
+      calc(
+        (min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)) - var(--sheet-text, 16cm)) /
+          2
+      ),
+      var(--sheet-margin, 2.5cm)
+    )
+    4px;
 }
 
 .history-back {
@@ -9121,27 +9324,6 @@ button.branch-group-head:focus-visible {
 
 /* The paper is the editor's (`--page-pad`, `--sheet-w`, `--sheet-pad`), so a
    restored paragraph lands where the reader was reading it. */
-.history-prose p,
-.history-prose h2,
-.history-prose h3,
-.history-prose h4,
-.history-prose ul,
-.history-prose ol {
-  margin: 0 0 0.55em;
-}
-
-.history-prose .history-changed,
-.history-prose p {
-  text-align: justify;
-  text-indent: 2em;
-}
-
-.history-prose h2,
-.history-prose h3,
-.history-prose h4 {
-  text-indent: 0;
-}
-
 .history-ins {
   background: var(--accent-wash);
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent);
@@ -9176,24 +9358,55 @@ button.branch-group-head:focus-visible {
   text-indent: 0;
 }
 
-/* 改写 ─────────────────────────────────────────────────────────────────────
-   The request row over a selected passage, and the states a rewrite reports at
-   the same place. It is a surface raised off the page, not a line drawn on it:
-   paper tone, soft shadow, the same radius family as the sheet it floats over.
-   The preset chips are labels — 润色 / 精简 / 译成英文 / 译成中文 — and the row
-   sits exactly where the chips were, so the reader's eye does not travel. */
-.rewrite-bar {
-  position: fixed;
-  z-index: 41;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px;
-  border-radius: var(--r-md);
-  background: var(--paper-raise);
-  box-shadow: 0 10px 28px color-mix(in srgb, var(--shade) 20%, transparent);
+/* --- the selection band ---------------------------------------------------
+   The row for a selection's request, its state and its result lives in the
+   page's band, between the head and the sheet, instead of floating over the
+   passage. It takes its height from the editor's viewport, and the editor
+   compensates the scroll by the same number, so the passage the reader selected
+   does not move and no line is covered — at any window width, which no
+   floating placement could promise. The preset chips are labels — 润色 / 精简 /
+   译成英文 / 译成中文 — and the row is where the reader is already looking. */
+.manuscript-band {
+  /* Zero height while empty: the band is a slot in the page's column. */
+  flex: 0 0 auto;
+  width: 100%;
 }
+
+.we-actions {
+  display: flex;
+  flex-direction: column;
+  /* The toolbar's own box, so the row's first control starts where the bar's
+     first control and the paper's prose do. */
+  width: min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm));
+  margin-inline: auto;
+  /* The sheet's own margin, read against this row's width (`100cqw`), the way
+     the paper reads it: the inherited `--sheet-pad` resolves off a containing
+     block instead and lands a few pixels right of the prose. Written out rather
+     than redefining the token, because the page sets that token inline. */
+  padding-inline: clamp(
+    24px,
+    calc(
+      (min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)) - var(--sheet-text, 16cm)) / 2
+    ),
+    var(--sheet-margin, 2.5cm)
+  );
+}
+
+/* A fixed minimum, one value for both rows: the scroll compensation is exact
+   for the common case, and a row that has to take a second line (a narrow
+   sheet, a longer message) reports its own height through the band's observer. */
+.we-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 4px;
+  min-width: 0;
+  min-height: 46px;
+  padding-block: 10px;
+}
+
 .rewrite-preset {
+  flex: 0 0 auto;
   height: var(--ctl-sm);
   padding: 0 9px;
   border-radius: var(--r-sm);
@@ -9209,7 +9422,13 @@ button.branch-group-head:focus-visible {
   color: var(--ink);
 }
 .rewrite-input {
-  width: 168px;
+  /* Grows to fill whatever the presets leave, gives way down to 64, and takes a
+     line of its own when the sheet is narrower than the presets beside it: at a
+     normal column the row is one line; at a narrow one the field reads better
+     full width than squeezed to its placeholder. */
+  flex: 1 1 300px;
+  max-width: 100%;
+  min-width: 64px;
   height: var(--ctl-sm);
   padding: 0 8px;
   border-radius: var(--r-sm);
@@ -9217,46 +9436,72 @@ button.branch-group-head:focus-visible {
   color: var(--ink);
   font-family: var(--ui);
   font-size: var(--fs-2xs);
+  /* One hairline at rest, the accent on it while focused: the same 1px line in
+     both themes, and the field keeps the band's own tone. Without this the UA's
+     own field border stacks under the focus ring and reads as two. */
+  border: 1px solid var(--hair);
 }
+.rewrite-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* The same anchor the chips hang off, laid into the band: it no longer places
+   itself, and whatever is inside it is already in the page's flow. */
+.chip-anchor.chip-inline {
+  position: static;
+  left: auto;
+  top: auto;
+  z-index: auto;
+}
+
 .rewrite-status-row {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  /* The anchor is the passage's right edge; the row grows away from the text
-     instead of across the margin. */
-  transform: translateX(-100%);
+  gap: 8px;
+  min-width: 0;
+}
+/* The buttons of a state are in the page's flow here, not chips: 取消 and 重试
+   are quiet words next to the state that needs them. `fixed` is the chip's own
+   default and would lift them out of the row. */
+.rewrite-status-row .fork-pick {
+  position: static;
+  height: var(--ctl-sm);
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+.rewrite-status-row .fork-pick:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.rewrite-status-row .fork-pick.quote-pick {
+  color: var(--ink);
 }
 .rewrite-input::placeholder {
   color: var(--ink-3);
 }
 
-/* 改写中 is a state, so it keeps the aside's quiet surface rather than the
-   solid mark a choice wears: it can be pressed (that is 取消), but nothing is
-   being offered. */
+/* 取消 on a running request: a quiet button in the band, not a chip. */
 .rewrite-run {
-  background: var(--paper-raise);
-  color: var(--ink-2);
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 18%, transparent);
-}
-.rewrite-run:hover {
-  background: var(--fill-hover);
-  color: var(--ink);
+  box-shadow: none;
 }
 
-/* A result or a failure, at the passage: a label with data in it, never a
-   sentence about what happened next. */
+/* A result or a failure, in the band: a label with data in it, never a sentence
+   about what happened next. */
 .rewrite-state {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
-  height: var(--ctl-sm);
-  padding: 0 9px;
-  border-radius: var(--r-sm);
-  background: var(--paper-raise);
+  gap: 6px;
+  overflow: hidden;
   color: var(--ink-2);
   font-size: var(--fs-2xs);
   letter-spacing: 0.02em;
   white-space: nowrap;
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 18%, transparent);
+  text-overflow: ellipsis;
 }
 .rewrite-state.is-failed {
   color: var(--danger);

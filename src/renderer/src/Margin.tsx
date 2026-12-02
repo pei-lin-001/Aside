@@ -25,6 +25,7 @@ import {
   threadOutline,
   threadSubtree
 } from './session'
+import { MIN_SHEET_PX, SHEET_SIDE_PX } from './writing/pageLayout'
 import { useChat } from './store'
 
 const MIN = 330
@@ -38,6 +39,17 @@ const MAX = 800
  */
 const FILE_RESERVE = 700
 const CONVERSATION_RESERVE = 350
+/**
+ * What a manuscript needs beside the rail: the sheet's own floor plus the
+ * padding the scroller keeps around it (`MIN_SHEET_PX`, `SHEET_SIDE_PX`).
+ *
+ * A page squeezed below this is not a page, so the right column gives way first
+ * — down to `COLUMN_MIN`, which is narrower than a conversation's floor.
+ * At 900 px with the rail open that is the difference between a 350 px column
+ * holding a clipped 648 px sheet and a 224 px column holding a readable one.
+ */
+const PAGE_RESERVE = MIN_SHEET_PX + 2 * SHEET_SIDE_PX
+const COLUMN_MIN = 200
 
 /** The rail's share of the row right now; a folded rail is not in the row. */
 function railWidth(open: boolean): number {
@@ -161,21 +173,23 @@ export function Margin() {
   // The rail is subtracted too: at 900px a 220px rail plus a 350px conversation
   // leaves the right column 330, not the 420 the window alone would allow.
   const clampWidth = useCallback(
-    (value: number) =>
-      Math.min(
-        Math.max(value, MIN),
-        Math.min(
-          MAX,
-          Math.max(
-            MIN,
-            window.innerWidth -
-              railWidth(railOpen) -
-              (view.kind === 'file' || view.kind === 'manuscript'
-                ? FILE_RESERVE
-                : CONVERSATION_RESERVE)
-          )
-        )
-      ),
+    (value: number) => {
+      // A manuscript may go below the conversation floor to keep the page.
+      const manuscript = view.kind === 'manuscript'
+      const reserve = manuscript || view.kind === 'file' ? FILE_RESERVE : CONVERSATION_RESERVE
+      let room = window.innerWidth - railWidth(railOpen) - reserve
+      // A manuscript first asks for the same slab a file does, so a wide window
+      // reads exactly as it did. Only when that is not enough for the column to
+      // keep its own floor does the page come first: the column shrinks below
+      // `MIN` so the sheet keeps `PAGE_RESERVE` — 400px of paper plus the
+      // scroller's padding. At 900 with the rail open that turns a 330px column
+      // holding a clipped 648px sheet into a 224px column holding a readable one.
+      const floor = manuscript ? COLUMN_MIN : MIN
+      if (manuscript && room < floor) {
+        room = window.innerWidth - railWidth(railOpen) - PAGE_RESERVE
+      }
+      return Math.max(floor, Math.min(value, MAX, Math.max(floor, room)))
+    },
     [view.kind, railOpen]
   )
   const [width, setWidth] = useState(() => {

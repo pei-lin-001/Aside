@@ -516,6 +516,15 @@ test('the toc node puts a Heading 1–3 field where the author placed it, filled
   assert.ok(documentOf(asked.data).includes('TOC \\h'), 'options.toc still inserts one')
 })
 
+test('the package asks Word to update fields when the document opens', async () => {
+  // The cached values are already right; this is what makes Word renumber and
+  // repaginate after the reader edits, which is the difference between a TOC
+  // that keeps saying "3" and one that follows the document.
+  const built = await build('zh-proposal')
+  const settings = partOf(built.data, 'word/settings.xml')
+  assert.match(settings, /<w:updateFields(?:\s+w:val="(?:true|1)")?\s*\/>/, 'settings.xml asks for an update')
+})
+
 test('an unnumbered heading gets no number in Word, and a cross-ref to it prints its words', async () => {
   const doc = schema.node('doc', { lang: 'zh', headingNumbering: true }, [
     schema.node('heading', { level: 1, id: 'a' }, [schema.text('一')]),

@@ -426,6 +426,7 @@ export function Composer({
                   variant="quiet"
                   ariaLabel="这次回答使用哪个模型"
                   icon={<Icon name="sliders" size="sm" />}
+                  initial={(preset?.name || preset?.model || '模').slice(0, 1)}
                   title={`模型：${preset?.name || preset?.model || '未选模型'}`}
                   value={preset?.id ?? ''}
                   options={settings.presets.map((item) => ({
@@ -454,6 +455,7 @@ export function Composer({
                     variant="quiet"
                     ariaLabel="权限模式"
                     icon={<Icon name="settings" size="sm" />}
+                    initial={PERMISSION_LABELS[permission].slice(0, 1)}
                     title={`权限：${PERMISSION_LABELS[permission]}`}
                     value={permission}
                     options={PERMISSION_MODES.map((mode) => ({
@@ -472,16 +474,11 @@ export function Composer({
           </div>
           {/* One disc, two states: the glyph crosses over and the colour
               follows, so a run starting looks like the same button changing
-              rather than one button replacing another. An unusable preset
-              takes the disc's place instead: a state, and its one door. */}
-          {gap && !streaming ? (
-            <div className="composer-unready">
-              <span className="composer-unready-label">未配置模型</span>
-              <button type="button" className="btn btn-secondary" onClick={goToSetup}>
-                去设置
-              </button>
-            </div>
-          ) : (
+              rather than one button replacing another. A preset that cannot
+              send keeps the disc, disabled: the reason is one line of the
+              stats row, where a state belongs, and the foot never changes
+              shape when a key comes or goes. */}
+          {gap && !streaming ? null : (
             <button
               type="button"
               className={`send${streaming ? ' send-stop' : ''}`}
@@ -495,7 +492,18 @@ export function Composer({
           )}
         </div>
       </div>
-      <StatsLine threadId={threadId} />
+      {/* One line under the box: this thread's usage, or the reason there is
+          none to show. Both are a state of the same row. */}
+      {gap ? (
+        <div className="stats-line composer-unready">
+          <span className="composer-unready-label">未配置模型</span>
+          <button type="button" className="btn btn-quiet" onClick={goToSetup}>
+            去设置
+          </button>
+        </div>
+      ) : (
+        <StatsLine threadId={threadId} />
+      )}
       {viewing && (
         <AttachmentViewer
           images={viewing.images}

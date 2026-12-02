@@ -19,6 +19,7 @@ import { REMARK_PLUGINS, rehypePlugins } from './markdownPlugins'
 import { katexTrust, mathSource, normalizeMath, renderMath } from './mathRender'
 import { useProjectPaths } from './projectPaths'
 import { openNoteHref } from './noteLinks'
+import { countRender } from './store/perfRender'
 import { prefersReducedMotion } from './motion.ts'
 import { copySelection } from './selectionMarkdown'
 
@@ -427,6 +428,7 @@ export const MarkdownView = memo(function MarkdownView({
   /** Distinguishes this block's figures from every other block's on the page. */
   scope?: string
 }) {
+  countRender('markdown.view')
   return (
     <div className="prose" onCopy={onCopy}>
       <LiveContext.Provider value={live === true}>
@@ -471,6 +473,7 @@ export function LiveMarkdown({
   live?: boolean
   scope?: string
 }) {
+  countRender('markdown.live')
   // A message that has streamed keeps its blocks after settling (nothing is
   // parsed again); one that is already settled renders as a single body.
   const streamed = useRef(live === true)

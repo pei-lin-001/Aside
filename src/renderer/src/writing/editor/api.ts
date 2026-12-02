@@ -59,6 +59,21 @@ export interface WritingEditor {
    */
   land(steps: SuggestionStep[]): number
   /**
+   * How many suggestions the document is holding.
+   *
+   * One number for every surface that shows one: the chip over the passage after
+   * a rewrite, the 审阅 badge on the toolbar and the export menu's 「N 处建议」.
+   * It is read from the document, so it is already right when `land()` returns —
+   * the batch is applied before the return — and drops to zero the moment the
+   * last suggestion is decided.
+   */
+  pendingSuggestionCount(): number
+  /**
+   * Opens the 审阅 list under the toolbar's button — the same list the button
+   * opens, for a menu elsewhere (the export menu's 先审阅) that has to reach it.
+   */
+  openReview(): void
+  /**
    * Puts the caret on [from, to) and scrolls the passage into view. Used when a
    * quote is clicked and its anchor has been found in the document as it is now.
    */

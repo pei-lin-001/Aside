@@ -157,7 +157,7 @@ test('a corrupt .docx throws a Chinese message and leaves no folder behind', asy
   const root = await project(t)
   const broken = join(root, 'broken.docx')
   await writeFile(broken, strToU8('this is not a zip'))
-  await assert.rejects(() => importManuscript(root, 'p1', broken), /无法读取这个 \.docx|不是有效的 Word/)
+  await assert.rejects(() => importManuscript(root, 'p1', broken), /不是有效的 Word 文档/)
   // Nothing was written: not the folder, not its staging directory.
   const names = await readdir(manuscripts(root)).catch(() => [])
   assert.deepEqual(names, [])

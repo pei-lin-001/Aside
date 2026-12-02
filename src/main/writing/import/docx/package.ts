@@ -17,12 +17,12 @@ export function readPackage(data: Uint8Array): Package {
   try {
     unzipped = unzipSync(data)
   } catch {
-    throw new Error('无法读取这个 .docx 文件：它不是有效的 Word 文档（可能是 .doc 改的后缀，或已损坏）。')
+    throw new Error('不是有效的 Word 文档')
   }
   const entries = new Map<string, Uint8Array>()
   for (const name of Object.keys(unzipped)) entries.set(name, unzipped[name])
   if (!entries.has('word/document.xml')) {
-    throw new Error('无法读取这个 .docx 文件：压缩包里没有正文（word/document.xml）。')
+    throw new Error('文档里没有正文')
   }
   return { entries }
 }

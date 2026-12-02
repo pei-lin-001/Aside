@@ -398,7 +398,7 @@ test('目录：只能有一处，插在光标所在的块后面，屏幕上跟�
   }
 })
 
-test('导出菜单：有未处理建议时写「N 条建议未处理」，Word 仍是修订', { timeout: 120_000 }, async (t) => {
+test('导出菜单：有未处理建议时写「N 处建议」，Word 仍是修订', { timeout: 120_000 }, async (t) => {
   const { app, page } = await boot(t, 'structure-suggestions', async ({ root }) => {
     await writeManuscript(root, '开题报告', manuscript('开题报告', '原来的句子。'))
     return {}
@@ -421,7 +421,7 @@ test('导出菜单：有未处理建议时写「N 条建议未处理」，Word �
     await page.locator('.manuscript-export').click({ timeout: 5000 })
     await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
     const status = await page.locator('.manuscript-export-pending').innerText({ timeout: 5000 })
-    assert.equal(status, '1 条建议未处理')
+    assert.equal(status, '1 处建议')
 
     const target = join(app.userData, 'exports', '建议.docx')
     await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)

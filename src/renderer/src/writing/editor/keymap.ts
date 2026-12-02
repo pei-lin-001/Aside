@@ -6,7 +6,13 @@
  * state, applies the same handler the browser would, and asserts on the
  * document. The view then only wires these to real key events.
  */
-import { baseKeymap, chainCommands, createParagraphNear, liftEmptyBlock, splitBlock } from 'prosemirror-commands'
+import {
+  baseKeymap,
+  chainCommands,
+  createParagraphNear,
+  liftEmptyBlock,
+  splitBlockAs
+} from 'prosemirror-commands'
 import { history, redo, undo } from 'prosemirror-history'
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from 'prosemirror-inputrules'
 import { keymap } from 'prosemirror-keymap'
@@ -183,24 +189,44 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
         dispatch(tr.scrollIntoView())
         return true
       },
-      // Inside a heading or paragraph in a list, Enter splits the item.
+      // A caption is the last text an object has: Enter leaves it and starts a
+      // paragraph *after* the whole figure/table. Splitting at the caption's
+      // own end put the new block inside the table, which is why a reader who
+      // pressed Enter there found their next paragraph in a cell.
       (state, dispatch) => {
-        if (state.selection.$from.parent.type.name === 'figure_caption' || state.selection.$from.parent.type.name === 'table_caption') {
-          // Leave the caption and start a paragraph after the object.
-          if (dispatch) {
-            const { $from } = state.selection
-            const after = $from.after($from.depth)
-            const tr = state.tr.split(after)
-            dispatch(tr.scrollIntoView())
-          }
-          return true
+        const { $from } = state.selection
+        if (
+          $from.parent.type.name !== 'figure_caption' &&
+          $from.parent.type.name !== 'table_caption'
+        )
+          return false
+        if (!dispatch) return true
+        const holder = $from.depth - 1
+        const afterObject = $from.after(holder)
+        const tr = state.tr
+        const next = state.doc.nodeAt(afterObject)
+        if (next && next.isTextblock) {
+          tr.setSelection(TextSelection.near(tr.doc.resolve(afterObject + 1)))
+        } else {
+          tr.insert(afterObject, schema.nodes.paragraph.create())
+          tr.setSelection(TextSelection.near(tr.doc.resolve(afterObject + 1)))
         }
-        return false
+        dispatch(tr.scrollIntoView())
+        return true
       },
       splitListItem(listItem),
       createParagraphNear,
       liftEmptyBlock,
-      splitBlock
+      // The document's default block is the title — `title` sits in the
+      // `block` group and is the first textblock the content match offers — so
+      // the stock split turns the block after a heading (or after the last
+      // paragraph) into an h1. The manuscript's title is one node at the top;
+      // everything Enter can make below it is body text.
+      splitBlockAs((block) =>
+        block.type.name === 'heading' || block.type.name === 'paragraph'
+          ? { type: schema.nodes.paragraph }
+          : null
+      )
     ),
     Tab: goToNextCell(1),
     'Shift-Tab': goToNextCell(-1),

@@ -313,7 +313,7 @@ test('错误：Command Code 的响应走通用规则，没有专属文案', () =
     ),
     'Command Code 拒绝了请求，检查设置'
   )
-  assert.equal(describe(500, envelope({ type: 'server_error', message: 'down' })), 'Command Code 暂时不可用，稍后再试')
+  assert.equal(describe(500, envelope({ type: 'server_error', message: 'down' })), 'Command Code 500 暂时不可用，稍后再试')
   assert.equal(describe(400, 'not json'), 'Command Code 拒绝了请求，检查设置')
 })
 

@@ -46,6 +46,7 @@ export interface ErrorContext {
 const MAX_PROVIDER = 24
 const MAX_MODEL = 32
 const MAX_TEXT = 120
+const MAX_PATH = 64
 
 const DEFAULT_PROVIDER = '服务'
 
@@ -79,14 +80,24 @@ const NETWORK_CODES = [
 
 const FS_TEXT: Record<string, string> = {
   ENOENT: '找不到文件',
-  EACCES: '没有权限读取',
-  EPERM: '没有权限读取',
   EISDIR: '这应该是文件夹',
   ENOTDIR: '这应该是文件',
   ENOSPC: '磁盘空间不足',
   EMFILE: '打开的文件太多',
   EROFS: '文件是只读的'
 }
+
+/**
+ * A permission failure needs the direction: an unwritable export folder and an
+ * unreadable source file are different fixes, and `what` is the only place the
+ * caller says which way the file was going. A direction nobody gave is not
+ * guessed, and `open` in the message does not give one either — exports open
+ * their target too.
+ */
+const WRITE_WORD = /导出|保存|写入|另存|覆盖|新建|存入|删除|移除|清空|恢复|重命名|设置/
+const READ_WORD = /读取|打开|显示|列表|搜索|选择|导入|添加/
+/** Not in FS_TEXT: their line depends on the direction `what` names. */
+const PERM_CODES = ['EACCES', 'EPERM']
 
 const QUOTA = /insufficient[_ ]quota|quota|billing|balance|credit|payment|out of funds|余额|额度/i
 /** Envelope codes/type names any gateway may use for the same two meanings. */
@@ -165,8 +176,42 @@ function codeOf(input: unknown): string | undefined {
   return undefined
 }
 
+function isPermission(code: string | undefined): boolean {
+  return code !== undefined && PERM_CODES.includes(code)
+}
+
+function permissionText(context: ErrorContext): string {
+  const what = context.what?.trim()
+  // A caller that named nothing keeps the reading line it always had; only a
+  // name that says neither way is left open.
+  if (!what) return '没有权限读取'
+  if (WRITE_WORD.test(what)) return '没有权限写入'
+  if (READ_WORD.test(what)) return '没有权限读取'
+  return '没有权限访问'
+}
+
+/**
+ * Node's fs errors put the failing path in the message after the syscall, in
+ * single quotes: `EACCES: permission denied, open '/x'`, `mkdir '/x'`,
+ * `rename '/a' -> '/b'`. Requiring the syscall keeps Electron's own quoted
+ * channel name (`remote method 'writing:export'`) out of the line.
+ */
+const FS_PATH =
+  /(?:^|,\s)(?:open|write|read|mkdir|scandir|readdir|opendir|rename|copyfile|unlink|rmdir|rm|stat|lstat|access|chmod|chown|utimes|truncate|link|symlink|realpath)\s+'([^']+)'/
+
+/** The failed file's own `path` field; Electron's IPC drops it, so the message is next. */
+function pathOf(input: unknown, text: string): string | undefined {
+  let current: unknown = input
+  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth++) {
+    const value = current as { path?: unknown; cause?: unknown }
+    if (typeof value.path === 'string' && value.path.trim()) return value.path.trim()
+    current = value.cause
+  }
+  return FS_PATH.exec(text)?.[1]?.trim() || undefined
+}
+
 function codeIn(text: string): string | undefined {
-  for (const code of [...NETWORK_CODES, ...Object.keys(FS_TEXT), 'ETIMEDOUT'])
+  for (const code of [...NETWORK_CODES, ...Object.keys(FS_TEXT), ...PERM_CODES, 'ETIMEDOUT'])
     if (text.includes(code)) return code
   return undefined
 }
@@ -311,6 +356,13 @@ function fallbackText(context: ErrorContext): string {
   return `${what}${/[A-Za-z0-9]$/.test(what) ? ' ' : ''}失败，稍后再试`
 }
 
+/** A 5xx line names its status: without it an outage and a dropped stream read alike. */
+function unavailableText(name: string, status?: number): string {
+  return status !== undefined && status >= 500
+    ? `${name} ${status} 暂时不可用，稍后再试`
+    : `${name} 暂时不可用，稍后再试`
+}
+
 function withDetail(described: DescribedError, detail: string | undefined): DescribedError {
   const raw = detail?.trim()
   return raw && raw !== described.text ? { ...described, detail: raw } : described
@@ -342,6 +394,12 @@ export function describeError(input: unknown, context: ErrorContext = {}): Descr
   // fs next: an ENOENT with an HTTP-looking path is still a file error.
   if (detected.code && FS_TEXT[detected.code])
     return withDetail({ text: FS_TEXT[detected.code] }, text)
+  // Permission errors are the one fs family whose line depends on direction.
+  if (isPermission(detected.code)) {
+    const label = permissionText(context)
+    const path = pathOf(input, raw)
+    return withDetail({ text: path ? `${label}：${clip(path, MAX_PATH)}` : label }, text)
+  }
 
   if (TIMEOUT.test(text) || /^ETIMEDOUT$/.test(detected.code ?? ''))
     return withDetail({ text: `${name} 响应超时` }, detail)
@@ -374,7 +432,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Descr
   // A stream error carries no status: `overloaded_error` mid-answer is still
   // an outage, not a failed request the reader can fix.
   if (UNAVAILABLE.test(text))
-    return withDetail({ text: `${name} 暂时不可用，稍后再试` }, detail)
+    return withDetail({ text: unavailableText(name, detected.status) }, detail)
 
   const status = detected.status
   if (status === 401 || status === 403)
@@ -399,7 +457,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Descr
   if (status === 429 || (status === undefined && RATE.test(text)))
     return withDetail({ text: `${name} 限流了，稍后再试` }, detail)
   if (status !== undefined && status >= 500)
-    return withDetail({ text: `${name} 暂时不可用，稍后再试` }, detail)
+    return withDetail({ text: unavailableText(name, status) }, detail)
   if (status === 400 || status === 422)
     return withDetail({ text: `${name} 拒绝了请求，检查设置` }, detail)
 

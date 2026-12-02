@@ -37,6 +37,7 @@ import { releasePick, watchSelection, type PickedPassage } from './selection'
 import { selectionMarkdown } from './selectionMarkdown'
 import { questionBefore, threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
+import { countRender } from './store/perfRender'
 
 /** Stable empty list: a question's row is not given a new array every frame. */
 const NO_FORKS: Thread[] = []
@@ -704,6 +705,7 @@ export const Message = memo(function Message({
   tail,
   forked
 }: Props) {
+  countRender(`message.${voice}${streaming ? '.live' : ''}`)
   const fork = useChat((s) => s.fork)
   const retry = useChat((s) => s.retry)
   const approveTool = useChat((s) => s.approveTool)

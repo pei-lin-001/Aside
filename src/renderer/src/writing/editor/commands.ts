@@ -24,11 +24,12 @@
  * "Accept all" settles the whole batch in one transaction for the same reason.
  */
 import { Mark, Node as PMNode, type Schema } from 'prosemirror-model'
-import { EditorState, TextSelection, type Transaction } from 'prosemirror-state'
+import { EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
 import { liftTarget } from 'prosemirror-transform'
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list'
 import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable, mergeCells, splitCell } from 'prosemirror-tables'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
+import { startsWithManualNumber } from '../../../../shared/writing/schema/manualNumber.ts'
 import { isolatedStep } from './history.ts'
 
 export interface SuggestionOptions {
@@ -223,6 +224,20 @@ export interface PendingSuggestion {
 
 /** All pending suggestions, grouped by id, in document order. */
 export function pendingSuggestions(doc: PMNode): PendingSuggestion[] {
+  // Asked more than once per transaction (the bar's badge, the review list, the
+  // popover over the caret) and once per keystroke. A document node is
+  // immutable, so the answer belongs to the node, not to the call.
+  const cached = pendingCache.get(doc)
+  if (cached) return cached
+  const found = computePending(doc)
+  pendingCache.set(doc, found)
+  return found
+}
+
+/** One walk per document node: see `pendingSuggestions`. */
+const pendingCache = new WeakMap<PMNode, PendingSuggestion[]>()
+
+function computePending(doc: PMNode): PendingSuggestion[] {
   const found = new Map<string, PendingSuggestion>()
   doc.descendants((node, pos) => {
     for (const mark of node.marks) {
@@ -597,6 +612,126 @@ export function setMathLatex(state: EditorState, latex: string): Transaction | n
   }
   if (from !== to) return null
   return insertInlineMath(state, latex)
+}
+
+// ---------------------------------------------------------------------------
+// A document always ends where a caret can stand
+// ---------------------------------------------------------------------------
+
+/**
+ * The blocks that hold no text of their own.
+ *
+ * A table, a figure, a display equation and the table of contents are the only
+ * ones: their children are a grid, a picture, a formula, a list drawn from the
+ * headings. A caret cannot be put after one of them, and clicked below the last
+ * of them ProseMirror has nowhere to go.
+ */
+const OBJECT_BLOCKS = new Set(['table_block', 'figure', 'math_display', 'toc'])
+
+/**
+ * True when the last block is one a caret cannot sit after.
+ *
+ * A list or a quote is not one of them: its last paragraph takes the caret, and
+ * Enter there starts the next item or lifts out — the trailing paragraph is what
+ * a page keeps after an object, not after every block.
+ */
+function needsTrailingBlock(doc: PMNode): boolean {
+  const last = doc.lastChild
+  return Boolean(last) && OBJECT_BLOCKS.has(last!.type.name)
+}
+
+/** The document with an empty paragraph at the end when it needs one. */
+export function endingWithParagraph(doc: PMNode, schema: Schema): PMNode {
+  if (!needsTrailingBlock(doc)) return doc
+  return doc.copy(doc.content.addToEnd(schema.nodes.paragraph.create()))
+}
+
+/**
+ * Keeps the trailing paragraph through editing.
+ *
+ * `appendTransaction` rather than a key handler: a table inserted from the
+ * menu, a figure dropped on the last line and a document opened with a table
+ * at its end are the same problem, and only the transaction stream sees all of
+ * them. It is not part of the undo history: the paragraph is the page's own
+ * floor, not an edit the reader made.
+ */
+export function trailingParagraphPlugin(schema: Schema): Plugin {
+  return new Plugin({
+    appendTransaction(transactions, _old, state) {
+      if (!transactions.some((transaction) => transaction.docChanged)) return null
+      if (!needsTrailingBlock(state.doc)) return null
+      const transaction = state.tr.insert(
+        state.doc.content.size,
+        schema.nodes.paragraph.create()
+      )
+      transaction.setMeta('addToHistory', false)
+      return transaction
+    }
+  })
+}
+
+/**
+ * Headings that number themselves.
+ *
+ * The number in front of a heading is derived (`numbering.ts`), so a heading
+ * whose own text starts with 第一章 / 1.1 / 一、 would be printed with a second
+ * number in front of the first: 「1 第一章 绪论」, 「1.1 1.1 国内外研究现状」.
+ * A hand-numbered heading is stored unnumbered the moment it is typed or pasted,
+ * which leaves the author's own number as the only one on the page.
+ *
+ * An appended transaction rather than an input rule: the text arrives keystroke
+ * by keystroke, so there is no single moment to hook, and a pasted Markdown
+ * heading never passes an input rule at all.
+ */
+export function handNumberedHeadings(
+  doc: PMNode
+): Array<{ pos: number; id: unknown; text: string }> {
+  const found: Array<{ pos: number; id: unknown; text: string }> = []
+  doc.descendants((node, pos) => {
+    if (
+      node.type.name === 'heading' &&
+      node.attrs.numbered !== false &&
+      startsWithManualNumber(node.textContent)
+    ) {
+      found.push({ pos, id: node.attrs.id, text: node.textContent })
+    }
+    return true
+  })
+  return found
+}
+
+/** What each heading said before the transaction, by id. */
+function headingTexts(doc: PMNode): Map<unknown, string> {
+  const texts = new Map<unknown, string>()
+  doc.forEach((node) => {
+    if (node.type.name === 'heading' && node.attrs.id) texts.set(node.attrs.id, node.textContent)
+  })
+  return texts
+}
+
+export function manualNumberingPlugin(): Plugin {
+  return new Plugin({
+    appendTransaction(transactions, oldState, state) {
+      if (!transactions.some((transaction) => transaction.docChanged)) return null
+      // Only a heading whose *words* changed is re-judged: switching 编号 back on
+      // in the format bar is the author's decision and keeps its effect until
+      // the text itself is edited again.
+      const before = headingTexts(oldState.doc)
+      const found = handNumberedHeadings(state.doc).filter(
+        ({ id, text }) => before.get(id) !== text
+      )
+      if (!found.length) return null
+      const transaction = state.tr
+      // The positions come from a walk of the new document, so no mapping is
+      // needed; applying from the end keeps them valid.
+      for (const { pos } of found.reverse()) {
+        const node = state.doc.nodeAt(pos)
+        transaction.setNodeMarkup(pos, undefined, { ...node?.attrs, numbered: false })
+      }
+      transaction.setMeta('addToHistory', false)
+      return transaction
+    }
+  })
 }
 
 // ---------------------------------------------------------------------------

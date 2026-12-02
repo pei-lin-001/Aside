@@ -35,13 +35,33 @@ import { createWritingEditor } from './writing/editor/index'
 import { pendingSuggestions } from './writing/editor/commands'
 import type { WritingEditor } from './writing/editor/api'
 import { ManuscriptActions } from './writing/ManuscriptActions'
-import { signatureOf } from './writing/manuscriptAsk'
+import { signatureOf, type ManuscriptLive } from './writing/manuscriptAsk'
 import { resolveAnchor } from '../../shared/writing/anchor'
 import { exportMenuItems, type ExportFormat } from './writing/exportMenu'
 import { ReferencePicker } from './writing/ReferencePicker'
 // history
 import { HistoryCompare, HistoryPanel } from './writing/HistoryPanel'
 // history end
+
+/**
+ * The live document as the store keeps it, with its fingerprint read on demand.
+ *
+ * `signatureOf` serialises and walks the whole document, and the send path is
+ * its only reader; computing it on every keystroke asked the browser to hash
+ * 60 000 characters per character typed. The getter keeps the store's shape
+ * (`signature: string`) while paying that cost once, at the send that reads it.
+ */
+function liveOf(document: ManuscriptDocumentFile, references: Reference[]): ManuscriptLive {
+  let signature: string | null = null
+  return {
+    document,
+    references,
+    get signature(): string {
+      if (signature === null) signature = signatureOf(document)
+      return signature
+    }
+  }
+}
 
 /** What one save carries: the document file and its reference list. */
 interface Payload {
@@ -88,6 +108,14 @@ export function ManuscriptView({
   const notify = useChat((s) => s.notify)
   const notifyError = useChat((s) => s.notifyError)
   const [mount, setMount] = useState<HTMLDivElement | null>(null)
+  /**
+   * The row the rewrite layer draws in, in the flow of the page.
+   *
+   * It sits between the head and the editor rather than inside the editor, so a
+   * request or a count takes room instead of covering a line of the passage it
+   * is about; `ManuscriptActions` compensates the scroll for the room it takes.
+   */
+  const [band, setBand] = useState<HTMLDivElement | null>(null)
   const [busy, setBusy] = useState<ExportFormat | null>(null)
   const editor = useRef<WritingEditor | null>(null)
   /**
@@ -212,13 +240,10 @@ export function ManuscriptView({
         // later cannot write a ProseMirror node the reader has since edited.
         writer.current?.change({ document, references: changed.references })
         // The right column's next question must see this keystroke, not the last
-        // autosave; the signature is what says whether the draft changed since
-        // the conversation was last given it.
-        setManuscriptLive({
-          document,
-          references: changed.references,
-          signature: signatureOf(document)
-        })
+        // autosave; the fingerprint that says whether the draft changed since
+        // the conversation was last given it is read when a question is sent,
+        // not here — it walks the whole serialised document (see `liveOf`).
+        setManuscriptLive(liveOf(document, changed.references))
         setRevision((count) => count + 1)
         const next = manuscriptTitle(changed.doc)
         // structure: an emptied title is not "no change" — the folder's name
@@ -256,7 +281,7 @@ export function ManuscriptView({
       schemaVersion: record.document.schemaVersion,
       doc: opened.doc.toJSON()
     }
-    setManuscriptLive({ document, references: opened.references, signature: signatureOf(document) })
+    setManuscriptLive(liveOf(document, opened.references))
     return () => {
       instance.destroy()
       setLive(null)
@@ -432,6 +457,23 @@ export function ManuscriptView({
     resolve?.(reference)
   }
 
+  // `openReview` / `pendingSuggestionCount` are the editor handle's own names for
+  // "the list the 审阅 button opens" and "how many are waiting"; they are read
+  // with a guard so the view keeps working while the editor side catches up.
+  const reviewable = editor.current as
+    | (WritingEditor & {
+        openReview?: () => void
+        pendingSuggestionCount?: () => number
+      })
+    | null
+  // One number for the menu and for the 审阅 badge: the button counts the same
+  // marks, so the two can never disagree.
+  const pendingCount = reviewable?.pendingSuggestionCount
+    ? reviewable.pendingSuggestionCount()
+    : reviewable
+      ? pendingSuggestions(reviewable.getManuscript().doc).length
+      : 0
+
   return (
     <>
       <header className="page-head manuscript-head" style={sheetStyle() as React.CSSProperties}>
@@ -472,6 +514,8 @@ export function ManuscriptView({
             aria-haspopup="menu"
             aria-expanded={historyOpen}
             aria-label="历史"
+            title="历史"
+            data-name="历史"
             disabled={status !== 'ready' && status !== 'invalid'}
             onClick={() => {
               const box = historyTrigger.current?.getBoundingClientRect()
@@ -486,7 +530,7 @@ export function ManuscriptView({
             }}
           >
             <Icon name="restore" size="sm" />
-            历史
+            <span className="manuscript-act-label">历史</span>
           </button>
           {/* history end */}
           <button
@@ -496,6 +540,8 @@ export function ManuscriptView({
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-label="导出"
+            title="导出"
+            data-name="导出"
             disabled={status !== 'ready' && status !== 'invalid'}
             onClick={() => {
               const box = menuTrigger.current?.getBoundingClientRect()
@@ -504,7 +550,7 @@ export function ManuscriptView({
             }}
           >
             {busy ? <Spinner label="正在导出" /> : <Icon name="export" size="sm" />}
-            {busy ? '导出中' : '导出'}
+            <span className="manuscript-act-label">{busy ? '导出中' : '导出'}</span>
           </button>
         </div>
       </header>
@@ -518,6 +564,10 @@ export function ManuscriptView({
                 ))}
               </div>
             ) : null}
+            {/* The band the selection layer draws in: between the head and the
+                page, so its row takes room from the sheet instead of covering
+                the passage. Zero height while it is empty. */}
+            <div ref={setBand} className="manuscript-band" style={sheetStyle() as React.CSSProperties} />
             {/* The editor owns the scroller and the paper sheet inside it; the
                 view only gives it the room the head left. It stays mounted under
                 a comparison so 返回 needs no re-read and loses no place. */}
@@ -542,6 +592,7 @@ export function ManuscriptView({
                 itself is the editor's, and this layer only reads from it. */}
             <ManuscriptActions
               mount={mount}
+              band={band}
               editor={compare ? null : (live?.key === manuscriptKey ? live.editor : null)}
               projectId={manuscript.projectId}
               folder={manuscript.folder}
@@ -589,7 +640,15 @@ export function ManuscriptView({
         busy={Boolean(busy)}
         // structure: read when the menu opens, not on every keystroke — the
         // number describes the file about to be written.
-        pending={menuOpen && editor.current ? pendingSuggestions(editor.current.getManuscript().doc).length : 0}
+        pending={menuOpen ? pendingCount : 0}
+        onReview={
+          reviewable?.openReview
+            ? () => {
+                setMenuOpen(false)
+                reviewable.openReview?.()
+              }
+            : undefined
+        }
         onClose={() => setMenuOpen(false)}
         onPick={(format) => {
           setMenuOpen(false)
@@ -623,7 +682,8 @@ function ExportMenu({
   busy,
   pending,
   onClose,
-  onPick
+  onPick,
+  onReview
 }: {
   open: boolean
   at: { right: number; y: number } | null
@@ -633,6 +693,8 @@ function ExportMenu({
   pending: number
   onClose: () => void
   onPick: (format: ExportFormat) => void
+  /** Opens the review list, when the editor offers one. */
+  onReview?: () => void
 }) {
   const panel = useRef<HTMLDivElement>(null)
   useDismiss({ open, setOpen: (next) => !next && onClose(), trigger, panel })
@@ -668,8 +730,24 @@ function ExportMenu({
           <span className="manuscript-export-ext">{item.extension}</span>
         </button>
       ))}
-      {/* structure: a state of the document, not a sentence about exporting. */}
-      {pending > 0 && <p className="manuscript-export-pending">{`${pending} 条建议未处理`}</p>}
+      {/* structure: a state of the document, not a sentence about exporting.
+          A manuscript with suggestions has a step before the file: the state
+          line carries the count in the band's own words (处建议), and 先审阅 is
+          the way into the same list the 审阅 button opens. */}
+      {pending > 0 && (
+        <div className="manuscript-export-state">
+          <span className="manuscript-export-pending">{`${pending} 处建议`}</span>
+          {onReview ? (
+            <button
+              type="button"
+              className="btn btn-quiet manuscript-export-review"
+              onClick={onReview}
+            >
+              先审阅
+            </button>
+          ) : null}
+        </div>
+      )}
     </Presence>
   )
 }
@@ -685,17 +763,25 @@ function manuscriptTitle(doc: PMNode): string {
 
 /** 已保存 / 保存中 / 保存失败 + 重试: a state, never a sentence. */
 function SaveLine({ state, onRetry }: { state: SaveState; onRetry: () => void }) {
-  if (state.state === 'idle') return <span className="manuscript-save">已保存</span>
+  // The dot is the state at the narrowest width, where the words step out; the
+  // `title` and the text underneath keep it readable when they do.
+  if (state.state === 'idle')
+    return (
+      <span className="manuscript-save" title="已保存" aria-label="已保存">
+        <span className="manuscript-save-dot" aria-hidden="true" />
+        <span className="manuscript-save-text">已保存</span>
+      </span>
+    )
   if (state.state === 'saving')
     return (
-      <span className="manuscript-save">
+      <span className="manuscript-save is-saving" title="保存中" aria-label="保存中">
         <Spinner label="保存中" />
-        保存中
+        <span className="manuscript-save-text">保存中</span>
       </span>
     )
   return (
-    <span className="manuscript-save is-failed">
-      保存失败
+    <span className="manuscript-save is-failed" title="保存失败" aria-label="保存失败">
+      <span className="manuscript-save-text">保存失败</span>
       <button type="button" className="manuscript-retry" onClick={onRetry}>
         重试
       </button>

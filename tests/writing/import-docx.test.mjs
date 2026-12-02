@@ -203,8 +203,21 @@ test('a table of contents is dropped and reported, its result text does not leak
   assert.ok(result.warnings.some((warning) => /处目录已丢弃/.test(warning)), result.warnings.join('; '))
 })
 
-test('a file that is not a docx is refused with a readable Chinese error', async () => {
-  await assert.rejects(importDocx(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3])), /无法读取这个 \.docx 文件/)
+test('a file that is not a docx is refused with the plain fact', async () => {
+  // The row already says the file name and 导入失败; the message is the reason,
+  // not an explanation of what a .docx is.
+  await assert.rejects(importDocx(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3])), (error) => {
+    assert.equal(error.message, '不是有效的 Word 文档')
+    return true
+  })
+})
+
+test('a package without word/document.xml says the document has no body', async () => {
+  const empty = zipSync({ 'word/styles.xml': strToU8('<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>') })
+  await assert.rejects(importDocx(empty), (error) => {
+    assert.equal(error.message, '文档里没有正文')
+    return true
+  })
 })
 
 // ---------------------------------------------------------------------------

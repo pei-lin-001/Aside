@@ -41,11 +41,31 @@
   /* One row, always: the groups that do not fit are folded into `更多` rather
      than wrapped onto a second line above the paper. */
   flex-wrap: nowrap;
-  gap: 4px;
+  /* Between groups only — buttons inside a group touch. Two pixels plus the
+     separator's own margin is one boundary of a hairline and two grid steps; the
+     old 4px spent width the row needs for a group at a narrow pane. */
+  gap: 2px;
   width: min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm));
   margin: 0 auto;
-  padding: 8px 12px;
-  border-radius: 0 0 var(--r-sm) var(--r-sm);
+  /* The bar is a band of the sheet, so its controls start on the page's own text
+     edge, not on a padding of its own: the first glyph of the bar, of the head
+     and of the prose share one column. The margin is written out from the bar's
+     own width instead of read from `--sheet-pad`: a percentage inside that token
+     resolves against the parent (the page column), while the bar itself is the
+     paper's width — a scrollbar and two side pads narrower. */
+  padding: 8px 12px 8px
+    clamp(
+      24px,
+      calc(
+        (min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)) - var(--sheet-text, 16cm)) /
+          2
+      ),
+      var(--sheet-margin, 2.5cm)
+    );
+  /* The trailing pad is only width the row can use: the controls are packed from
+     the left, so nothing ever sits against the right edge, and a group that fits
+     by 12px should not fold into 更多. */
+  border-radius: 0 0 var(--r-md) var(--r-md);
   background: var(--paper);
 }
 
@@ -86,8 +106,8 @@
 /* Groups are separated by a hairline and one grid step on each side. Buttons
    inside a group touch: a toolbar is a run of glyphs, not a row of cards. */
 .we-bar-group + .we-bar-group {
-  margin-left: 4px;
-  padding-left: 8px;
+  margin-left: 3px;
+  padding-left: 7px;
   border-left: 1px solid var(--hair);
 }
 
@@ -242,6 +262,24 @@
   box-shadow: var(--shadow-pop);
   color: var(--ink);
   font-family: var(--ui);
+  /* Grows out of the button that opened it, not out of its own middle: the
+     corner is set from the two rects when the panel is shown. */
+  transform-origin: var(--origin-x, 50%) var(--origin-y, 0);
+}
+
+/* Taking `hidden` off is the entrance: `display: none` restarts the animation,
+   so this costs the panel no state of its own. */
+.we-menu:not([hidden]) {
+  animation: overlay-in var(--motion-pop-in) var(--ease-spring-pop);
+}
+
+.we-menu-group {
+  padding: 7px 8px 3px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: var(--ctl-xs);
+  color: var(--ink-3);
 }
 
 .we-menu[hidden] {
@@ -443,6 +481,7 @@
 
 .we-scroll {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   scroll-behavior: smooth;
@@ -454,6 +493,7 @@
   container-type: inline-size;
   display: flex;
   justify-content: center;
+  min-width: 0;
   padding: 32px var(--page-pad) 96px;
 }
 
@@ -466,9 +506,13 @@
   --paper-w: min(100cqw, var(--sheet-w, 21cm));
   position: relative;
   width: var(--paper-w);
+  /* A wide child must not draw the sheet past its column: the width above is
+     already the column's, this keeps a long table or formula from overruling
+     it (the shell clips, so an overflow would be invisible, not scrollable). */
+  max-width: 100%;
   min-height: calc(var(--paper-w) * var(--sheet-ratio, 1.4142857));
   padding: var(--sheet-margin, 2.5cm) var(--sheet-pad, var(--sheet-margin, 2.5cm));
-  border-radius: var(--r-xs);
+  border-radius: var(--r-md);
   background: var(--paper-raise);
   box-shadow: var(--shadow-sheet);
 }
@@ -524,8 +568,10 @@
    the caret already has a line, and the break would add a second one. */
 .we-prose .manuscript-title:has(> br.ProseMirror-trailingBreak:only-child)::before {
   content: '标题';
+  /* A label, not a watermark: `--ink-3` is already the quiet step, and the 55%
+     on top of it put the one thing that says "write here" below the readable
+     contrast. */
   color: var(--ink-3);
-  opacity: 0.55;
   pointer-events: none;
 }
 
@@ -653,6 +699,10 @@
 
 .we-prose [data-table-block] {
   margin: 1em 0;
+  /* A table wider than the measure scrolls on its own line rather than drawing
+     the sheet past its column; the bars are hidden app-wide, so the reader
+     swipes it, as they do a table in an answer. */
+  overflow-x: auto;
 }
 
 /* The caption sits above its table, as it prints. */
@@ -721,29 +771,33 @@
 
 /* --- the table of contents ---------------------------------------------- */
 
-/* A block of its own on the sheet: a quiet list of the headings as they are.
-   Grey on purpose — the list is derived, and the words the author wrote are the
-   ones that should read as ink. */
+/* A printed table of contents, not a card: no fill, no radius, set in the same
+   serif as the page and indented with the text. The list is derived, so the
+   entries sit one step quieter than the words the author wrote — through ink
+   and size, not through a grey box behind them. */
 .we-prose .toc-atom {
-  margin: 1.4em 0;
-  padding: 0.7em 0.9em 0.8em;
-  border-radius: var(--r-md);
-  background: var(--hair);
-  color: var(--ink-3);
+  margin: 1.4em 0 1.55em;
+  padding: 0;
+  color: var(--ink-2);
+  font-family: var(--stack-serif);
   font-size: 11pt;
-  line-height: 1.55;
+  line-height: 1.6;
   text-indent: 0;
 }
 
+/* A selected block is still a selection: the wash is the only thing that marks
+   it, as on every other atom. */
 .we-prose .toc-atom.ProseMirror-selectednode {
+  border-radius: var(--r-sm);
   background: var(--accent-wash);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .we-prose .toc-label {
-  margin-bottom: 0.35em;
+  margin-bottom: 0.45em;
   font-family: var(--stack-sans);
   font-size: 10.5pt;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
 }
 
@@ -755,6 +809,7 @@
 
 .we-prose .toc-entry {
   padding-left: calc((var(--toc-level, 1) - 1) * 1.4em);
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -893,7 +948,10 @@
    nothing has been decided yet. */
 .we-prose .suggestion-insert {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  /* An insertion is underlined in the accent, thicker than a hairline: at 12pt
+     on paper a 1px rule under Han characters reads as an underline the author
+     typed rather than as "this part is new". */
+  box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .we-prose .suggestion-delete {

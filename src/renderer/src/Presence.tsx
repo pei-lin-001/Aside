@@ -135,7 +135,14 @@ export function Presence({
           ref={ref}
           initial={styleOf(spec.initial)}
           animate={styleOf(spec.animate)}
-          exit={styleOf(spec.exit)}
+          // The departure has its own transition (`motion.ts` gives every
+          // preset a shorter, plainer one for leaving). Handing `transition` to
+          // the element alone would animate the exit on the entrance's spring:
+          // a visualDuration of 0.36 s settles in about 0.65 s, and that is the
+          // 762 ms the right column took to leave — 650 ms of spring plus the
+          // press. With this, a panel's departure is the 0.24 s tween it was
+          // written as, and it unmounts when the reader saw it go.
+          exit={{ ...styleOf(spec.exit), transition: transitionOf(spec.exitTransition) }}
           transition={transitionOf(spec.transition)}
           {...rest}
         >

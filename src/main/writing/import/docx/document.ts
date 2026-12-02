@@ -24,6 +24,7 @@
  */
 import type { Reference } from '../../../../shared/writing/schema/json.ts'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
+import { startsWithManualNumber } from '../../../../shared/writing/schema/manualNumber.ts'
 import { imageKind, imageSize } from '../../export/word/assets.ts'
 import {
   NS,
@@ -1204,6 +1205,11 @@ function headingNode(entry: RawParagraph, state: ImportState): BlockJson {
     numbered = true
     state.strippedHeading = true
   }
+  // The author numbered this one by hand: 「第一章 绪论」, or a Word heading that
+  // already carried 「1.1 」 in its text twice. Numbering it again prints two
+  // numbers in front of one heading, so the document leaves it unnumbered and
+  // the author's own number is the only one shown.
+  if (numbered && startsWithManualNumber(text)) numbered = false
   if (numbered) counters.splice(0, counters.length, ...next)
   return {
     type: 'heading',
@@ -1267,10 +1273,26 @@ const CAPTION_LABEL = /^(图|表|figure|table)(\s*[0-9]+(?:\.[0-9]+)*)?\s*[.．�
 
 function captionKind(entry: RawParagraph, kind: 'figure' | 'table'): boolean {
   if (entry.style.kind === 'caption') return true
-  const text = entry.text.trim()
-  if (!text) return false
-  if (kind === 'figure') return /^(图|figure)(\s|$)/i.test(text)
-  return /^(表|table)(\s|$)/i.test(text)
+  return labelIsCaption(entry.text.trim(), kind)
+}
+
+/**
+ * Whether an unstyled paragraph still reads as a caption.
+ *
+ * Writers often leave the caption in Body text, so the label alone is the hint —
+ * but only the hint. 「表 1 数据集划分」 is a caption; 「表 1 给出三种方法在三个
+ * 数据集上的平均耗时。」 is a sentence about the table and stays in the body.
+ * Absorbing that sentence is how an imported proposal lost the paragraph that
+ * introduced its table, so a label only counts when what follows is a title:
+ * some text, no sentence punctuation, not a paragraph's worth of it.
+ */
+function labelIsCaption(text: string, kind: 'figure' | 'table'): boolean {
+  if (!text || text.length > 120) return false
+  const word = kind === 'figure' ? '(?:图|figure)' : '(?:表|table)'
+  const label = new RegExp(`^${word}\\s*[0-9]+(?:\\.[0-9]+)*\\s*[.．、:：]?\\s*`, 'i')
+  const rest = text.replace(label, '')
+  if (rest === text) return false
+  return rest.length > 0 && !/[。；;]/.test(rest)
 }
 
 /** Attach the neighbouring caption paragraph to each figure and table. */

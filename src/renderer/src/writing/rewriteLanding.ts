@@ -45,12 +45,14 @@ export interface Landing {
  * the paragraph into itself and leaves the original tail standing, so accepting
  * would double the sentence.
  *
- * The two readings are told apart by what the reply resembles, not by its size:
- * a reply that rewrote the block shares most of its character pairs with the
- * block, a reply that rewrote the passage shares them with the passage. Only a
- * *clear* majority for the block expands the range — a rewrite of the passage
- * that happens to sit inside a short paragraph must keep its passage-only
- * meaning, because expanding it would strike text the reader never selected.
+ * The two readings are told apart by how much of the block was selected and by
+ * what the reply resembles. A selection covering most of the block means the
+ * block; a sentence picked out of a paragraph keeps its passage-only meaning,
+ * because expanding it would strike text the reader never selected. Within that
+ * first rule, the reply must still look like the block rather than like the
+ * passage alone — the failure that produced "…现有方法。现有方法。" was a
+ * 95%-selection whose whole-paragraph answer was planned against the selection,
+ * splicing the paragraph into itself.
  */
 export function planRange(
   doc: PMNode,
@@ -85,10 +87,25 @@ export function planRange(
   const reply = block.textContent
   const onBlock = resemblance(reply, host.textContent)
   const onPassage = resemblance(reply, passage)
-  // 0.15 of Dice: a rewrite of the passage that also echoes a little of the
-  // block around it stays on the passage; the whole-paragraph answer wins by a
-  // wide margin because it is, character for character, the block.
-  if (onBlock < onPassage + 0.15 || onBlock < 0.6) return range
+  if (onBlock < 0.6) return range
+  // The block's words after the selection, untouched. When the reply already
+  // writes them, it rewrote past the selection: splicing it in would leave those
+  // words twice, which is exactly the "…现有方法。现有方法。" the walkthrough
+  // read after 全部接受 with only the last line unselected.
+  const tail = host.textContent.slice(to - hostFrom).replace(/\s+/g, '')
+  const flat = reply.replace(/\s+/g, '')
+  if (tail.length >= 4 && flat.includes(tail)) return { from: hostFrom, to: hostTo }
+  // Once the selection *is* most of the block the two readings are
+  // indistinguishable by likeness: a whole-paragraph answer written over 95% of
+  // a paragraph resembles both about equally. Expanding is the safe reading
+  // there, because splicing such an answer into the selection is what produced
+  // "…现有方法。现有方法。" — every word the reply repeated came twice.
+  const share = passage.trim().length / Math.max(1, host.textContent.trim().length)
+  if (share >= 0.9) return { from: hostFrom, to: hostTo }
+  // Otherwise the reply has to look clearly more like the block than like the
+  // passage: an answer that only rewrote the selected sentence matches the
+  // passage better, because the block carries words the reply never mentions.
+  if (onBlock < onPassage + 0.15) return range
   return { from: hostFrom, to: hostTo }
 }
 

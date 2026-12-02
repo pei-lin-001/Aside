@@ -12,6 +12,7 @@ import {
 } from './scrollMemory'
 import { activeRunForThread } from './streamRuns'
 import { useChat } from './store'
+import { countRender } from './store/perfRender'
 
 /**
  * Every pane scrolls inside `.pane-scroll` (see Conversation). Keeping the class
@@ -31,6 +32,9 @@ const SETTLE_FRAMES = 120
 /** How far a message's top may be from where it belongs before correcting. */
 const SETTLE_SLACK = 1.5
 
+/** Consecutive frames with nothing to correct before the pane is settled. */
+const SETTLE_QUIET = 10
+
 /** The measurements of the messages currently in the pane, in content offsets. */
 function messageTops(scroller: HTMLElement, content: HTMLElement): MessageTop[] {
   const origin = scroller.getBoundingClientRect().top + scroller.clientTop
@@ -42,7 +46,20 @@ function messageTops(scroller: HTMLElement, content: HTMLElement): MessageTop[] 
   return out
 }
 
+/**
+ * One message's top, in the same units `messageTops` reports.
+ *
+ * The correction after a restore only ever asks about its own anchor, and a
+ * pane of sixty messages answers that with one rect instead of sixty: the whole
+ * walk was the largest cost of a pane that was settling.
+ */
+function messageTop(scroller: HTMLElement, element: Element): number {
+  const origin = scroller.getBoundingClientRect().top + scroller.clientTop
+  return element.getBoundingClientRect().top - origin + scroller.scrollTop
+}
+
 export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 'margin' }) {
+  countRender(`thread.${voice}`)
   const session = useChat((s) => s.session)
   // The same thread id comes back in every conversation, so the session is half
   // the key the scroll position is kept under.
@@ -118,17 +135,23 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
     const anchorId = spot?.anchor?.nodeId
     const anchorOffset = spot?.anchor?.offset ?? 0
     let frames = 0
+    let quiet = 0
     const settle = () => {
       if (token !== settling.current || follow.current.stick) return
       if (frames >= SETTLE_FRAMES || !content.isConnected) return
       frames += 1
       if (anchorId !== undefined) {
-        const now = messageTops(scroller, content).find((message) => message.id === anchorId)
-        if (now) {
-          const edge = Math.max(0, now.top - anchorOffset)
+        const anchor = content.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(anchorId)}"]`)
+        if (anchor) {
+          const edge = Math.max(0, messageTop(scroller, anchor) - anchorOffset)
           if (Math.abs(edge - scroller.scrollTop) > SETTLE_SLACK) {
             scroller.scrollTop = edge
             follow.current = { stick: false, top: scroller.scrollTop }
+            quiet = 0
+          } else if (++quiet >= SETTLE_QUIET) {
+            // Nothing has moved for a sixth of a second: the pane has settled,
+            // and the frames after it would only measure again.
+            return
           }
         }
       }
@@ -141,14 +164,37 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
     // moves the end further down without the reader touching anything, so the
     // distance at the moment of a scroll event is not by itself the reader's
     // answer; only an upward move is.
-    const onScroll = () => {
-      follow.current = followAfterScroll(follow.current, scroller.scrollTop, nearTail())
-      // Written here and nowhere else: at unmount the DOM already holds the next
-      // thread's content, and its offset is not this thread's place.
+    // One walk per frame, not one per scroll event: a resize (the right column
+    // opening or closing animates the pane's width) fires several scroll events
+    // per frame, and each walk is a rect for every message.
+    let measuring = 0
+    const measure = () => {
+      measuring = 0
+      if (!content.isConnected) return
       rememberScroll(
         memoryKey,
         spotFrom(messageTops(scroller, content), scroller.scrollTop, nearTail())
       )
+    }
+    const onScroll = () => {
+      follow.current = followAfterScroll(follow.current, scroller.scrollTop, nearTail())
+      // Written here and nowhere else: at unmount the DOM already holds the next
+      // thread's content, and its offset is not this thread's place.
+      //
+      // Following the tail stores "at the bottom" and nothing else. The anchor
+      // is only read when a pane is restored somewhere other than its end, and
+      // measuring it costs a rect per message — once per streamed frame, because
+      // landing the new text moves the scroller and fires this very event. That
+      // measurement was the largest single cost of a streaming answer.
+      if (follow.current.stick) {
+        if (measuring) {
+          cancelAnimationFrame(measuring)
+          measuring = 0
+        }
+        rememberScroll(memoryKey, { top: scroller.scrollTop, atBottom: true })
+        return
+      }
+      if (!measuring) measuring = requestAnimationFrame(measure)
     }
 
     // The reader took over: stop correcting and let their scroll stand.
@@ -166,6 +212,7 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
     observer.observe(scroller)
     return () => {
       scroller.removeEventListener('scroll', onScroll)
+      if (measuring) cancelAnimationFrame(measuring)
       scroller.removeEventListener('wheel', takeover)
       scroller.removeEventListener('pointerdown', takeover)
       scroller.removeEventListener('keydown', takeover)
