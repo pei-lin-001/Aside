@@ -193,6 +193,7 @@ export function createSession({ page }) {
   return {
     page,
     viaBridge,
+    needBridge,
     settle,
     quiet,
     goto,
