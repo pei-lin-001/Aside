@@ -496,17 +496,42 @@ export async function snapshot(page) {
 }
 
 /**
+ * A target's structure: the address with the label each step carries removed.
+ *
+ * `rail-row[1] › button「为什么不能直接双三次3 小时前」` is the structure
+ * `rail-row[1] › button`, and `page-head › span[aria-label="历史"]` keeps its
+ * attributes because they are the address of that control, not a name that can
+ * be retyped. The bracketed part is the only place a label lives (see
+ * `targetOf` in `src/renderer/src/debug/controls.ts`).
+ *
+ * A rail row's label is its title *and* its relative stamp, and the stamp is
+ * a clock: a `known` entry that carried it would go red on its own minutes
+ * after a slow machine, or at local midnight. The structure is what a row is;
+ * the label is evidence for the reader.
+ */
+export function targetStructure(target) {
+  return String(target ?? '')
+    .replace(/「[^」]*」/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
  * Whether a violation is one of the frozen product problems: same place, same
- * check, and the violation's target starts with the entry's (`rail-row` covers
- * `rail-row[3] › button[…]`). The same rule `e2e/audit-selfcheck.e2e.mjs` uses,
- * so a `KNOWN` list can be moved between the two without changing meaning.
+ * check, and the same structure (`targetStructure`). Exact, not prefix — a
+ * `rail-row` entry must not absorb `rail-row[1]`, and `rail-row[1]` must not
+ * absorb `rail-row[10]`.
+ *
+ * The same rule `e2e/audit-selfcheck.e2e.mjs` uses, so a `KNOWN` list can be
+ * moved to another scenario without changing meaning.
  */
 export function isKnownViolation(violation, known = []) {
+  const structure = targetStructure(violation?.target)
   return known.some(
     (entry) =>
-      entry.place === violation.place &&
-      entry.check === violation.check &&
-      (violation.target === entry.target || String(violation.target).startsWith(entry.target))
+      entry.place === violation?.place &&
+      entry.check === violation?.check &&
+      targetStructure(entry.target) === structure
   )
 }
 

@@ -17,13 +17,13 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 
 | 文件:测试名 | 守的规则 | 反向自证（现有） | 本次运行结果 | 失败信息点名注入物？ |
 |---|---|---|---|---|
-| `e2e/dragRegions.e2e.mjs` › 每个可交互控件都必须是 no-drag | 计算样式里任何控件都不能是 `drag`；每个视图至少要找到拖窗区（否则守卫空过） | **无** | 绿，2686ms | — |
+| `e2e/dragRegions.e2e.mjs` › 每个可交互控件都必须是 no-drag | 计算样式里任何控件都不能是 `drag`；每个视图至少要找到拖窗区（否则守卫空过） | `ASIDE_DRAG_NEGATIVE=control`（`.rail-new` 加 `drag !important`）、`=noregion`（隐藏 `.drag-strip`）；注入前先读回事实证明生效（f0414ac） | 绿 ~3.4s；两种注入都**红** | 是：`control` 逐视图点名 `button.rail-new「新对话」`；`noregion` 列出 11 个没有拖窗区的视图 |
 | `e2e/dragRegions.e2e.mjs` › 只有 `.drag-strip` 能拖，且它不压在控件上 | 拖窗口的元素只有 `.drag-strip`；它无子元素、压在控件上即违例 | `ASIDE_DRAG_NEGATIVE=1`（给 `.page-head` 加 `drag !important`） | 绿 1968ms；`=1` **红** | 是：`对话：除 .drag-strip 外还有元素在拖窗口`，actual `['header.page-head', 'header.page-head::after']` |
 | `e2e/dragRegions.e2e.mjs` › 每个控件的整个盒子都不在窗口的拖动区里 | 用 Electron 自己的拖窗区命中计数（`ELECTRON_DEBUG_DRAGGABLE_REGIONS`）判断九点采样，控件任何一点在拖动区即违例 | `ASIDE_DRAG_NEGATIVE=1`（渐隐带 `drag` + 工具条不自减）、`ASIDE_DRAG_NEGATIVE=edge`（加粗右半边 `::after` 可拖） | 绿 32899ms；`=1` **红**；`=edge` **红** | 是：`=1` 点名 `branch-bar-toggle 分支栏` 与工具条 `we-bar` 及 `加粗/斜体/…/更多` 与「按钮之间的缝」；`=edge` 只点名 `button.we-bar-button「加粗 ⌘B」6 个采样点在拖动区（436,83 448,83 436,95 448,95 …）`（文稿编辑 + 吸顶两视图） |
 | 同上测试内的采样自检（`distinct` 去重像素数断言） | 九点采样不能塌成一点：`distinct >= 控件数 × 5` | 无独立注入；`ca02420` 修 `push()` 夹取后由断言自身守 | 绿（随上一行）；`=edge` 的 6 个不同坐标即采样的活证 | — |
 | `e2e/hitTargets.e2e.mjs` › 看得见的控件，中心点必须命中它自己 | 每个可见控件的中心 `elementFromPoint` 必须是它自己（27 个页面/悬停态） | **无**（靠测试 2 的注入证明扫描有效） | 绿 20026ms；打印每页控件数：对话 37、论文库 31、论文 28、文稿 44、设置·阅读 20 … | — |
 | `e2e/hitTargets.e2e.mjs` › 把 `.library-tail` 的修复覆盖回去 | 同一条命中规则，注入 12-02 的旧状态 | 常开（无环境变量）：`addStyleTag` 把 `.library-tail-idle` 复原成 `pointer-events: auto`、操作行复原成 `position: static` | 绿 1187ms，注入后确实报出 | 是：`覆盖回去之后报出 2 处：button.library-act「所属项目」、button.library-act「删除论文」`；取回后断言再次为空 |
-| `e2e/hitTargets.e2e.mjs` › 引用卡与附件托盘的 × 都是扫得着的 | 悬停出现的两个 × 能被命中扫描扫到 | **无注入**（只断言 `drawnInside` 画出 + 零违例） | 绿 2757ms | — |
+| `e2e/hitTargets.e2e.mjs` › 引用卡与附件托盘的 × 都是扫得着的 | 悬停出现的两个 × 能被命中扫描扫到 | `ASIDE_HIT_NEGATIVE=1`：悬停画出后给每个 × 盖同尺寸透明框，先断言中心点已命中盖层（f0414ac） | 绿 2757ms；注入**红** | 是：`附件的 × 按不到、引用卡的 × 按不到`，点名命中的 `div.e2e-negative-cover` 与坐标 |
 | `e2e/audit-selfcheck.e2e.mjs` › `hit` | 可见控件中心必须命中自身 | 常开：透明 `div` 盖住「新对话」 | 绿（测试 11277ms 内含全部 10 条） | 是：`hit rail › button[aria-label="新对话"]`（实测含 `div`） |
 | 同上 › `occlusion` | 笔记按钮不得压在正文列上 | 常开：把笔记钮停靠点挪到正文里一处无控件的点 | 同上 | 是：`occlusion note-button`（实测点名 `text-col`） |
 | 同上 › `overflow` | 不得有横向可滚动量 | 常开：中栏塞 3000px 空 div | 同上 | 是：`overflow middle`（实测含 `scrollWidth`） |
@@ -38,7 +38,8 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 | 同上 › `settle` 等动画 | 注入 400ms 动画后 `settle` 必须等到它 | 常开：`rail-mark.animate(400ms)` | 绿 | 是：`settle 等动画：414.9ms，waitedFor animations`（断言 `>= 380ms`） |
 | 同上 › `settle` 等字体 | 正在加载的字面必须等到 | 常开：找一个 `unloaded` 字面并 `fonts.load()` | 绿，未跳过 | 是：`settle 等字体（Noto Serif SC）：59.6ms` |
 | 同上 › `settle` 等慢请求 | 进行中的 IPC 必须等到 | 常开：`window.api.e2e.slow(400)` | 绿 | 是：`settle 等慢请求：403.4ms`（断言 `>= 380ms`） |
-| `e2e/audit-selfcheck.e2e.mjs` › 观察器的开销 | 开/关观察器渲染次数相同；帧时间开销 ≤ 2% | **无注入**（对比两个窗口） | 绿 7479ms；渲染计数开/关完全相同；帧时间中位 开 8.40ms / 关 8.60ms → **-2.33%** | — |
+| `e2e/audit-selfcheck.e2e.mjs` › 监控不改变被测对象：观察器不改变渲染次数 | 开/关观察器渲染次数相同（关 vs 关 先证可复现） | **无注入**（对比同一工作负载的两个文档；开关本身读回断言，拼错的键在运行时与启动两条路都报 `TypeError`） | 绿 33–36s / 3 次全绿；关 vs 关 与 开 三次计数逐字段相同：`{"markdown.live":11,"markdown.view":11,"message.margin":12,"message.page":10,"thread.margin":9,"thread.page":2}` | — |
+| `e2e/perf/observer-overhead.e2e.mjs` › 观察器开销（按需基准，**不在 `pnpm e2e` 里**） | 主线程任务时间总份额 ≤ 2%，且每项观察器的份额；噪声底 > 1% 时报「量不准」并非零退出 | `ASIDE_OVERHEAD_NEGATIVE=1` 给开侧注入约 5% | 2 次空闲/半忙机器：噪声底 2.19% / 3.68% → **两次都红（量不准）**，总份额 -0.02% / 0.33%；负向 1 次噪声底 0.60%、总份额 **10.17%** → 红并点名 `store 3.20%` | 负向是：`观察器让主线程任务时间多了 10.17%，超过 2% 的目标（开 618ms / 关 561ms，噪声底 0.60%）` |
 | `e2e/ui-polish.e2e.mjs` › 工具条/页眉/纸面同一条左沿 | 对齐规则（左沿相等、纸不被裁、900 收图标） | **无** | 绿 1214ms | — |
 | 同上 › 文稿列表：页眉标题、筛选词、行内标题同一条左沿 | 对齐规则 | **无** | 绿 1143ms | — |
 | 同上 › 改写操作带不盖住选段的行 | 浮层不盖内容、Esc 后不移位 | **无** | 绿 1366ms | — |
@@ -61,10 +62,11 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 | 同上 › 页头动作按钮同一种形状高度内边距边框 | 控件规格统一 | **无** | 绿 1318ms | — |
 | 同上 › 左栏只有一处实心选中，属于中栏当前显示的东西 | 与 `audit` 的 `railSelection` 同一条规则，独立实现 | **无** | 绿 2922ms | — |
 | 同上 › 中栏滚动容器与中栏同宽 | 滚动容器不窄于中栏（阴影不被裁） | **无** | 绿 2833ms | — |
-| `e2e/network-guard.e2e.mjs` › E2E 不连外网 | E2E 下 `model:catalog` 必须立刻失败，主进程点名挡下谁 | **无注入**（隔离本身是规则；证据是事件环 + `[e2e] network blocked` 行） | 绿 1419ms；`model:catalog 18ms ok=false`，主进程打出拦截行 | 是（点名主机） |
-| `e2e/diagnostics.e2e.mjs` › 诊断日志四种事件齐全、正文一个字也不进 | 诊断日志不落正文（哨兵文字） | **有正面自检、无常开注入**：人为制造渲染错误/300ms 慢 IPC/流式失败/80ms 长任务 | 绿 5361ms | — |
+| `e2e/network-guard.e2e.mjs` › E2E 不连外网 | E2E 下 `model:catalog` 必须立刻失败，主进程点名挡下谁 | 反向自证测试（常开）：同一 `example.invalid` 地址守卫开 → `ERR_BLOCKED_BY_CLIENT` + 拦截行，`releaseNetworkGuard` 后 → `ERR_CONNECTION_CLOSED`、无拦截行；`ASIDE_E2E_NETWORK_GUARD=0` 整轮卸下（f0414ac） | 绿 2/2；卸下守卫 2/2 **红** | 是（点名主机与错误码） |
+| `e2e/diagnostics.e2e.mjs` › 诊断日志四种事件齐全、正文一个字也不进 | 诊断日志不落正文（哨兵文字） | 正面自检 + `ASIDE_DIAG_NEGATIVE=1`：页面抛出带哨兵正文的错误（f0414ac） | 绿；注入**红** | 是：`正文进了诊断日志：哨兵「…」里的一段「SENTINEL」出现在这里` |
 | `e2e/debug-bridge.e2e.mjs` › 每个地方都走到表里的那一行 | `docs/model.md` §四 的每一处都能 `goto`，快照三列与 `PLACE_TABLE` 一致；`settle` 后 1 秒再拍必须相同；单格 ≤ `BUDGET_MS.cell`；`LANDMARKS` 无装饰项 | **无注入**（「1 秒后再拍相同」是自证式不变式，不是缺陷注入） | 绿 26235ms；单格 99–771ms（预算 1000ms），最慢「项目文件」771ms / settle 732ms | — |
-| `e2e/dbg-session.e2e.mjs` › 一条命令查一次 | `start ≤ 15s`、`reload ≤ 5s`、每格 `≤ 1s` | **无注入**（真实计时） | 绿 5862ms | — |
+|  ↳ 反向自证（f0414ac） | 同上 | `ASIDE_BRIDGE_NEGATIVE=landmark`（左栏地标改名）、`=late`（settle 返回后起 300ms transition） | 两种注入都**红** | 是：`这些地标一次都没有出现在快照里：rail（注入…）`；`对话：settle 之后一秒，快照变了——静止判定有漏洞（注入…）` |
+| `e2e/dbg-session.e2e.mjs` › 一条命令查一次 | `start ≤ 15s`、`reload ≤ 5s`、每格 `≤ 1s`；`act` 的 hover / select 真的发出并读回 `:hover` 与选区 | `ASIDE_DBG_NEGATIVE=budget`（文件内 `start` 预算改 1ms）（f0414ac） | 绿；注入**红** | 是：`start 用了 813ms，预算 1ms（注入 ASIDE_DBG_NEGATIVE=budget）` |
 | 同上 › 分片：两个片、一份 ASIDE_TEST_RUN | 分片记录能合成一轮 | **无注入** | 绿 13211ms | — |
 | 同上 › 故意失败的 e2e 在预算内留下现场 | 失败必须留下截图/快照/事件/两边控制台/错误，且 `bundleMs ≤ 2000ms` | **有**：故意失败的子场景（本身就是反例） | 绿 9396ms，record `ok:false` 与六件现场齐全 | 是（错误原文 `这条失败是故意的`） |
 
@@ -77,7 +79,7 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 |---|---|---|---|---|
 | `tests/e2eWaits.test.mjs` › e2e 里没有新增的固定等待（棘轮） | e2e 不许新增/变大固定等待 | 基线比较（`tests/e2eWaits.baseline.json`） | 绿；实测 `固定等待：31 处（基线 341），8 个文件`（基线偏松，见第四节） | — |
 | `tests/e2eWaits.test.mjs` › 棘轮能咬：新增、变大、豁免行、注释行 | 棘轮本身会红 | **有**：临时文件造 `新增 / 变大 / 变小 / 豁免 / 注释 / 非 sleep 的 setTimeout` | 绿 1.7ms | 是（`变大和新增都要失败`、`基线里没有的文件算新增`） |
-| `tests/e2eReap.test.mjs`（6 条） | 只回收 ppid=1 的 e2e Electron，Helper 跟随主进程，自己的 PID、用户应用、dev 实例、非 Electron 遗孤都不碰 | **有**：每条用构造的 `pid ppid command` 行给出正反例 | 绿，6/6 | 是（`deepEqual` 列出该杀/不该杀） |
+| `tests/e2eReap.test.mjs`（9 条，含 `leftoverLines` 清单拼接 3 条：三层树、活父进程、坏行） | 只回收 ppid=1 的 e2e Electron，Helper 跟随主进程，自己的 PID、用户应用、dev 实例、非 Electron 遗孤都不碰 | **有**：每条用构造的 `pid ppid command` 行给出正反例 | 绿，6/6 | 是（`deepEqual` 列出该杀/不该杀） |
 | `tests/e2eNetwork.test.mjs`（9 条） | E2E 只允许回环/`file:`/`aside:`/`data:`/`blob:`；其余立刻失败并报主机名；`localhost.evil.com` 不算本机；带凭据按真主机判 | **有**：放行与拦截两半各自成对，含 `fetch` 不真调用、`webRequest` 两条通道、`globalThis.fetch` 唯一出口 | 绿，9/9 | 是 |
 | `tests/diagnosticsIpc.test.mjs` › 每一条 `ipcMain.handle`/`on` 都在包装之后执行 | 全 app 的通道都经过诊断包装 | **有**：扫描 `src/main/**` 里所有注册点，逐条断言可达性与同一份 `ipcMain` | 绿（12/12 文件全过） | 是（`x 在包装之前注册了通道` / `用的不是共享的 ipcMain`） |
 | `tests/diagnostics.test.mjs` › 哨兵文字进不了日志 | 每种 entry 的文字字段都不落正文 | **有**：哨兵文字逐个字段试 | 绿（14/14） | 是 |
@@ -110,17 +112,42 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 
 1. ~~**`SETTLE_LAG_FRAMES` 是一条没人执行的预算。**~~ **已补上：`e2e/settle-lag.e2e.mjs`。** 计划写「`settle()` 在界面真正静止之后返回的延迟 ≤ 2 帧」，常量在 `src/shared/debug.ts:385`，此前除 `settle.ts` 的一句注释外没有任何导入者。新文件在真实页面里用**自己的一套 rAF 计帧**（不读 settle 的账：每帧记 `document.timeline.currentTime`，把「变化上屏的那一帧」与「settle 的 promise 解决的那一帧」都换算成帧号），量三种已知结束时刻的变化，每种 5 次，断言帧差 ≤ `SETTLE_LAG_FRAMES`（从 `src/shared/debug.ts` 导入，测试里不另写 2）：300ms 的 CSS transition（可见 = 首次没有运行中的动画；事件 = `transitionend`）、不带动画的布局变化（在帧回调里改一个 `data-landmark` 盒子的宽度，那一帧即上屏帧）、400ms 的 `setTimeout` 改 DOM（可见 = 首次读到新宽度）。每种还断言这次变化确实进了 settle 的 `waitedFor`（`animations` / `layout` / `timers`），否则「没看见变化」会伪装成「很快返回」。
    实测（`out-e2e-main`，`motion: 'real'`）：三种各 5 次帧差全部为 **2**（预算 2 帧，无余量），settle 自报帧数分别 38 / 3 / 51 帧；`settle.ts` 未改（现状「静止两帧后立刻返回」正好用满预算，语义不需要放松）。反向自证 `ASIDE_SETTLE_NEGATIVE=1`（只在测试侧给 settle 包一层「返回前多等 4 帧」）：三种各 2 次全红，帧差均为 6（2+4），失败信息逐次给出可见帧、事件帧、返回帧与 settle 自报帧数。
-2. **审计的 `name` 检查实际上被 `KNOWN` 白名单包住了 19 处。** `KNOWN` 共 21 条：`name` 19、`alignment` 1、`overflow` 1。匹配规则是「地方相同 + 检查相同 + 目标前缀」（`audit-selfcheck.e2e.mjs:105-115`，单测 `tests/harnessHelpers.test.mjs:110` 明确「前缀是开头，不是包含」）。后果：`rail-row` 前缀会吸收**任意**对话行的任何 `name` 违例——新增一行带原生 `title` 的对话行仍然全绿。这不是误报，是覆盖率的洞；`audit` 的命名规则今天只在「注入到「新对话」按钮」那一个点上被证明会红。
-3. **观察器开销的判据分辨不出 2% 的回归。** 实测 开 8.40ms / 关 8.60ms，开销 **-2.33%**（断言只查 `overhead <= 2`）。中位帧时间的噪声本身就有 ±2–3% 的量级，所以注入一个真实的 2% 开销也很可能仍绿。要变成真守门，得先固定比较对象（例如同一窗口前后两段、或按帧预算而不是相对百分比）。
-4. **`hitTargets` 的「引用卡与附件托盘的 ×」没有注入。** 测试自己的注释写明「Nothing is put back in the page here」。它断言的是 `drawnInside`（悬停后 × 真的画出来了）+ 那一扫零违例；它证明的是「这一扫走到了按钮」，不是「按钮被盖住时会红」。若把 `.attach-remove`/`.quote-remove` 盖住，它会红——但没有证据，只能算推断。
-5. **`dragRegions` 测试 1 没有注入，且它只读计算样式。** 文件自己的注释已经说清：计算样式查不出 `.page-head::after` 那种「祖先伪元素盖住按钮上半」的失败——那正是测试 3 存在的理由。所以测试 1 今天只证明「没有元素继承到 `drag`」，注入一个能红的形状（能压过全局 `no-drag` 的 `!important`）尚未存在。
+2. ~~**审计的 `name` 检查实际上被 `KNOWN` 白名单包住了 19 处。**~~ **已收窄：匹配改为结构地址完全相等。** 原文：`KNOWN` 共 21 条（`name` 19、`alignment` 1、`overflow` 1），匹配规则是「地方相同 + 检查相同 + **目标前缀**」（`audit-selfcheck.e2e.mjs:105-115`），所以 `rail-row` 一条会吸收**任意**对话行的任何 `name` 违例——新增一行带原生 `title` 的对话行仍然全绿。这不是误报，是覆盖率的洞。
+
+   改法与证据：
+   - 规则只剩一份，在 `scripts/debug/harnessHelpers.mjs`：`isKnownViolation` 比「place + check + 结构地址」三者**完全相等**，新导出的 `targetStructure` 把每级地址里「…」的标签去掉（`rail-row[1] › button「为什么不能直接双三次3 小时前」` → `rail-row[1] › button`），`[aria-label=…]` 保留（它是控件的地址，不是名字）。标签不进地址的原因：对话行的标签带着相对时间戳，条目若写死「39 分钟前」，慢机器上约 46 秒后、或本地午夜时，白名单自己会变红——那是亲手放进守门的 flake。`e2e/audit-selfcheck.e2e.mjs` 删掉了自己的 `known()`，改用这两个导出。
+   - `KNOWN` 由 21 条展开为今天实测的 43 条（`name` 41、`alignment` 1、`overflow` 1）：六个地方逐页列出每一行、每一个控件的地址，每条保留 reason 并引用 `docs/plan/ui-review-2026-12-02.md` 的 U 编号（U18 原生 `title`、U19 `.msg-acts` 溢出、U20 页头对齐）。改后六个地方的 audit 仍报出 44 项违例（`msg-row[6]` 的引文卡与附件行是同一个地址的两项），逐项都能在 `KNOWN` 里找到唯一一条。
+   - 新注入（常开，不需要环境变量）：`rail-row-unlisted` 在左栏末尾追加一行真实的对话行（`Rail.tsx` 的标记，带产品自己写的原生 `title`），`rail-row[4]` 不在 `KNOWN` 里，断言 audit 把它报成**意外**违例并点名那一行；`rail-row-listed` 把第 2 行（分支对话，在 `KNOWN` 里）的原生 `title` 改成同一句话，断言它被报告且被放过。两半都断言两件事（既有点名、又有意外与否），所以「规则过宽」和「规则过窄」各红一半。
+   - 旧规则的反证：临时副本把 `KNOWN` 与匹配规则换回前缀版（副本跑完即删，未提交），同一份注入的失败信息是 `rail-row-unlisted：注入的缺陷被 KNOWN 吞掉了（没有被当成意外违例）——[name] rail-row[4] › button「未命名的钻研2 天前」（原生 title="未命名的钻研"）`。
+   - 单测（`tests/harnessHelpers.test.mjs`，文件内 39/39 通过）：结构相同、标签不同（含相对时间、换成另一个标题）仍匹配；索引不同（`rail-row[2]`、`rail-row[10]`）、同地标下的别的控件（`span`）、只写地标的条目（`rail-row`）、前缀（`rail-project`）都不匹配；另有 `targetStructure` 的直接用例。
+   - 这一条只覆盖「白名单不会吸收它没点名的地址」；`rail-row[4]` 之后再有新行仍会有新洞，但那会是新地址被报出来，而不是被吞掉。
+3. ~~**观察器开销的判据分辨不出 2% 的回归。**~~ **已移出套件：套件只留确定性的那一半，定量移到按需基准。** 原文：实测 开 8.40ms / 关 8.60ms，开销 **-2.33%**（断言只查 `overhead <= 2`）。中位帧时间的噪声本身就有 ±2–3% 的量级，所以注入一个真实的 2% 开销也很可能仍绿。要变成真守门，得先固定比较对象（例如同一窗口前后两段、或按帧预算而不是相对百分比）。
+
+   这一轮把指标换成 CDP `Performance.getMetrics` 的 `TaskDuration`（主线程任务时间，不是帧间隔——vsync 把帧间隔量化到 8.3/8.4ms，连 5% 的每帧负载都能藏在中位里），工作负载改成「读者的五个入口 + 每步固定 30 帧」（不是 `goto`：`goto` 末尾的 `settle()` 等的正是只有观察器看得见的信号，两边做的工作量不同）。结论仍然是一个测试留不住：
+
+   - 噪声底（关 vs 关，同一工作负载）**0.63–3.81%**，正常并发负载下 5 轮有 4 轮超过 1% 的判据；「量不准」出现 2 次里 1–2 次。
+   - 负向 5% 注入在空闲时判红（本轮 `10.17%`，判据可用时），但在噪声底本身就 > 1% 的轮次里，它与「量不准」二选一，谁先触发取决于这一轮漂了多少。
+   - 一个在正常并发负载下 2/3 红的测试不能留在套件里（第四阶段要求套件失败率 0）。
+
+   改法（按负责人的决定）：
+
+   - `e2e/audit-selfcheck.e2e.mjs` 只留**确定性**的一半：关 vs 关 先证渲染计数可复现，再证开 = 关。本轮 3 次全绿，三次计数逐字段相同；开关本身读回断言（`console/performance/store/timers/ipc` 五个），拼错的键在运行时 `__asideObservers.set` 与启动配置 `window.__asideDebugObservers` 两条路都 `TypeError`，桥不会带着错配置装上。
+   - 定量的 ≤ 2% 移到 `e2e/perf/observer-overhead.e2e.mjs`。`e2e/perf/` 不在 `pnpm e2e` 的分片里（`scripts/debug/shard.mjs` 只扫 `e2e/*.e2e.mjs`），只在空闲机器上按需跑。它报总份额、每项份额、噪声底，噪声底 > 1% 时明确报「量不准」并**非零退出**——不悄悄通过。
+   - 逐项消融：`src/renderer/src/debug/index.ts` 的 `__asideDebugObservers` 现在也接受 `{ console, performance, store, timers, ipc }` 的对象（`true`/`false` 语义不变，未知键 `TypeError`）。`console/performance/store/timers` 四项可以在同一份文档里运行时切换（`window.__asideObservers.set`），消融的基线与每一项在同一文档内交替，避开重载漂移；`ipc` 只能在启动时决定——preload 的记录器没有运行时停止入口，所以它按启动配置测，且基线与对照**两边都经过重载**，公平。本轮逐项：`console +0.78%`、`performance -1.72%`、`store +0.89%`、`timers +1.98%`（3 对，全在同一份文档里），全部小于噪声底，没有一项能单独解释 2%。
+
+   判据没有为过而改：两次基准跑都因为噪声底超 1% 而红，如实报告「本次不判通过」；负向一次红并点名份额。
+
+4. ~~**`hitTargets` 的「引用卡与附件托盘的 ×」没有注入。**~~ **已补上：`ASIDE_HIT_NEGATIVE=1`（f0414ac）。** 测试自己的注释写明「Nothing is put back in the page here」。它断言的是 `drawnInside`（悬停后 × 真的画出来了）+ 那一扫零违例；它证明的是「这一扫走到了按钮」，不是「按钮被盖住时会红」。若把 `.attach-remove`/`.quote-remove` 盖住，它会红——但没有证据，只能算推断。
+5. ~~**`dragRegions` 测试 1 没有注入，且它只读计算样式。**~~ **已补上注入：`ASIDE_DRAG_NEGATIVE=control|noregion`（f0414ac）；只读计算样式仍是它的分工，盒子级由测试 3 负责。** 文件自己的注释已经说清：计算样式查不出 `.page-head::after` 那种「祖先伪元素盖住按钮上半」的失败——那正是测试 3 存在的理由。所以测试 1 今天只证明「没有元素继承到 `drag`」，注入一个能红的形状（能压过全局 `no-drag` 的 `!important`）尚未存在。
 6. **`e2eWaits` 棘轮是松的，豁免标记是自由文本。** 实测 `固定等待：31 处（基线 341），8 个文件`——基线比现状大 11 倍，棘轮此刻没有张力：33 个文件的基线仍写着迁移前的数字（`hitTargets 23`、`ui-review 30`、`uiTour 44`、`writingShots 56 → 1`…），断言只按「变大/新增」失败，变小只打印一句「请把基线改小」。豁免共 3 处 `// settle-self-proof`、14 处 `// time-is-the-subject:`，都是纯文本标记：任何一行加上就豁免，没有任何东西核对「这一行真的在等时间」。单测 `棘轮能咬` 只证明「带标记的行不计」，没有证明「标记名副其实」。
-7. **`e2eReap` 只证明「决定」，没证明「清单」。** 单测直接喂 `leftoverTargets(listing)` 构造行；真正把 `pgrep` 输出拼成 `pid ppid command` 的 `leftoverLines`（`e2e/harness.mjs:120-155`）没有测试。解析写错（例如 `-lf` 前缀顺序变化）时，单测仍全绿，回收则安静失效。
+7. ~~**`e2eReap` 只证明「决定」，没证明「清单」。**~~ **已补上：`leftoverLines` 导出并单测（f0414ac）。** 单测直接喂 `leftoverTargets(listing)` 构造行；真正把 `pgrep` 输出拼成 `pid ppid command` 的 `leftoverLines`（`e2e/harness.mjs:120-155`）没有测试。解析写错（例如 `-lf` 前缀顺序变化）时，单测仍全绿，回收则安静失效。
 8. **`settle` 等字体可以静默跳过。** 找不到 `unloaded` 字面、或字面在 settle 第一帧前就加载完时，测试只 `console.log('跳过——…')` 并继续，不失败。本次跑到了（`Noto Serif SC 59.6ms`），但那是运气，不是保证。
 9. **`hitTargets` 测试 1 的「可见」与「命中」都只看 `elementFromPoint`。** 与 dragRegions 的教训同源：Playwright/`elementFromPoint` 看不见 macOS 拖窗区。这条已被测试 2（dragRegions 用窗口自己的命中计数）补上，但 hitTargets 自身不再重复证明，属已知分工，不算洞。
 10. **`audit` 的 10 条注入是「一条缺陷 → 正好一项违例」的强判据，但注入全部来自测试进程的 `page.evaluate`。** 如果某人把 `audit` 改成只读缓存/只读首帧，注入仍会被抓到（每次注入都会重新 audit），这一点是稳的；风险只在 `KNOWN`（见第 2 条）。
 
 ## 五、没有自证的：最小注入建议
+
+> 2026-12-03：本节 e2e 表里 dragRegions 测试 1 两行、hitTargets 测试 3、network-guard、diagnostics、debug-bridge 两行、dbg-session，以及单测表的 `e2eReap leftoverLines`，均已按建议实现（f0414ac），结果见第一、二节。
 
 按上面的表，逐个给出「注入什么、在哪、预期哪个断言红」。都只需一处 `addStyleTag`/`page.evaluate`，与现有 `INJECTIONS` 同形。
 
@@ -132,7 +159,7 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 | dragRegions 测试 1（空过保护） | `ASIDE_DRAG_NEGATIVE=noregion` 时 `document.querySelectorAll('.drag-strip').forEach(n => n.remove())` | `这些视图里没有找到拖窗区域，守卫会空过：对话、…` |
 | hitTargets 测试 3（两个 ×） | 悬停后用 `addStyleTag` 给 `.attach-remove, .quote-remove` 加 `pointer-events: none !important`，或加一层同尺寸 `position:absolute` 透明覆盖 | `附件的 × 按不到` / `引用卡的 × 按不到`（`sweep` 的零违例断言） |
 | audit 零误报（`KNOWN` 前缀洞） | 给**另一行**对话行加原生 `title`（不是「新对话」）：`document.querySelectorAll('.rail-item')[3].querySelector('.rail-title').setAttribute('title','x')`，**不加入 KNOWN** | 期望红；今天大概率仍绿——这正是要补的洞，补法是让 `KNOWN` 的 `target` 精确到地址而不是前缀 |
-| audit 开销 2% | 在 `measureSequence` 前注入一个每帧写一次 DOM 的钩子（`requestAnimationFrame` 里 `el.style.transform` 交替） | `观察器让帧时间多了 x%，超过 2% 的目标`；用来先校准这条判据的噪声底 |
+| audit 开销 2% | 已实现：`e2e/perf/observer-overhead.e2e.mjs` 的 `ASIDE_OVERHEAD_NEGATIVE=1`，给开侧每帧多烧约 5% 主线程时间 | `观察器让主线程任务时间多了 x%，超过 2% 的目标`（本轮 10.17%，噪声底 0.60%）；噪声底 > 1% 时改报「量不准」 |
 | ui-polish 对齐（工具条/页眉/纸） | `addStyleTag`：`.manuscript-head-title { margin-left: 30px !important }` | 该测试的左沿相等断言，点名标题 |
 | ui-polish 列表行几何（等距内缩/同心圆角/一个槽位） | `.manuscript-row .library-act { margin-right: -12px !important }` 或 `.library-row-acts { position: static !important }` | `四边等距内缩`/`右端一个槽位` 那几条断言 |
 | ui-polish 其他 7 条 | 逐条注入其对象：改写带 → `.rewrite-bar { transform: translateY(24px) !important }`；比较页 → 删 `h2` 的标题块类；导入失败行 → 去掉 `.is-failed` 的左边框；建议数 → 改 `.rewrite-state` 文案；未配置模型 → 让 `.send` 不禁用；同名两行 → 让两行 `meta` 同文 | 各自那条断言 |
@@ -151,7 +178,7 @@ debug-harness 第四阶段验收项「守门测试的反向自证逐条复核：
 | `e2eWaits` 豁免标记 | 加一条反例：把 `// settle-self-proof` 贴到一行明显是「等页面」的 `waitForTimeout` 上，断言棘轮应当仍然报（需要一个核对豁免的规则，例如标记必须与 `document.getAnimations` 或计时断言同文件出现） |
 | `e2eReap` 的 `leftoverLines` | 喂一段真实形状的 `pgrep -lf` 输出（含 `-P 1` 前缀、Helper 行、`--user-data-dir=/tmp/aside-e2e/...`），断言解析出的 pid/ppid 与 `leftoverTargets` 期望一致；再喂一条 pid 非数字、一条命令行被空格截断的坏行 |
 | `BUDGET_MS.tour` | 单测调 `runTour` 的汇总函数（或抽出的纯函数），喂 `totalMs = 180001`，断言 `overBudget: true` 且 `pnpm dbg tour` 的出口码为 1 |
-| 观察器开销判据 | 先在同一次运行里取两段「无注入」基线，用两段之差当噪声底；断言只有当注入带来的差 > 噪声底时才判红 |
+| 观察器开销判据 | 已实现：基准每轮量 关 / 开 / 关，两段「无注入」之差就是噪声底；噪声底 > 1% 报「量不准」，≤ 1% 才按 2% 判定 |
 
 ## 六、计划里要求、但今天找不到任何守门的
 

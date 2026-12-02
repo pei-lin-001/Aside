@@ -15,6 +15,36 @@ node e2e/smoke.mjs  # 只启动一次、打印窗口状态；排查"起不来"�
 
 `pnpm test` 不含 e2e。
 
+### 按需基准（`e2e/perf/`）
+
+`e2e/perf/` 不在 `pnpm e2e` 的分片里（分片只扫 `e2e/*.e2e.mjs`）。那里的文件量的是**时间和开销**，
+在和别人共用、还在跑别的测试的机器上没有分辨力，只在空闲机器上按需跑：
+
+```sh
+ASIDE_E2E_OUT=out-e2e-<名字> perl -e 'alarm 900; exec @ARGV' \
+  node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test e2e/perf/observer-overhead.e2e.mjs
+# 反向自证：开那一侧故意多烧 5% 主线程时间，判据必须红
+ASIDE_E2E_OUT=out-e2e-<名字> ASIDE_OVERHEAD_NEGATIVE=1 perl -e 'alarm 900; exec @ARGV' \
+  node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test e2e/perf/observer-overhead.e2e.mjs
+```
+
+`observer-overhead` 报总份额、每项观察器的份额、噪声底（关 vs 关 同一工作负载）。噪声底超过 1%
+时它报「量不准」并以非零退出码结束——那是「这次量不出来」，不是「开销超标」，但也不是通过。
+逐项开关见 `src/renderer/src/debug/index.ts` 的 `OBSERVERS`：`console / performance / store / timers`
+可以在同一份文档里运行时切换（`window.__asideObservers.set`），`ipc` 只能在启动配置
+`window.__asideDebugObservers` 里决定（preload 的记录器没有运行时停止入口，改它要重载）。
+
+### 只有负责人跑（`e2e/os/`）
+
+`e2e/os/` 不进日常分片（`pnpm e2e` 只扫 `e2e/*.e2e.mjs`，不扫子目录）。这里的场景会显示真实窗口、移动用户的鼠标、用 cliclick 真点，只在验收时运行，运行前先告诉用户。
+
+```sh
+ASIDE_OS_CLICK=1 ASIDE_E2E_OUT=out-e2e-<名字> perl -e 'alarm 600; exec @ARGV' \
+  node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test e2e/os/dbg-os-click.e2e.mjs
+```
+
+不设 `ASIDE_OS_CLICK=1` 时，三个场景整体 skip。`dbg-os-click` 证明的是 Playwright 的盲区：在按钮上注入一层 `pointer-events:none` + `-webkit-app-region: drag` 的透明盖层后，`elementFromPoint` 仍命中按钮，按钮自己的计算值仍是 `no-drag`，Playwright 的点击照样能打开新对话；而同一位置的系统点击会被窗口服务器吞掉，`act --os` 必须报 `delivered:false` 并点名。
+
 ### 分片（`scripts/debug/shard.mjs`）
 
 `pnpm e2e` 是一个脚本，不是一条命令行：
@@ -61,7 +91,7 @@ node scripts/debug/shard.mjs --shards 2 --no-build  # 指定片数、复用已�
   真窗口一致。
 - 构建产物在 `out-e2e/`（已 gitignore），**不碰** `out/`——那是 `pnpm dev` 正在用的。
 - 启动时 `reapLeftovers()` 会清掉上一次崩溃残留的进程，**只清真正的遗孤**。判据是纯函数
-  `leftoverTargets()`（`tests/e2eReap.test.mjs` 里测过）：进程是 Electron 主进程、命令行带
+  `leftoverTargets()`（`tests/e2eReap.test.mjs` 里测过，拼清单的 `leftoverLines()` 也测过）：进程是 Electron 主进程、命令行带
   `/tmp/aside-e2e` 下的 profile，且 **ppid 为 1**（启动它的测试进程死了，被 launchd 收养）；
   它的 Helper 跟着一起清，ppid 为 1 的 Helper 也清。父进程还活着的一律不碰——那是别的
   worker 正在跑的测试，所以两个人可以同时跑 e2e。用户正在用的应用和 `pnpm dev` 的实例

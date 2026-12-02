@@ -24,6 +24,7 @@ import {
   settle,
   settleMsOf,
   speedMotion,
+  targetStructure,
   unexpectedViolations
 } from '../scripts/debug/harnessHelpers.mjs'
 import {
@@ -94,7 +95,14 @@ test('describeAct：失败信息里说的是人话', () => {
 // ---------------------------------------------------------------------------
 
 const KNOWN = [
-  { place: 'conversation', check: 'name', target: 'rail-row', reason: '对话行用原生 title' },
+  { place: 'conversation', check: 'name', target: 'rail-row › button', reason: '第 0 行' },
+  { place: 'conversation', check: 'name', target: 'rail-row[1] › button', reason: '第 1 行' },
+  {
+    place: 'conversation',
+    check: 'name',
+    target: 'rail-row[3] › button[aria-label="节点"]',
+    reason: '带属性的那个控件'
+  },
   { place: 'manuscript', check: 'alignment', target: 'page-title', reason: '页头标题比工具条右 38px' }
 ]
 
@@ -107,17 +115,82 @@ const violation = (over = {}) => ({
   ...over
 })
 
-test('known：地方、检查、目标前缀三者都对上才算已知', () => {
-  assert.equal(isKnownViolation(violation(), KNOWN), true, '目标以 rail-row 开头，是那一条')
+test('known：地方、检查、结构地址三者完全相等才算已知', () => {
+  assert.equal(isKnownViolation(violation(), KNOWN), true, '第 3 行的那条')
   assert.equal(isKnownViolation(violation({ place: 'library' }), KNOWN), false, '别的地方的同一条不是这一条')
   assert.equal(isKnownViolation(violation({ check: 'hit' }), KNOWN), false, '别的检查不算')
-  assert.equal(isKnownViolation(violation({ target: 'msg-row[1] › button[x]' }), KNOWN), false, '别的地标不算')
-  // A prefix, not a substring: `rail` must not excuse `rail-project`.
+  assert.equal(
+    isKnownViolation(violation({ target: 'msg-row[3] › button[aria-label="节点"]' }), KNOWN),
+    false,
+    '别的地标不算'
+  )
+})
+
+test('known：只有结构地址是前缀不算已知，索引多一位也不算', () => {
+  // `rail-row` used to excuse every row under the landmark. An entry now names
+  // one address: index 0's own entry is `rail-row › button`, and a bare
+  // `rail-row` is not an address any violation can land on.
+  assert.equal(isKnownViolation(violation({ target: 'rail-row › button' }), KNOWN), true)
+  assert.equal(
+    isKnownViolation(violation({ target: 'rail-row › button' }), [{ place: 'conversation', check: 'name', target: 'rail-row' }]),
+    false,
+    '只写地标的条目谁都不放过'
+  )
+  assert.equal(
+    isKnownViolation(violation({ target: 'rail-row[2] › button' }), KNOWN),
+    false,
+    'rail-row 不再放过第 2 行'
+  )
+  assert.equal(
+    isKnownViolation(violation({ target: 'rail-row[10] › button' }), KNOWN),
+    false,
+    'rail-row[1] 不放过 rail-row[10]'
+  )
+  // A prefix, not a substring, and not a prefix either: `rail-project` is not
+  // `rail`.
   assert.equal(
     isKnownViolation(violation({ target: 'rail-project[0] › button' }), KNOWN),
     false,
-    '前缀是开头，不是包含'
+    '前缀不是相等'
   )
+})
+
+test('known：标签文字不同但结构相同，仍是那一条；结构不同就不是', () => {
+  const measure = (text) =>
+    violation({ target: `rail-row[1] › button「${text}」`, measured: `原生 title="${text}"` })
+  const title = '盲设定下的监督够不够'
+  assert.equal(isKnownViolation(measure(`${title}2 天前`), KNOWN), true, '第 1 行，标签带相对时间')
+  assert.deepEqual(
+    unexpectedViolations([measure(`${title}2 天前`)], KNOWN),
+    [],
+    '同一行过的第二个时钟刻度也放过'
+  )
+  assert.equal(isKnownViolation(measure('未命名的钻研2 天前'), KNOWN), true, '同一行、不同标题：结构相同')
+  // Same words, different row: the words are not the address.
+  assert.equal(
+    isKnownViolation(violation({ target: 'rail-row[2] › button「盲设定下的监督够不够2 天前」' }), KNOWN),
+    false,
+    '第 2 行没有自己的条目'
+  )
+  // Same words, different control under the same landmark.
+  assert.equal(
+    isKnownViolation(violation({ target: 'rail-row[1] › span「盲设定下的监督够不够」' }), KNOWN),
+    false,
+    '同一个地标下的别的控件不算'
+  )
+})
+
+test('targetStructure：只去掉「…」里的标签，属性与索引照旧', () => {
+  assert.equal(
+    targetStructure('rail-row[1] › button「为什么不能直接双三次3 小时前」'),
+    'rail-row[1] › button'
+  )
+  assert.equal(targetStructure('page-head › span[aria-label="已保存"]'), 'page-head › span[aria-label="已保存"]')
+  assert.equal(targetStructure('page-title'), 'page-title')
+  assert.equal(targetStructure('button[aria-label="新对话"]'), 'button[aria-label="新对话"]')
+  // A label in the middle keeps the two steps apart instead of welding them.
+  assert.equal(targetStructure('rail-row[2] › button「标题」'), 'rail-row[2] › button')
+  assert.equal(targetStructure(undefined), '')
 })
 
 test('known：没写 known 就一处都不放过，写了一部分其余照报', () => {
