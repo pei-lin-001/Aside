@@ -70,8 +70,19 @@ let pending: number | null = null
 let pressed = false
 let listening = false
 
-/** The chip's own press must not dismiss the selection it is about to act on. */
-const PRESS_ON_CHIP = '.fork-pick'
+/**
+ * Whether a press landed on the chip itself.
+ *
+ * The chip is one element and `PickChip` marks it with `data-chip`, so the rule
+ * is the chip's shape rather than a list of its buttons: 分支 is one button and
+ * 存入笔记, 改写 and 引用 are others, and every one of them has to leave the
+ * selection alone — the click is about that selection.
+ *
+ * One question, asked by both listeners: the press and the release.
+ */
+function pressOnChip(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[data-chip]') !== null
+}
 
 function selectedRange(): Range | null {
   const selection = window.getSelection()
@@ -182,10 +193,9 @@ function read() {
 
 function onPointerUp(event: PointerEvent) {
   pressed = false
-  const target = event.target
   // A press on the chip is its own click, never a new selection: a read here
   // would replace the proposition the chip is about to act on.
-  if (target instanceof Element && target.closest(PRESS_ON_CHIP)) return
+  if (pressOnChip(event.target)) return
   schedule()
 }
 
@@ -214,8 +224,7 @@ function onSelectionChange() {
  * selection first.
  */
 function onPointerDown(event: PointerEvent) {
-  const target = event.target
-  if (target instanceof Element && target.closest(PRESS_ON_CHIP)) return
+  if (pressOnChip(event.target)) return
   pressed = true
   const range = selectedRange()
   if (range) gate = pickPressed(gate, { outside: true, mark: markOf(range) })

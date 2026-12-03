@@ -89,6 +89,9 @@ export function PickChip({
     <div
       ref={anchor}
       className="chip-anchor"
+      // The selection's own listeners read this, not the class: a press on
+      // anything inside the chip is a press on the chip, whichever button it is.
+      data-chip=""
       style={{ left: shift?.left ?? at?.x ?? 0, top: at?.y ?? 0 }}
     >
       {/* The anchor is unmounted with the chip, so every showing is a first

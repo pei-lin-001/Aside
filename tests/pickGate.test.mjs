@@ -109,3 +109,27 @@ test('gate 是不可变的：旧状态不会被后来的事件改写', () => {
   const empty = pickPressed(gate, { outside: true, mark: '' })
   assert.equal(empty.dismissed, '')
 })
+
+test('浮片自己的按下：标记和判定是同一个约定', async () => {
+  // `PickChip` puts `data-chip` on its anchor, and the selection's listeners ask
+  // for that mark rather than for one button's class. The row holds 分支 and
+  // 存入笔记 in a reply, 引用 on a file and 改写/问 on a manuscript: a press on
+  // any of them is a press on the chip. When the mark and the question drift
+  // apart, a press dismisses the chip on `pointerdown` and the action's `click`
+  // never lands (U21). The question itself is asked in one place, `pressOnChip`.
+  const { readFile } = await import('node:fs/promises')
+  const { join, dirname } = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'src')
+  const chip = await readFile(join(dir, 'PickChip.tsx'), 'utf8')
+  const selection = await readFile(join(dir, 'selection.ts'), 'utf8')
+  assert.match(chip, /data-chip=""/, 'PickChip 的盒子没有 data-chip 标记')
+  assert.match(selection, /function pressOnChip\(target: EventTarget \| null\): boolean/)
+  // One place decides it: both listeners call the predicate, neither rebuilds it.
+  assert.equal(
+    selection.match(/closest\('\[data-chip\]'\)/g)?.length ?? 0,
+    1,
+    'selection.ts 只在 pressOnChip 里问一次 data-chip'
+  )
+  assert.equal(selection.match(/pressOnChip\(event\.target\)/g)?.length, 2, '按下和松开都走它')
+})

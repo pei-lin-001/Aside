@@ -429,8 +429,7 @@ test('笔记列表行：只留链接文字，没有 Markdown 和 aside://', { ti
       chunks: 5,
       delay: 10
     })
-    // U21：浮片靠退场动画才点得到，修好后去掉
-  }, { motion: 'real' })
+  })
 
   await switchTo(page, 'conv-note')
   await ask(page, '什么是特征向量？')
