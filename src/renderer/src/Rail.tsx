@@ -78,9 +78,15 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const setSettingsOpen = useChat((s) => s.setSettingsOpen)
   const papers = useChat((s) => s.papers)
   const viewKind = useChat((s) => s.view.kind)
+  // Which document the middle column holds, read from the view and not from the
+  // session: the two can disagree for a moment while a paper loads (the column
+  // is the paper while the session is still the conversation it took the screen
+  // from), and a rail that followed the session then showed two solid places
+  // (U25). `docs/model.md` §四: the fill belongs to what the middle column shows.
+  const middleDoc = useChat((s) => (s.view.kind === 'file' ? s.view.doc.kind : null))
   // A paper open in the middle is a place inside the library (docs/model.md §四).
-  const inPaper = useChat((s) => Boolean(s.session?.paper))
-  const libraryHere = viewKind === 'library' || (inPaper && viewKind !== 'manuscripts' && viewKind !== 'manuscript')
+  const inPaper = middleDoc === 'paper'
+  const libraryHere = viewKind === 'library' || inPaper
   const showLibrary = useChat((s) => s.showLibrary)
   const showManuscripts = useChat((s) => s.showManuscripts)
   const manuscripts = useChat((s) => s.manuscripts)
@@ -114,10 +120,11 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
     const title = session.title || '未命名的钻研'
     // `is-active` is the conversation the right column is using: weight, no
     // fill. `is-here` is the rail's one solid place, and it belongs to whatever
-    // the middle column is showing — a file belongs to its conversation, so only
-    // the two lists take the fill away from it (U16).
-    const here =
-      currentId === session.id && viewKind !== 'library' && viewKind !== 'manuscripts' && viewKind !== 'manuscript'
+    // the middle column is showing: the conversation itself, or a project file,
+    // which belongs to the conversation that opened it. A paper and a manuscript
+    // are not conversations — they are places, and their entry takes the fill
+    // (U16, U25).
+    const here = currentId === session.id && (viewKind === 'conversation' || (viewKind === 'file' && !inPaper))
     return (
       // A conversation row is sorted by recency, so a new one, a delete or a
       // rename that moves it is a place change for everything below: `layout`

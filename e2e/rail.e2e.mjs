@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import test from 'node:test'
+import { manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
 import {
   makeSession,
   projectRow,
@@ -13,7 +14,7 @@ import {
   writeSession,
   writeSettings
 } from './fixtures.mjs'
-import { act, gone, launchApp, railRow, settle, switchTo } from './harness.mjs'
+import { act, audit, gone, goto, launchApp, railRow, settle, switchTo } from './harness.mjs'
 
 /**
  * The rail's two type entries and the library they open.
@@ -104,6 +105,49 @@ async function boot(t, { papers = true } = {}) {
 }
 
 const entry = (page, label) => page.locator(`.rail-entry[aria-label="${label}"]`)
+
+/**
+ * A profile for the rail's selection walk: a project with one conversation, a
+ * conversation outside it, a paper whose PDF opens, and a manuscript — one place
+ * per row of the `docs/model.md` §四 table that this walk reaches.
+ *
+ * A manuscript is seeded here because 文稿 is one of the rows: without one the
+ * list is empty and its entry is the place, which would pass for the wrong
+ * reason. The paper's conversation is deliberately not seeded: leaving a paper
+ * and coming back is where the rail showed two fills, and it happens with a
+ * conversation the rail does not list too.
+ */
+async function launchTour(t) {
+  const app = await launchApp({
+    label: 'rail-selection',
+    seed: async ({ userData, fake, folder }) => {
+      await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
+      await writeProject(userData, projectRow({ id: 'p1', name: 'HSISR', root: folder }))
+      await writeSession(
+        userData,
+        makeSession({ id: 'conv-project', title: 'HSISR 这周的计划', projectId: 'p1' })
+      )
+      await writeSession(userData, makeSession({ id: 'conv-loose', title: '闲谈' }))
+      // A file the project file place can open, and a manuscript for 文稿.
+      await writeFile(join(folder, 'notes.md'), ['# 阅读路线', '', '先读综述。'].join('\n'))
+      await writeManuscript(folder, '方法', manuscript('方法', '正文一段。'))
+      const paper = meta(READY, { title: '一篇有 PDF 的论文', addedAt: 3_000 })
+      await writePaper(userData, paper, PDF)
+      await writePaperIndex(userData, [paper])
+    }
+  })
+  t.after(() => app.close())
+  const page = app.page
+  await page.waitForSelector('.rail-mark', { timeout: 20000 })
+  return {
+    app,
+    page,
+    session: { project: 'conv-project', loose: 'conv-loose' },
+    projectId: 'p1',
+    readingFile: 'notes.md',
+    manuscript: '方法'
+  }
+}
 
 async function openLibrary(page, rows) {
   await entry(page, '论文库').click()
@@ -430,6 +474,115 @@ test('列表行：悬停填色与所在纸同心，右端状态与操作不重�
     assert.equal(hovered.acts, '1', '悬停时操作淡入')
   } catch (error) {
     console.log(await app.screenshot('rail-row-fill-fail'))
+    throw error
+  }
+})
+
+/**
+ * U25: every place has exactly one solid rail selection, and it is the one
+ * `docs/model.md` §四 names — a conversation row for a conversation, the 论文库
+ * entry for the library and for a paper open in it, 文稿 for both manuscript
+ * places.
+ *
+ * The audit is the judge (`railSelection`); what this case adds is the walk. A
+ * paper page went wrong only after the paper had been opened twice: the second
+ * open leaves the middle column the paper while the session is still the
+ * conversation the paper took the screen from, and a rail that read the session
+ * instead of the view then filled that conversation's row as well. Reaching each
+ * place once would have missed it, so the walk visits the paper from every place
+ * a reader can open it from, and each place twice.
+ */
+test('左栏：每个地方恰好一处实心选中，且是中栏当前那一处', { timeout: 180_000 }, async (t) => {
+  // One window for the whole walk: a second `launchApp` in the same test reaps
+  // the first (that is what keeps a crashed run from leaving an app behind).
+  const { app, page, session, projectId, readingFile, manuscript } = await launchTour(t)
+  /** What the rail shows as here in its own words: the entry's label, or a row's title. */
+  const filled = () =>
+    page.evaluate(() => {
+      const names = []
+      for (const node of document.querySelectorAll('.rail-item.is-here, .rail-entry.is-here')) {
+        const entry = node.classList.contains('rail-entry')
+        const label = entry
+          ? node.querySelector('.rail-entry-label')?.textContent?.trim()
+          : node.querySelector('.rail-title')?.textContent?.trim()
+        names.push(label || node.className)
+      }
+      return names
+    })
+  const visit = async (label, place) => {
+    await goto(page, place)
+    await settle(page)
+    // The audit's own rule, with no `known` list: a violation is a failure.
+    await audit(page, { checks: ['railSelection'] })
+    return { label, names: await filled() }
+  }
+  /** One solid fill, and it is the name the middle column's place owns. */
+  const assertOne = (label, names, wanted) => {
+    assert.equal(names.length, 1, `${label}：左栏实心选中 ${names.length} 处（${names.join('、') || '无'}）`)
+    assert.equal(names[0], wanted, `${label}：实心选中应是「${wanted}」`)
+  }
+  try {
+    const CONV = { kind: 'conversation', sessionId: session.loose }
+    const PROJECT_CONV = { kind: 'conversation', sessionId: session.project }
+    const PAPER = { kind: 'paper', paperId: READY }
+    const place = (label, value) => visit(label, value)
+
+    // Every place the table names that this seed holds, so a row that kept its
+    // fill under a list entry is seen where the reader is.
+    for (const [label, value, wanted] of [
+      ['对话', CONV, '闲谈'],
+      ['论文库', { kind: 'library' }, '论文库'],
+      ['论文库（第二次）', { kind: 'library' }, '论文库'],
+      ['文稿列表', { kind: 'manuscripts' }, '文稿'],
+      ['文稿列表（第二次）', { kind: 'manuscripts' }, '文稿']
+    ]) {
+      const at = await place(label, value)
+      assertOne(label, at.names, wanted)
+    }
+
+    // A project file belongs to its conversation: the row takes the fill.
+    const file = await place('项目文件', {
+      kind: 'projectFile',
+      sessionId: session.project,
+      path: readingFile
+    })
+    assertOne('项目文件', file.names, 'HSISR 这周的计划')
+
+    // 文稿: the list and the editor both keep the fill on 文稿, and the
+    // manuscript's own conversation — which the rail does not list — has no row
+    // that could take it.
+    for (const [label, value] of [
+      ['文稿', { kind: 'manuscript', projectId, folder: manuscript }],
+      ['文稿（第二次）', { kind: 'manuscript', projectId, folder: manuscript }]
+    ]) {
+      const at = await place(label, value)
+      assertOne(label, at.names, '文稿')
+    }
+    // Out of the editor and back in: a conversation row takes the fill and 文稿
+    // gives it up.
+    assertOne('离开文稿', (await place('离开文稿', CONV)).names, '闲谈')
+    assertOne('回到文稿', (await place('回到文稿', { kind: 'manuscripts' })).names, '文稿')
+
+    // A conversation row, and the same one again: the fill is the row's, alone.
+    const conversation = await place('对话', CONV)
+    assertOne('对话', conversation.names, '闲谈')
+    assertOne('对话（第二次）', (await place('对话（第二次）', CONV)).names, '闲谈')
+
+    // A paper opened from a conversation, twice in a row. The second open is
+    // the U25 path: the middle column is the paper while the session is still
+    // the conversation it took the screen from.
+    for (const [id, conv] of [
+      ['非项目对话', CONV],
+      ['项目对话', PROJECT_CONV]
+    ]) {
+      await place('对话', conv)
+      for (const round of [1, 2]) {
+        const at = await place(`论文（从 ${id}第 ${round} 次）`, PAPER)
+        assertOne(`论文（从 ${id}第 ${round} 次）`, at.names, '论文库')
+      }
+    }
+  } catch (error) {
+    console.log(await app.screenshot('rail-selection-fail'))
     throw error
   }
 })
