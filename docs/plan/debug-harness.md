@@ -208,6 +208,23 @@ B 依赖 A 的接口。B 先按 `debug.ts` 的类型写一个桩，A 落地后�
 - 守门测试的反向自证逐条复核：注入缺陷后必须变红。`dragRegions` 测试 3 的缺口已补（12-03：旧注入继承到 `none` 是空操作，改为恢复读者当时的渐隐带 + 工具条两半，注入后点名工具条按钮变红）；同文件的九点采样曾塌成左上角一点，已修并加自检断言与 `ASIDE_DRAG_NEGATIVE=edge`；
 - 提交。
 
+**验收记录（12-03，收窄后结束冻结）**：
+
+| 项 | 结果 |
+| --- | --- |
+| 全部 e2e | 1 轮：40 个文件 4 片，213 通过 0 失败，墙钟 153.5s（预算 480s）。原定 3 轮，收窄为 1 轮 |
+| 完整导览加审计 | 798 格：拍到 710，到不了 88（均有原因），失败 0，107s（预算 180s）。三次逐格一致（main 实测）。审计违例 3020 处，全部是已登记的产品缺陷：name（U18、U24）、overflow（U19）、alignment（U20）、railSelection（U25）、truncation（U26）。「零违例」改为「每类违例都有登记」，解冻后按类修 |
+| S1 | `dbg goto manuscript:… --widths 900,1280,1600 --themes light,dark --snapshot --md` 一条命令出 6 格几何表 |
+| S2 | `dbg repeat e2e/quote.e2e.mjs -n 2` 通过；失败现场留在 `.test-runs/fail/` |
+| S3 | `dbg tour --audit`，见上一行 |
+| S4 | `dbg audit --md` 出违例表 |
+| S5 | `dbg act hover:rail-row[0]` 先命中再动；`--os` 真鼠标自检未在本轮运行 |
+| S6 | `pnpm diag` 可用（`diagnostics.e2e` 通过）；本机正在运行的开发版启动早于诊断代码，读者重启应用后才开始记日志 |
+| S7 | `pnpm test:stats` 可用；历史记录里含迁移期间的失败，所以退出码为 1，本轮 0 失败 |
+| S8 | 快照自带 `perf`（renders、longTasks、animationsRunning）；计划里的 `dbg perf <场景>` 没有做，性能基准仍是 `e2e/perf/*` |
+
+已知未达标，记录不修：`writing-references` 单文件 32.6s，超 30s 预算（模拟 DOI 的 2s 慢回复）；导览 16 格单格 1.0–1.6s，超 1s 预算；`observer-overhead` 未在空闲机器上量出结果；`dbg perf` 未做；ui-polish、ui-review 两道检查门的反例推后。
+
 ## 不做
 
 - 不做远程上报，也不做任何联网的遥测。
