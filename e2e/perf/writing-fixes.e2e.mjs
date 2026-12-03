@@ -535,21 +535,35 @@ test('900 宽右栏开着时，纸面保住最小宽度、不被裁', { timeout:
     await settle(page)
 
     const widths = await page.evaluate(() => {
-      const width = (selector) => Math.round(document.querySelector(selector)?.getBoundingClientRect().width ?? -1)
+      // How much of a column the window actually shows: the rail folds by
+      // sliding out of the row, so its own box can still be 220px wide while
+      // it is off screen — a width read straight off that box is not what the
+      // reader sees. Every column is measured the same way, against the window.
+      const visible = (selector) => {
+        const node = document.querySelector(selector)
+        if (!node) return -1
+        const rect = node.getBoundingClientRect()
+        const shown = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0))
+        return Math.round(shown)
+      }
       const scroller = document.querySelector('.we-scroll')
       return {
         window: window.innerWidth,
-        rail: width('.rail'),
-        page: width('.page'),
-        margin: width('.margin'),
-        paper: width('.we-page'),
+        rail: visible('.rail'),
+        page: visible('.page'),
+        margin: visible('.margin'),
+        paper: visible('.we-page'),
         scroll: scroller ? { width: scroller.clientWidth, content: scroller.scrollWidth } : null,
-        shell: width('.shell')
+        shell: visible('.shell')
       }
     })
     assert.equal(widths.window, 900)
+    // The rail is the first thing the page gives up (U23): 900px cannot hold
+    // 220 + 200 + 2×82 + 400, so a manuscript here shows no rail at all, and
+    // the room it leaves is what keeps the paper at its floor.
+    assert.equal(widths.rail, 0, `900 宽文稿页左栏还看得见 ${widths.rail}px`)
     // The page's own floor is 400px (`MIN_SHEET_PX`); the column beside it keeps
-    // the sheet plus the scroller's padding (`PAGE_ROOM`).
+    // the sheet plus the room the pane keeps on each side (`PAGE_RESERVE`).
     assert.ok(widths.page >= 450, `中栏只剩 ${widths.page}px，纸面放不下`)
     assert.ok(widths.paper >= 396, `纸面只有 ${widths.paper}px`)
     assert.ok(

@@ -22,6 +22,8 @@ import { normalizeTheme } from '../../shared/theme'
 import { useTheme } from './theme'
 import { useBranchBarKeys } from './useBranchBarKeys'
 import { useChat } from './store'
+import { useRailShown } from './railShown'
+import { RAIL_PX, railFits } from './writing/pageLayout'
 import { loadWenkai } from './webfonts'
 
 export function App() {
@@ -37,16 +39,25 @@ export function App() {
   // nothing in the text is clickable.
   const projectId = useChat((s) => (s.session ? sessionProjectId(s.session) : undefined))
   const openProjectPath = useChat((s) => s.openProjectPath)
-  const rail = useChat((s) => s.railOpen)
+  const rail = useRailShown()
   const setRailOpen = useChat((s) => s.setRailOpen)
+  const forceRailOpen = useChat((s) => s.forceRailOpen)
   const paths = useMemo(
     () =>
       projectId ? { projectId, open: (path: string) => void openProjectPath(projectId, path) } : null,
     [projectId, openProjectPath]
   )
 
-  // The rail folds away; the choice survives a restart.
-  const toggleRail = () => setRailOpen(!rail)
+  // The rail folds away; the choice survives a restart. A page that needs the
+  // room shows no rail at all until the reader asks for it — and then the ask
+  // is what the shell shows, not the reader's remembered preference, so a
+  // window that folds the rail on its own never rewrites that preference.
+  const sheetPage = view.kind === 'manuscript' || view.kind === 'file'
+  const toggleRail = () => {
+    if (rail) setRailOpen(false)
+    else if (!sheetPage || railFits(window.innerWidth, RAIL_PX)) setRailOpen(true)
+    else forceRailOpen()
+  }
 
   // ⌘⇧B opens or closes the branch bar; Escape closes it from inside.
   useBranchBarKeys()

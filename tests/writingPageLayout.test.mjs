@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import {
@@ -9,11 +11,30 @@ import {
   TEXT_WIDTH_CM
 } from '../src/main/writing/export/layout.ts'
 import {
+  COLUMN_MIN,
+  CONTROL_PX,
+  MIN_SHEET_PX,
   MIN_SIDE_MARGIN_PX,
+  RAIL_PX,
   SHEET,
+  SHEET_SIDE_PX,
   sheetStyle,
   sideMarginPx
 } from '../src/renderer/src/writing/pageLayout.ts'
+
+const ROOT = new URL('..', import.meta.url).pathname
+const CSS = await readFile(join(ROOT, 'src/renderer/src/styles.css'), 'utf8')
+
+/**
+ * A token's px value, read out of the stylesheet: the two mirrored numbers
+ * (`--note-slot` and `--rail-w`) are computed there from smaller tokens, so the
+ * test rebuilds them from the same source rather than trusting a second copy.
+ */
+function tokenPx(name) {
+  const match = new RegExp(`--${name}\\s*:\\s*(\\d+)px`).exec(CSS)
+  assert.ok(match, `styles.css 里找不到 --${name}`)
+  return Number(match[1])
+}
 
 /**
  * The editor draws an A4 sheet; the exporters print one. They are two files
@@ -55,4 +76,35 @@ test('窄栏先缩页边距：16cm 行宽保住，直到页边距降到 24px', (
   // Between the two the measure is unchanged and the margin takes the slack.
   const between = text + 2 * 60
   assert.ok(Math.abs(sideMarginPx(between) - 60) < 0.01)
+})
+
+// ---------------------------------------------------------------------------
+// What the pane keeps beside the paper, and what the rail needs to be shown
+// ---------------------------------------------------------------------------
+
+test('纸面左右的留白是 --note-slot：42 + (--ctl + 2) + 8', () => {
+  const inset = tokenPx('note-dock-inset')
+  const ctl = tokenPx('ctl')
+  const slot = inset + (ctl + 2) + 8
+  // `--note-dock-size` is written as `calc(var(--ctl) + 2px)`; if that ever
+  // stops being a literal +2, this is the line that says so.
+  assert.match(CSS, /--note-dock-size:\s*calc\(var\(--ctl\) \+ 2px\)/, '--note-dock-size 不再是 --ctl + 2')
+  assert.match(
+    CSS,
+    /--note-slot:\s*calc\(var\(--note-dock-inset\) \+ var\(--note-dock-size\) \+ 8px\)/,
+    '--note-slot 不再是 inset + size + 8'
+  )
+  assert.equal(slot, SHEET_SIDE_PX, `--note-slot 算出来是 ${slot}，SHEET_SIDE_PX 是 ${SHEET_SIDE_PX}`)
+  assert.equal(ctl, CONTROL_PX, `--ctl 是 ${ctl}，CONTROL_PX 是 ${CONTROL_PX}`)
+  // The page's own padding narrows with the window; its ceiling has to fit
+  // inside the slot, or the reserve would be short exactly where it matters.
+  const padCeiling = Number(/--page-pad:\s*clamp\([^,]+,[^,]+,\s*(\d+)px\)/.exec(CSS)?.[1])
+  assert.ok(Number.isFinite(padCeiling), 'styles.css 里 --page-pad 不再是 clamp(…, …px)')
+  assert.ok(padCeiling <= SHEET_SIDE_PX, `--page-pad 的上限 ${padCeiling} 超过 SHEET_SIDE_PX`)
+})
+
+test('纸面下限、右栏下限与左栏宽度是设计定下的数', () => {
+  assert.equal(MIN_SHEET_PX, 400)
+  assert.equal(COLUMN_MIN, 200)
+  assert.equal(tokenPx('rail-w'), RAIL_PX)
 })

@@ -32,6 +32,7 @@ const initialState = {
   browser: null,
   quickOpen: false,
   railOpen: initialRailOpen(),
+  railForced: false,
   convoOpen: false,
   marginOpen: initialMarginOpen(),
   runs: {},

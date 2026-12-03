@@ -27,8 +27,9 @@ import {
   threadOutline,
   threadSubtree
 } from './session'
-import { MIN_SHEET_PX, SHEET_SIDE_PX } from './writing/pageLayout'
+import { COLUMN_MIN, MIN_SHEET_PX, SHEET_SIDE_PX } from './writing/pageLayout'
 import { useChat } from './store'
+import { useRailShown } from './railShown'
 
 const MIN = 330
 const MAX = 800
@@ -42,16 +43,16 @@ const MAX = 800
 const FILE_RESERVE = 700
 const CONVERSATION_RESERVE = 350
 /**
- * What a manuscript needs beside the rail: the sheet's own floor plus the
- * padding the scroller keeps around it (`MIN_SHEET_PX`, `SHEET_SIDE_PX`).
+ * What a manuscript needs beside the rail: the sheet's own floor plus the room
+ * the pane keeps around it (`MIN_SHEET_PX`, `SHEET_SIDE_PX` — 400 + 2×82).
  *
  * A page squeezed below this is not a page, so the right column gives way first
- * — down to `COLUMN_MIN`, which is narrower than a conversation's floor.
- * At 900 px with the rail open that is the difference between a 350 px column
- * holding a clipped 648 px sheet and a 224 px column holding a readable one.
+ * — down to `COLUMN_MIN`, which is narrower than a conversation's floor. At
+ * 900 px the rail plus this reserve plus that floor do not fit, which is why
+ * the rail folds on a manuscript there (`railShown.ts`); with it folded the
+ * column keeps the sheet and the column's own floor at once.
  */
 const PAGE_RESERVE = MIN_SHEET_PX + 2 * SHEET_SIDE_PX
-const COLUMN_MIN = 200
 
 /** The rail's share of the row right now; a folded rail is not in the row. */
 function railWidth(open: boolean): number {
@@ -96,7 +97,7 @@ export function Margin() {
   const known = useChat((s) => Boolean(s.focusThreadId && s.session?.threads[s.focusThreadId]))
   const focus = useChat((s) => s.focus)
   const marginOpen = useChat((s) => s.marginOpen)
-  const railOpen = useChat((s) => s.railOpen)
+  const railOpen = useRailShown()
   const setMarginOpen = useChat((s) => s.setMarginOpen)
   const setConvoOpen = useChat((s) => s.setConvoOpen)
   const openFile = useChat((s) => s.openFile)
@@ -177,10 +178,10 @@ export function Margin() {
   //
   // The range is a value of its own, not only a limit inside the clamp: the
   // handle is a separator, and a separator has to say what it can be moved to
-  // (`aria-valuemin` / `aria-valuemax`). At 900px with the rail open the window
-  // leaves the column no room at all, so the range collapses to a single width
-  // — a fact a person can read off the element, and one the drag tour's cell
-  // reports instead of calling an unmoving handle a failure.
+  // (`aria-valuemin` / `aria-valuemax`). At 900px a manuscript folds the rail,
+  // so the room below is measured with the rail the reader actually has — the
+  // rail's own width is measured from the DOM, and a folded rail is not in the
+  // row.
   const widthRange = useCallback(() => {
     // A manuscript may go below the conversation floor to keep the page.
     const manuscript = view.kind === 'manuscript'
@@ -189,9 +190,8 @@ export function Margin() {
     // A manuscript first asks for the same slab a file does, so a wide window
     // reads exactly as it did. Only when that is not enough for the column to
     // keep its own floor does the page come first: the column shrinks below
-    // `MIN` so the sheet keeps `PAGE_RESERVE` — 400px of paper plus the
-    // scroller's padding. At 900 with the rail open that turns a 330px column
-    // holding a clipped 648px sheet into a 224px column holding a readable one.
+    // `MIN` so the sheet keeps `PAGE_RESERVE` — 400px of paper plus the room
+    // the pane keeps on each side of it.
     const floor = manuscript ? COLUMN_MIN : MIN
     if (manuscript && room < floor) {
       room = window.innerWidth - railWidth(railOpen) - PAGE_RESERVE
@@ -210,6 +210,14 @@ export function Margin() {
     return clampWidth(Number.isFinite(stored) && stored > 0 ? stored : 430)
   })
   const [range, setRange] = useState(() => widthRange())
+  // A range whose two ends are the same width is a handle with nothing to move
+  // in — a conversation at 900 with its column at the floor, say. It still says
+  // what it can be moved to (`aria-valuemin` / `aria-valuemax`, equal), but it
+  // takes no press: a resize cursor over a column that cannot resize is a
+  // promise the window does not keep. The threshold is one pixel because the
+  // ends are drawn rounded, and a range of one is already nothing a reader can
+  // aim at.
+  const noRoom = range.max - range.min <= 1
   const [openInherited, setOpenInherited] = useState(false)
   const [treeOpen, setTreeOpen] = useState(false)
   const dragging = useRef(false)
@@ -348,7 +356,9 @@ export function Margin() {
       aria-valuemin={Math.round(range.min)}
       aria-valuemax={Math.round(range.max)}
       aria-valuenow={Math.round(width)}
+      aria-disabled={noRoom ? 'true' : undefined}
       onPointerDown={(event) => {
+        if (noRoom) return
         dragging.current = true
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
@@ -357,6 +367,9 @@ export function Margin() {
         setWidth(clampWidth(window.innerWidth - event.clientX))
       }}
       onPointerUp={(event) => {
+        // A press that never started a drag — the range was empty, or the press
+        // began elsewhere — has no capture to release and no width to keep.
+        if (!dragging.current) return
         dragging.current = false
         // Persist once, not on every pointermove.
         localStorage.setItem('marginWidth', String(width))

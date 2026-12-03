@@ -4112,6 +4112,20 @@ button.branch-doc:hover {
   outline: none;
 }
 
+/* A separator whose range is empty — `aria-valuemin` equals `aria-valuemax` —
+   has nothing to drag, so it stops saying it can be dragged: the default arrow
+   instead of the resize cursor, and no accent line on hover. The hot zone and
+   the element itself stay, so the column's own edge is still where it was and
+   the range is still readable off the element. */
+.margin-grip[aria-disabled='true'] {
+  cursor: default;
+}
+.margin-grip[aria-disabled='true']:hover::after,
+.margin-grip[aria-disabled='true']:active::after,
+.margin-grip[aria-disabled='true']:focus-visible::after {
+  background: transparent;
+}
+
 .margin-head {
   position: relative;
   /* Same band-and-fade as the page head, in the margin's own tint. */

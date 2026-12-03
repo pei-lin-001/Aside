@@ -182,7 +182,8 @@ test('App 渲染 RailBrowser 与 QuickOpen，左栏开关来自 store', async ()
   assert.match(app, /<RailBrowser\b/, 'App 没有用 <RailBrowser>')
   assert.match(app, /from '\.\/QuickOpen'/, 'App 没有 import QuickOpen')
   assert.match(app, /<QuickOpen\b/, 'App 没有用 <QuickOpen>')
-  assert.match(app, /s\.railOpen/, 'App 的左栏开关没有从 store 取')
+  // The stored choice is read through useRailShown (store railOpen, folded on a narrow sheet page).
+  assert.match(app, /useRailShown\(\)/, 'App 的左栏开关没有经 useRailShown 从 store 取')
 })
 
 test('滚动容器只有一个类名，不在各面板里重复列出', async () => {

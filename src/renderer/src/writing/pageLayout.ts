@@ -51,14 +51,87 @@ export function sheetSideMargin(): string {
  * The printed measure is 16 cm, which a window column cannot always hold beside
  * a rail and a conversation. Below that the side margins give way first, and this
  * is where they stop being a page at all: the sheet's own floor, which the
- * window's other columns have to leave room for. The right column's clamp
- * reserves it (`Margin.tsx`); only a window too narrow for every column gets a
- * narrower sheet.
+ * window's other columns have to leave room for. `railFits` below is that
+ * arithmetic; `Margin.tsx` reserves the same room for the sheet.
  */
 export const MIN_SHEET_PX = 400
 
-/** The scroller's padding around the sheet at its widest; reserved with it. */
-export const SHEET_SIDE_PX = 28
+/**
+ * The control scale CSS sizes every button from (`--ctl` in `styles.css`).
+ *
+ * The note launcher's strip is built out of it (`--note-slot` is an inset plus
+ * this plus one gap), so the room beside the paper is a number of controls.
+ * Mirrored: `tests/writingPageLayout.test.mjs` reads `--ctl` out of the
+ * stylesheet and fails if the two disagree.
+ */
+export const CONTROL_PX = 30
+
+/**
+ * What the sheet's pane keeps on each side of the paper: the note launcher's
+ * slot (`--note-slot`), which is what the paper's own rule reads.
+ *
+ * The paper is `min(100% - 2 * --page-pad, --sheet-w)`, but the pane's body
+ * reserves the launcher's strip beside it (`--page-pad + --note-slot-edge`,
+ * styles.css: `.we-scroll`), and on a pane that narrow the slot is wider than
+ * the padding — so the slot is what narrows the paper, and it never goes below
+ * `--page-pad`'s ceiling. The slot is `--note-dock-inset + --note-dock-size + 8`
+ * = 42 + (--ctl + 2) + 8, rebuilt from the stylesheet's own tokens by
+ * `tests/writingPageLayout.test.mjs`.
+ *
+ * It is also the number the right column reserves beside the page
+ * (`Margin.tsx`), so the room the pane leaves and the room that is reserved
+ * are one value.
+ */
+export const SHEET_SIDE_PX = 82
+
+/** The rail's width (`--rail-w` in `styles.css`), mirrored and asserted. */
+export const RAIL_PX = 220
+
+/**
+ * The narrowest a column beside the paper may become.
+ *
+ * A conversation's floor is 330 (`Margin.tsx`), which is more than a manuscript
+ * can afford: the page's share has to leave the column something, so with the
+ * rail open it gives way to this — narrow enough to show a thread, wide enough
+ * that the paper still keeps `MIN_SHEET_PX`.
+ */
+export const COLUMN_MIN = 200
+
+/**
+ * Whether the rail and the paper's own room still leave `railPx` beside the
+ * right column's floor.
+ *
+ * The shell is a row: rail, middle column, right column. With the rail open the
+ * middle column may fall to `COLUMN_MIN`, and the page keeps `MIN_SHEET_PX` of
+ * paper plus `SHEET_SIDE_PX` on each side. 900px cannot hold all of that
+ * (220 + 200 + 2×82 + 400 = 984), so a manuscript at that width shows no rail —
+ * the reader can still ask for it (`railForced` in the store).
+ */
+export function railFits(windowWidth: number, railPx: number): boolean {
+  return windowWidth - railPx - COLUMN_MIN - 2 * SHEET_SIDE_PX - MIN_SHEET_PX >= 0
+}
+
+/**
+ * Whether the rail is on screen, from the reader's choice and the window.
+ *
+ * The reader's own switch is the first word: a folded rail stays folded
+ * anywhere. Unfolded, the rail is shown unless the window has given the paper
+ * its room back — a manuscript or a file page, where the page comes first — and
+ * only the reader asking for it there (`railForced`) brings it back.
+ *
+ * Pure, so `tests/railShown.test.mjs` can walk all four cases; `railShown.ts`
+ * is the hook that feeds it the live window and the store.
+ */
+export function railShownFor(input: {
+  railOpen: boolean
+  railForced: boolean
+  sheetPage: boolean
+  windowWidth: number
+}): boolean {
+  if (!input.railOpen) return false
+  if (!input.sheetPage || input.railForced) return true
+  return railFits(input.windowWidth, RAIL_PX)
+}
 
 const PX_PER_CM = 96 / 2.54
 

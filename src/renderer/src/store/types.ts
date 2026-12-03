@@ -150,6 +150,13 @@ interface Store {
   quickOpen: boolean
   /** The rail is unfolded; the reader's choice, kept in localStorage. */
   railOpen: boolean
+  /**
+   * The reader unfolded the rail on a page that had folded it on its own (a
+   * manuscript or a file in a window too narrow for both). Not remembered: it
+   * belongs to this window's width and is dropped once the window fits again or
+   * the rail is folded.
+   */
+  railForced: boolean
   /** With a file open and nothing focused: the right column shows the conversation. */
   convoOpen: boolean
   /**
@@ -297,6 +304,11 @@ interface Store {
   closeQuickOpen(): void
   /** Folds or unfolds the rail, and closes the popover when folding. */
   setRailOpen(open: boolean): void
+  /**
+   * Unfolds the rail on a page that folded it for room, and keeps it unfolded
+   * there until the window fits again: the reader asked for it.
+   */
+  forceRailOpen(): void
   /** Opens an aside on a passage of `doc` under the thread the right column shows. */
   forkDoc(doc: DocRef, locator: DocLocator, quote?: string, extras?: ForkExtras): void
   /**
@@ -488,6 +500,7 @@ export type BrowseSlice = Pick<
   | 'openQuickOpen'
   | 'closeQuickOpen'
   | 'setRailOpen'
+  | 'forceRailOpen'
   | 'setMarginOpen'
   | 'toggleMargin'
 >

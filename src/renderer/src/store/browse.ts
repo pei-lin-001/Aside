@@ -61,8 +61,9 @@ export const browseSlice: SliceCreator<BrowseSlice> = (set, get) => ({
     // covers a path click and a session switched while a popover was open.
     if (!canOpenProjectFile(get().session, projectId)) return
     const target = normalizeDocPath(path)
-    // The popover hangs beside the rail, so the rail has to be there.
-    set({ browser: { projectId, path: target }, railOpen: true, quickOpen: false })
+    // The popover hangs beside the rail, so the rail has to be there — even on a
+    // narrow sheet page that folded it for room: the reader asked for it.
+    set({ browser: { projectId, path: target }, railOpen: true, railForced: true, quickOpen: false })
     void get().ensureDir(projectId, target)
   },
 
@@ -90,11 +91,30 @@ export const browseSlice: SliceCreator<BrowseSlice> = (set, get) => ({
   },
 
   setRailOpen(open) {
-    set({ railOpen: open, ...(open ? {} : { browser: null }) })
+    // Folding drops the request that held it open: the next unfold is the
+    // reader's choice again, from wherever the window is then.
+    set({ railOpen: open, ...(open ? {} : { browser: null, railForced: false }) })
     try {
       globalThis.localStorage?.setItem(RAIL_KEY, open ? 'open' : 'closed')
     } catch {
       // The fold still works for this window; only the memory is lost.
+    }
+  },
+
+  /**
+   * The reader asks for the rail on a page that folded it for room.
+   *
+   * The unfold is the reader's (so it is remembered like any other), and it
+   * holds against `railShownFor` until the window fits or they fold it — the
+   * reason an unfolded rail stays put here instead of folding again on the next
+   * render.
+   */
+  forceRailOpen() {
+    set({ railOpen: true, railForced: true })
+    try {
+      globalThis.localStorage?.setItem(RAIL_KEY, 'open')
+    } catch {
+      // The unfold still works for this window; only the memory is lost.
     }
   },
 
