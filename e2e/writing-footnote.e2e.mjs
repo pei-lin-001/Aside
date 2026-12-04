@@ -40,6 +40,21 @@ function manuscriptDoc() {
   }
 }
 
+/**
+ * A manuscript whose sentence already carries a footnote — the reader's own
+ * note, with words in it, which is where the caret has nowhere to sit.
+ */
+function documentWithNote() {
+  const document = manuscriptDoc()
+  document.doc.content[1].content.push({
+    type: 'footnote',
+    attrs: { id: 'fn-a' },
+    content: [{ type: 'paragraph', content: [{ type: 'text', text: '既中有的注文' }] }]
+  })
+  document.doc.content[1].content.push({ type: 'text', text: '后面还有话。' })
+  return document
+}
+
 async function boot(t, label, document = manuscriptDoc()) {
   const app = await launchApp({
     label,
@@ -292,14 +307,7 @@ test('Esc 和 → 从脚注末尾回到正文，之后打的字在正文里', { 
 })
 
 test('点进已有脚注能改，退格删字，标记还在', { timeout: 90_000 }, async (t) => {
-  const document = manuscriptDoc()
-  document.doc.content[1].content.push({
-    type: 'footnote',
-    attrs: { id: 'fn-a' },
-    content: [{ type: 'paragraph', content: [{ type: 'text', text: '既中有的注文' }] }]
-  })
-  document.doc.content[1].content.push({ type: 'text', text: '后面还有话。' })
-  const { app, page } = await boot(t, 'writing-footnote-edit', document)
+  const { app, page } = await boot(t, 'writing-footnote-edit', documentWithNote())
   try {
     await openManuscript(page)
     assert.equal(await page.locator('.footnote-node').count(), 1, '页面上没有那个脚注')
@@ -415,14 +423,131 @@ test('选中一段话插脚注：选中的字留下，脚注在选区末尾', { 
   }
 })
 
+test('点在脚注第一个字的左半边，打的字进脚注开头', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-footnote-start', documentWithNote())
+  try {
+    await openManuscript(page)
+    // A quarter into the note's first character: the reader's press lands
+    // before it, which is the note's own first position.
+    await clickOnWords(page, { selector: '.footnote-body p', needle: '既中有的注文' })
+    assert.equal(await caretInFootnote(page), true, '点在脚注第一个字上，光标却不在脚注里')
+
+    await page.keyboard.type('补')
+    await settle(page)
+    assert.equal(noteText(await footnoteOf(page)), '补既中有的注文', '打的字没有进脚注开头')
+    const block = blockWith(await documentJson(page), '长段落')
+    assert.ok(
+      !block.content.some((child) => child.type === 'text' && child.text.includes('补')),
+      '字跑进了标记前那句正文'
+    )
+
+    // One ⌘Z takes it back and nothing else moved.
+    await page.keyboard.press('Meta+z')
+    await settle(page)
+    assert.equal(noteText(await footnoteOf(page)), '既中有的注文', '一次撤销没有回到原样')
+  } catch (error) {
+    console.log(await app.screenshot('writing-footnote-start-fail'))
+    throw error
+  }
+})
+
+test('脚注开头再按 ← 出到标记前，打的字进正文', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-footnote-arrows', documentWithNote())
+  try {
+    await openManuscript(page)
+    // After the note's second character (a quarter into its third).
+    await clickOnWords(page, { selector: '.footnote-body p', needle: '有的注文' })
+
+    // Two ← reach the note's start, which is a position no click can give.
+    await page.keyboard.press('ArrowLeft')
+    await settle(page)
+    await page.keyboard.press('ArrowLeft')
+    await settle(page)
+    assert.equal(await caretInFootnote(page), true, '两次 ← 之后光标不在脚注里')
+    await page.keyboard.type('二')
+    await settle(page)
+    assert.equal(noteText(await footnoteOf(page)), '二既中有的注文', '← 到脚注开头后打的字没进脚注开头')
+
+    // From the note's start, one more ← is the position before the marker: the
+    // reader is back in the sentence there, and that is not the note's to keep.
+    // The note now reads 二既中有…, so its third character is 中.
+    await clickOnWords(page, { selector: '.footnote-body p', needle: '中有的注文' })
+    await page.keyboard.press('ArrowLeft')
+    await settle(page)
+    await page.keyboard.press('ArrowLeft')
+    await settle(page)
+    await page.keyboard.press('ArrowLeft')
+    await settle(page)
+    assert.equal(await caretInFootnote(page), false, '脚注开头再按 ← 没有出到正文')
+    await page.keyboard.type('前')
+    await settle(page)
+
+    const block = blockWith(await documentJson(page), '长段落')
+    const before = block.content.slice(0, block.content.findIndex((child) => child.type === 'footnote'))
+    assert.equal(before.map((child) => child.text ?? '').join(''), `${LONG}前`, '← 出到正文后打的字没有落在标记前')
+    assert.equal(noteText(await footnoteOf(page)), '二既中有的注文', '出到正文后打的字又进了脚注')
+  } catch (error) {
+    console.log(await app.screenshot('writing-footnote-arrows-fail'))
+    throw error
+  }
+})
+
+test('脚注开头用输入法打的字也进脚注开头', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-footnote-start-ime', documentWithNote())
+  try {
+    await openManuscript(page)
+    await clickOnWords(page, { selector: '.footnote-body p', needle: '既中有的注文' })
+    assert.equal(await caretInFootnote(page), true, '点在脚注第一个字上，光标却不在脚注里')
+
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Input.imeSetComposition', { text: 'pin', selectionStart: 3, selectionEnd: 3 })
+    await settle(page)
+    await cdp.send('Input.insertText', { text: '拼' })
+    await settle(page)
+
+    // The composed word is the note's first word — and the composition's own
+    // preview is not left in front of it.
+    assert.equal(noteText(await footnoteOf(page)), '拼既中有的注文', '输入法的字没有干净地进脚注开头')
+    const block = blockWith(await documentJson(page), '长段落')
+    assert.ok(
+      !block.content.some((child) => child.type === 'text' && /pin|拼/.test(child.text)),
+      '输入法的字跑进了标记前那句正文'
+    )
+  } catch (error) {
+    console.log(await app.screenshot('writing-footnote-start-ime-fail'))
+    throw error
+  }
+})
+
+test('脚注开头退格不删字，光标出到标记前', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-footnote-start-backspace', documentWithNote())
+  try {
+    await openManuscript(page)
+    const before = await documentJson(page)
+    await clickOnWords(page, { selector: '.footnote-body p', needle: '既中有的注文' })
+
+    // Word's answer: the caret steps out of the note, and nothing is deleted —
+    // the marker is not the character before the caret.
+    await page.keyboard.press('Backspace')
+    await settle(page)
+    assert.deepEqual(await documentJson(page), before, '脚注开头退格改动了文稿')
+    assert.equal(await caretInFootnote(page), false, '脚注开头退格没有把光标移出脚注')
+
+    await page.keyboard.type('后')
+    await settle(page)
+    const block = blockWith(await documentJson(page), '长段落')
+    const beforeNote = block.content.slice(0, block.content.findIndex((child) => child.type === 'footnote'))
+    assert.equal(beforeNote.map((child) => child.text ?? '').join(''), `${LONG}后`, '退格后打的字没有进正文')
+    assert.equal(noteText(await footnoteOf(page)), '既中有的注文', '退格后打的字进了脚注')
+  } catch (error) {
+    console.log(await app.screenshot('writing-footnote-start-backspace-fail'))
+    throw error
+  }
+})
+
 test('导出的 Word 里脚注是真正的 footnote', { timeout: 120_000 }, async (t) => {
-  const document = manuscriptDoc()
-  document.doc.content[1].content.push({
-    type: 'footnote',
-    attrs: { id: 'fn-a' },
-    content: [{ type: 'paragraph', content: [{ type: 'text', text: '导出的注文一句' }] }]
-  })
-  document.doc.content[1].content.push({ type: 'text', text: '后面还有话。' })
+  const document = documentWithNote()
+  document.doc.content[1].content[1].content[0].content[0].text = '导出的注文一句'
   const { app, page } = await boot(t, 'writing-footnote-export', document)
   try {
     await openManuscript(page)

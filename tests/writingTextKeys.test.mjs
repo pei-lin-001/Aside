@@ -22,6 +22,7 @@ import { manuscriptKeymap } from '../src/renderer/src/writing/editor/keymap.ts'
 import {
   footnoteExit,
   footnoteKeysPlugin,
+  noteStartAt,
   listTabPlugin,
   mathRulePlugin,
   textPlugins,
@@ -306,6 +307,95 @@ test('→ in the middle of a note stays in it; at the end it steps out', () => {
   assert.equal(endView.state.selection.$from.depth, 1, 'the caret is still inside the note')
   endView.dispatch(endView.state.tr.insertText('乙'))
   assert.equal(endView.state.doc.child(0).textContent, '脚注乙甲', 'the character did not land after the marker')
+})
+
+// Chromium has no editing position at the note's first character: it snaps it
+// to the end of the sentence before the marker, so the keys that mean something
+// there are applied to the editor's own selection instead. The e2e file
+// (`e2e/writing-footnote.e2e.mjs`) proves the same thing with real keys; these
+// pin the positions the plugin decides on.
+
+test('the note’s first position is recognised, and only that one', () => {
+  const base = caretIn(stateOf([para('正文提到一句')]), '正文')
+  const withNote = base.apply(insertFootnote(base, '脚注内容'))
+  // The caret is at the note's first character after the insertion.
+  const atStart = withNote.apply(
+    withNote.tr.setSelection(TextSelection.near(withNote.doc.resolve(withNote.selection.from)))
+  )
+  const notePos = noteStartAt(atStart)
+  assert.equal(typeof notePos, 'number', 'the note’s start was not recognised')
+  assert.equal(atStart.doc.nodeAt(notePos).type.name, 'footnote', 'that is not where the note is')
+
+  // One character in, or in the sentence before it, it is not the note's start.
+  const oneIn = withNote.apply(
+    withNote.tr.setSelection(TextSelection.create(withNote.doc, withNote.selection.from + 1))
+  )
+  assert.equal(noteStartAt(oneIn), null, 'one character into the note is not its start')
+  assert.equal(noteStartAt(base), null, 'a caret in the sentence was taken for the note’s start')
+})
+
+test('Backspace at the note’s start moves the caret out and deletes nothing', () => {
+  const base = caretIn(stateOf([para('正文提到一句')]), '正文')
+  const withNote = base.apply(insertFootnote(base, '脚注内容'))
+  const plugin = footnoteKeysPlugin()
+  const view = viewOf(withNote)
+
+  assert.equal(press(plugin, view, 'Backspace'), true, 'Backspace was not claimed')
+  assert.equal(view.state.doc.eq(withNote.doc), true, 'Backspace changed the document')
+  const $from = view.state.selection.$from
+  assert.equal($from.depth, 1, 'the caret is still inside the note')
+  assert.equal($from.nodeAfter?.type.name, 'footnote', 'the caret is not right before the marker')
+})
+
+test('← one character into the note stays in it; ← at its start steps out', () => {
+  const base = caretIn(stateOf([para('正文提到一句')]), '正文')
+  const withNote = base.apply(insertFootnote(base, '脚注内容'))
+  const plugin = footnoteKeysPlugin()
+
+  const oneIn = withNote.apply(
+    withNote.tr.setSelection(TextSelection.create(withNote.doc, withNote.selection.from + 1))
+  )
+  const inView = viewOf(oneIn)
+  assert.equal(press(plugin, inView, 'ArrowLeft'), true, '← was not claimed one character in')
+  assert.equal(inView.state.selection.$from.parent.type.name, 'paragraph')
+  assert.equal(inView.state.selection.$from.parent.textContent, '脚注内容', '← left the note')
+  assert.equal(inView.state.selection.$from.parentOffset, 0, '← did not stop at the note’s start')
+
+  const atStart = oneIn.apply(
+    oneIn.tr.setSelection(TextSelection.create(oneIn.doc, oneIn.selection.from - 1))
+  )
+  const outView = viewOf(atStart)
+  assert.equal(press(plugin, outView, 'ArrowLeft'), true, '← at the note’s start was not claimed')
+  assert.equal(outView.state.selection.$from.depth, 1, '← at the note’s start stayed inside it')
+  assert.equal(outView.state.selection.$from.nodeAfter?.type.name, 'footnote', 'the caret is not before the marker')
+})
+
+test('typing at the note’s start, and right before its marker, is applied by the editor', () => {
+  const base = caretIn(stateOf([para('正文提到一句')]), '正文')
+  const withNote = base.apply(insertFootnote(base, '脚注内容'))
+  const plugin = footnoteKeysPlugin()
+
+  const atStartView = viewOf(withNote)
+  const claimed = plugin.props.handleTextInput.call(plugin, atStartView, 0, 0, '补')
+  assert.equal(claimed, true, 'typing at the note’s start was left to the browser')
+  let noteText = null
+  atStartView.state.doc.descendants((current) => {
+    if (current.type.name === 'footnote') noteText = current.textContent
+    return true
+  })
+  assert.equal(noteText, '补脚注内容', 'the character did not land at the note’s start')
+
+  // The position just before the marker is the sentence's, not the note's.
+  const beforeView = viewOf(
+    withNote.apply(
+      withNote.tr.setSelection(TextSelection.near(withNote.doc.resolve(noteStartAt(withNote) ?? 0)))
+    )
+  )
+  assert.equal(plugin.props.handleTextInput.call(plugin, beforeView, 0, 0, '前'), true, 'typing before the marker was left to the browser')
+  // The note was inserted at the caret, so the sentence's own run is what the
+  // character has to join — not the note that follows it.
+  assert.equal(beforeView.state.doc.child(0).child(0).text, '前', 'the character did not land in the sentence')
+  assert.equal(beforeView.state.doc.child(0).child(1).textContent, '脚注内容', 'the note gained the character')
 })
 
 test('deleting the marker takes the note with it, and ⌘Z brings both back', () => {
