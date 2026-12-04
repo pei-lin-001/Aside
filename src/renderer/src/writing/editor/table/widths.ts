@@ -1,0 +1,190 @@
+/**
+ * Column widths that stay on the paper.
+ *
+ * A drag writes pixel widths into the cells' `colwidth` (prosemirror-tables'
+ * convention), and the columns the drag did not touch are laid out by the
+ * browser from whatever room is left — so a table can add up to more than the
+ * measure, the text column the sheet is set to. A table wider than the measure
+ * does not break the page: it scrolls inside its own block, which is a way to
+ * lose a column off the right edge of the paper without noticing.
+ *
+ * So widths are capped: `clampColumnWidths` says what they become when they do
+ * not fit, `setColumnWidths` writes that back into the document, and
+ * `capTableWidths` finds the tables that need it. The arithmetic is pure — the
+ * two functions that touch the DOM read rectangles and nothing else — so the
+ * sum can be checked under node without a browser (`tests/writingTable.test.mjs`).
+ */
+import type { Node as PMNode } from 'prosemirror-model'
+import type { EditorState, Transaction } from 'prosemirror-state'
+import { TableMap } from 'prosemirror-tables'
+
+/**
+ * The narrowest a column may be dragged by this editor, in pixels.
+ *
+ * Passed to `columnResizing` as `cellMinWidth` so the handle and the cap agree
+ * on the floor: a column narrower than this cannot hold a date or a decimal.
+ */
+export const MIN_COLUMN_WIDTH = 40
+
+/**
+ * The widths as they fit in `available` pixels.
+ *
+ * Widths that fit are returned as they are — capping must not shrink a table
+ * that is already on the paper. Otherwise every column gives up the same share,
+ * so the proportions the author dragged stay the proportions that print. A
+ * column that would fall below `min` keeps `min`, and the columns above it give
+ * up that difference, widest first; a table whose floor alone does not fit is
+ * split evenly, because there is no honest way to fit columns that are all too
+ * narrow.
+ */
+export function clampColumnWidths(
+  widths: readonly number[],
+  available: number,
+  min = MIN_COLUMN_WIDTH
+): number[] {
+  const values = widths.map((width) => (Number.isFinite(width) && width > 0 ? Math.round(width) : 0))
+  if (!values.length) return []
+  const total = values.reduce((sum, width) => sum + width, 0)
+  const room = Math.max(0, Math.floor(available))
+  if (total <= room) return values
+  if (total <= 0) return values.map(() => 0)
+  const count = values.length
+  const floor = Math.max(1, Math.min(min, Math.floor(room / count)))
+  const scaled = values.map((width) => Math.max(floor, Math.floor((width * room) / total)))
+  let sum = scaled.reduce((acc, width) => acc + width, 0)
+  while (sum > room) {
+    let widest = -1
+    for (let index = 0; index < count; index += 1) {
+      if (scaled[index] <= floor) continue
+      if (widest < 0 || scaled[index] > scaled[widest]) widest = index
+    }
+    if (widest < 0) break
+    scaled[widest] -= 1
+    sum -= 1
+  }
+  return sum > room ? values.map(() => Math.floor(room / count)) : scaled
+}
+
+/**
+ * The width each column of `table` declares, `null` where it declares none.
+ *
+ * Read off the first row, which is what `TableView` lays the `colgroup` out
+ * from. A column with no width is one the browser sizes from the room that is
+ * left; a drag writes only the column it dragged, so a table usually declares
+ * some widths and not others.
+ */
+export function declaredColumnWidths(table: PMNode): Array<number | null> {
+  const map = TableMap.get(table)
+  const widths: Array<number | null> = Array.from({ length: map.width }, () => null)
+  for (let column = 0; column < map.width; column += 1) {
+    const offset = map.map[column]
+    const cell = table.nodeAt(offset)
+    const colwidth = cell?.attrs.colwidth as number[] | null
+    if (!cell || !colwidth) continue
+    const width = Number(colwidth[column - map.colCount(offset)])
+    if (Number.isFinite(width) && width > 0) widths[column] = width
+  }
+  return widths
+}
+
+/** The pixel widths a table declares, or null when any column declares none. */
+export function tableColumnWidths(table: PMNode): number[] | null {
+  const declared = declaredColumnWidths(table)
+  const complete = declared.every((width): width is number => width !== null)
+  return complete ? declared : null
+}
+
+/**
+ * The widths the table is drawn with, one per column, read off the screen.
+ *
+ * A table whose columns are not all declared has no widths to read from the
+ * document; the browser's own layout is the only place they exist. A cell that
+ * spans several columns gives its width to each of them, which is what the
+ * browser did with it.
+ */
+export function renderedColumnWidths(table: HTMLTableElement): number[] {
+  const row = table.rows[0]
+  if (!row) return []
+  const widths: number[] = []
+  for (const cell of [...row.cells]) {
+    const colspan = Math.max(1, cell.colSpan || 1)
+    const width = cell.getBoundingClientRect().width / colspan
+    for (let offset = 0; offset < colspan; offset += 1) widths.push(Math.round(width))
+  }
+  return widths
+}
+
+/**
+ * One transaction that writes `widths` onto every cell of the table at `tablePos`.
+ *
+ * Every row is written, so the document says one thing: the widths
+ * prosemirror-tables lays the `colgroup` out from, and this editor's cap, both
+ * read whichever row they happen to look at. Null when the table is not as wide
+ * as `widths` says or already carries exactly these numbers.
+ */
+export function setColumnWidths(
+  state: EditorState,
+  tablePos: number,
+  widths: readonly number[]
+): Transaction | null {
+  const transaction = state.tr
+  return writeColumnWidths(transaction, tablePos, widths) ? transaction : null
+}
+
+/** Writes the widths into `transaction`; false when there was nothing to write. */
+function writeColumnWidths(
+  transaction: Transaction,
+  tablePos: number,
+  widths: readonly number[]
+): boolean {
+  const table = transaction.doc.nodeAt(tablePos)
+  if (!table || table.type.name !== 'table' || !widths.length) return false
+  const map = TableMap.get(table)
+  if (map.width !== widths.length) return false
+  for (let row = 0; row < map.height; row += 1) {
+    for (let col = 0; col < map.width; col += 1) {
+      const index = row * map.width + col
+      const offset = map.map[index]
+      // The same cell covers this slot as the one before it: written once.
+      if (col > 0 && map.map[index - 1] === offset) continue
+      const cell = table.nodeAt(offset)
+      if (!cell) continue
+      const start = map.colCount(offset)
+      const slice = widths.slice(start, start + Math.max(1, Number(cell.attrs.colspan) || 1))
+      if (slice.every((width, at) => (cell.attrs.colwidth as number[] | null)?.[at] === width)) continue
+      transaction.setNodeMarkup(tablePos + 1 + offset, undefined, { ...cell.attrs, colwidth: slice })
+    }
+  }
+  return true
+}
+
+/**
+ * One transaction that brings every table on the page back inside `available`.
+ *
+ * Null when nothing is too wide, which is the usual answer: the caller runs this
+ * after each document change, and a table that already fits must not produce an
+ * empty step (an empty step is still an undo the reader did not make). A table
+ * whose columns are not all declared is left alone — it has no widths to cap,
+ * and it is laid out from the measure in the first place.
+ */
+export function capTableWidths(state: EditorState, available: number): Transaction | null {
+  if (!(available > 0)) return null
+  const targets: Array<{ position: number; widths: number[] }> = []
+  state.doc.descendants((node, position) => {
+    if (node.type.name !== 'table') return true
+    const widths = tableColumnWidths(node)
+    if (!widths) return false
+    const total = widths.reduce((sum, width) => sum + width, 0)
+    if (total <= available) return false
+    const capped = clampColumnWidths(widths, available)
+    if (capped.reduce((sum, width) => sum + width, 0) >= total) return false
+    targets.push({ position, widths: capped })
+    return false
+  })
+  if (!targets.length) return null
+  // One transaction for every table, so a document with two wide tables is one
+  // undo. The writes keep each table's size, so the positions stay valid.
+  const transaction = state.tr
+  for (const target of targets) writeColumnWidths(transaction, target.position, target.widths)
+  return transaction.docChanged ? transaction : null
+}

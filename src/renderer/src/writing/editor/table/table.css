@@ -1,1 +1,225 @@
-/* The table group's own styles live here; nothing is styled yet. */
+/* ---------------------------------------------------------------------------
+   The table group's own styles.
+
+   Three-line tables, the grips a column is dragged by, the plus signs at the
+   table's edges, and the size picker behind the toolbar's 表格 button.
+
+   The rules for the table itself override `editor.css` (the sheet's own three
+   lines) rather than editing it: the table group owns how a *table* looks, the
+   sheet owns the page. Same specificity, later in the cascade.
+
+   The faint cell grid is drawn on every cell, in both directions, with a dashed
+   hairline. It is the editing view's grid, not the printed one: a table with no
+   vertical rules reads as nothing at all when the cells are empty, and the audit
+   asked for an empty table to be visible. Export reads the document, never this
+   file, so nothing here reaches paper.
+--------------------------------------------------------------------------- */
+
+/* `TableView` puts a `colgroup` and the widths inside a wrapper; the block that
+   holds it is what scrolls when a table is wider than the measure. */
+.we-prose [data-table-block] .tableWrapper {
+  position: relative;
+  max-width: 100%;
+}
+
+.we-prose [data-table-block] table {
+  /* The printed rules: a heavy rule above the head and below the last row, a
+     thin one under the head, and no vertical rules. */
+  border-top: 1.5px solid var(--ink);
+  border-bottom: 1.5px solid var(--ink);
+  border-collapse: collapse;
+  font-size: 11pt;
+}
+
+/* A cell needs a containing block for its grip, and for the selected-cell wash
+   `editor.css` paints as an absolutely positioned overlay. */
+.we-prose th,
+.we-prose td {
+  position: relative;
+  /* The editing grid: one dashed hairline per cell edge, collapsed with its
+     neighbour's so a boundary is one line, not two. */
+  padding: 5px 8px;
+  border: 1px dashed color-mix(in srgb, var(--ink) 13%, transparent);
+  line-height: 1.45;
+  vertical-align: top;
+}
+
+/* An empty cell keeps the height of a line of text: a table of empty cells is a
+   grid the author can see and click into, not a stack of hairlines. */
+.we-prose [data-table-block] td > p,
+.we-prose [data-table-block] th > p {
+  margin: 0;
+  min-height: 1.45em;
+}
+
+.we-prose th {
+  /* A solid rule under the head wins over the dashed grid at equal width. */
+  border-bottom: 1px solid var(--ink);
+  font-family: var(--stack-sans);
+  font-weight: 600;
+  text-align: left;
+}
+
+/* The last row's cells carry the table's own bottom rule, not a cell border:
+   the rule is the table's, and it is drawn once. */
+.we-prose [data-table-block] tr:last-child > td,
+.we-prose [data-table-block] tr:last-child > th {
+  border-bottom: 0;
+}
+
+/* The column-resize line prosemirror-tables drops into the cell being dragged.
+   Without its own stylesheet it would be an invisible widget. */
+.we-prose .column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.we-prose .column-resize-dragging {
+  /* The dragged cell's own wash, so the column being widened is the one the eye
+     follows while the pointer moves. */
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.we-prose.resize-cursor {
+  cursor: col-resize;
+}
+
+/* --- the grips ----------------------------------------------------------- */
+
+/* One per cell, straddling the boundary to its right: the whole height of the
+   table is covered by the cells' own grips, so a column's edge is grabbable at
+   any row, not only where the pointer first entered. */
+.we-prose .we-table-grip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 11px;
+  transform: translateX(50%);
+  cursor: col-resize;
+}
+
+.we-prose .we-table-grip::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-1px);
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--motion-content) var(--ease-out);
+  content: '';
+}
+
+.we-prose .we-table-grip:hover::after {
+  opacity: 0.5;
+}
+
+/* --- the two plus signs at the table's edges ----------------------------- */
+
+/* The layer is paint over the page and takes no presses of its own; the two
+   buttons inside it do. It sits in the editor's box, outside the page's scroll
+   box, because a table block clips what hangs past its own edge. */
+.we-table-add-layer {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  pointer-events: none;
+}
+
+.we-table-add {
+  position: absolute;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--paper-raise);
+  box-shadow: 0 0 0 1px var(--rule-2), var(--shadow-pop);
+  color: var(--ink-2);
+  font-family: var(--ui);
+  font-size: 13px;
+  line-height: 1;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.we-table-add[hidden] {
+  display: none;
+}
+
+.we-table-add:hover {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.we-table-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* --- the size picker ----------------------------------------------------- */
+
+.we-table-picker {
+  position: fixed;
+  z-index: 40;
+  padding: 8px 8px 6px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+  font-family: var(--ui);
+}
+
+.we-table-picker[hidden] {
+  display: none;
+}
+
+.we-table-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 15px);
+  gap: 2px;
+  border-radius: var(--r-xs);
+  outline: none;
+}
+
+.we-table-picker-grid:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+.we-table-picker-cell {
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+}
+
+.we-table-picker-cell.is-on {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  background: var(--accent-wash);
+}
+
+.we-table-picker-cell.is-edge {
+  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
+/* The label is the size itself — numbers, nothing else. */
+.we-table-picker-size {
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
