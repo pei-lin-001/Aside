@@ -200,12 +200,66 @@ const INSERT_BUTTON = '.we-bar-button[aria-label="插入"]'
 /** Its menu, on `body` like the bar's other popovers. */
 const INSERT_MENU = '.we-menu-insert'
 
+/** The head's 大纲 switch: the one door to the tree, at every width. */
+const OUTLINE_BUTTON = '.manuscript-outline'
+
+/**
+ * The heading tree, whether pinned beside the paper or floating over it.
+ *
+ * Both forms are one element with one `data-mode` (`nav/outlinePanel.ts`): a desk
+ * wide enough pins the tree and remembers that choice, a narrow one opens the
+ * same rows over the paper for as long as they are used. Arrival is the tree on
+ * screen, not which form it took, so the wait is the panel and not `resident`.
+ */
+const OUTLINE_PANEL = '[data-landmark="we-outline"]'
+
+/**
+ * Opens the heading tree through the head's switch.
+ *
+ * The switch is drawn dead where there is nothing to open — a document with no
+ * headings, or a compare view (`ManuscriptView.tsx`) — and a press on a disabled
+ * button does nothing at all, which would then read as a panel that never
+ * appeared. Naming that fact is the difference between 「没有标题」 and 「工具坏了」.
+ */
+async function openOutlineTree(): Promise<void> {
+  const button = document.querySelector<HTMLButtonElement>(OUTLINE_BUTTON)
+  if (!button) throw new Error(`goto: 文稿页头没有「大纲」按钮（${OUTLINE_BUTTON}）`)
+  if (button.disabled)
+    // Wording matters twice: it says the fact, and 「页面上没有」 is what the tour
+    // reads as 「到不了，原因如下」 (`tour.mjs` → `isMissingTarget`), so a document
+    // with no headings reports a cell with its reason instead of a red error.
+    throw new Error('goto: 页面上没有可以打开的「大纲」：页头的「大纲」按钮是禁用的，这份文稿没有标题（或者正在对比）')
+  button.click()
+}
+
+/** The element the DOM caret sits in, or `null` when there is no selection at all. */
+function caretElement(): Element | null {
+  const anchor = document.getSelection()?.anchorNode ?? null
+  if (anchor === null) return null
+  return anchor.nodeType === Node.TEXT_NODE ? anchor.parentElement : (anchor as Element)
+}
+
 /** Whether the caret sits on the title line, where the inline inserts are disabled. */
 function caretOnTitle(): boolean {
-  const anchor = document.getSelection()?.anchorNode ?? null
-  const element =
-    anchor === null ? null : anchor.nodeType === Node.TEXT_NODE ? anchor.parentElement : (anchor as Element)
-  return Boolean(element?.closest('.manuscript-title'))
+  return Boolean(caretElement()?.closest('.manuscript-title'))
+}
+
+/**
+ * Whether the caret already sits in the body prose, which is where a citation goes.
+ *
+ * Not the negation of `caretOnTitle`: a page can have *no* selection at all — the
+ * editor is focused, nothing is anchored, `document.getSelection().anchorNode` is
+ * null. That happens after a panel opens and closes over the paper (the history
+ * panel's preview, a picker's scrim): the editor keeps its caret, the DOM loses
+ * it. The bar draws its rows from the last selection it saw, so after a visit to
+ * the title those rows stay dead until something moves the caret back — and
+ * `caretOnTitle()` reading `false` on an empty selection would leave `caretInBody`
+ * doing nothing, with 引用文献 disabled on a page whose body is one press away.
+ */
+function caretInBodyProse(): boolean {
+  const element = caretElement()
+  if (!element) return false
+  return Boolean(element.closest('.we-prose')) && !caretOnTitle()
 }
 
 /**
@@ -225,7 +279,7 @@ function caretOnTitle(): boolean {
  * instead of waiting 15 s for a sheet that cannot open.
  */
 async function caretInBody(): Promise<void> {
-  if (!caretOnTitle()) return
+  if (caretInBodyProse()) return
   const body = [...document.querySelectorAll<HTMLElement>('.we-prose > *')].find(
     (block) => !block.classList.contains('manuscript-title')
   )
@@ -233,7 +287,7 @@ async function caretInBody(): Promise<void> {
     throw new Error('goto: 文稿只有标题行，正文里没有可以插入引用的位置（标题行上插入是禁用的）')
   pressInText(body)
   try {
-    await waitFor('the caret to leave the title', () => !caretOnTitle(), 5_000)
+    await waitFor('the caret to move into the body', () => caretInBodyProse(), 5_000)
   } catch {
     throw new Error('goto: 点了正文，光标仍然停在标题行')
   }
@@ -251,7 +305,12 @@ async function caretInBody(): Promise<void> {
  * the row by its name instead.
  */
 async function insertRow(action: string, label: string): Promise<void> {
-  if (!visibleBySelector(INSERT_MENU)) {
+  // Whether this press has to open the menu or found it already open. A menu left
+  // open by an earlier step shows the rows as they were *then* — a bar painted
+  // with the caret on the title keeps the inline rows dead even after the caret
+  // has moved — so which of the two happened is part of a failure's evidence.
+  const leftOpen = visibleBySelector(INSERT_MENU)
+  if (!leftOpen) {
     if (document.querySelector(INSERT_BUTTON)) {
       press(INSERT_BUTTON)
       await waitFor('the 插入 menu', () => visibleBySelector(INSERT_MENU))
@@ -269,7 +328,13 @@ async function insertRow(action: string, label: string): Promise<void> {
     // A row the editor draws unavailable has nothing behind it: 引用文献 does
     // this when there is no library to pick from (`canCite`), and that must read
     // as its own fact rather than as a sheet that never opened.
-    throw new Error(`goto: 「${label}」行（${row}）是禁用的，编辑器没有接 pickReference`)
+    const facts = [
+      caretOnTitle() ? '光标还停在标题行' : null,
+      leftOpen ? '插入菜单是之前就已经开着的，行上的可用状态是那时的' : null
+    ].filter(Boolean)
+    throw new Error(
+      `goto: 「${label}」行（${row}）是禁用的${facts.length ? `（${facts.join('；')}）` : ''}，编辑器没有接 pickReference`
+    )
   }
   element.click()
 }
@@ -306,6 +371,7 @@ type Opener = {
 const OPENERS: Record<OverlayId, Opener> = {
   exportMenu: { openers: ['.manuscript-export'], ready: '.manuscript-export-menu' },
   historyPanel: { openers: ['.manuscript-history'], ready: '.history-panel' },
+  outline: { openers: [OUTLINE_BUTTON], ready: OUTLINE_PANEL, open: openOutlineTree },
   referencePicker: {
     openers: [INSERT_BUTTON, '[data-insert="cite"]'],
     ready: '.reference-sheet',

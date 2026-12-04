@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { PLACE_TABLE, LANDMARKS } from '../src/shared/debug.ts'
 import {
   DRAG_HANDLES,
+  LANDMARK_OVERLAYS,
   OVERLAY_ENTRY,
   PLACE_STATES,
   SELECTION_OVERLAYS,
@@ -49,6 +50,9 @@ const PLACES = [
 
 const GRID = { widths: [900, 1600], themes: ['light', 'dark'], height: 800 }
 
+/** The repository root, for the one test that reads a type out of the source. */
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+
 // --- the declaration is the whole list ------------------------------------
 
 test('PLACE_STATES：docs/model.md §四 的每种地方都声明了状态，多一种少一种都红', () => {
@@ -77,9 +81,72 @@ test('statesOf：静止、每类行悬停、每个浮层打开、选中文字、
   )
   // Every overlay of the manuscript is its own cell, and 引用 is one of them.
   const manuscript = statesOf('manuscript').map((state) => state.key)
-  for (const overlay of ['exportMenu', 'historyPanel', 'referencePicker', 'toolbarMore', 'styleMenu', 'quotePick'])
+  for (const overlay of [
+    'exportMenu',
+    'historyPanel',
+    'outline',
+    'referencePicker',
+    'toolbarMore',
+    'styleMenu',
+    'quotePick'
+  ])
     assert.ok(manuscript.includes(`overlay-${overlay}`), `缺 overlay-${overlay}`)
   assert.throws(() => statesOf('popover'), /不认识的地方类型 popover/)
+})
+
+/**
+ * The `OverlayId` members, read out of the union in `src/shared/debug.ts`.
+ *
+ * The type is the list of overlays the app can be in; the grid is what the tour
+ * walks. They are written in two files and nothing but this test keeps them the
+ * same size — which is exactly how 大纲 landed with a landmark, a `goto` and no
+ * cell, invisible to the tour and to the audit while every test stayed green.
+ */
+function declaredOverlays() {
+  const source = readFileSync(join(ROOT, 'src/shared/debug.ts'), 'utf8')
+  const union = /export type OverlayId =([\s\S]*?)\n\n/.exec(source)
+  assert.ok(union, 'src/shared/debug.ts 里找不到 export type OverlayId 的定义')
+  const members = [...union[1].matchAll(/'([A-Za-z]+)'/g)].map((match) => match[1])
+  assert.ok(members.length >= 5, `从 OverlayId 只读出了 ${members.length} 个成员，正则可能失效了`)
+  return members
+}
+
+/**
+ * The overlays that are deliberately not a cell of any place, each with why.
+ *
+ * An empty table is the healthy state: every overlay the app has is reachable
+ * from some place and the tour walks it. An entry is a promise that the gap was
+ * decided, not forgotten — and the reason is what the next person reads.
+ */
+const NOT_IN_GRID = {
+  // (none today)
+}
+
+test('完备性：OverlayId 的每个成员要么是某个地方的导览格，要么写明了为什么不是', () => {
+  const declared = declaredOverlays()
+  const inGrid = new Set()
+  for (const kind of Object.keys(PLACE_STATES))
+    for (const overlay of PLACE_STATES[kind].overlays) inGrid.add(overlay)
+  const missing = declared.filter((overlay) => !inGrid.has(overlay) && !(overlay in NOT_IN_GRID))
+  assert.deepEqual(
+    missing,
+    [],
+    `这些浮层没有任何导览格，也没写理由（matrix.mjs → PLACE_STATES 或 NOT_IN_GRID）：${missing.join('、')}`
+  )
+  // The table rots the other way too: a name that is no longer an overlay, or one
+  // that is now covered, is dead weight that hides the next real gap.
+  for (const overlay of Object.keys(NOT_IN_GRID)) {
+    assert.ok(declared.includes(overlay), `NOT_IN_GRID 里的 ${overlay} 不再是 OverlayId 的成员`)
+    assert.ok(!inGrid.has(overlay), `NOT_IN_GRID 里的 ${overlay} 已经有导览格了，理由该删掉`)
+    assert.ok(NOT_IN_GRID[overlay].trim() !== '', `NOT_IN_GRID 里的 ${overlay} 没有写理由`)
+  }
+  // Every overlay a place declares can also be named in a reason a person reads,
+  // and every door the report can blame is aimed at a landmark-free control.
+  for (const overlay of declared)
+    assert.ok(typeof OVERLAY_ENTRY[overlay] === 'string' && OVERLAY_ENTRY[overlay] !== '', `OVERLAY_ENTRY 里没有 ${overlay} 的入口说明`)
+  // And the overlays the snapshot names by landmark must be ones the grid walks.
+  for (const overlay of Object.keys(LANDMARK_OVERLAYS))
+    assert.ok(declared.includes(overlay), `LANDMARK_OVERLAYS 里的 ${overlay} 不是 OverlayId 的成员`)
 })
 
 test('enumerateCells：格子是 地方 × 宽度 × 主题 × 状态，主题在外、状态在内', () => {

@@ -71,6 +71,7 @@ export const PLACE_TABLE: Record<PlaceKind, PlaceRow> = {
 export type OverlayId =
   | 'exportMenu'
   | 'historyPanel'
+  | 'outline'
   | 'referencePicker'
   | 'toolbarMore'
   | 'styleMenu'

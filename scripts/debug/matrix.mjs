@@ -313,7 +313,15 @@ export const PLACE_STATES = {
   },
   manuscript: {
     rows: [...RAIL_ROWS],
-    overlays: ['exportMenu', 'historyPanel', 'referencePicker', 'toolbarMore', 'styleMenu', 'quotePick'],
+    overlays: [
+      'exportMenu',
+      'historyPanel',
+      'outline',
+      'referencePicker',
+      'toolbarMore',
+      'styleMenu',
+      'quotePick'
+    ],
     // The editor's own paper (`writing/editor/index.ts` marks `sheet` and its
     // doc host `sheet-text`), not `middle`: the middle column's centre lands on
     // the table of contents, where a double click selects nothing.
@@ -354,6 +362,19 @@ export const PLACE_NOUN = {
 export const SELECTION_OVERLAYS = new Set(['quotePick'])
 
 /**
+ * The overlays the snapshot names by a landmark instead of by `overlays[]`.
+ *
+ * 大纲 is one element with two forms (`nav/outlinePanel.ts`): pinned beside the
+ * paper when the desk has room, floating over it when it does not. The pinned
+ * form is on screen at rest, so listing it in `snapshot.overlays` would make every
+ * wide manuscript snapshot claim a layer the reader never opened — and `closeLayers`
+ * in `tour.mjs` would then press Escape, which also leaves the manuscript view.
+ * Its cell is therefore checked against the landmark the snapshot already lists,
+ * which is the stronger witness anyway: it is the tree itself, not a flag about it.
+ */
+export const LANDMARK_OVERLAYS = { outline: 'we-outline' }
+
+/**
  * What each overlay's door is, for the reason a missing opener earns.
  *
  * Read off `src/renderer/src/debug/goto.ts` → `OPENERS`; if an opener is not on
@@ -363,6 +384,7 @@ export const OVERLAY_ENTRY = {
   branchColumn: '页头的「分支栏」按钮（.branch-bar-toggle）',
   exportMenu: '页头的「导出」按钮（.manuscript-export）',
   historyPanel: '页头的「历史」按钮（.manuscript-history）',
+  outline: '页头的「大纲」按钮（.manuscript-outline）：宽窗切换纸面左侧的常驻，窄窗打开浮在纸上的同一棵树',
   referencePicker: '工具条「插入」菜单的「引用文献」行（[data-insert="cite"]，折进「更多」时是那里的同名一行）',
   toolbarMore: '工具条的「更多」按钮（.we-bar-more button）',
   styleMenu: '工具条的样式按钮（.we-bar-style-button）',

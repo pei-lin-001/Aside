@@ -25,6 +25,7 @@ import { BUDGET_MS, THEMES, WIDTHS, VIEWPORT_HEIGHT } from '../../src/shared/deb
 import { call } from './client.mjs'
 import {
   DRAG_HANDLES,
+  LANDMARK_OVERLAYS,
   PLACE_NOUN,
   PLACE_STATES,
   SELECTION_OVERLAYS,
@@ -664,10 +665,21 @@ async function runCell(meta, entry, { audit, shotsDir, facts }) {
     // re-reads the snapshot must not keep answering from the old page.
     const boxesOf = (id) => (record.snapshot?.landmarks ?? []).filter((box) => box.id === id)
 
-    if (state.kind === 'overlay' && !bySelection && !(record.snapshot.overlays ?? []).includes(state.overlay))
-      throw new Error(
-        `goto 报告打开了 ${state.overlay}，快照里的浮层却是 [${(record.snapshot.overlays ?? []).join('、') || '空'}]`
-      )
+    // An overlay is on screen only if the snapshot agrees: either it is one of the
+    // floating layers, or — for a panel that is also pinned beside the paper at
+    // rest — the landmark it draws (`matrix.mjs` → `LANDMARK_OVERLAYS`).
+    if (state.kind === 'overlay' && !bySelection) {
+      const asLandmark = LANDMARK_OVERLAYS[state.overlay]
+      const shown = asLandmark
+        ? boxesOf(asLandmark).length > 0
+        : (record.snapshot.overlays ?? []).includes(state.overlay)
+      if (!shown)
+        throw new Error(
+          asLandmark
+            ? `goto 报告打开了 ${state.overlay}，快照里的地标 ${asLandmark} 却是 0 个`
+            : `goto 报告打开了 ${state.overlay}，快照里的浮层却是 [${(record.snapshot.overlays ?? []).join('、') || '空'}]`
+        )
+    }
 
     if (state.kind === 'hover') {
       if (boxesOf(state.landmark).length <= (state.index ?? 0))
