@@ -24,7 +24,10 @@ import test from 'node:test'
 import {
   cliclickArgs,
   deliveredOf,
+  dragSummary,
   osAct,
+  osDrag,
+  osDragArgs,
   screenPoint
 } from '../scripts/debug/osClick.mjs'
 
@@ -98,7 +101,13 @@ function fakePage({ events = [], target = 'button.rail-new（地标 rail）「�
     calls,
     async evaluate(callback, argument) {
       const source = String(callback)
-      if (source.includes('removeEventListener')) {
+      // `installDrag` installs *and* clears a window listener, so the marker it
+      // leaves on the page is what tells the two apart.
+      if (source.includes('__asideOsDrag = state')) {
+        calls.push({ kind: 'install', argument })
+        return true
+      }
+      if (source.includes('renderer/src') || source.includes('removeEventListener')) {
         calls.push({ kind: 'remove' })
         return true
       }
@@ -384,4 +393,149 @@ test('osAct：没有 plan 坐标或没有 app 句柄就不动', async () => {
     }),
     /launchApp 的句柄/
   )
+})
+
+// ---------------------------------------------------------------------------
+// Dragging selected text
+// ---------------------------------------------------------------------------
+
+test('osDragArgs：按下、多步移动、松开，步数不少于五', () => {
+  const args = osDragArgs({ x: 100, y: 200 }, { x: 300, y: 260 }, { steps: 6, waitMs: 30 })
+  assert.equal(args[0], '-w')
+  assert.equal(args[1], '30')
+  assert.equal(args[2], 'dd:100,200')
+  const moves = args.filter((arg) => arg.startsWith('dm:'))
+  assert.equal(moves.length, 6, '拖拽要分多步移动，一步不是拖')
+  assert.equal(moves.at(-1), 'dm:300,260', '最后一步落在终点上')
+  assert.equal(args.at(-1), 'du:300,260')
+})
+
+test('osDragArgs：⌥ 在按下之前按住、松开之后抬起', () => {
+  const args = osDragArgs({ x: 10, y: 20 }, { x: 60, y: 20 }, { modifiers: ['alt'], steps: 5 })
+  assert.equal(args.indexOf('kd:alt'), args.indexOf('dd:10,20') - 1, '⌥ 要在按下之前按住')
+  assert.equal(args.at(-1), 'ku:alt', '⌥ 要在松开之后抬起')
+  assert.equal(args.at(-2), 'du:60,20', '先松开按钮，再放开 ⌥')
+})
+
+test('osDragArgs：坐标取整，坏点报错', () => {
+  const args = osDragArgs({ x: 10.4, y: 20.6 }, { x: 60.5, y: 20.4 }, { steps: 5 })
+  assert.equal(args[2], 'dd:10,21')
+  assert.ok(args.includes('du:61,20'))
+  assert.throws(() => osDragArgs({ x: 1, y: 2 }, { x: Number.NaN, y: 3 }), /屏幕坐标/)
+  assert.throws(() => osDragArgs({ x: 1, y: 2 }, undefined), /屏幕坐标/)
+  assert.throws(() => osDragArgs(null, { x: 3, y: 4 }), /屏幕坐标/)
+})
+
+test('dragSummary：可信的按下与松开才算送达，dragstart/drop 是另外两个事实', () => {
+  const events = [
+    { type: 'mousedown', isTrusted: true, x: 10, y: 20 },
+    { type: 'dragstart', isTrusted: true, x: 12, y: 21 },
+    { type: 'mousemove', isTrusted: true, x: 60, y: 40 },
+    { type: 'drop', isTrusted: true, x: 60, y: 40 },
+    { type: 'mouseup', isTrusted: true, x: 60, y: 40 }
+  ]
+  const summary = dragSummary(events, { from: { x: 10, y: 20 }, to: { x: 60, y: 40 } })
+  assert.equal(summary.delivered, true)
+  assert.equal(summary.dragging, true)
+  assert.equal(summary.dropped, true)
+
+  const pressOnly = dragSummary(events.slice(0, 1), { from: { x: 10, y: 20 }, to: { x: 60, y: 40 } })
+  assert.equal(pressOnly.delivered, false, '只有按下没有松开不算送达')
+  assert.equal(pressOnly.dragging, false)
+
+  const untrusted = dragSummary(
+    events.map((event) => ({ ...event, isTrusted: false })),
+    { from: { x: 10, y: 20 }, to: { x: 60, y: 40 } }
+  )
+  assert.equal(untrusted.delivered, false, '不可信的事件不是系统发的')
+})
+
+test('osDrag：显示窗口、从起点拖到终点、按顺序调 exec，然后把窗口放回去', async () => {
+  const handle = fakeApp()
+  const events = [
+    { type: 'mousedown', isTrusted: true, x: 40, y: 25 },
+    { type: 'dragstart', isTrusted: true, x: 41, y: 26 },
+    { type: 'mouseup', isTrusted: true, x: 240, y: 125 }
+  ]
+  const page = fakePage({ events })
+  const { calls, exec } = fakeExec()
+  const answer = await osDrag({
+    app: handle,
+    page,
+    from: { x: 40, y: 25 },
+    to: { x: 240, y: 125 },
+    exec,
+    settleMs: 0
+  })
+  assert.equal(answer.delivered, true)
+  assert.equal(answer.dragging, true)
+  assert.deepEqual(answer.from, { x: 140, y: 75 })
+  assert.deepEqual(answer.to, { x: 340, y: 175 })
+  assert.deepEqual(calls, [answer.args], 'exec 收到的就是 cliclick 的参数')
+  assert.equal(answer.args[2], 'dd:140,75')
+  assert.equal(answer.args.at(-1), 'du:340,175')
+  assert.ok(answer.args.filter((arg) => arg.startsWith('dm:')).length >= 5)
+  assert.deepEqual(handle.win.calls, ['show', 'focus', 'app.focus:true', 'onTop:true', 'onTop:false', 'hide', 'app.hide'])
+  assert.equal(handle.win.visible, false, '隐藏的窗口在 finally 里被藏回去')
+  assert.deepEqual(
+    page.calls.map((call) => call.kind),
+    ['install', 'read', 'remove'],
+    '记录器在拖动前装上、拖动后卸掉'
+  )
+})
+
+test('osDrag：⌥ 按下与抬起进到 exec 的参数里', async () => {
+  const handle = fakeApp({ visible: true })
+  const page = fakePage({ events: [{ type: 'mousedown', isTrusted: true, x: 0, y: 0 }] })
+  const { calls, exec } = fakeExec()
+  await osDrag({
+    app: handle,
+    page,
+    from: { x: 0, y: 0 },
+    to: { x: 10, y: 10 },
+    modifiers: ['alt'],
+    exec,
+    settleMs: 0
+  })
+  const args = calls[0]
+  assert.equal(args[2], 'kd:alt')
+  assert.equal(args.at(-1), 'ku:alt')
+  assert.ok(String(args.at(-2)).startsWith('du:'), '松开按钮之后才放开 ⌥')
+  assert.equal(handle.win.visible, true, '原本可见的窗口保持可见')
+})
+
+test('osDrag：exec 失败也要卸记录器、把窗口放回去', async () => {
+  const handle = fakeApp()
+  const page = fakePage({ events: [] })
+  const exec = async () => {
+    throw new Error('cliclick 失败')
+  }
+  await assert.rejects(
+    osDrag({ app: handle, page, from: { x: 1, y: 1 }, to: { x: 9, y: 9 }, exec, settleMs: 0 }),
+    /cliclick 失败/
+  )
+  assert.equal(page.calls.at(-1).kind, 'remove')
+  assert.equal(handle.win.visible, false)
+})
+
+test('osDrag：没有起点终点、没有 app 句柄就不动鼠标', async () => {
+  const handle = fakeApp()
+  const page = fakePage()
+  const { calls, exec } = fakeExec()
+  await assert.rejects(osDrag({ app: handle, page, from: null, to: { x: 1, y: 1 }, exec }), /起点/)
+  await assert.rejects(osDrag({ app: handle, page, from: { x: 1, y: 1 }, to: null, exec }), /终点/)
+  await assert.rejects(osDrag({ app: {}, page, from: { x: 1, y: 1 }, to: { x: 2, y: 2 }, exec }), /launchApp/)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(handle.win.calls, [])
+})
+
+test('osDrag：pressPauseMs 把按下和拖动分成两次调用，按钮在中间是按下状态', async () => {
+  const handle = fakeApp({ visible: true })
+  const page = fakePage({ events: [{ type: 'mousedown', isTrusted: true, x: 0, y: 0 }] })
+  const { calls, exec } = fakeExec()
+  await osDrag({ app: handle, page, from: { x: 0, y: 0 }, to: { x: 40, y: 40 }, exec, pressPauseMs: 10, settleMs: 0 })
+  assert.equal(calls.length, 2, 'cliclick 的 -w 只认开头，中间的空档要另起一次调用')
+  assert.equal(calls[0].at(-1), 'dd:100,50', '第一次只按下')
+  assert.equal(calls[1][0], 'dm:107,57', '第二次从第一步移动到松开')
+  assert.equal(calls[1].at(-1), 'du:140,90')
 })

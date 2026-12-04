@@ -340,7 +340,13 @@ const HANDLERS = {
     // instead of CDP: the only evidence a click survives the window server's
     // drag regions. It needs a visible window, the reader's pointer and the
     // 辅助功能 permission, so it is for acceptance runs only.
-    return runOne(meta, flags.os ? { cmd: 'act', act, os: true } : { cmd: 'act', act })
+    // `--alt` holds ⌥ for the whole gesture: a drag of selected text copies
+    // instead of moving, which is the platform's own rule and the only way to
+    // tell a copy from a move with the system's own events.
+    return runOne(
+      meta,
+      flags.os ? { cmd: 'act', act, os: true, ...(flags.alt ? { alt: true } : {}) } : { cmd: 'act', act }
+    )
   },
   shot: (meta, flags, positionals) => {
     const target = positionals[0]

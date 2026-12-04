@@ -23,7 +23,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { compactManuscript } from './doc.mjs'
 import { describeAct } from './harnessHelpers.mjs'
-import { osAct } from './osClick.mjs'
+import { osAct, osDrag } from './osClick.mjs'
 import { createSession, paintedSize, paintedTheme } from './page.mjs'
 
 /** The viewport a command's answer was measured at. */
@@ -131,6 +131,27 @@ export function createCommands({ page, app, root, ensureBuild, exec }) {
         throw new Error('planAct 没有给出坐标，没有发送任何输入')
       const act = command.act
       if (command.os) {
+        // A drag has its own recorder and its own judgement (`osDrag`): the
+        // question is not only "did the press land" but "did the browser start a
+        // drag and did anything accept it", which pointer events cannot answer.
+        if (act.kind === 'drag') {
+          const os = await osDrag({
+            app,
+            page,
+            from: at,
+            to: { x: at.x + act.dx, y: at.y + act.dy },
+            modifiers: command.alt ? ['alt'] : [],
+            exec
+          })
+          if (!os.delivered) {
+            const place = await viaBridge('snapshot').then(
+              (snapshot) => snapshot?.place ?? null,
+              () => null
+            )
+            return { skipped: false, at, os, violation: osMissViolation(act, os, place) }
+          }
+          return { skipped: false, at, os, settle: await session.quiet('act') }
+        }
         const os = await osAct({ app, page, plan: { at }, act, exec })
         if (!os.delivered) {
           const place = await viaBridge('snapshot').then(

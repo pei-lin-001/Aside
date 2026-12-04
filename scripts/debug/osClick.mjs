@@ -398,3 +398,246 @@ export async function osAct({
     await app.app.evaluate(restore, shown).catch(() => undefined)
   }
 }
+
+// ---------------------------------------------------------------------------
+// Dragging a selection, through the operating system
+// ---------------------------------------------------------------------------
+
+/**
+ * The recorder `osDrag` installs (see `installDrag`).
+ *
+ * `osAct`'s recorder watches pointer events because it is about a *press*
+ * landing on a target. A drag of selected text is a different question: the
+ * browser starts a native drag from the selection (or refuses to), and the
+ * answer lives in `dragstart` / `dragover` / `drop`, which the pointer events
+ * never mention. Both are recorded, so "the press arrived but no drag ever
+ * started" and "a drag started but nothing accepted it" are told apart.
+ */
+
+/**
+ * The cliclick arguments for one drag from `from` to `to` (screen points).
+ *
+ * `dd:` presses, `dm:` moves with the button down, `du:` releases. One `dm:` is
+ * not a drag — the browser needs to see the pointer travel while the button is
+ * held — so the path is walked in `steps` moves of equal size, each one
+ * separated by `waitMs` (`-w` on the first argument), which is the same order of
+ * magnitude as a hand moving a few pixels per event. A modifier is held with
+ * `kd:` before the press and let go with `ku:` after the release, so ⌥ copies
+ * instead of moving (the platform's own rule for dragging a selection).
+ */
+export function osDragArgs(from, to, { modifiers = [], steps = 6, waitMs = 30 } = {}) {
+  const x = Math.round(Number(from?.x))
+  const y = Math.round(Number(from?.y))
+  const tx = Math.round(Number(to?.x))
+  const ty = Math.round(Number(to?.y))
+  if (![x, y, tx, ty].every(Number.isFinite)) throw new Error('osDragArgs：起点和终点要是两对屏幕坐标')
+  const count = Math.max(1, Math.round(Number(steps) || 1))
+  const args = ['-w', String(Math.max(0, Math.round(Number(waitMs) || 0)))]
+  const held = Array.isArray(modifiers) ? modifiers.map((name) => String(name).toLowerCase()) : []
+  for (const name of held) args.push(`kd:${name}`)
+  args.push(`dd:${x},${y}`)
+  for (let step = 1; step <= count; step += 1) {
+    const px = Math.round(x + ((tx - x) * step) / count)
+    const py = Math.round(y + ((ty - y) * step) / count)
+    args.push(`dm:${px},${py}`)
+  }
+  args.push(`du:${tx},${ty}`)
+  for (const name of held.slice().reverse()) args.push(`ku:${name}`)
+  return args
+}
+
+/**
+ * What the recorder saw during a drag, and whether that is a delivered one.
+ *
+ * Delivered means the system's own press was let go in the page: a trusted
+ * `mousedown` and a trusted `mouseup`. Whether a drag *started* is a separate
+ * fact, reported as `dragging` — a page can be perfectly reachable and still
+ * refuse to drag its selection, and that is the difference this call exists to
+ * see.
+ */
+export function dragSummary(events, { from, to } = {}) {
+  const rows = Array.isArray(events) ? events : []
+  const trusted = (type) => rows.some((event) => event?.type === type && event?.isTrusted === true)
+  const near = (point, event) => {
+    if (!point || !event) return false
+    return Math.abs(Number(event.x) - Number(point.x)) <= 2 && Math.abs(Number(event.y) - Number(point.y)) <= 2
+  }
+  return {
+    delivered: trusted('mousedown') && trusted('mouseup'),
+    dragging: trusted('dragstart'),
+    dropped: trusted('drop'),
+    ended: trusted('dragend'),
+    startedAt: rows.find((event) => event?.type === 'mousedown'),
+    released: [...rows].reverse().find((event) => event?.type === 'mouseup'),
+    movedTo: rows.some((event) => event?.type === 'mousemove' && near(to, event)),
+    leftFrom: rows.some((event) => event?.type === 'mousedown' && (!from || near(from, event)))
+  }
+}
+
+/** The recorder for `osDrag`, in the page: capture phase, trusted flags kept. */
+function installDrag(key) {
+  const state = { events: [], handlers: [] }
+  for (const type of ['mousedown', 'pointerdown', 'mousemove', 'dragstart', 'dragover', 'drop', 'mouseup', 'dragend', 'pointerup']) {
+    const handler = (event) => {
+      // `mousemove` is the noisy one: a handful is evidence of travel, a hundred
+      // is a list nobody reads.
+      if (type === 'mousemove' && state.events.filter((row) => row.type === 'mousemove').length >= 12) return
+      // Whether the press landed inside the *selection* is ProseMirror's own
+      // `mightDrag` question: a press outside the selected words starts a new
+      // selection in every editor, so a drag that never begins there is not a
+      // bug. Read here, at press time, because the selection moves with the press.
+      const insideSelection = (() => {
+        if (type !== 'mousedown' && type !== 'pointerdown') return null
+        const range = getSelection()?.rangeCount ? getSelection().getRangeAt(0) : null
+        if (!range) return false
+        const x = event.clientX
+        const y = event.clientY
+        return [...range.getClientRects()].some(
+          (rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+        )
+      })()
+      const row = {
+        type,
+        isTrusted: event.isTrusted === true,
+        x: Math.round(event.clientX ?? 0),
+        y: Math.round(event.clientY ?? 0),
+        buttons: event.buttons ?? null,
+        insideSelection,
+        types: event.dataTransfer ? [...event.dataTransfer.types] : null,
+        on: (() => {
+          const element = event.target
+          if (!element) return '（空）'
+          if (element === document) return 'document'
+          const tag = String(element.tagName ?? '').toLowerCase()
+          const landmark = element.closest?.('[data-landmark]')?.getAttribute('data-landmark')
+          return `${tag}${landmark ? `（地标 ${landmark}）` : ''}`
+        })()
+      }
+      state.events.push(row)
+      // `defaultPrevented` is only final after the event has been through every
+      // listener, so it is read on the window's bubble phase and written back
+      // onto the row that captured it.
+      if (type === 'mousedown' || type === 'pointerdown') {
+        const late = (lateEvent) => {
+          if (lateEvent !== event) return
+          row.defaultPrevented = lateEvent.defaultPrevented === true
+          window.removeEventListener(lateEvent.type, late)
+        }
+        window.addEventListener(type, late)
+      }
+    }
+    document.addEventListener(type, handler, true)
+    state.handlers.push([type, handler])
+  }
+  window.__asideOsDrag = state
+  return true
+}
+
+function readDrag() {
+  return window.__asideOsDrag?.events ?? []
+}
+
+function removeDrag() {
+  const state = window.__asideOsDrag
+  if (state) for (const [type, handler] of state.handlers) document.removeEventListener(type, handler, true)
+  delete window.__asideOsDrag
+  return true
+}
+
+/**
+ * One drag, from a page point to another, sent by the operating system.
+ *
+ * The same shape as `osAct` — reveal, convert, record, send, judge, restore —
+ * because the risk is the same one: a hidden window, a zoomed page, a point that
+ * rounds to the wrong pixel. What is different is the question. A press proves a
+ * click arrived; a drag of selected text also has to be *started* by the browser
+ * and *accepted* by something on the way, so the recorder keeps `dragstart`,
+ * `dragover` and `drop` as well, and the answer says which of them happened.
+ *
+ * `modifiers` are held for the whole gesture (`['alt']` copies instead of
+ * moving), because that is how the platform tells the two apart.
+ *
+ * A drag of selected *text* must be set up in the same visible stretch, with a
+ * real mouse too (`osShow`, then a `dc:` double-click, then this): a selection
+ * made by script while the window was hidden is not the one a reader makes, and
+ * Chromium treats the next press as the start of a new selection instead of a
+ * drag. Without that, this call reports a delivered press and no `dragstart`,
+ * which looks like a product bug and is not one.
+ */
+export async function osDrag({
+  app,
+  page,
+  from,
+  to,
+  modifiers = [],
+  exec = cliclickExec,
+  steps = 6,
+  waitMs = 30,
+  pressPauseMs = 0,
+  settleMs = 250
+}) {
+  if (!Number.isFinite(from?.x) || !Number.isFinite(from?.y))
+    throw new Error('osDrag：起点不是页面坐标')
+  if (!Number.isFinite(to?.x) || !Number.isFinite(to?.y)) throw new Error('osDrag：终点不是页面坐标')
+  if (typeof app?.app?.evaluate !== 'function')
+    throw new Error('osDrag：需要一个 launchApp 的句柄（app.app.evaluate 读窗口位置）')
+  const shown = await app.app.evaluate(reveal)
+  try {
+    const pointFrom = screenPoint(shown.contentBounds, from, shown.zoom)
+    const pointTo = screenPoint(shown.contentBounds, to, shown.zoom)
+    const args = osDragArgs(pointFrom, pointTo, { modifiers, steps, waitMs })
+    await page.evaluate(installDrag, null)
+    // `-w` is only read at the start of a cliclick invocation, so a pause
+    // between the press and the first move is a second invocation: `dd` leaves
+    // the button down, the next call carries it away.
+    const pressAt = args.findIndex((arg) => arg.startsWith('dd:'))
+    const settle = Math.max(0, Math.round(Number(pressPauseMs) || 0))
+    if (settle > 0 && pressAt >= 0) {
+      await exec(args.slice(0, pressAt + 1))
+      await pause(settle)
+      await exec(args.slice(pressAt + 1))
+    } else {
+      await exec(args)
+    }
+    // The release is the last thing cliclick sends; a drag the page still has to
+    // finish (a drop handler, a transaction) gets one poll interval to land.
+    if (settleMs > 0) await pause(settleMs)
+    const events = await page.evaluate(readDrag)
+    return {
+      ...dragSummary(events, { from, to }),
+      events: Array.isArray(events) ? events : [],
+      from: pointFrom,
+      to: pointTo,
+      args
+    }
+  } finally {
+    await page.evaluate(removeDrag).catch(() => undefined)
+    await app.app.evaluate(restore, shown).catch(() => undefined)
+  }
+}
+
+/**
+ * The window, shown and left that way.
+ *
+ * A drag of selected text cannot be measured in one call: the selection has to
+ * be made by a real mouse too, and a selection made while the window was hidden
+ * is not the one a reader makes. So the caller shows the window, selects with a
+ * real click, drags, and puts the window back through `restore()` — in a
+ * `finally`, because a window left on the user's screen is the one failure this
+ * harness must never have.
+ */
+export async function osShow(app) {
+  if (typeof app?.app?.evaluate !== 'function')
+    throw new Error('osShow：需要一个 launchApp 的句柄（app.app.evaluate 读窗口位置）')
+  const shown = await app.app.evaluate(reveal)
+  let done = false
+  return {
+    contentBounds: shown.contentBounds,
+    zoom: shown.zoom,
+    async restore() {
+      if (done) return
+      done = true
+      await app.app.evaluate(restore, shown).catch(() => undefined)
+    }
+  }
+}
