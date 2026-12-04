@@ -28,6 +28,8 @@ import { Plugin, TextSelection, type EditorState, type Transaction } from 'prose
 import type { Transform } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 
+import { newId } from '../../../../../shared/writing/schema/schema.ts'
+
 // ---------------------------------------------------------------------------
 // What survives a paste
 // ---------------------------------------------------------------------------
@@ -252,7 +254,7 @@ function serializeNode(node: HastNode): string {
  */
 export function cleanPastedHtml(html: string): string {
   if (!html) return html
-  if (html.includes('data-pm-slice')) return html
+  if (ownCopy(html)) return html
   if (/<table[\s>]/i.test(html)) return html
   const tree = fromHtml(html, { fragment: true }) as HastNode
   return cleanChildren(tree, true)
@@ -279,13 +281,19 @@ export function cleanPastedHtml(html: string): string {
  *
  * Words are left alone: ProseMirror knows how to fit a text slice into the line
  * at the caret, which is a text offset and not a block boundary.
+ *
+ * A node that is not a block the document can hold — the rows of a copied cell
+ * range, a bare `table` — is left to ProseMirror too, which is where the
+ * built-in paste already declines it; inserting it between blocks would make an
+ * invalid document.
  */
 function pastedBlocks(slice: Slice): Fragment | null {
   const out: PMNode[] = []
   let words = false
   slice.content.forEach((node) => {
     if (!node.isInline) {
-      out.push(node)
+      if (!node.type.spec.group?.split(' ').includes('block')) words = true
+      else out.push(node)
       return
     }
     if (node.type.name === 'footnote' && node.attrs.id == null) {
@@ -301,12 +309,14 @@ function pastedBlocks(slice: Slice): Fragment | null {
 /**
  * Whether the clipboard HTML was written by this editor.
  *
- * A copy from the page carries ProseMirror's own slice markup, and the slice
- * rebuilt from it opens exactly where the reader's selection did; putting it
- * between lines instead of into the line would turn a copied sentence into a
- * paragraph of its own. Foreign HTML has no such markup.
+ * A copy from the page carries ProseMirror's own slice markup (`data-pm-slice`),
+ * and that slice is what a paste should be built from: it opens exactly where
+ * the reader's selection did and holds the blocks around the words. Two groups
+ * ask this question — this one to keep its HTML cleaning off it, the table group
+ * to keep its grid reader off it — and they have to agree, or a copy of a
+ * paragraph and a table is read as a table alone.
  */
-function ownCopy(html: string): boolean {
+export function ownCopy(html: string): boolean {
   return html.includes('data-pm-slice')
 }
 
@@ -350,8 +360,39 @@ function blockPosition(tr: Transform, pos: number): number {
  */
 function insertBlockSlice(tr: Transform, pos: number, slice: Slice): number {
   const at = blockPosition(tr, pos)
-  tr.replaceWith(at, at, slice.content)
+  tr.replaceWith(at, at, withIds(slice.content))
   return at + slice.content.size
+}
+
+/**
+ * The prefix a fresh id gets, for the objects a manuscript addresses by id.
+ *
+ * Nothing in the clipboard carries one: an id is a block's identity *here*, so
+ * it is not written to the DOM, and a copied figure, table or equation arrives
+ * with `id: null`. Left null it would print without a number and could not be
+ * cross-referenced (`validate` in `shared/writing/schema/json.ts` rejects it),
+ * so the paste gives it a new one — a copy is a new object, and the object it
+ * was copied from stays where it is.
+ */
+const ID_PREFIX: Record<string, string> = { figure: 'f', table_block: 't', math_display: 'e' }
+
+function withIds(fragment: Fragment): Fragment {
+  const fresh = (node: PMNode): PMNode => {
+    const prefix = ID_PREFIX[node.type.name]
+    const attrs = prefix && node.attrs.id == null ? { ...node.attrs, id: newId(prefix) } : node.attrs
+    let content = node.content
+    if (node.childCount) {
+      const children: PMNode[] = []
+      node.forEach((child) => children.push(fresh(child)))
+      content = Fragment.fromArray(children)
+    }
+    return attrs === node.attrs && content === node.content
+      ? node
+      : node.type.create(attrs, content, node.marks)
+  }
+  const out: PMNode[] = []
+  fragment.forEach((node) => out.push(fresh(node)))
+  return Fragment.fromArray(out)
 }
 
 /**
@@ -467,7 +508,6 @@ export function pastePlugin(): Plugin {
     props: {
       transformPastedHTML: (html: string) => cleanPastedHtml(html),
       handlePaste(view: EditorView, event: ClipboardEvent, slice: Slice) {
-        if (ownCopy(event.clipboardData?.getData('text/html') ?? '')) return false
         const transaction = pasteTransaction(view.state, slice)
         if (!transaction) return false
         event.preventDefault()

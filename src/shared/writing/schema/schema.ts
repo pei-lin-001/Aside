@@ -419,8 +419,13 @@ const nodes: Record<string, NodeSpec> = {
     isolating: true,
     attrs: { id: { default: null }, ...blockAttrs },
     parseDOM: [
-      { tag: 'figure[data-table-block]', getAttrs: (dom) => readBlockAttrs(dom as HTMLElement) },
-      { tag: 'div[data-table-block]', getAttrs: (dom) => readBlockAttrs(dom as HTMLElement) }
+      // Above `figure`'s own `tag: 'figure'` rule: parse rules are ordered by
+      // `priority` alone (50 unless one says otherwise), and `figure` is
+      // declared before this node, so without the 60 a copied or imported
+      // `<figure data-table-block>` was read as a figure with an empty picture
+      // and its caption and rows spilled out as sibling blocks.
+      { tag: 'figure[data-table-block]', priority: 60, getAttrs: (dom) => readBlockAttrs(dom as HTMLElement) },
+      { tag: 'div[data-table-block]', priority: 60, getAttrs: (dom) => readBlockAttrs(dom as HTMLElement) }
     ],
     // A `<caption>` is only valid *inside* `<table>`, and this node holds the
     // caption and the table as siblings, so the pair is rendered like a figure:
@@ -431,7 +436,11 @@ const nodes: Record<string, NodeSpec> = {
   table_caption: {
     content: 'inline*',
     defining: true,
-    parseDOM: [{ tag: 'figcaption[data-table-caption]' }, { tag: 'caption' }],
+    parseDOM: [
+      // Same collision as above, against `figure_caption`'s plain `figcaption`.
+      { tag: 'figcaption[data-table-caption]', priority: 60 },
+      { tag: 'caption' }
+    ],
     toDOM: (): DOMOutputSpec => ['figcaption', { 'data-table-caption': '' }, 0]
   },
 
@@ -459,7 +468,7 @@ const nodes: Record<string, NodeSpec> = {
     tableRole: 'header_cell',
     isolating: true,
     attrs: cellAttrs(),
-    parseDOM: [{ tag: 'th' }],
+    parseDOM: [{ tag: 'th', getAttrs: (dom) => readCellSpan(dom as HTMLElement) }],
     // Merge attributes have to reach the DOM: the browser lays the table out
     // from `colspan`/`rowspan`, and prosemirror-tables reads them back from
     // there. Without this a merged table looks and behaves like a grid.
@@ -471,7 +480,7 @@ const nodes: Record<string, NodeSpec> = {
     tableRole: 'cell',
     isolating: true,
     attrs: cellAttrs(),
-    parseDOM: [{ tag: 'td' }],
+    parseDOM: [{ tag: 'td', getAttrs: (dom) => readCellSpan(dom as HTMLElement) }],
     toDOM: (node): DOMOutputSpec => cellToDOM('td', node)
   },
 
@@ -560,6 +569,21 @@ function cellAttrs(): Record<string, { default: unknown }> {
     rowspan: { default: 1 },
     colwidth: { default: null }
   }
+}
+
+/**
+ * The merge a cell carries in HTML: `<td colspan="2" rowspan="3">`.
+ *
+ * `toDOM` writes both (a merged cell would otherwise not lay out at all), so a
+ * copy or an import that does not read them back turns every merge into a plain
+ * grid of 1×1 cells.
+ */
+function readCellSpan(dom: HTMLElement): { colspan: number; rowspan: number } {
+  const span = (name: string): number => {
+    const value = Number(dom.getAttribute(name))
+    return Number.isFinite(value) && value > 1 ? Math.floor(value) : 1
+  }
+  return { colspan: span('colspan'), rowspan: span('rowspan') }
 }
 
 function readColWidths(table: HTMLElement): number[] | null {

@@ -25,6 +25,7 @@ import type { EditorView } from 'prosemirror-view'
 import { columnResizing, goToNextCell, isInTable } from 'prosemirror-tables'
 
 import type { EditorExtension, ExtensionContext } from '../extensions.ts'
+import { ownCopy } from '../text/paste.ts'
 import { ManuscriptTableView, tableChromePlugin } from './chrome.ts'
 import { appendRowAtEnd, insertTableBlock } from './edits.ts'
 import { createTablePicker } from './picker.ts'
@@ -73,6 +74,13 @@ function widthCapPlugin(ctx: ExtensionContext): Plugin {
  * paste *into* a cell is left to prosemirror-tables, whose paste inserts the
  * cells into the table around them; anything without a table goes on to the
  * text group untouched.
+ *
+ * A copy from this editor is left alone as well, for the same reason the text
+ * group leaves it alone: its HTML is ProseMirror's own slice (`data-pm-slice`),
+ * with the blocks around the table, the caption, the id and the marks already
+ * in it. Reading it as a grid would keep the cells and drop everything else —
+ * a paragraph, a figure and a table copied together arrived as the table only
+ * (measured in `e2e/writing-dragcopy.e2e.mjs`).
  */
 function pastePlugin(ctx: ExtensionContext): Plugin {
   return new Plugin({
@@ -81,7 +89,9 @@ function pastePlugin(ctx: ExtensionContext): Plugin {
         const data = event.clipboardData
         if (!data) return false
         if (isInTable(view.state)) return false
-        const grid = tableFromClipboard(data.getData('text/html'), data.getData('text/plain'))
+        const html = data.getData('text/html')
+        if (ownCopy(html)) return false
+        const grid = tableFromClipboard(html, data.getData('text/plain'))
         if (!grid) return false
         const transaction = insertTableBlock(view.state, tableBlockFromGrid(grid, ctx.schema))
         if (!transaction) return false
