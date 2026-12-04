@@ -1,1 +1,245 @@
-/* The image group's own styles live here; nothing is styled yet. */
+/* ---------------------------------------------------------------------------
+   A picture on the page, and the two surfaces that act on it.
+
+   The box is the picture's own: the wrapper is as wide as the image and sits in
+   the text column, so its outline, handles and chip are measured against the
+   pixels the reader sees and not against the page. Everything else is the app's
+   vocabulary — `--accent` for the selection, `--paper-raise` on
+   `--shadow-pop` for the floating strip, `--r-sm` for a raised row's corner.
+--------------------------------------------------------------------------- */
+
+.we-prose .we-image {
+  position: relative;
+  display: block;
+  /* As wide as the picture, never wider than the column; the picture inside
+     keeps the editor's `max-width: 100%; height: auto`, so a large file is drawn
+     to the measure and a stored width is honoured in CSS pixels. */
+  width: max-content;
+  max-width: 100%;
+  margin: 0 auto;
+  /* The wrapper is not a line of type: the chip and the handles must not add
+     leading above or below the picture. */
+  line-height: 0;
+  cursor: default;
+}
+
+.we-prose .we-image-pic {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 1px;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* The frame of a selected picture: a hairline of the ink's own accent, held off
+   the pixels by the offset so it reads as a frame around the picture rather
+   than as part of the picture. */
+.we-prose .we-image.is-selected {
+  /* Concentric with the picture's own 1px corner, as `.we-prose figure img`
+     draws it. */
+  border-radius: 1px;
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 75%, transparent);
+  outline-offset: 3px;
+}
+
+/* A node selection is still a browser selection; the frame above is the mark. */
+.we-prose figure.ProseMirror-selectednode ::selection {
+  background: transparent;
+}
+
+.we-image-handle {
+  position: absolute;
+  display: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--r-xs);
+  background: var(--paper-raise);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent),
+    0 1px 2px color-mix(in srgb, var(--shade) 30%, transparent);
+  /* The pointer belongs to the handle once it is on it: a drag that leaves the
+     corner still resizes, because the listener is on the window. */
+  touch-action: none;
+}
+
+.we-image.is-selected .we-image-handle {
+  display: block;
+}
+
+/* A corner is a grip on a picture that is standing still; while the figure is
+   being carried there is nothing for it to resize. */
+.we-image.is-moving .we-image-handle {
+  display: none;
+}
+
+.we-image-handle.is-se {
+  right: -5px;
+  bottom: -5px;
+  cursor: nwse-resize;
+}
+
+.we-image-handle.is-nw {
+  left: -5px;
+  top: -5px;
+  cursor: nwse-resize;
+}
+
+.we-image-handle.is-sw {
+  left: -5px;
+  bottom: -5px;
+  cursor: nesw-resize;
+}
+
+.we-image-handle.is-ne {
+  right: -5px;
+  top: -5px;
+  cursor: nesw-resize;
+}
+
+/* The width while the corner is being dragged: one number, inside the picture's
+   own bottom edge, so it never covers the caption under it. */
+.we-image-size {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 74%, transparent);
+  color: var(--paper);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ctl-xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.we-image-size[hidden] {
+  display: none;
+}
+
+/* A figure picked up by its picture: the page keeps its layout, the picture
+   lets go of the ink. */
+.we-image.is-moving .we-image-pic {
+  opacity: 0.55;
+}
+
+body.is-image-moving {
+  cursor: grabbing;
+}
+
+body.is-image-moving .we-prose {
+  user-select: none;
+}
+
+/* The seam the figure would land on. It is the picture's own width, at the
+   height the reader is pointing at. */
+.we-image-drop {
+  position: fixed;
+  z-index: 32;
+  height: 3px;
+  border-radius: var(--r-xs);
+  background: var(--accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 40%, transparent);
+  pointer-events: none;
+}
+
+.we-image-drop[hidden] {
+  display: none;
+}
+
+/* --- the strip over a selected picture ---------------------------------- */
+
+.we-image-bar {
+  position: fixed;
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  /* It arrives from the side it was placed on: above the picture it grows
+     downwards, below it grows upwards. */
+  transform-origin: var(--origin-x, 50%) var(--origin-y, 100%);
+}
+
+.we-image-bar[hidden] {
+  display: none;
+}
+
+.we-image-bar:not([hidden]) {
+  animation: overlay-in var(--motion-pop-in) var(--ease-spring-pop);
+}
+
+.we-image-bar[data-side='below'] {
+  --origin-y: 0;
+}
+
+.we-image-bar-button {
+  display: grid;
+  place-items: center;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+
+.we-image-bar-button .we-icon {
+  width: var(--icon-sm, 14px);
+  height: var(--icon-sm, 14px);
+}
+
+.we-image-bar-button:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.we-image-bar-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.we-image-bar-button.is-active {
+  background: var(--accent-wash);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent-ink);
+}
+
+.we-image-bar-rule {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--hair);
+}
+
+/* --- 看原图 ------------------------------------------------------------- */
+
+/* The app's scrim (`.scrim`, styles.css) carries the veil, the centring and the
+   drag-region exemption; this is only what goes inside it. */
+.we-image-full {
+  z-index: 45;
+}
+
+/* `.scrim`'s own `display: grid` would otherwise beat the `hidden` attribute. */
+.we-image-full[hidden] {
+  display: none;
+}
+
+.we-image-full-pic {
+  /* Natural size, capped to the window: the file's own pixels are the subject. */
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--r-sm);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+}
