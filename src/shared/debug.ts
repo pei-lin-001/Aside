@@ -121,6 +121,19 @@ export const LANDMARKS = {
   'branch-row': { kind: 'row', note: '分支栏的行' },
   'msg-row': { kind: 'row', note: '对话里的一条消息' },
   'thread-tree-row': { kind: 'row', note: '线程树的行' },
+  // 写作编辑器（12-04 五组）：各组在自己的 DOM 上挂 data-landmark
+  'we-image': { kind: 'row', note: '文稿里的一张图片' },
+  'we-image-handle': { kind: 'row', note: '选中图片的缩放手柄（四角）' },
+  'we-table': { kind: 'row', note: '文稿里的一个表格' },
+  'we-table-col-grip': { kind: 'row', note: '表格列宽拖柄' },
+  'we-table-add': { kind: 'control', note: '表格边上悬停出现的加行/加列' },
+  'we-find': { kind: 'region', note: '查找替换条' },
+  'we-word-count': { kind: 'control', note: '字数' },
+  'we-outline': { kind: 'region', note: '文稿大纲' },
+  'we-outline-row': { kind: 'row', note: '大纲里的一个标题' },
+  'we-context-menu': { kind: 'region', note: '文稿右键菜单' },
+  'we-zoom': { kind: 'control', note: '文稿缩放' },
+  'we-page': { kind: 'row', note: '分页显示的一页纸' },
   popover: { kind: 'region', note: '任何打开的菜单或浮层' },
   'settings-sheet': { kind: 'region', note: '设置浮层' }
 } as const satisfies Record<string, { kind: 'region' | 'row' | 'control'; note: string }>

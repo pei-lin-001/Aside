@@ -8,6 +8,7 @@
  */
 import type { Manuscript, Reference } from '../../../../shared/writing/schema/json.ts'
 import type { SuggestionStep } from '../../../../shared/writing/rewrite/index.ts'
+import type { ContextMenuGroup } from './extensions.ts'
 
 export interface WritingEditorOptions {
   /** The element the editor renders into; the editor owns its children. */
@@ -106,6 +107,16 @@ export interface WritingEditor {
    * opens, for a menu elsewhere (the export menu's 先审阅) that has to reach it.
    */
   openReview(): void
+  /**
+   * The rows a right-click at `pos` should offer, one group per owner.
+   *
+   * The editor answers what applies *there* — a picture, a table, a formula —
+   * and the caller owns the surface: whether it opens, where it opens and how
+   * the rows are drawn is the menu's business, not the document's. `target` is
+   * the element under the pointer, so a group can recognise its own object
+   * without the document being resolved twice. Empty means no menu.
+   */
+  contextMenuAt(pos: number, target: HTMLElement): ContextMenuGroup[]
   /**
    * Puts the caret on [from, to) and scrolls the passage into view. Used when a
    * quote is clicked and its anchor has been found in the document as it is now.

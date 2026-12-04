@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { LANDMARKS, PLACE_TABLE } from '../src/shared/debug.ts'
@@ -139,15 +139,26 @@ test('每个地方都用到了地标清单里的 id（没有拼错的 data-landm
       used.add(match[1])
     }
   }
-  // The editor's paper and toolbar are created by hand, outside JSX.
-  for (const file of ['writing/editor/index.ts', 'writing/editor/formatBar.ts']) {
-    const text = readFileSync(`${ROOT}/src/renderer/src/${file}`, 'utf8')
-    for (const match of text.matchAll(/setAttribute\('data-landmark', '([^']+)'\)/g)) {
-      assert.ok(known.has(match[1]), `${file} 上的 data-landmark="${match[1]}" 不在 LANDMARKS 里`)
+  // The editor builds its DOM by hand, outside JSX: every module under
+  // writing/editor/ (the five feature groups each have their own directory).
+  const editorDir = `${ROOT}/src/renderer/src/writing/editor`
+  const editorFiles = readdirSync(editorDir, { recursive: true })
+    .map(String)
+    .filter((f) => f.endsWith('.ts') && !f.startsWith('dev'))
+  for (const file of editorFiles) {
+    const text = readFileSync(`${editorDir}/${file}`, 'utf8')
+    for (const match of text.matchAll(/(?:setAttribute\('data-landmark', |dataset\.landmark = )'([^']+)'/g)) {
+      assert.ok(known.has(match[1]), `writing/editor/${file} 上的 data-landmark="${match[1]}" 不在 LANDMARKS 里`)
       used.add(match[1])
     }
   }
-  const missing = [...known].filter((id) => !used.has(id))
+  // Registered ahead of the 12-04 editor groups so no two workers edit
+  // src/shared/debug.ts at once; each id leaves this list when its UI lands.
+  const pending = new Set([
+    'we-image', 'we-image-handle', 'we-table', 'we-table-col-grip', 'we-table-add', 'we-find',
+    'we-word-count', 'we-outline', 'we-outline-row', 'we-context-menu', 'we-zoom', 'we-page'
+  ])
+  const missing = [...known].filter((id) => !used.has(id) && !pending.has(id))
   assert.deepEqual(missing, [], `这些地标没有任何界面挂上：${missing.join('、')}`)
 })
 

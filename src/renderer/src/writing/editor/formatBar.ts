@@ -96,6 +96,14 @@ export interface FormatBar {
 
 interface BarOptions {
   onAction(action: BarAction): void
+  /**
+   * Asked before `onAction` runs, for every item on the bar.
+   *
+   * The editor's feature groups (see `extensions.ts`) get the first say: a
+   * group that returns `true` has done the work itself, and the bar runs
+   * nothing. Absent, the bar behaves as it always has.
+   */
+  barActions?(action: BarAction): boolean
   onHeading(level: number): void
   /** 文稿标题: the first block becomes the title (only offered when `canSetTitle`). */
   onTitle(): void
@@ -207,6 +215,13 @@ export function createFormatBar(options: BarOptions): FormatBar {
   const root = document.createElement('div')
   root.className = 'we-bar'
   root.setAttribute('data-landmark', 'toolbar')
+
+  // Every item on the row goes through here rather than calling `onAction`
+  // directly: one place where the groups are asked first.
+  function runAction(action: BarAction): void {
+    if (options.barActions?.(action)) return
+    options.onAction(action)
+  }
 
   // --- paragraph style -----------------------------------------------------
   // A menu, not a bare "H1" glyph: the button reads the block's current style,
@@ -327,33 +342,33 @@ export function createFormatBar(options: BarOptions): FormatBar {
   })
 
   const markButtons = {
-    bold: button('bold', LABELS.bold, () => options.onAction('bold')),
-    italic: button('italic', LABELS.italic, () => options.onAction('italic')),
-    sup: button('superscript', LABELS.sup, () => options.onAction('sup')),
-    sub: button('subscript', LABELS.sub, () => options.onAction('sub')),
-    code: button('code', LABELS.code, () => options.onAction('code'))
+    bold: button('bold', LABELS.bold, () => runAction('bold')),
+    italic: button('italic', LABELS.italic, () => runAction('italic')),
+    sup: button('superscript', LABELS.sup, () => runAction('sup')),
+    sub: button('subscript', LABELS.sub, () => runAction('sub')),
+    code: button('code', LABELS.code, () => runAction('code'))
   }
   const blockButtons = [
-    button('list-bullet', LABELS['list-bullet'], () => options.onAction('list-bullet')),
-    button('list-ordered', LABELS['list-ordered'], () => options.onAction('list-ordered')),
-    button('quote', LABELS.blockquote, () => options.onAction('blockquote'))
+    button('list-bullet', LABELS['list-bullet'], () => runAction('list-bullet')),
+    button('list-ordered', LABELS['list-ordered'], () => runAction('list-ordered')),
+    button('quote', LABELS.blockquote, () => runAction('blockquote'))
   ]
   const objectButtons = [
-    button('table', LABELS.table, () => options.onAction('table')),
-    button('image', LABELS.image, () => options.onAction('image')),
-    button('formula', LABELS.formula, () => options.onAction('formula')),
-    button('footnote', LABELS.footnote, () => options.onAction('footnote'))
+    button('table', LABELS.table, () => runAction('table')),
+    button('image', LABELS.image, () => runAction('image')),
+    button('formula', LABELS.formula, () => runAction('formula')),
+    button('footnote', LABELS.footnote, () => runAction('footnote'))
   ]
-  const citeButton = button('cite', LABELS.cite, () => options.onAction('cite'))
+  const citeButton = button('cite', LABELS.cite, () => runAction('cite'))
   // The editor builds the list and calls `openCrossRefs`; the button only asks
   // for it, so there is one place that knows which objects are referenceable.
-  const crossRefButton = button('cross-ref', LABELS['cross-ref'], () => options.onAction('cross-ref'))
+  const crossRefButton = button('cross-ref', LABELS['cross-ref'], () => runAction('cross-ref'))
 
   // 目录 sits with the insertions: it is one block, like a table or a figure.
   // The bar folds it into 更多 like any other group, so a narrow window still
   // reaches it.
-  const tocButton = button('toc', LABELS.toc, () => options.onAction('toc'))
-  const suggestButton = button('suggest', LABELS['suggest'], () => options.onAction('suggest'))
+  const tocButton = button('toc', LABELS.toc, () => runAction('toc'))
+  const suggestButton = button('suggest', LABELS['suggest'], () => runAction('suggest'))
   suggestButton.classList.add('is-toggle')
 
   // --- review --------------------------------------------------------------

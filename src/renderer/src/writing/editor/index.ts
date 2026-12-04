@@ -93,6 +93,12 @@ import { buildBibliography, renderBibliography } from './bibliography.ts'
 import { closeMathPanel, openMathPanel } from './mathPanel.ts'
 import type { Rect } from './floating.ts'
 import { measureImage } from './measureImage.ts'
+import { mergeExtensions, type ExtensionContext } from './extensions.ts'
+import { imageExtension } from './image/index.ts'
+import { tableExtension } from './table/index.ts'
+import { textExtension } from './text/index.ts'
+import { navExtension } from './nav/index.ts'
+import { paginationExtension } from './pagination/index.ts'
 
 export const createWritingEditor: CreateWritingEditor = (options: WritingEditorOptions): WritingEditor => {
   let references = options.manuscript.references
@@ -144,6 +150,38 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   root.append(scroller)
   options.mount.replaceChildren(root)
 
+  // --- the feature groups --------------------------------------------------
+  //
+  // Images, tables, text and paste, navigation and menus, pagination each add
+  // their own plugins, node views, toolbar items and menu rows through this
+  // context instead of editing this file (see `extensions.ts`). It is handed out
+  // before the view exists, because the view is built *from* what the groups
+  // return; `view()` is how they read the view afterwards. The order is fixed:
+  // an image's key binding is asked before a table's, and both before the
+  // base keymap's.
+  let editorView: EditorView | null = null
+  const context: ExtensionContext = {
+    schema,
+    options,
+    root,
+    scroller,
+    view(): EditorView {
+      if (!editorView) {
+        throw new Error(
+          'ctx.view() was read before the editor was built: an extension may only ask for the view once creation has returned'
+        )
+      }
+      return editorView
+    }
+  }
+  const extensions = mergeExtensions([
+    imageExtension(context),
+    tableExtension(context),
+    textExtension(context),
+    navExtension(context),
+    paginationExtension(context)
+  ])
+
   const state = EditorState.create({
     // A page always ends where a caret can stand: a document whose last block
     // is a table (or a figure, or an equation) gets the empty paragraph every
@@ -152,6 +190,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     plugins: [
       // Input rules first: `# ` has to become a heading before Enter splits it.
       manuscriptInputRules(schema),
+      // A group's own keys are read after the input rules and before the base
+      // keymap, so a group can claim a key the manuscript already uses.
+      ...extensions.plugins,
       manuscriptKeymap(schema, { isRecording: () => recording, suggestion }),
       base(),
       compositionPlugin(),
@@ -168,7 +209,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       // A heading the author numbered by hand keeps its own number and no other.
       manualNumberingPlugin(),
       trailingParagraphPlugin(schema),
-      recordingPlugin({ on: false, author: '模型', time: new Date().toISOString() })
+      recordingPlugin({ on: false, author: '模型', time: new Date().toISOString() }),
+      // Page geometry is drawn over the finished layout, so it is asked last.
+      ...extensions.latePlugins
     ]
   })
 
@@ -251,9 +294,15 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       toc: tocNodeView((render) => {
         tocRenders.add(render)
         return () => tocRenders.delete(render)
-      })
+      }),
+      // A group's node view wins over the editor's own for the same node name.
+      ...extensions.nodeViews
     }
   })
+
+  // The groups can read the view from here on; the ones that were built before
+  // it existed only ever got a throw from `ctx.view()`.
+  editorView = view
 
   // --- presses on the table of contents and citations ----------------------
   //
@@ -351,6 +400,8 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
 
   const bar = createFormatBar({
     onAction: (action) => runAction(action),
+    // The groups are asked first: one that takes an item over gets no default.
+    barActions: (action) => extensions.barAction(action, view),
     onHeading: (level) => {
       apply(setHeading(view.state, level as 0 | 1 | 2 | 3))
       view.focus()
@@ -1042,6 +1093,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     // only knows the DOM it built.
     closeMathPanel()
     bar.destroy()
+    // The groups own surfaces of their own (an outline panel, a menu), so they
+    // let go while the DOM they were given is still there to be cleaned up.
+    extensions.destroy()
     view.destroy()
     options.mount.replaceChildren()
   }
@@ -1089,6 +1143,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
 
   const handle: WritingEditor = {
     pendingSuggestionCount,
+    // The rows the groups offer for a press at `pos`: navigation and menus owns
+    // the surface that draws them, the position is read here.
+    contextMenuAt: (pos: number, target: HTMLElement) => extensions.contextMenu(view, pos, target),
     // The list the toolbar button owns, for the export menu's 先审阅: one list at
     // one place, reached from two doors.
     openReview: () => bar.openReview(),
