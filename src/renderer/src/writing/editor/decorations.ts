@@ -76,8 +76,23 @@ export function langOf(doc: PMNode): Lang {
 export interface DecorationOptions {
   /** Show the "图 3" prefix on a caption. */
   showCaptionNumbers?: boolean
-  /** Highlight the caret's footnote so its body can be edited in place. */
-  expandFootnote?: boolean
+}
+
+/**
+ * The position of the footnote the caret is in, or `null`.
+ *
+ * A note is edited in place, so the note being written has to be visible as one
+ * object. `:focus-within` cannot say which one it is: focus sits on the editor
+ * root, an ancestor of every note. A class the decoration puts on that one note
+ * can, and finding it costs a walk up the ancestors, not a walk of the document.
+ */
+function caretFootnote(state: EditorState): number | null {
+  const { $from } = state.selection
+  for (let depth = $from.depth; depth > 1; depth -= 1) {
+    if ($from.node(depth).type.name !== 'footnote') continue
+    return $from.before(depth)
+  }
+  return null
 }
 
 /**
@@ -99,6 +114,7 @@ export function buildDecorations(
   // that module is the one place that decides.
   const citation = formatCitations(references, numbering)
   const decorations: Decoration[] = []
+  const caret = caretFootnote(state)
 
   state.doc.descendants((node, pos) => {
     switch (node.type.name) {
@@ -184,9 +200,12 @@ export function buildDecorations(
         const entry = numbering.footnotes.find((note) => note.id === node.attrs.id)
         // The class merges into the node view's own element, so the number is
         // available to CSS as `attr(data-number)` without a per-note DOM write.
+        // `is-caret` marks the note the caret is in, which is what draws the
+        // faint wash saying "this is the note you are writing".
         decorations.push(
           Decoration.node(pos, pos + node.nodeSize, {
-            'data-number': String(entry?.number ?? '?')
+            'data-number': String(entry?.number ?? '?'),
+            ...(caret === pos ? { class: 'is-caret' } : {})
           })
         )
         return false
@@ -256,14 +275,15 @@ export function decorationsPlugin(getReferences: () => Reference[], options: Dec
     key: decorationsKey,
     state: {
       init: (_config, state) => buildDecorations(state, getReferences(), options),
-      apply(tr, previous, _old, newState) {
+      apply(tr, previous, old, newState) {
         // `references` can change without a transaction (the library picker
         // returns while the document is untouched), so the plugin also
-        // recomputes when the caller says so. A selection change alone cannot
-        // change a decoration — none of them reads the selection — so moving the
-        // caret through a long document no longer walks it.
+        // recomputes when the caller says so. Only the `is-caret` class reads
+        // the selection, and it changes only when the caret enters or leaves a
+        // note — a walk up the ancestors — so moving the caret through a long
+        // document still does not walk it.
         const forced = tr.getMeta(decorationsKey) === 'refresh'
-        if (!tr.docChanged && !forced) return previous
+        if (!tr.docChanged && !forced && caretFootnote(old) === caretFootnote(newState)) return previous
         return buildDecorations(newState, getReferences(), options)
       }
     },

@@ -370,6 +370,15 @@
 
 截图：`/tmp/aside-e2e/shots/compare-{900,1280-dark,900-zoomed,900-dark,narrowest}.png`。
 
+## 七之十六、脚注写在句子里（2026-12-04）
+
+- **脚注**（`.we-prose .footnote-node`，节点视图 `footnoteNodeView`，`decorations.ts`）：标记号是 `::before` 画的上标；正文是节点自己的内容（`span.footnote-body`，`0.82em`、`line-height 1.45`、`--ink-2`），写在句子里，不弹窗。
+- **光标所在那条带淡底**（`color-mix(in srgb, var(--ink) 5%, transparent)`）：选择器 `.footnote-node.is-caret`，类由装饰给（`caretFootnote()`，只在光标进出脚注时重建）；焦点在编辑器根上，`:focus-within` 不会命中。悬停同样的底。
+- **空脚注有自己的光标盒**：`.footnote-body p:has(> br.ProseMirror-trailingBreak:only-child)` 为 `inline-block; min-width: 1ch; height: 0.3lh; padding-top: 0.7lh; margin-top: -0.7lh`，并隐藏那个 `br`。零宽盒里 Chromium 画不出光标，第一个字（含输入法）会落进标记前那句话；这组数让插入空脚注不撑行，光标比正文矮一截。
+- **插入不吃选区**：有选区时脚注落在选区末尾，选中的字保留（同 Word）。
+
+截图：`/tmp/aside-e2e/shots/footnote-typing.png`。
+
 ## 八、样张与截图
 
 | 项 | 位置 |

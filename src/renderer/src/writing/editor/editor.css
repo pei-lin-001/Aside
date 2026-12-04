@@ -989,7 +989,10 @@
   line-height: 1.45;
 }
 
-.we-prose .footnote-node:focus-within > .footnote-body,
+/* The caret is in the editor root, an ancestor of the note, so `:focus-within`
+   here never matched; the note holding the caret is named by a decoration
+   instead (`decorations.ts`, `is-caret`). */
+.we-prose .footnote-node.is-caret > .footnote-body,
 .we-prose .footnote-node:hover > .footnote-body {
   background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
@@ -1006,6 +1009,31 @@
 .we-prose .footnote-body p {
   display: inline;
   text-indent: 0;
+}
+
+/* An empty note has no text for the caret to sit in, so Chromium puts the caret
+   at the nearest text it can find — the sentence before the marker — and the
+   first character typed lands there instead of in the note. A one-character
+   box of its own gives the caret somewhere to be.
+
+   The box is 0.3lh tall and shifts itself down by 0.7lh through padding that a
+   negative margin takes back, so it adds 0.3lh to the line instead of a whole
+   line-height: inserting an empty note must not make the paragraph one line
+   taller, and the note's top stays on its line. */
+.we-prose .footnote-body p:has(> br.ProseMirror-trailingBreak:only-child) {
+  display: inline-block;
+  box-sizing: content-box;
+  min-width: 1ch;
+  height: 0.3lh;
+  padding-top: 0.7lh;
+  margin-top: -0.7lh;
+  vertical-align: baseline;
+}
+
+/* The break ProseMirror leaves in an empty block would be a second line box
+   inside the box above; the box itself is what holds the caret now. */
+.we-prose .footnote-body p:has(> br.ProseMirror-trailingBreak:only-child) > br.ProseMirror-trailingBreak {
+  display: none;
 }
 
 .we-prose .footnote-body p + p::before {

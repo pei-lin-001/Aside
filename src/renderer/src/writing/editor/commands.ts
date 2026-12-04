@@ -586,9 +586,13 @@ export function insertFootnote(state: EditorState, text = ''): Transaction {
   const node = schema.nodes.footnote.create({ id: newId('fn') }, [
     schema.nodes.paragraph.create(null, text ? [schema.text(text)] : [])
   ])
-  const tr = state.tr.replaceSelectionWith(node)
+  // A selection is not the note's to eat: the marker belongs at the end of what
+  // was selected, and the words stay, which is what Word does and what the
+  // author meant by selecting them first.
+  const at = state.selection.to
+  const tr = state.tr.insert(at, node)
   // The footnote body starts right after the opening token.
-  const inside = state.selection.from + 2
+  const inside = at + 2
   tr.setSelection(TextSelection.near(tr.doc.resolve(inside)))
   return tr.scrollIntoView()
 }
