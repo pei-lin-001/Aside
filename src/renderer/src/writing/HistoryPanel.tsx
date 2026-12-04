@@ -28,6 +28,7 @@ import { diffManuscripts, diffText, type BlockChange, type TextChange } from '..
 import { numberDocument, type Numbering } from '../../../shared/writing/schema/numbering'
 import { manuscriptSchema } from '../../../shared/writing/schema/schema'
 import { useDismiss } from '../dismiss'
+import { attachCompareSheet } from './editor/nav/zoom'
 import { Icon } from '../icons/Icon'
 import { Presence } from '../Presence'
 import { Spinner } from '../Spinner'
@@ -182,6 +183,7 @@ export function HistoryCompare({
   current,
   snapshot,
   restoring,
+  zoomKey,
   onRestore,
   onBack
 }: {
@@ -190,6 +192,8 @@ export function HistoryCompare({
   /** Which version this is: the bar names it the way the panel did. */
   snapshot: ManuscriptSnapshot
   restoring: boolean
+  /** The manuscript's zoom channel: the same A4, at the same scale, as the editor. */
+  zoomKey: string
   onRestore: () => void
   onBack: () => void
 }) {
@@ -211,7 +215,10 @@ export function HistoryCompare({
   // opened from is already closed. Opening puts the keyboard on 返回, which is
   // the way out of something the reader did not mean to open.
   useEffect(() => {
-    back.current?.focus()
+    // The ring is the keyboard's: a reader who opened a comparison with the
+    // pointer gets the focus (Tab continues from here), not a 3px outline drawn
+    // around a control they did not press.
+    back.current?.focus({ focusVisible: false })
   }, [])
 
   useEffect(() => {
@@ -230,6 +237,17 @@ export function HistoryCompare({
   // The paper's own geometry, the same numbers the editor and the head read:
   // the comparison takes the editor's place, so it has to sit on the same sheet.
   const sheet = sheetStyle() as React.CSSProperties
+  // The sheet is painted by the manuscript's own zoom channel — one scale, two
+  // views (`nav/zoom.ts` → `attachCompareSheet`). The wrapper the engine inserts
+  // is `.we-zoom`, the same box the editor's sheet gets.
+  const scroller = useRef<HTMLDivElement | null>(null)
+  const sheetEl = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const scrollerEl = scroller.current
+    const sheetNode = sheetEl.current
+    if (!scrollerEl || !sheetNode) return
+    return attachCompareSheet({ key: zoomKey, scroller: scrollerEl, sheet: sheetNode })
+  }, [zoomKey])
 
   return (
     <div className="history-compare" role="group" aria-label="历史版本比较" style={sheet}>
@@ -254,8 +272,8 @@ export function HistoryCompare({
           恢复此版本
         </button>
       </div>
-      <div className="we-scroll">
-        <div className="we-sheet">
+      <div className="we-scroll" ref={scroller}>
+        <div className="we-sheet" ref={sheetEl}>
           <div className="we-page">
             <div className="we-prose history-prose" aria-readonly="true">
               {changes.length === 0 ? <p className="history-same">无变化</p> : null}

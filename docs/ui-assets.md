@@ -350,11 +350,25 @@
 - **工具条两段**（`.we-bar-left` / `.we-bar-right`）：左段是格式组加 `更多`，右段只有 `建议模式 / 审阅`（`margin-left: auto`，`padding-left: 8px`）。右段永不折叠。`更多` 现在站在左段末尾（原来在整行末尾）。
 - **量到的边**（`e2e/writing.e2e.mjs` 的「共边」场景，1900 / 1280+右栏 / 900+右栏 / 900 无右栏）：页眉第一个控件左沿 = 工具条左段第一个控件左沿，页眉最后一个控件右沿 = 工具条右段右沿，两个都 ≤ 1px；且都内缩于纸的左右沿（是内缩，不是外沿重合）。实测 1280+右栏：纸 294.2–845.8，页眉 306.2 / 833.8，工具条 306.2 / 833.8；900+右栏：纸 76.4–623.6，页眉 88.4 / 611.6，工具条 88.4 / 611.6；1900：纸 563.2–1356.9，页眉 575.2 / 1344.8，工具条 575.2 / 1344.8。
 - **页头图标按钮同一个形态**：`.manuscript-back`、缩放 `−`/`+`、大纲、历史、导出都是 28×28、`--r-sm` 圆角，静止无底色无边框，悬停 `--fill-hover`，打开或按下用 `--fill-active`（大纲的 `aria-pressed`、历史与导出的 `aria-expanded`）；不可用 0.4 透明度。`历史` / `导出` 在任何宽度下都只有图标，名字走 `data-name` 悬停名（不再有原生 `title`），`.manuscript-act-label` 一律不显示——原来 620px 以上会显示「历史」「导出」两个字并把按钮画成带底色的胶囊。
-- **标题占满剩余宽度**：`.manuscript-head-title` 是 `flex: 1 1 auto; min-width: 56px`，页眉里唯一有弹性的东西，所以 1900 宽时标题不再在还有空位时被截断，只有真放不下才出省略号。
+- **标题占满剩余宽度**：`.manuscript-head-title` 是 `flex: 1 1 auto; min-width: 4em`，页眉里唯一有弹性的东西，所以 1900 宽时标题不再在还有空位时被截断，只有真放不下才出省略号。
+- **页眉窄时按顺序收起**：容器是页眉行自己（`.manuscript-head-row` 的 `container-type: inline-size`，行被截到纸 ∩ 可视区多宽就按多宽收）。行宽 ≤ 455px 时「已保存」文字收成圆点（状态名走悬停名，「保存失败」与「重试」不收）；≤ 400px 时收起缩放的 `−` `+`，百分比留着；最后标题缩到省略号、至少 4 个字。返回、大纲、历史、导出永远不收。
 - **底部一行**：字数（`.we-word-count`）与笔记浮钮（`.note-dock`）同一条线。字数右沿 = 浮钮左沿 − 8px，浮钮右沿 = 纸的右沿（±1），浮钮的脚是页面底边、与字数中线对齐；底部这一行不越出纸的左右沿。两个位置都从 `--we-paper-inset`（纸右沿到滚动区右沿的距离，`nav/zoom.ts` 写到 `.page` 上）算出来，`--note-slot` 不再是这一行的依据。
 - **只改写作页**：浮钮的定位规则是 `.page:has(> .manuscript-body) .note-dock:not(.is-free)`，其它页面（对话、文件、文献库）仍用 `--note-dock-inset` 的竖条；浮钮被拖成自由位置（`.is-free`）时不受这条影响，仍由 `placeLauncher` 放在窗口边缘。
 
-调试与场景：`e2e/writing.e2e.mjs` 的「文稿页眉、工具条、纸面共用一条边」在三档宽度和四次视图切换后逐项断言上面这些边、页头四个按钮的 28×28 / 无底色 / 无边框、以及底部一行的 8px 间距与中线；`pnpm dbg run -` 用 `geom`/`eval` 量同一组数字。截图 `/tmp/aside-e2e/shots/polish-{1900,1280-convo,900-convo,900}-{light,dark}.png`（四种宽度 × 浅/深）、`polish-hover-history-light.png`（悬停）、`polish-outline-pressed-light.png`（大纲按下 + 浮层）。
+- **几何变量与纸同帧**：`--we-zoom` / `--we-paper` / `--we-pad` / `--we-desk` 由 `nav/zoom.ts` 的 `paint()` 同步写到 `.manuscript-head`，不经 React；`bands()` 在每次重绘后摆一次，栏宽过渡中由 `followAnimations()` 跟着中栏和侧栏的动画逐帧重摆（不看无限动画，最多 1 秒）。纸被隐藏时 `releaseBands()` 交回样式表布局。
+
+调试与场景：页面几何规格的唯一出处是 `e2e/writing-page.e2e.mjs`（四种窗口、最窄、数值缩放、比较页、比较页 × 最窄、切栏后两帧）；`e2e/writing.e2e.mjs` 的「文稿页眉、工具条、纸面共用一条边」在三档宽度和四次视图切换后逐项断言上面这些边、页头四个按钮的 28×28 / 无底色 / 无边框、以及底部一行的 8px 间距与中线；`pnpm dbg run -` 用 `geom`/`eval` 量同一组数字。截图 `/tmp/aside-e2e/shots/polish-{1900,1280-convo,900-convo,900}-{light,dark}.png`（四种宽度 × 浅/深）、`polish-hover-history-light.png`（悬停）、`polish-outline-pressed-light.png`（大纲按下 + 浮层）。
+
+## 七之十五、历史比较同纸（2026-12-04）
+
+比较页是同一张纸的另一种读法（`docs/design.md`「历史比较」）。
+
+- **同一张 A4、同一个缩放**：`HistoryCompare`（`writing/HistoryPanel.tsx`）的纸外包 `.we-zoom`，由 `nav/zoom.ts` 的 `attachCompareSheet` 按文稿的缩放通道画（适应宽度或读者选的倍数，⌘= / ⌘− / ⌘0 与页眉的 `−` `+` 在比较页里同样生效）。版式宽与 `pageLayout.ts` 的 A4 常量核对，差 > 1px 时警告一次。
+- **比较条代替工具条**：`.history-compare-bar` 的宽读 `--we-band-w`，内缩 `--we-band-pad`；「返回」左沿、「恢复此版本」右沿 = 纸 ∩ 可视区的沿内缩 12px。页眉行跟着比较页的纸走。
+- **滚动框与桌面同编辑态**：`.history-compare` 用与 `.manuscript-mount` 相同的负外边距抵消 `--note-slot-edge`，`.we-scroll` 横跨整个中栏；背景 `--paper`，纸两侧不出面板边。笔记浮钮右沿 = 比较页纸右沿。
+- **「返回」进来不画焦点环**：打开时 `focus({ focusVisible: false })`，键盘 Tab 进来仍画。
+
+截图：`/tmp/aside-e2e/shots/compare-{900,1280-dark,900-zoomed,900-dark,narrowest}.png`。
 
 ## 八、样张与截图
 

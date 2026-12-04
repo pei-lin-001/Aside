@@ -37,12 +37,16 @@
  * scaled with the paper, so at a fitted 70% the printed margin (66px of a 552px
  * bar) would spend a quarter of the row on a margin and fold groups that fit. */
 .we-bar {
-  /* At a zoom past the pane the sheet scrolls sideways under the bar. The bar is
-     the page's band, so it stays over the pane where the reader is reading, not
-     slide away to the left with the paper. `left: 0` is the same sticky box
-     `editor.css` already gives the row, only on the other axis. */
-  left: 0;
-  width: var(--we-paper, min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)));
+  /* At a zoom past the pane the sheet scrolls sideways under the bar, and the bar
+     stays over the pane where the reader is reading. Keeping it there is the
+     zoom engine's job, not a horizontal sticky box: all three bands are cut to
+     one box — the paper's rect ∩ the scroller's visible slice — and the engine
+     re-places them on every scroll frame (`nav/zoom.ts` → `bands`). A sticky
+     `left: 0` could only ever hold one of the two edges, and inside a containing
+     block narrower than the paper it could not move the bar back onto the paper's
+     left edge either. `top: 0` (the bar's own vertical stick, `editor.css`) is
+     untouched. */
+  width: var(--we-band-w, var(--we-paper, min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm))));
   /* The paper at a chosen scale can be wider than the column; the bar's controls
      stay on it rather than going off the right edge. In `auto` the paper is
      inside the column, so this never binds. */

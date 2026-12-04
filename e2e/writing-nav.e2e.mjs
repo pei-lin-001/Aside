@@ -1585,19 +1585,10 @@ test('适应宽度：纸面按窗格缩到整列可见，页眉、工具条、�
         Math.abs(column.paper.width - column.paperLayout * column.zoom) <= 1,
         `${where}：纸面画出来的宽 ${column.paper.width} 不是 ${column.paperLayout}×${column.zoom}`
       )
-      // 每一条边：the paper is the column, so the head, the toolbar and the
-      // selection row are the paper's own left and right edge (±1).
-      for (const band of ['head', 'bar', 'actions']) {
-        assert.ok(column[band], `${where}：没有 ${band}`)
-        assert.ok(
-          Math.abs(column[band].left - column.paper.left) <= 1,
-          `${where}：${band} 左 ${Math.round(column[band].left)} ≠ 纸面左 ${Math.round(column.paper.left)}`
-        )
-        assert.ok(
-          Math.abs(column[band].right - column.paper.right) <= 1,
-          `${where}：${band} 右 ${Math.round(column[band].right)} ≠ 纸面右 ${Math.round(column.paper.right)}`
-        )
-      }
+      // The bands' edges are the page's own invariant, measured where it lives
+      // (`e2e/writing-page.e2e.mjs`: every width, both zoom modes). What is left
+      // in this scenario is what the fit does to the pane, not where the bands
+      // sit inside it.
       // Fit means fit: the paper is inside the pane's content box, the scroller
       // has nowhere to scroll sideways, and the page did not have to move to be
       // seen.
@@ -1683,13 +1674,9 @@ test('适应宽度：纸面按窗格缩到整列可见，页眉、工具条、�
       `窗格变宽把一个读数 ${stillChosen.zoom} 带进了缩放（原来是 ${chosen.zoom}）`
     )
     assert.equal(stillChosen.label, chosen.label, '窗格变宽之后页头的百分比跟着变了')
-    // The bands are the paper at that scale too, not the pane.
-    for (const band of ['head', 'bar', 'actions']) {
-      assert.ok(
-        Math.abs(stillChosen[band].right - stillChosen.paper.right) <= 1,
-        `${chosen.label} 时 ${band} 右 ${Math.round(stillChosen[band].right)} ≠ 纸面右 ${Math.round(stillChosen.paper.right)}`
-      )
-    }
+    // What the two bands do at that scale is the page's own rule
+    // (`e2e/writing-page.e2e.mjs`): the paper scrolls under controls that stay
+    // inside the window.
     await page.keyboard.press('Meta+0')
     await settle(page)
     const fitted = await columnOf(page)

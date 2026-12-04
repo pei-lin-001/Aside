@@ -198,18 +198,6 @@ export function ManuscriptView({
    * pane width. Absolute rather than the paper's layout width times a scale,
    * because nothing here should have to know the A4 arithmetic.
    */
-  const zoomStyle = useMemo(
-    () =>
-      zoomState.paper > 0
-        ? ({
-            '--we-zoom': String(zoomState.value),
-            '--we-paper': `${zoomState.paper}px`,
-            '--we-pad': `${zoomState.pad}px`,
-            '--we-desk': `${zoomState.desk}px`
-          } as React.CSSProperties)
-        : undefined,
-    [zoomState]
-  )
   const writer = useRef<Autosave<Payload> | null>(null)
   // A picker request is shown here, not by the editor, so the overlay follows
   // this app's transient contract; the answer travels back through the promise.
@@ -701,7 +689,7 @@ export function ManuscriptView({
     <>
       <header
         className="page-head manuscript-head"
-        style={{ ...(sheetStyle() as React.CSSProperties), ...zoomStyle }}
+        style={sheetStyle() as React.CSSProperties}
         data-landmark="page-head"
       >
         <DragStrip />
@@ -746,7 +734,7 @@ export function ManuscriptView({
               onClick={() => zoom.step(-1)}
               aria-label="缩小"
               data-name="缩小"
-              disabled={compare !== null}
+              
             >
               <Icon name="minus" size="sm" />
             </button>
@@ -756,7 +744,7 @@ export function ManuscriptView({
               onClick={() => zoom.fit()}
               aria-label="适应宽度"
               data-name="适应宽度"
-              disabled={compare !== null}
+              
             >
               {`${zoomPercent(zoomState.value)}%`}
             </button>
@@ -766,7 +754,7 @@ export function ManuscriptView({
               onClick={() => zoom.step(1)}
               aria-label="放大"
               data-name="放大"
-              disabled={compare !== null}
+              
             >
               <Icon name="plus" size="sm" />
             </button>
@@ -857,7 +845,7 @@ export function ManuscriptView({
             <div
               ref={setBand}
               className="manuscript-band"
-              style={{ ...(sheetStyle() as React.CSSProperties), ...zoomStyle }}
+              style={sheetStyle() as React.CSSProperties}
             />
             {/* The editor owns the scroller and the paper sheet inside it; the
                 view only gives it the room the head left. It stays mounted under
@@ -878,6 +866,7 @@ export function ManuscriptView({
                 version={compare.version}
                 snapshot={compare.snapshot}
                 restoring={restoring}
+                zoomKey={manuscriptKey}
                 onRestore={() => void restore(compare)}
                 onBack={() => setCompare(null)}
               />

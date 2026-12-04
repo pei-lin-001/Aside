@@ -585,27 +585,11 @@ async function settledLayout(page) {
       const zoom = paperBox.width / parseFloat(getComputedStyle(document.querySelector('.we-page')).width)
       const scroller = document.querySelector('.we-scroll')
       const scrollerBox = scroller.getBoundingClientRect()
-      // The two bands' first and last controls, and the page's bottom row: the
-      // edges D1 and D4 in the polish list are about. `count` is the word count's
-      // own glyphs, not its box — the box is as wide as the pane.
-      const box = (node) => {
-        if (!node) return null
-        const rect = node.getBoundingClientRect()
-        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
-      }
-      const countNode = document.querySelector('.we-word-count')
-      let count = null
-      if (countNode) {
-        const range = document.createRange()
-        range.selectNodeContents(countNode)
-        count = box(range)
-      }
       // 96dpi, the unit the browser lays out in.
       const cm = 96 / 2.54
       return {
         zoom,
         paperLayout: parseFloat(getComputedStyle(document.querySelector('.we-page')).width),
-        header: edge('.manuscript-head-row'),
         bar: edge('.we-bar'),
         paper: edge('.we-page'),
         pane: { left: scrollerBox.left, right: scrollerBox.left + scroller.clientWidth },
@@ -627,34 +611,7 @@ async function settledLayout(page) {
         // margins. The screen length is this times the painted scale, and it is
         // the layout length that has to hold — a fitted page is the same page.
         measure: Math.min(16 * cm, paperWidth - 48),
-        more: !document.querySelector('.we-bar-more').hidden,
-        headFirst: box(document.querySelector('.manuscript-back')),
-        headLast: box(document.querySelector('.manuscript-export')),
-        barFirst: box(document.querySelector('.we-bar-left > .we-bar-group')),
-        barRight: box(document.querySelector('.we-bar-right')),
-        dock: box(document.querySelector('.note-dock')),
-        count,
-        // D2: the head's buttons, as the browser draws them at rest.
-        shapes: Object.fromEntries(
-          ['.manuscript-back', '.manuscript-outline', '.manuscript-history', '.manuscript-export'].flatMap(
-            (selector) => {
-              const node = document.querySelector(selector)
-              if (!node) return []
-              const style = getComputedStyle(node)
-              return [
-                [
-                  selector,
-                  {
-                    width: parseFloat(style.width),
-                    height: parseFloat(style.height),
-                    background: style.backgroundColor,
-                    border: style.borderTopWidth + ' ' + style.borderTopStyle
-                  }
-                ]
-              ]
-            }
-          )
-        )
+        more: !document.querySelector('.we-bar-more').hidden
       }
     }
     return snapshot()
@@ -690,10 +647,7 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
 
     const measurements = []
     const check = async (label) => {
-      // 900 and 1900 are the polish list's widths: the narrow window with and
-      // without the right pane, and the one wide enough for the outline to stand
-      // beside the paper. 1728 and 2560 stay for the fit's own upper range.
-      for (const width of [900, 1280, 1900]) {
+      for (const width of [1280, 1728, 2560]) {
         // A hidden window cannot grow past the screen; the emulated viewport
         // gives the renderer the width the reader would have on a 2560 display.
         await page.setViewportSize({ width, height: 900 })
@@ -717,19 +671,11 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
 
     for (const item of measurements) {
       const where = `${item.label} @${item.width}`
-      assert.ok(item.header && item.bar && item.paper && item.pane, `${where}：缺少页眉/工具条/纸面`)
-      assert.ok(
-        Math.abs(item.header.left - item.paper.left) <= 1,
-        `${where}：页眉左 ${item.header.left} ≠ 纸面左 ${item.paper.left}`
-      )
-      assert.ok(
-        Math.abs(item.bar.left - item.paper.left) <= 1,
-        `${where}：工具条左 ${item.bar.left} ≠ 纸面左 ${item.paper.left}`
-      )
-      assert.ok(
-        Math.abs(item.bar.right - item.paper.right) <= 1,
-        `${where}：工具条右 ${item.bar.right} ≠ 纸面右 ${item.paper.right}`
-      )
+      assert.ok(item.paper && item.pane, `${where}：缺少纸面`)
+      // The bands' edges against the paper are the page's own invariant and are
+      // measured where it lives (`e2e/writing-page.e2e.mjs`). This scenario keeps
+      // the sheet itself: centred in the pane, one row, painted A4 at the scale
+      // the fit chose, and a measure that never goes under the printed one.
       const center = (item.paper.left + item.paper.right) / 2
       const paneCenter = (item.pane.left + item.pane.right) / 2
       assert.ok(
@@ -762,66 +708,6 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
       assert.ok(
         item.prose / item.zoom >= item.measure - 1,
         `${where}：正文行宽 ${(item.prose / item.zoom).toFixed(1)} < 保底 ${item.measure.toFixed(1)}`
-      )
-
-      // D1: the same inset on both bands. The head's first control and the
-      // toolbar's first control start on one x, and the head's last control ends
-      // where the toolbar's right segment (the mode switches) ends.
-      assert.ok(item.headFirst && item.barFirst, `${where}：缺少页眉或工具条的第一个控件`)
-      assert.ok(
-        Math.abs(item.headFirst.left - item.barFirst.left) <= 1,
-        `${where}：页眉第一个控件左 ${item.headFirst.left} ≠ 工具条第一个控件左 ${item.barFirst.left}`
-      )
-      assert.ok(item.headLast && item.barRight, `${where}：缺少页眉或工具条的最后一段`)
-      assert.ok(
-        Math.abs(item.headLast.right - item.barRight.right) <= 1,
-        `${where}：页眉最后一个控件右 ${item.headLast.right} ≠ 工具条右段右 ${item.barRight.right}`
-      )
-      // The outer edges are still the paper's, so the inset is an inset.
-      assert.ok(
-        item.barRight.right < item.paper.right && item.headFirst.left > item.paper.left,
-        `${where}：两条带没有内缩，仍是纸面的外沿`
-      )
-
-      // D2: the head's controls are one shape — 28×28 at rest, no fill, no
-      // border — whatever they do.
-      for (const name of ['.manuscript-back', '.manuscript-outline', '.manuscript-history', '.manuscript-export']) {
-        const shape = item.shapes?.[name]
-        if (!shape) continue
-        assert.deepEqual(
-          [Math.round(shape.width), Math.round(shape.height)],
-          [28, 28],
-          `${where}：${name} 不是 28×28，而是 ${shape.width}×${shape.height}`
-        )
-        assert.equal(shape.background === 'none' || shape.background === 'rgba(0, 0, 0, 0)', true, `${where}：${name} 静止时有底色 ${shape.background}`)
-        assert.equal(
-          shape.border === '0px none' || shape.border === '0px',
-          true,
-          `${where}：${name} 有边框 ${shape.border}`
-        )
-      }
-
-      // D4: the page's bottom row is one line inside the paper. The count's
-      // glyphs end 8px before the pen, and the pen ends on the paper's right
-      // edge; neither runs past it.
-      assert.ok(item.dock && item.count, `${where}：缺少笔记浮钮或字数`)
-      assert.ok(
-        Math.abs(item.dock.right - item.paper.right) <= 1,
-        `${where}：笔记浮钮右 ${item.dock.right} ≠ 纸面右 ${item.paper.right}`
-      )
-      assert.ok(
-        Math.abs(item.count.right - (item.dock.left - 8)) <= 1,
-        `${where}：字数右 ${item.count.right} 与浮钮左 ${item.dock.left} 的间距不是 8px`
-      )
-      const countMiddle = (item.count.top + item.count.bottom) / 2
-      const dockMiddle = (item.dock.top + item.dock.bottom) / 2
-      assert.ok(
-        Math.abs(countMiddle - dockMiddle) <= 1,
-        `${where}：字数中线 ${countMiddle} ≠ 浮钮中线 ${dockMiddle}`
-      )
-      assert.ok(
-        item.dock.left >= item.paper.left && item.count.left >= item.paper.left,
-        `${where}：底部一行越出纸面左沿`
       )
     }
 

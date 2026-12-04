@@ -367,7 +367,240 @@ test('改写操作带：不盖住选段的行，选段不移位，Esc 之后也�
   }
 })
 
-test('比较页：标题是标题块，编号与目录来自文档，页眉与正文同一列', { timeout: 90_000 }, async (t) => {
+/**
+ * The comparison view's head, as a row.
+ *
+ * With the editor's sheet hidden the page head is the only band the page draws
+ * (`nav/zoom.ts`: a hidden sheet clears the cut, and the head row goes back to
+ * what its own stylesheet says). Its controls are then a row of their own inside
+ * the middle column: side by side, and clear of the columns beside it.
+ *
+ * Where the row ends — the paper's own edges, inset 12 — is the next test's
+ * subject, because that is where the comparison page is not yet the page it will
+ * be (`docs/design.md`「历史比较」).
+ */
+test(
+  '比较页：页眉的一行控件不叠在一起，也不越出中栏',
+  { timeout: 90_000 },
+  async (t) => {
+    const { app, page } = await boot(t, 'polish-compare-head')
+    try {
+      await atWidth(app, 1280)
+      await openManuscript(page)
+      await page.locator('.we-page p').last().click({ timeout: 5000 })
+      await page.keyboard.press('End')
+      await page.keyboard.type('。')
+      await page.waitForFunction(
+        () => document.querySelector('.manuscript-save')?.textContent?.includes('已保存'),
+        undefined,
+        { timeout: 10000 }
+      )
+      await page.locator('.manuscript-history').click({ timeout: 5000 })
+      await page.waitForSelector('.history-panel', { timeout: 5000 })
+      await page.locator('.history-row').first().click({ timeout: 5000 })
+      await page.waitForSelector('.history-compare', { timeout: 10000 })
+      await settle(page)
+
+      const head = await page.evaluate(() => {
+        const row = document.querySelector('.manuscript-head-row')
+        const rowBox = row.getBoundingClientRect()
+        const middle = document.querySelector('[data-landmark="middle"]').getBoundingClientRect()
+        const rail = document.querySelector('[data-landmark="rail"]')?.getBoundingClientRect() ?? null
+        const right = document.querySelector('[data-landmark="right-pane"]')?.getBoundingClientRect() ?? null
+        const controls = [...row.children]
+          .filter((node) => node.getClientRects().length)
+          .map((node) => {
+            const box = node.getBoundingClientRect()
+            return {
+              name: node.className.split(' ').pop() || node.tagName,
+              left: box.left,
+              right: box.right,
+              top: box.top,
+              bottom: box.bottom
+            }
+          })
+        return {
+          row: { left: rowBox.left, right: rowBox.right },
+          middle: { left: middle.left, right: middle.right },
+          railRight: rail ? rail.right : null,
+          rightLeft: right ? right.left : null,
+          controls
+        }
+      })
+
+      assert.ok(head.controls.length >= 6, `页眉只画了 ${head.controls.length} 个控件`)
+      for (let index = 1; index < head.controls.length; index += 1) {
+        const previous = head.controls[index - 1]
+        const control = head.controls[index]
+        assert.ok(
+          control.left >= previous.right - 0.5,
+          `页眉的「${previous.name}」和「${control.name}」叠在一起（${Math.round(previous.right)} > ${Math.round(control.left)}）`
+        )
+      }
+      for (const control of head.controls) {
+        assert.ok(
+          control.left >= head.middle.left - 1 && control.right <= head.middle.right + 1,
+          `页眉的「${control.name}」${Math.round(control.left)}–${Math.round(control.right)} 越出中栏 ${Math.round(head.middle.left)}–${Math.round(head.middle.right)}`
+        )
+        if (head.railRight !== null) {
+          assert.ok(control.left >= head.railRight - 1, `页眉的「${control.name}」压到了左栏`)
+        }
+        if (head.rightLeft !== null) {
+          assert.ok(control.right <= head.rightLeft + 1, `页眉的「${control.name}」压到了右栏`)
+        }
+      }
+
+    } catch (error) {
+      await shot(app, 'compare-head-fail')
+      throw error
+    }
+  }
+)
+
+/**
+ * The comparison page as the page it is meant to be.
+ *
+ * `docs/design.md`「历史比较」: the comparison is the same sheet read another way —
+ * the same A4 at the same scale, with the comparison bar standing in for the
+ * toolbar and the head following the paper. So the comparison page fits its pane
+ * with no sideways scroll, the bar's two buttons are the paper's edges inset 12,
+ * and the head's first and last control are the same two lines.
+ *
+ * The scale compared against is the comparison page's own: it is the reader's
+ * scale, the one the editor was at when the panel opened, but it lives on the
+ * comparison's element, not on the editor the panel has hidden.
+ */
+test(
+  '比较页：同一张 A4、同一个缩放，比较条与页眉都内缩在纸沿 12',
+  { timeout: 90_000 },
+  async (t) => {
+    const { app, page } = await boot(t, 'polish-compare-sheet')
+    try {
+      await atWidth(app, 1280)
+      await openManuscript(page)
+      await page.locator('.we-page p').last().click({ timeout: 5000 })
+      await page.keyboard.press('End')
+      await page.keyboard.type('。')
+      await page.waitForFunction(
+        () => document.querySelector('.manuscript-save')?.textContent?.includes('已保存'),
+        undefined,
+        { timeout: 10000 }
+      )
+      const editorZoom = await page.evaluate(() => ({
+        mode: document.querySelector('.we')?.dataset.zoomMode ?? null,
+        zoom: Number(document.querySelector('.we')?.dataset.zoom ?? 0)
+      }))
+      await page.locator('.manuscript-history').click({ timeout: 5000 })
+      await page.waitForSelector('.history-panel', { timeout: 5000 })
+      await page.locator('.history-row').first().click({ timeout: 5000 })
+      await page.waitForSelector('.history-compare', { timeout: 10000 })
+      await settle(page)
+
+      const seen = await page.evaluate(() => {
+        const box = (node) => {
+          if (!node) return null
+          const rect = node.getBoundingClientRect()
+          return { left: rect.left, right: rect.right, width: rect.width }
+        }
+        const scroller = document.querySelector('.history-compare .we-scroll')
+        const paper = document.querySelector('.history-compare .we-page')
+        const bar = document.querySelector('.history-compare-bar')
+        const barStyle = getComputedStyle(bar)
+        const inset = parseFloat(barStyle.paddingLeft)
+        const barInsetRight = parseFloat(barStyle.paddingRight)
+        return {
+          mode: document.querySelector('.history-compare')?.dataset.zoomMode ?? null,
+          scroll: { clientWidth: scroller.clientWidth, scrollWidth: scroller.scrollWidth },
+          paper: box(paper),
+          // `offsetWidth` is the layout width the sheet was built at; the rect is
+          // what the scale painted it to (design.md, 「坐标」).
+          paperLayout: paper.offsetWidth,
+          paperScale: paper.getBoundingClientRect().width / paper.offsetWidth,
+          bar: box(bar),
+          barInset: inset,
+          barInsetRight,
+          back: box(document.querySelector('.history-back')),
+          restore: box(document.querySelector('.history-restore')),
+          headFirst: box(document.querySelector('.manuscript-back')),
+          headLast: box(document.querySelector('.manuscript-export'))
+        }
+      })
+
+      // Same sheet, same scale: the comparison's paper is the A4 the page was
+      // reading, painted at the scale the page was at — read off the comparison's
+      // own sheet, and then held against the editor's scale.
+      assert.ok(
+        Math.abs(seen.paper.width - seen.paperLayout * (editorZoom.zoom || 1)) <= 1,
+        `比较页的纸 ${seen.paper.width} 不是版式 ${seen.paperLayout} 乘上页面的缩放 ${editorZoom.zoom}（比较页自己的缩放 ${seen.paperScale}）`
+      )
+      assert.ok(
+        seen.scroll.scrollWidth <= seen.scroll.clientWidth + 1,
+        `比较页还能横向滚 ${seen.scroll.scrollWidth - seen.scroll.clientWidth}px`
+      )
+      // The comparison bar takes the toolbar's place and holds to the same rule.
+      assert.ok(
+        Math.abs(seen.back.left - (seen.paper.left + 12)) <= 1,
+        `返回 左沿 ${seen.back.left} 不是纸沿 + 12（${seen.paper.left + 12}）`
+      )
+      assert.ok(
+        Math.abs(seen.restore.right - (seen.paper.right - 12)) <= 1,
+        `恢复此版本 右沿 ${seen.restore.right} 不是纸沿 − 12（${seen.paper.right - 12}）`
+      )
+      assert.ok(
+        Math.abs(seen.headFirst.left - (seen.paper.left + 12)) <= 1,
+        `页眉第一个控件左 ${seen.headFirst.left} 不是纸沿 + 12（${seen.paper.left + 12}）`
+      )
+      assert.ok(
+        Math.abs(seen.headLast.right - (seen.paper.right - 12)) <= 1,
+        `页眉最后一个控件右 ${seen.headLast.right} 不是纸沿 − 12（${seen.paper.right - 12}）`
+      )
+
+      // 返回 hands the editor back and the bands are placed again on the paper
+      // that had been hidden — the reader never scrolled to make it happen.
+      await page.locator('.history-back').click({ timeout: 5000 })
+      await page.waitForSelector('.manuscript-mount:not([hidden])', { timeout: 10000 })
+      await settle(page)
+      const back = await page.evaluate(() => {
+        const box = (selector) => {
+          const rect = document.querySelector(selector).getBoundingClientRect()
+          return { left: rect.left, right: rect.right }
+        }
+        const scroller = document.querySelector('.we-scroll')
+        return {
+          scrollTop: scroller.scrollTop,
+          scrollLeft: scroller.scrollLeft,
+          paper: box('.we-page'),
+          headFirst: box('.manuscript-back'),
+          headLast: box('.manuscript-export'),
+          barFirst: box('.we-bar-left > .we-bar-group'),
+          barRight: box('.we-bar-right')
+        }
+      })
+      assert.ok(back.scrollTop <= 1 && back.scrollLeft <= 1, `返回之后页面滚到了 ${back.scrollTop} / ${back.scrollLeft}`)
+      assert.ok(
+        Math.abs(back.headFirst.left - (back.paper.left + 12)) <= 1,
+        `返回后页眉第一个控件左 ${back.headFirst.left} 不是纸沿 + 12（${back.paper.left + 12}）`
+      )
+      assert.ok(
+        Math.abs(back.headLast.right - (back.paper.right - 12)) <= 1,
+        `返回后页眉最后一个控件右 ${back.headLast.right} 不是纸沿 − 12（${back.paper.right - 12}）`
+      )
+      assert.ok(
+        Math.abs(back.headFirst.left - back.barFirst.left) <= 1,
+        `返回后页眉与工具条的第一个控件没有对齐（${back.headFirst.left} / ${back.barFirst.left}）`
+      )
+      assert.ok(
+        Math.abs(back.headLast.right - back.barRight.right) <= 1,
+        `返回后页眉与工具条的右端没有对齐（${back.headLast.right} / ${back.barRight.right}）`
+      )
+    } catch (error) {
+      await shot(app, 'compare-sheet-fail')
+      throw error
+    }
+  }
+)
+
+test('比较页：标题是标题块，编号与目录来自文档，两条按钮落在比较条的两端', { timeout: 90_000 }, async (t) => {
   const { app, page } = await boot(t, 'polish-compare')
   try {
     await atWidth(app, 1280)
@@ -410,8 +643,10 @@ test('比较页：标题是标题块，编号与目录来自文档，页眉与�
       const first = document.querySelector('.history-prose > *')
       const numbered = [...document.querySelectorAll('.history-prose h2')]
       const toc = document.querySelector('.history-prose .toc-atom')
+      const bar = document.querySelector('.history-compare-bar')
+      const barBox = bar.getBoundingClientRect()
+      const barStyle = getComputedStyle(bar)
       const back = document.querySelector('.history-back').getBoundingClientRect()
-      const prose = document.querySelector('.history-prose').getBoundingClientRect()
       const restore = document.querySelector('.history-restore').getBoundingClientRect()
       return {
         firstTag: first?.tagName,
@@ -421,8 +656,12 @@ test('比较页：标题是标题块，编号与目录来自文档，页眉与�
         tocEntries: toc ? toc.querySelectorAll('.toc-entry').length : 0,
         backLeft: back.left,
         restoreRight: restore.right,
-        proseLeft: prose.left,
-        proseRight: prose.right
+        // The comparison's own band, inset by its padding: the two ends the
+        // viewer's buttons line up with (docs/design.md「文稿页」— a band's
+        // content starts 12px inside the paper, and here the paper's own
+        // printed margin is what the bar keeps).
+        barLeft: barBox.left + parseFloat(barStyle.paddingLeft),
+        barRight: barBox.right - parseFloat(barStyle.paddingRight)
       }
     })
     assert.equal(page1.firstTag, 'H1', '比较页的第一块应该是标题')
@@ -433,14 +672,16 @@ test('比较页：标题是标题块，编号与目录来自文档，页眉与�
     assert.equal(page1.numbers[summary], null, '摘要 不应该有编号')
     assert.ok(page1.numbers.includes('1'), `编号 1 没有写进比较页：${page1.numbers}`)
     assert.ok(page1.tocEntries >= 3, `目录条目只有 ${page1.tocEntries} 条`)
-    // The bar's buttons start and end on the paper's text edges.
+    // The comparison's two ends are its own band's, not the prose's column: the
+    // page's rule is that a band's controls start and end on the band, inset by
+    // its padding (`docs/design.md`「文稿页：一张 A4 与三条带」).
     assert.ok(
-      Math.abs(page1.backLeft - page1.proseLeft) <= 5,
-      `返回 与正文左沿差 ${(page1.backLeft - page1.proseLeft).toFixed(1)}px`
+      Math.abs(page1.backLeft - page1.barLeft) <= 1,
+      `返回 左沿 ${page1.backLeft} 与比较条内缩左沿 ${page1.barLeft} 差 ${(page1.backLeft - page1.barLeft).toFixed(1)}px`
     )
     assert.ok(
-      Math.abs(page1.restoreRight - page1.proseRight) <= 5,
-      `恢复此版本 与正文右沿差 ${(page1.restoreRight - page1.proseRight).toFixed(1)}px`
+      Math.abs(page1.restoreRight - page1.barRight) <= 1,
+      `恢复此版本 右沿 ${page1.restoreRight} 与比较条内缩右沿 ${page1.barRight} 差 ${(page1.restoreRight - page1.barRight).toFixed(1)}px`
     )
 
     const compareSpacing = await page.evaluate(() => {

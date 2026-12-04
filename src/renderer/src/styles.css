@@ -8856,9 +8856,9 @@ button.branch-group-head:focus-visible {
 --------------------------------------------------------------------------- */
 
 .manuscript-head {
-  /* The head is asked how much room it has, not the window: with the margin open
-     the column is half the window, and it is the column the head must fit. */
-  container-type: inline-size;
+  /* The head itself is not the container (see `.manuscript-head-row`): the row is
+     what the zoom engine cuts to the paper, so the row is the box the controls
+     are collapsed by. */
   /* The pen's strip is taken on the head as the body takes it, so the head row
      is read against the paper's own box: its side margin and its centring then
      resolve to the prose's column at every width, including the frames in which
@@ -8890,6 +8890,13 @@ button.branch-group-head:focus-visible {
   display: flex;
   align-items: center;
   gap: 12px;
+  /* The row is the measured box: `nav/zoom.ts` cuts it to the paper ∩ the
+     visible slice, so "how much room does the head have" is exactly this row's
+     own width — at a wide pane, at a narrow one, and in the comparison view
+     (where the row is cut to the comparison's paper but the head around it is
+     not). A `@container` on the head would answer a different question there and
+     leave the row's controls overflowing it. */
+  container-type: inline-size;
   /* The paper's own edges and inner margin, so the head, the toolbar, the band
      and the paper share one column. The paper is A4 at every pane width and the
      zoom paints it (`nav/zoom.ts`), so the two numbers come from the zoom when
@@ -8970,7 +8977,10 @@ button.branch-group-head:focus-visible {
      words and an ellipsis — never a fixed slack. The floor keeps a title from
      being squeezed into a box too narrow to read at all. */
   flex: 1 1 auto;
-  min-width: 56px;
+  /* Four characters, and not one less: at the narrowest head the title is the
+     only thing that gives way, and a floor written in `em` follows the title's
+     own size instead of a number that stops matching it. */
+  min-width: 4em;
   margin: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -9015,13 +9025,38 @@ button.branch-group-head:focus-visible {
   display: none;
 }
 
-/* Narrower still: 已保存 becomes the dot. */
-@container (max-width: 430px) {
+/* --- the head row gives way, in this order -------------------------------
+   `docs/design.md`「文稿页：一张 A4 与三条带」: the head is one line at every
+   width, and the four buttons the reader needs to get around (返回、大纲、历史、
+   导出) never fold. What goes first is what can be said another way:
+   1. 已保存 becomes its dot — the state name stays on the element's own hover
+      name (`title` / `aria-label`), and 保存失败 keeps its words and 重试.
+   2. The zoom's − and + fold: the percentage stays, and ⌘= / ⌘- still zoom.
+   3. The title keeps at least four characters and then shows an ellipsis.
+   The container is the row, not the window (`container-type` above): the row is
+   what the zoom engine cuts to the paper's visible slice, so the controls give
+   way to exactly the width they are drawn in. */
+
+/* (1) 已保存 becomes the dot. The room it frees is what (2) and the title need.
+   The breakpoints are the row's own width (the row is the container), which is
+   the paper's width: 455px is where the full row — every control, the words and
+   both zoom steps — stops fitting inside its own 12px insets. */
+@container (max-width: 455px) {
   .manuscript-save:not(.is-failed) .manuscript-save-text {
     display: none;
   }
   .manuscript-save:not(.is-failed) {
     min-width: 0;
+  }
+}
+
+/* (2) The zoom's two steps fold; the percentage — the thing the reader is
+   reading — stays, and the keys are the editor's, not this row's. 400px is the
+   width at which the row still fits once the words are gone; below it the steps
+   are what has to go. */
+@container (max-width: 400px) {
+  .manuscript-head .file-zoom-step {
+    display: none;
   }
 }
 
@@ -9873,30 +9908,44 @@ button.branch-group-head:focus-visible {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  background: var(--margin);
+  /* The same desk the editor's page lies on: the pane's `--paper`, no second
+     tone. A darker band behind the comparison read as a panel of its own, with
+     an edge down each side of a page that is supposed to be the same page. */
+  background: var(--paper);
+  /* The pen's strip is the mount's, not the comparison's. The editor cancels
+     `.manuscript-body`'s padding with a negative margin and puts the strip back
+     *inside* its scroller, so the paper's scroller spans the whole column and the
+     sheet's shadow is never cut. The comparison is the same page read another
+     way, so its scroller has to be the same box: without this it drew a narrower
+     panel (the column less two strips) with a hard edge down each side of the
+     paper. */
+  margin-inline: calc(-1 * var(--note-slot-edge));
   /* The page replaces the editor, so it arrives like a change of content — one
      fade, not a slide: 返回 gives the editor straight back, with no reverse. */
   animation: content-in var(--motion-content) var(--ease-out);
+}
+
+/* The strip the negative margin above gave back, reserved inside the scroller the
+   way `.manuscript-mount .we-scroll` reserves it for the editor. */
+.history-compare .we-scroll {
+  padding-inline: var(--note-slot-edge);
 }
 
 .history-compare-bar {
   display: flex;
   align-items: center;
   gap: 12px;
-  width: min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm));
+  /* 比较条 takes the toolbar's place, so it is the same band: the shared box the
+     zoom engine cuts for the page (paper rect ∩ the scroller's visible slice) and
+     the same inset the head and the toolbar use. 返回 starts 12px inside the
+     paper's left edge and 恢复此版本 ends 12px inside its right edge, which is
+     what one `--we-band-pad` on both sides gives. The stylesheet's own width is
+     the fallback for a comparison drawn before the engine has measured anything
+     (and the box the bar keeps while the page is not on screen). */
+  width: var(--we-band-w, min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)));
   margin: 0 auto;
-  /* The bar's buttons start on the paper's text edge, as the toolbar's do; the
-     margin is read against the bar's own width, exactly as the paper reads it. */
-  padding: 8px
-    clamp(
-      24px,
-      calc(
-        (min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)) - var(--sheet-text, 16cm)) /
-          2
-      ),
-      var(--sheet-margin, 2.5cm)
-    )
-    4px;
+  max-width: none;
+  padding: 8px var(--we-band-pad, 12px) 4px;
 }
 
 .history-back {

@@ -35,6 +35,7 @@
  */
 import type { EditorView } from 'prosemirror-view'
 
+import { SHEET } from '../../pageLayout.ts'
 import { anchorScroll, clampZoom, pinchZoom, zoomIn, zoomOut, type ZoomPoint } from '../../../zoom.ts'
 
 /** The key one manuscript's zoom is remembered under, beside its file's. */
@@ -76,6 +77,17 @@ export interface ManuscriptZoom extends ManuscriptZoomState {
   /** Fits the page to the pane again — `auto`, the state a manuscript opens in. */
   fit(): void
 }
+
+/**
+ * Who places the page's bands, asked by the comparison's own repaint.
+ *
+ * The comparison paints from this module too, but the bands belong to the
+ * editor's engine (`bands()` knows the head, the toolbar and the comparison bar).
+ * When the comparison has just changed the paper's size, the bands have to be
+ * placed *after* that paint, not before it — otherwise they are cut to the rect
+ * the paper had a scale ago.
+ */
+let rebandAfterPaint: (() => void) | null = null
 
 /** `auto`, or a scale the reader set. */
 type Preference = 'auto' | number
@@ -276,6 +288,126 @@ export function resetManuscriptZoomMemory(): void {
  * Wires the open editor's sheet to the channel: the transform, the wheel, the
  * keys, the pane's width and the scroller's bookkeeping. Returns the teardown.
  */
+/**
+ * The same page, read as a comparison.
+ *
+ * 历史比较 is another reading of one manuscript (`docs/design.md`「文稿页」): the
+ * same A4 at the same scale, so the two views are one page with one bookmark
+ * rather than two documents that happen to look alike. The comparison therefore
+ * paints its sheet exactly as the editor does — a wrapper whose box is the scaled
+ * size, `transform: scale()` on the sheet — from the *same* channel, which is why
+ * ⌘= / ⌘- / ⌘0 and the head's −/+ move both (the editor's engine is still attached
+ * underneath; it paints a hidden page, which costs nothing and keeps the two in
+ * step for the moment the reader returns).
+ *
+ * The channel decides the scale; this only knows how to paint one. The editor
+ * publishes `paper`/`pad`/`desk` for the head and the bands, and the comparison
+ * does not: those numbers belong to the sheet the reader is reading, and while
+ * comparing it is this one — `bands()` in the editor's engine measures this
+ * paper's own rect from the DOM rather than trusting a published length.
+ */
+/** The A4 mismatch has been reported; one warn per window is enough. */
+let compareWidthWarned = false
+
+export function attachCompareSheet(input: {
+  key: string
+  scroller: HTMLElement
+  sheet: HTMLElement
+}): () => void {
+  const { scroller, sheet } = input
+  const channel = channelOf(input.key)
+  const wrapper = document.createElement('div')
+  wrapper.className = 'we-zoom'
+  sheet.parentElement?.insertBefore(wrapper, sheet)
+  wrapper.append(sheet)
+  sheet.style.transformOrigin = '0 0'
+
+  function paint(): void {
+    const page = sheet.querySelector<HTMLElement>('.we-page') ?? sheet
+    const paper = page.offsetWidth
+    // The comparison is the same A4 as the editor; if a stylesheet ever gives it
+    // another width, the two views stop being one page. Said once, not once a
+    // frame: a wrong constant is a fact to print, not a reason to spam.
+    const a4 = (SHEET.widthMm / 25.4) * 96
+    if (!compareWidthWarned && paper > 0 && Math.abs(paper - a4) > 1) {
+      compareWidthWarned = true
+      console.warn(`比较页的纸宽 ${paper}px 与 A4 版式宽 ${a4.toFixed(1)}px 不一致（pageLayout.ts）`)
+    }
+    const sheetStyle = getComputedStyle(sheet)
+    const seam = (parseFloat(sheetStyle.paddingLeft) || 0) + (parseFloat(sheetStyle.paddingRight) || 0)
+    const scrollStyle = getComputedStyle(scroller)
+    const inset = (parseFloat(scrollStyle.paddingLeft) || 0) + (parseFloat(scrollStyle.paddingRight) || 0)
+    const available = scroller.clientWidth - inset
+    if (!(paper > 0) || !(available > 0)) return
+    const column = paper + seam
+    const zoom = channel.pref === 'auto' ? fitZoom(available, column) : clampZoom(channel.pref)
+    sheet.style.width = `${column}px`
+    wrapper.style.width = `${column * zoom}px`
+    wrapper.style.height = `${sheet.offsetHeight * zoom}px`
+    // At 100% there is no transform: the printed page is the printed page.
+    sheet.style.transform = zoom === 1 ? '' : `scale(${zoom})`
+    sheet.dataset.compareZoom = String(zoom)
+    // The paper has just moved; the bands are cut to where it is now.
+    rebandAfterPaint?.()
+  }
+
+  /**
+   * The scale's own keys, while the comparison is the visible page.
+   *
+   * The editor's handler stands aside while a comparison covers it (「the keys
+   * belong to what the reader can see, and that is not this sheet」), so the
+   * surface the reader *is* looking at has to answer the same keys itself. Same
+   * three, same channel: ⌘= / ⌘- step, ⌘0 back to the fit.
+   */
+  function onKey(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.isComposing) return
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return
+    if (sheet.offsetParent === null) return
+    const target = event.target
+    if (
+      target instanceof HTMLElement &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+    )
+      return
+    if (event.key === '=' || event.key === '+') {
+      event.preventDefault()
+      commit(channel, zoomIn(channel.value))
+    } else if (event.key === '-' || event.key === '_') {
+      event.preventDefault()
+      commit(channel, zoomOut(channel.value))
+    } else if (event.key === '0') {
+      event.preventDefault()
+      commit(channel, 'auto')
+    }
+  }
+  window.addEventListener('keydown', onKey)
+
+  const sheetObserver = new ResizeObserver(() => paint())
+  sheetObserver.observe(sheet)
+  const scrollerObserver = new ResizeObserver(() => paint())
+  scrollerObserver.observe(scroller)
+  // A listener on the channel the way the page head listens to it: the scale is
+  // the reader's, and every surface showing that manuscript repaints on it.
+  const onChange = (): void => paint()
+  channel.listeners.add(onChange)
+  const unsubscribe = (): void => {
+    channel.listeners.delete(onChange)
+  }
+  paint()
+
+  return () => {
+    unsubscribe()
+    window.removeEventListener('keydown', onKey)
+    sheetObserver.disconnect()
+    scrollerObserver.disconnect()
+    sheet.style.width = ''
+    sheet.style.transform = ''
+    sheet.style.transformOrigin = ''
+    delete sheet.dataset.compareZoom
+    if (wrapper.parentElement) wrapper.replaceWith(sheet)
+  }
+}
+
 export function attachManuscriptZoom(input: {
   key: string
   root: HTMLElement
@@ -315,6 +447,21 @@ export function attachManuscriptZoom(input: {
     const mount = root.parentElement
     const page = mount?.closest<HTMLElement>('.page') ?? null
     return page && page.contains(root) ? page : null
+  }
+
+  /** The head element that reads the zoom's numbers; `.manuscript-head` is it. */
+  function headHost(): HTMLElement | null {
+    return document.querySelector<HTMLElement>('.manuscript-head')
+  }
+
+  /** Paint's geometry onto the head: the scale, the paper, its margin, its desk. */
+  function writeHead(zoom: number): void {
+    const head = headHost()
+    if (!head) return
+    head.style.setProperty('--we-zoom', String(zoom))
+    head.style.setProperty('--we-paper', `${channel.paper}px`)
+    head.style.setProperty('--we-pad', `${channel.pad}px`)
+    head.style.setProperty('--we-desk', `${channel.desk}px`)
   }
 
   /**
@@ -443,6 +590,14 @@ export function attachManuscriptZoom(input: {
     root.style.setProperty('--we-paper', `${channel.paper}px`)
     root.style.setProperty('--we-pad', `${channel.pad}px`)
     root.style.setProperty('--we-desk', `${channel.desk}px`)
+    // The head is a sibling of the editor, not a child, so nothing written on
+    // `root` reaches it. These are *paint's* numbers and they are written here,
+    // in the same paint, for the same reason the paper's transform is: a reader
+    // who changes a column width sees the bands at the new edges immediately,
+    // not one React commit later. (They used to arrive through `zoomStyle` in
+    // `ManuscriptView`, which landed a frame after this function had already
+    // placed the bands — and left the head row 7.8px off until the next paint.)
+    writeHead(zoom)
     // The page's own box carries the same room, so the two things beside the
     // paper that are not the sheet's children — the note launcher and the word
     // count's right end — can end on the paper's right edge (`styles.css`).
@@ -472,7 +627,263 @@ export function attachManuscriptZoom(input: {
     scroller.scrollTop = scroll.y
     scroller.style.scrollBehavior = behavior
     applied = zoom
+    // The bands are the paper cut by the pane: one paint, one cut. The page's
+    // head is React's (`zoomStyle` re-renders it with the new paper and desk), so
+    // its padding arrives a commit later — one placed frame on top of that is
+    // what keeps the head row on the same edge as the toolbar without waiting for
+    // the reader to scroll.
+    bands(true)
+    followAnimations()
     return zoom
+  }
+
+  /**
+   * The one box the page's three bands are cut to.
+   *
+   * 页眉行、工具条、底栏 (`docs/design.md`「文稿页：一张 A4 与三条带」) have three
+   * different parents — the head (not scrolled, padding `--we-desk`), the
+   * scroller (the bar, sticky) and the foot — so a `max-width: 100%` in each
+   * measures three different things and they drift apart the moment a chosen
+   * scale paints the paper wider than the pane. The box they share is the
+   * intersection of the two boxes the reader can see at once: the paper's own
+   * screen rect and the scroller's visible slice. It is written here, once, and
+   * each band reads the two numbers together with its own parent's content edge.
+   *
+   * Screen px, not layout px: the bands hold interface controls, which do not
+   * scale with the paper.
+   */
+  function bands(force: boolean): void {
+    // A vertical scroll fires the same event and moves nothing sideways: the box
+    // is decided by how far the paper has been scrolled *sideways*, and only a
+    // paint (a new scale, a resize, a reflow) can change the rest. So the scroll
+    // path asks one question — has `scrollLeft` moved — and a scroll straight
+    // down ends here, before the first forced layout. A paint always places.
+    // A vertical scroll fires the same event and changes none of this key — the
+    // bands' own boxes, the paper's, the slice's — so a scroll straight down ends
+    // here, before the first forced layout. The key holds the bands' boxes too
+    // because a row can drift while the paper stands still (`bandKey`).
+    if (!force) {
+      const key = bandKey()
+      if (key === lastBandKey) return
+      lastBandKey = key
+    }
+    // Two papers, one reader: the editor's, or the comparison's when the editor
+    // is `hidden` behind it. Whichever is on screen is the paper the bands cut
+    // themselves to — the head row always, plus the toolbar while editing and the
+    // comparison's own bar while comparing.
+    const compare = document.querySelector<HTMLElement>('.history-compare')
+    const editorPaper = sheet.querySelector<HTMLElement>('.we-page') ?? sheet
+    const editorShown = editorPaper.offsetWidth > 0 && editorPaper.getClientRects().length > 0
+    const comparePaper = compare?.querySelector<HTMLElement>('.we-page') ?? null
+    const compareShown = Boolean(comparePaper && comparePaper.offsetWidth > 0 && comparePaper.getClientRects().length > 0)
+    const bandMode = editorShown ? 'editor' : compareShown ? 'compare' : 'none'
+    if (bandMode !== bandsFor) {
+      bandsFor = bandMode
+      lastBandKey = ''
+      // The comparison scrolls its own page: listen once, and let the key above
+      // decide whether a scroll frame has anything to do.
+      const compareScroller = compare?.querySelector<HTMLElement>('.we-scroll') ?? null
+      if (compareScroller && compareScroller !== compareListener) {
+        compareListener?.removeEventListener('scroll', scheduleBands)
+        compareScroller.addEventListener('scroll', scheduleBands, { passive: true })
+        compareListener = compareScroller
+      }
+      // Place the paper that just appeared; the nested call finds the mode
+      // already recorded and goes straight to the geometry.
+      return bands(true)
+    }
+    if (bandMode === 'none') {
+      releaseBands()
+      bandsFor = ''
+      return
+    }
+    const page = bandMode === 'editor' ? editorPaper : comparePaper!
+    const scrollScroller = bandMode === 'editor' ? scroller : (compare!.querySelector<HTMLElement>('.we-scroll') ?? scroller)
+    // 纸不在屏幕上 — the compare view `hidden`s the editor's mount point — has
+    // nothing to follow: its rect is 0×0, and cutting the bands to that folds the
+    // head row into a 24px stack of controls. The sheet's own layout is the answer
+    // then (`docs/design.md`「文稿页」): the inline box goes back to the
+    // stylesheets, and forgetting the scroll key is what makes the first
+    // placement after the reader returns a forced one.
+    if (page.offsetWidth === 0 || page.getClientRects().length === 0) {
+      releaseBands()
+      lastBandKey = ''
+      return
+    }
+    const paper = page.getBoundingClientRect()
+    const scrollRect = scrollScroller.getBoundingClientRect()
+    // The scrollport's own edge, not the scroller's border box: `clientLeft` is
+    // the border, and the visible slice starts inside it.
+    const viewLeft = scrollRect.left + scrollScroller.clientLeft
+    const viewRight = viewLeft + scrollScroller.clientWidth
+    const left = Math.max(paper.left, viewLeft)
+    const right = Math.min(paper.right, viewRight)
+    const width = Math.max(0, right - left)
+    const host = pageHost()
+    host?.style.setProperty('--we-band-w', `${width}px`)
+    // While comparing, the things beside the paper (the pen) end on *this* paper:
+    // the editor's own inset belongs to a hidden page and would leave the pen out
+    // past the comparison's right edge.
+    // Measured against the box the pen is positioned in (`.page`, the whole
+    // column), not against the comparison's scroller: the dock's `right` is
+    // resolved from its containing block, and the comparison's scroller is
+    // narrower than that block — the pen would sit one strip too far left.
+    if (bandMode === 'compare' && host)
+      host.style.setProperty('--we-paper-inset', `${Math.max(0, host.getBoundingClientRect().right - paper.right)}px`)
+
+    /**
+     * One band, moved onto that box.
+     *
+     * Measured and corrected, not derived from the parent's edges: the three
+     * bands have three different containing blocks and three different paddings
+     * between them and the window. One measurement of where a band actually
+     * landed is the same question for all three; the later passes settle the
+     * sub-pixel of a width that re-wrapped a group.
+     */
+    const cut = (element: HTMLElement | null): void => {
+      if (!element) return
+      // The bands' own stylesheets cap themselves to their column, which is the
+      // very measurement that drifted; the shared box replaces it.
+      element.style.maxWidth = 'none'
+      element.style.marginRight = '0px'
+      element.style.width = `${width}px`
+      for (let pass = 0; pass < 3; pass += 1) {
+        const delta = left - element.getBoundingClientRect().left
+        if (Math.abs(delta) < 0.5) break
+        const margin = parseFloat(getComputedStyle(element).marginLeft) || 0
+        element.style.marginLeft = `${margin + delta}px`
+      }
+    }
+
+    lastBandKey = force ? bandKey() : lastBandKey
+    cut(document.querySelector<HTMLElement>('.manuscript-head-row'))
+    if (bandMode === 'compare') cut(compare!.querySelector<HTMLElement>('.history-compare-bar'))
+    else {
+      cut(scroller.querySelector<HTMLElement>('.we-bar'))
+      cut(document.querySelector<HTMLElement>('.we-actions'))
+    }
+  }
+
+  /** Hands every band back to its stylesheet: no inline box, no inline shift. */
+  function releaseBands(): void {
+    for (const element of [
+      document.querySelector<HTMLElement>('.manuscript-head-row'),
+      scroller.querySelector<HTMLElement>('.we-bar'),
+      document.querySelector<HTMLElement>('.we-actions'),
+      document.querySelector<HTMLElement>('.history-compare-bar')
+    ]) {
+      if (!element) continue
+      element.style.removeProperty('width')
+      element.style.removeProperty('max-width')
+      element.style.removeProperty('margin-left')
+      element.style.removeProperty('margin-right')
+    }
+    pageHost()?.style.removeProperty('--we-band-w')
+  }
+
+  /** The geometry the bands were last placed against (`bandKey`). */
+  let lastBandKey = ''
+  /** Which paper the bands were cut to: the editor's, the comparison's, or none. */
+  let bandsFor = ''
+  /** The comparison's scroller, listened to once while it is the visible paper. */
+  let compareListener: HTMLElement | null = null
+
+  /**
+   * Keep placing the bands while the browser is animating the pane.
+   *
+   * A column that hands its width to a neighbour over a transition moves the
+   * paper every frame, and a placement is only true for the frame it measured.
+   * `document.getAnimations()` is the browser's own list of what is still
+   * moving: while it is non-empty the bands are placed each frame, and the loop
+   * ends the moment it empties — the page's geometry, not a guess about timing.
+   */
+  let following = 0
+  function followAnimations(): void {
+    if (following) return
+    following = 1
+    const started = performance.now()
+    /**
+     * Whether this animation can move the paper or a band.
+     *
+     * `document.getAnimations()` lists every animation on the page, including the
+     * spinners and skeletons that run forever; following those would measure the
+     * layout on every frame for as long as the reader leaves them on screen. Only
+     * a target on the way up from `.page` (a rail, a column, a pane — the boxes
+     * whose width or position decides where the paper is) can move a band, and an
+     * animation that never ends is not a layout transition at all.
+     */
+    const movesPaper = (animation: Animation): boolean => {
+      const effect = animation.effect as KeyframeEffect | null
+      const target = effect?.target ?? null
+      if (!target) return false
+      if (effect?.getComputedTiming().iterations === Infinity) return false
+      for (let element: Element | null = target; element; element = element.parentElement) {
+        if (element.classList.contains('page')) return true
+      }
+      return false
+    }
+    const step = (): void => {
+      bands(true)
+      const stillMoving = document
+        .getAnimations()
+        .some((animation) => animation.playState === 'running' && movesPaper(animation))
+      // A cap as well as the list: an animation loop that keeps restarting itself
+      // would otherwise keep this alive, and a second is already more than any
+      // column transition takes.
+      if (stillMoving && performance.now() - started < 1000) {
+        requestAnimationFrame(step)
+        return
+      }
+      following = 0
+    }
+    requestAnimationFrame(step)
+  }
+
+  /** The bands follow a sideways scroll inside one frame, not one event. */
+  let bandFrame = 0
+
+  /**
+   * The geometry the bands were last placed against. Read by the scroll path,
+   * which must do nothing when a scroll went straight down.
+   */
+  function bandKey(): string {
+    const compare = document.querySelector<HTMLElement>('.history-compare')
+    const editorPaper = sheet.querySelector<HTMLElement>('.we-page') ?? sheet
+    const paper = editorPaper.offsetWidth > 0 ? editorPaper : (compare?.querySelector<HTMLElement>('.we-page') ?? null)
+    if (!paper || paper.offsetWidth === 0) return 'none'
+    const box = paper.getBoundingClientRect()
+    const scrollerBox = (paper.closest('.we-scroll') ?? scroller).getBoundingClientRect()
+    const round = (n: number): number => Math.round(n * 2) / 2
+    // The bands themselves are in the key, not only the paper: the head row's own
+    // start moves with its parent's padding (`--we-desk`, which React commits a
+    // frame after the zoom state changes), and a row that drifted is a row that
+    // has to be placed again even though the paper did not move at all.
+    const placed: HTMLElement[] = []
+    const headRow = document.querySelector<HTMLElement>('.manuscript-head-row')
+    if (headRow) placed.push(headRow)
+    const compareBar = document.querySelector<HTMLElement>('.history-compare-bar')
+    if (compare && compareBar) placed.push(compareBar)
+    const placedBoxes = placed.map((element) => {
+      const rect = element.getBoundingClientRect()
+      return `${round(rect.left)},${round(rect.right)}`
+    })
+    return [
+      round(box.left),
+      round(box.right),
+      round(scrollerBox.left),
+      round(scrollerBox.right),
+      scroller.scrollLeft,
+      ...placedBoxes
+    ].join('|')
+  }
+
+  /** The bands follow a sideways scroll inside one frame, not one event. */
+  function scheduleBands(): void {
+    if (bandFrame) return
+    bandFrame = requestAnimationFrame(() => {
+      bandFrame = 0
+      bands(false)
+    })
   }
 
   const engine: Engine = {
@@ -480,6 +891,7 @@ export function attachManuscriptZoom(input: {
     refresh: () => paint(null)
   }
   channel.engine = engine
+  rebandAfterPaint = () => bands(true)
   channel.value = paint(null)
   notify(channel)
   building = false
@@ -536,6 +948,11 @@ export function attachManuscriptZoom(input: {
   // tail; the scaled box follows it, or the page's end would be cut off.
   const sheetObserver = new ResizeObserver(() => {
     wrapper.style.height = `${sheet.offsetHeight * applied}px`
+    // The sheet's box changes when the mount point goes from `hidden` to drawn
+    // (the compare view handing the page back): a size, not a scroll, so the
+    // bands are placed again without waiting for the reader to scroll. While the
+    // page stays hidden this is a no-op inside `bands` itself.
+    bands(true)
   })
   sheetObserver.observe(sheet)
 
@@ -548,12 +965,16 @@ export function attachManuscriptZoom(input: {
 
   scroller.addEventListener('wheel', onWheel, { passive: false })
   window.addEventListener('keydown', onKey)
+  // The paper scrolls under the bands; the bands stay in the visible slice.
+  scroller.addEventListener('scroll', scheduleBands, { passive: true })
 
   return () => {
     scroller.removeEventListener('wheel', onWheel)
     window.removeEventListener('keydown', onKey)
+    scroller.removeEventListener('scroll', scheduleBands)
     sheetObserver.disconnect()
     scrollerObserver.disconnect()
+    if (rebandAfterPaint) rebandAfterPaint = null
     if (channel.engine === engine) {
       channel.engine = null
       channel.paper = 0
@@ -570,7 +991,9 @@ export function attachManuscriptZoom(input: {
     root.style.removeProperty('--we-paper')
     root.style.removeProperty('--we-pad')
     root.style.removeProperty('--we-desk')
+    for (const name of ['--we-zoom', '--we-paper', '--we-pad', '--we-desk']) headHost()?.style.removeProperty(name)
     pageHost()?.style.removeProperty('--we-paper-inset')
+    pageHost()?.style.removeProperty('--we-band-w')
     if (wrapper.parentElement) wrapper.replaceWith(sheet)
   }
 }
