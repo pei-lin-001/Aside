@@ -14,7 +14,13 @@ import {
   splitBlockAs
 } from 'prosemirror-commands'
 import { history, redo, undo } from 'prosemirror-history'
-import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from 'prosemirror-inputrules'
+import {
+  InputRule,
+  inputRules,
+  textblockTypeInputRule,
+  undoInputRule,
+  wrappingInputRule
+} from 'prosemirror-inputrules'
 import { keymap } from 'prosemirror-keymap'
 import type { MarkType, Schema } from 'prosemirror-model'
 import { closeHistory } from 'prosemirror-history'
@@ -139,6 +145,27 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
     return edge === 'start' ? $from.nodeAfter?.type === titleType : $from.nodeBefore?.type === titleType
   }
 
+  /**
+   * The document position just after the title, or `null` when the caret is
+   * not the title's business.
+   *
+   * Two shapes of "on the title": a caret inside it, and a caret in the gap
+   * beside an empty `<h1>` — `gapCursor` puts the caret there when the reader
+   * clicks the blank line, which is also where a brand-new manuscript starts.
+   * Both have to count, or Enter on the empty title line appends a second
+   * `title` block (the document's content match offers `title` first) and the
+   * reader is left with two manuscript names.
+   */
+  function titleEndAt(state: EditorState): number | null {
+    const { $from, empty } = state.selection
+    if (!empty) return null
+    if ($from.depth === 1 && $from.parent.type === titleType) return $from.after($from.depth)
+    if ($from.depth !== 0) return null
+    if ($from.nodeAfter?.type === titleType) return $from.pos + $from.nodeAfter.nodeSize
+    if ($from.nodeBefore?.type === titleType) return $from.pos
+    return null
+  }
+
   return keymap({
     // --- suggestions take priority over the normal editing keys -----------
     Backspace: (state, dispatch, view) => {
@@ -174,10 +201,9 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
       // of splitting the title into two titles. Typing a title and pressing
       // Enter is how anyone writes a document.
       (state, dispatch) => {
-        const { $from } = state.selection
-        if ($from.parent.type.name !== 'title') return false
+        const titleEnd = titleEndAt(state)
+        if (titleEnd === null) return false
         if (!dispatch) return true
-        const titleEnd = $from.after($from.depth)
         const after = state.doc.nodeAt(titleEnd)
         const tr = state.tr
         if (after && after.isTextblock) {
@@ -248,7 +274,12 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
       if (dispatch) dispatch(tr)
       return true
     },
-    'Mod-z': undo,
+    // An input rule that has just fired is undone by `undoInputRule` first: it
+    // inverts the rule's own transform and puts the typed characters back
+    // (`$E=mc^2$`, not `$E=mc^2`), so the reader's ⌘Z returns the text they
+    // typed rather than a document one character short of it. After a caret
+    // move the rule's state is cleared, and ⌘Z is history's.
+    'Mod-z': chainCommands(undoInputRule, undo),
     'Mod-Shift-z': redo,
     'Mod-y': redo,
     // Sink and lift list items.

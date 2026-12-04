@@ -1,1 +1,168 @@
-/* The text group's own styles live here; nothing is styled yet. */
+/* The text group's own styles: the find bar over the sheet, its highlights and
+   the word count under it.
+
+   The bar reuses `.we-menu` (editor.css) for its surface — the same paper, the
+   same shadow, the same radius as every other floating panel in the editor —
+   and only the geometry it is pinned with and its controls are its own. */
+
+.we-find {
+  /* `.we-menu` floats on the body; this one belongs to the editor's own box so
+     it can follow the sheet's right edge when the pane is resized. */
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  /* No scrolling: two rows of controls, never a list. */
+  overflow: visible;
+  padding: 4px;
+}
+
+.we-find[hidden] {
+  display: none;
+}
+
+.we-find-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* `display: flex` above would otherwise beat the `hidden` attribute, and the
+   replacement row would be on screen before ⌥⌘F asks for it. */
+.we-find-row[hidden] {
+  display: none;
+}
+
+/* Two fields of the same width, so the count and the buttons start on one
+   vertical line whether or not the replacement row is shown. */
+.we-find-input {
+  width: 148px;
+  height: var(--ctl-sm);
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-family: var(--ui);
+  font-size: var(--fs-xs);
+  outline: none;
+}
+
+.we-find-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.we-find-input::selection {
+  background: var(--jump-wash);
+}
+
+/* "3/12": tabular digits keep the field's edge still while the reader types. */
+.we-find-count {
+  min-width: 40px;
+  color: var(--ink-3);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.we-find-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+
+.we-find-button:hover:not(:disabled),
+.we-find-button:focus-visible {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.we-find-button:disabled,
+.we-find-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.we-find-button:focus-visible,
+.we-find-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.we-find-button .we-icon {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.we-find-action {
+  height: 24px;
+  flex: 0 0 auto;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--fill-hover);
+  color: var(--ink-2);
+  font: inherit;
+  font-family: var(--ui);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+
+.we-find-action:hover:not(:disabled) {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+/* The matches on the page. The current hit is the deeper tint of the same
+   accent wash the jump animation uses: find is reading, not a branch, so it
+   never borrows the aside's grey-blue. */
+.we-prose .we-find-hit {
+  border-radius: 2px;
+  background: var(--jump-wash);
+}
+
+.we-prose .we-find-current {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+/* --- the word count ------------------------------------------------------ */
+
+/* A status line under the pane, not a chip over the page: it takes its own 24px
+   so it can never sit on a line the reader is reading. The right padding keeps
+   the pen's strip free (`--note-slot`), and the number ends level with the
+   sheet's right edge in a narrow pane. */
+.we-word-count {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 24px;
+  padding: 0 var(--note-slot) 0 24px;
+  color: var(--ink-3);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
