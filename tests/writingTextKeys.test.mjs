@@ -398,6 +398,45 @@ test('typing at the note’s start, and right before its marker, is applied by t
   assert.equal(beforeView.state.doc.child(0).child(1).textContent, '脚注内容', 'the note gained the character')
 })
 
+test('Backspace in an empty note removes it whole, and ⌘Z brings it back', () => {
+  const base = caretIn(stateOf([para('正文提到一句')]), '正文')
+  const withNote = base.apply(insertFootnote(base))
+  const plugin = footnoteKeysPlugin()
+
+  // The insertion left the caret at the note's first position; the note it
+  // made has nothing in it, so one Backspace takes it away like a typo.
+  let created = null
+  withNote.doc.descendants((current, pos) => {
+    if (current.type.name !== 'footnote') return true
+    created = { pos, node: current }
+    return false
+  })
+  assert.ok(created, 'the document has no footnote')
+  const noteText = (state) => {
+    let text = null
+    state.doc.descendants((current) => {
+      if (current.type.name === 'footnote') text = current.textContent
+      return true
+    })
+    return text
+  }
+
+  const state = EditorState.create({ doc: withNote.doc, selection: withNote.selection, plugins: [history()] })
+  const view = viewOf(state)
+  assert.equal(press(plugin, view, 'Backspace'), true, 'Backspace was not claimed')
+  assert.equal(noteText(view.state), null, 'the empty note survived')
+  assert.equal(view.state.doc.child(0).textContent, '正文提到一句', 'the sentence changed')
+  assert.equal(view.state.selection.$from.depth, 1, 'the caret is not back on the sentence')
+
+  // One ⌘Z, and the note the reader did not mean to insert is there again.
+  let undone = null
+  undo(view.state, (transaction) => (undone = transaction))
+  assert.ok(undone, 'undo did nothing')
+  const restored = view.state.apply(undone)
+  assert.equal(noteText(restored), '', '⌘Z did not bring the empty note back')
+  assert.equal(restored.doc.child(0).textContent, '正文提到一句', '⌘Z changed the sentence')
+})
+
 test('deleting the marker takes the note with it, and ⌘Z brings both back', () => {
   const base = caretIn(stateOf([para('正文提到一句')]), '正文')
   const withNote = base.apply(insertFootnote(base, '脚注内容'))

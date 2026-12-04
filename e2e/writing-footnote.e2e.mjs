@@ -545,6 +545,55 @@ test('脚注开头退格不删字，光标出到标记前', { timeout: 90_000 },
   }
 })
 
+test('刚插入的空脚注，一次退格就没了，⌘Z 一次回来', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-footnote-empty-backspace')
+  try {
+    await openManuscript(page)
+    await clickOnWords(page, { selector: '.we-prose p', needle: '第二句' })
+    const before = await documentJson(page)
+
+    await insertRow(page, 'footnote')
+    assert.equal(await page.locator('.footnote-node').count(), 1, '插入后页面上没有脚注')
+    assert.equal(await caretInFootnote(page), true, '插入后光标不在脚注里')
+
+    // The reader inserted it by mistake and has written nothing in it: one
+    // Backspace takes the note away, and the sentence is exactly as it was.
+    await page.keyboard.press('Backspace')
+    await settle(page)
+    assert.equal(await page.locator('.footnote-node').count(), 0, '退格没有删掉空脚注')
+    assert.deepEqual(await documentJson(page), before, '删掉空脚注之后正文和插入前不一样')
+    assert.equal(await caretInFootnote(page), false, '删掉空脚注后光标还在脚注里')
+
+    // One ⌘Z, and the note it made is back — empty, as it was.
+    await page.keyboard.press('Meta+z')
+    await settle(page)
+    assert.equal(await page.locator('.footnote-node').count(), 1, '一次撤销没有把空脚注带回来')
+    assert.equal(noteText(await footnoteOf(page)), '', '撤销回来的脚注里有字')
+
+    // Deleted again, the caret stays where the marker was: what the reader
+    // types next joins the sentence at that point.
+    const box = await page.evaluate(() => {
+      const rect = document.querySelector('.footnote-node')?.getBoundingClientRect()
+      return rect ? { x: Math.round(rect.left + 1), y: Math.round(rect.top + rect.height / 2) } : null
+    })
+    assert.ok(box, '撤销之后页面上没有脚注')
+    await page.mouse.click(box.x, box.y)
+    await settle(page)
+    assert.equal(await caretInFootnote(page), true, '点在空脚注上没有把光标放进去')
+    await page.keyboard.press('Backspace')
+    await settle(page)
+    assert.equal(await page.locator('.footnote-node').count(), 0, '第二次退格没有删掉空脚注')
+
+    await page.keyboard.type('字')
+    await settle(page)
+    const block = blockWith(await documentJson(page), '长段落')
+    assert.equal(block.content[0].text, LONG.replace('第二句', '字第二句'), '退格后打的字没有落在标记原位')
+  } catch (error) {
+    console.log(await app.screenshot('writing-footnote-empty-backspace-fail'))
+    throw error
+  }
+})
+
 test('导出的 Word 里脚注是真正的 footnote', { timeout: 120_000 }, async (t) => {
   const document = documentWithNote()
   document.doc.content[1].content[1].content[0].content[0].text = '导出的注文一句'

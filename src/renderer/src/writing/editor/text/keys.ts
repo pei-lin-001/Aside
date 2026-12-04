@@ -14,7 +14,7 @@
 import { closeHistory } from 'prosemirror-history'
 import { InputRule, inputRules } from 'prosemirror-inputrules'
 import { keymap } from 'prosemirror-keymap'
-import type { Schema } from 'prosemirror-model'
+import type { Node as PMNode, Schema } from 'prosemirror-model'
 import { Plugin, TextSelection, type EditorState } from 'prosemirror-state'
 import { liftListItem, sinkListItem } from 'prosemirror-schema-list'
 import type { EditorView } from 'prosemirror-view'
@@ -124,6 +124,24 @@ export function noteStartAt(state: EditorState): number | null {
   if ($from.index(noteDepth) !== 0) return null
   if ($from.parentOffset !== 0) return null
   return $from.before(noteDepth)
+}
+
+/**
+ * Whether a note has nothing written in it yet.
+ *
+ * Such a note is one the reader inserted by mistake, and it has nothing to
+ * lose: Backspace at its start removes it whole. A note with words in it is
+ * prose, and Backspace there only steps out of it.
+ */
+function emptyNote(node: PMNode): boolean {
+  if (node.textContent !== '') return false
+  let hasObject = false
+  node.descendants((child) => {
+    if (hasObject) return false
+    if (child.isLeaf && !child.isText) hasObject = true
+    return true
+  })
+  return !hasObject
 }
 
 /**
@@ -316,8 +334,9 @@ export function footnoteKeysPlugin(): Plugin {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
         // ← one position into the note, and Backspace at its start: both are
         // positions the browser would move the caret out of, and both mean
-        // something else to the reader. Backspace deletes nothing — the note's
-        // marker is not the character before the caret.
+        // something else to the reader. Backspace at a note with words in it
+        // deletes nothing — the marker is not the character before the caret;
+        // at an empty one it removes the note the reader did not mean to insert.
         if (event.key === 'ArrowLeft') {
           // At the note's very start, ← steps out to the sentence before it —
           // the note's marker is what lies to its left.
@@ -337,6 +356,14 @@ export function footnoteKeysPlugin(): Plugin {
           const note = noteStartAt(view.state)
           if (note === null) return false
           event.preventDefault()
+          const node = view.state.doc.nodeAt(note)
+          if (node && emptyNote(node)) {
+            // One step the reader can undo, not one merged with the insertion a
+            // moment ago: ⌘Z has to bring the note back.
+            const transaction = closeHistory(view.state.tr.delete(note, note + node.nodeSize))
+            view.dispatch(transaction.setSelection(TextSelection.near(transaction.doc.resolve(note))))
+            return true
+          }
           view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(note))))
           return true
         }
