@@ -799,11 +799,10 @@ export function ManuscriptView({
           <button
             type="button"
             ref={historyTrigger}
-            className="btn btn-secondary manuscript-history"
+            className="btn btn-quiet manuscript-history"
             aria-haspopup="menu"
             aria-expanded={historyOpen}
             aria-label="历史"
-            title="历史"
             data-name="历史"
             disabled={status !== 'ready' && status !== 'invalid'}
             onClick={() => {
@@ -825,11 +824,10 @@ export function ManuscriptView({
           <button
             type="button"
             ref={menuTrigger}
-            className="btn btn-secondary manuscript-export"
+            className="btn btn-quiet manuscript-export"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-label="导出"
-            title="导出"
             data-name="导出"
             disabled={status !== 'ready' && status !== 'invalid'}
             onClick={() => {

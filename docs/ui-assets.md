@@ -255,7 +255,7 @@
 工具条的「表格」（今天收在「插入」菜单的第一组里，也仍可自己在工具条上占一行）不再固定插一张 3×3，这一轮是表格自己的三处界面：
 
 - **尺寸选择器**（`.we-table-picker`，`data-landmark="popover"`）：8×8 的方格，每格 15px、间距 2px、2px 圆角、边 `--rule`；悬停到第 r 行第 c 列时，前 r 行前 c 列填 `--accent-wash`、边 `--accent` 50%，紧挨指针那一行一列 75%；网格下方只有一行数字 `r × c`（`--ink-3`、`--fs-2xs`、tabular-nums、居中）。面板是 `--paper-raise` + `--shadow-pop` + `--r-md`，内距 8/8/6，与浮层一族同一个盒。位置交给 `editor/floating.ts`：挂在打开它的那个控件下方（左沿对齐、间距 6px）——「表格」自己一行时是那一行，它在「插入」菜单里时是那个「插入」按钮，因为菜单会在按下之后关掉；下方放不下翻到上方，不越过工具条的上沿和窗格；两个控件都不在屏幕上（折进 `更多`、工具条还没排版）时挂在光标那一行。`e2e/writing-table.e2e.mjs` 量了左沿与控件相等（±2px）、上沿在控件下沿之下 6px（±2px）。键盘：方向键移格、Enter 插入、Esc 关闭；按下格子在 `mousedown` 上生效，编辑器选区不动。
-- **列宽拖柄**（`.we-table-grip`，`data-landmark="we-table-col-grip"`）：每一格右沿一条 11px 宽的透明条，跨在列边界上（`transform: translateX(50%)`），`cursor: col-resize`；悬停时中间一条 2px 的 `--accent` 竖线（55%）。它落在单元格内部，所以拖动本身仍由 prosemirror-tables 做：拖动中那一列有 2px `--accent`（65%）的 `.column-resize-handle`，被拖的格子加 5% 强调色底（`column-resize-dragging`）。松开后，这一帧画出来的**每一列**宽度（px，取整）写进各单元格的 `colwidth`，合并格写成它跨过的各列宽度数组——从此这张表不随窗格宽度变化，Word 里也是这样；没拖过的表照旧由浏览器按内容排。写之前总宽超过纸上文字列时，各列先按测量宽度等比收回（`widths.ts` 的 `clampColumnWidths`）。这一笔与拖动本身是同一个撤销步：一次 ⌘Z 把列宽和 `colwidth` 一起收回。
+- **列宽拖柄**（`.we-table-grip`，`data-landmark="we-table-col-grip"`）：每一格右沿一条 11px 宽的透明条，跨在列边界上（`transform: translateX(50%)`），`cursor: col-resize`；悬停时中间一条 2px 的 `--accent` 竖线（55%）。它落在单元格内部，所以拖动本身仍由 prosemirror-tables 做：拖动中那一列有 2px `--accent`（65%）的 `.column-resize-handle`，被拖的格子加 5% 强调色底（`column-resize-dragging`）。松开后，这一帧画出来的**每一列**宽度（px，取整）写进各单元格的 `colwidth`，合并格写成它跨过的各列宽度数组——从此这张表不随窗格宽度变化，Word 里也是这样；没拖过的表照旧由浏览器按内容排。写之前总宽超过纸上文字列时，各列先按测量宽度等比收回（`widths.ts` 的 `clampColumnWidths`）。纸面按适应宽度缩放时（`nav/zoom.ts` 把纸面画成 `transform: scale()`，版式不动），拖动中的指针位移按这个比例折算成版式 px，所以列的边仍然跟着指针走，写进 `colwidth` 的也是版式 px。这一笔与拖动本身是同一个撤销步：一次 ⌘Z 把列宽和 `colwidth` 一起收回。
 - **表格边上的两个「+」**（`.we-table-add`，`data-landmark="we-table-add"`）：光标进入表格右沿或下沿 26px 内时出现一个 20px 圆钮，`--paper-raise` 底、`--rule-2` 1px 描边、`--shadow-pop`、`--ink-2` 的 `+`，悬停换成 `--accent-wash` 底 / `--accent-ink`；右下角两者都够近时取更近的一边。它浮在编辑器自己的一层（`.we-table-add-layer`，`position: absolute; inset: 0; pointer-events: none`，按钮自己 `auto`），因为表格块的横向滚动会裁掉伸出表格的东西；层在工具条的 3 之下，所以「+」滚到工具条底下时让位。
 - **三线表与编辑态网格**（`table/table.css`，覆盖 `editor.css` 的同名规则）：表顶、表底 1.5px `--ink`，表头下 1px `--ink`，没有竖线；编辑时每格再画 1px 虚线（`--ink` 13%）的网格、空单元格保持一行高（`min-height: 1.45em`），所以空表也看得出几行几列。这些线只在屏幕上：导出读文档，纸上是三线。
 - **整行整列**：表格左沿或上沿 9px 内按下，选中整行 / 整列（prosemirror-tables 的单元格选区，选中格的淡色底是 `editor.css` 既有的 `.selectedCell::after`）。这要求单元格是定位祖先，`.we-prose th, .we-prose td` 加了 `position: relative`。
@@ -280,7 +280,7 @@
 
 ## 七之十、写作工具条（2026-12-04）
 
-工具条改成分组的一行，从左到右七组：`样式 | 加粗 斜体 上标 下标 | 对齐菜单 + 首行缩进 | 缩进 ± | 列表 / 引文 | 插入菜单 | 建议模式 / 审阅`（`writing/editor/formatBar.ts` → `createFormatBar`）。原来各占一颗按钮的九种插入收进「插入」菜单，行上只留一个加号。
+工具条改成分组的一行，分成左右两段（`writing/editor/formatBar.ts` → `createFormatBar`）：左段是格式，`样式 | 加粗 斜体 上标 下标 | 对齐菜单 + 首行缩进 | 缩进 ± | 列表 / 引文 | 插入菜单`，后面跟着 `更多`（只在有分组折进去时出现）；右段只有 `建议模式 / 审阅`。原来各占一颗按钮的九种插入收进「插入」菜单，行上只留一个加号。两段之间至少留 8px，左段贴纸的左边内缩、右段贴右边内缩，与页眉行同一组数字（七之十四）。
 
 - **样式**（`.we-bar-style-button`）：按钮上写的是光标所在块的样式（`正文` / `标题 1–3`，标题行上写 `标题`），宽度固定，所以在正文与标题 3 之间来回时不会推挤右边的按钮。菜单（`.we-menu-style`）是四个级别、`文稿标题`（只在光标落在第一块时出现）、`编号`（只在标题上出现，勾选项，按下不关菜单）。
 - **加粗 / 斜体 / 上标 / 下标**：前两个永远在行上；上下标是同一组的尾，先从右边折走。
@@ -288,9 +288,9 @@
 - **缩进 ±**：一步两个汉字宽，段落与标题里可用；到 0 或 4 那一端按钮画成不可用，而不是按下没反应。
 - **列表 / 引文**：`无序列表`、`有序列表`、`引文块` 三颗一组。
 - **插入菜单**（`.we-bar-insert`，加号图标；菜单 `.we-menu-insert`，`data-landmark="popover"`，挂在 `body` 上，右边缘对齐按钮、往下长，放不下翻到上方）：九行，顺序是 `图片 / 表格 / 公式 / 行内公式 / 脚注`，一条分隔线，然后 `引用文献 / 交叉引用 / 目录 / 分页符`——前五种往文字里放东西，后四种指向别处。每一行带稳定钩子 `data-insert="<action>"`（`image / table / formula / formula-inline / footnote / cite / cross-ref / toc / page-break`），因为菜单行可见的文字是它的名字，两行可能共用一个词（`公式` 与 `行内公式`）。不可用的行是 `button.disabled`，不另设类名：标题行上 `脚注 / 引用文献 / 交叉引用 / 公式`（标题里只放字，不放对象，与编辑器 `INLINE_ACTIONS` 同一条规则）；没有文献库时 `引用文献`（`canCite`）；文档里已经有一个目录时 `目录`（`hasToc`）。
-- **建议模式 / 审阅**：两颗开关，排在最后；`审阅` 的计数徽标与另外两处建议数同源，0 条时按钮不可用。
+- **建议模式 / 审阅**：两颗开关，在右段（`.we-bar-right`，`margin-left: auto`），右沿就是纸的右沿减 `--we-band-pad`；`审阅` 的计数徽标与另外两处建议数同源，0 条时按钮不可用。它们是模式开关不是格式操作，也永远不折：一个只能从「更多」里点到的模式，读者不会知道它开着。
 
-收起：一行永远不换行，放不下的分组从右往左整组进 `更多`，走的顺序是 `列表 → 缩进 → 上下标 → 表格 → 建议模式/审阅 → 对齐 → 插入`（`nav/fold.ts` 的 `FOLD_ORDER`，插入最后才走）。`更多`（`.we-menu-more`）把折起来的分组摊平成原名行，前面有分组名 `样式 / 格式 / 对齐 / 缩进 / 插入 / 表格`；插入菜单折进去时是九行同名的行，不是一层子菜单——菜单不能再开菜单。
+收起：一行永远不换行，右段永远在行上，左段放不下的分组从右往左整组进 `更多`，走的顺序是 `列表 → 缩进 → 上下标 → 表格 → 对齐 → 插入`（`nav/fold.ts` 的 `FOLD_ORDER`，插入最后才走）。`更多`（`.we-menu-more`）把折起来的分组摊平成原名行，前面有分组名 `样式 / 格式 / 对齐 / 缩进 / 插入 / 表格`；插入菜单折进去时是九行同名的行，不是一层子菜单——菜单不能再开菜单。
 
 地标：工具条本身是 `data-landmark="toolbar"`；四个浮层（样式、对齐、插入、更多）都是 `data-landmark="popover"`，各自是 `.we-menu-style`、`.we-menu-align`、`.we-menu-insert`、`.we-menu-more`。审阅面板是 `.we-menu-review`（`role="dialog"`），没有地标。
 
@@ -302,7 +302,7 @@
 
 - **画大，不重排**：缩放是 `transform: scale()` 加在 `.we-sheet` 上（`writing/editor/nav/zoom.ts`），外面套一层 `.we-zoom` 盒子，宽高写成缩放后的尺寸。纸面的布局宽度、字号和文字列都不变，所以分页断点、光标落点（`posAtCoords`）、拖选范围在 150% / 67% 下都和不缩放时一样；只是画得更大或更小。100% 时没有 transform。
 - **两档状态：适应宽度 / 一个数**：纸宽是 A4（210mm，分页组定的，导出器印的也是这一页），窄窗格放不下整张纸，所以默认状态是 `auto` —— 整列（纸 + 两侧桌面）按 `min(1, 窗格 ÷ 列宽)` 画到窗格里。`⌘=` / `⌘-` / 页头 `+` `−` / 捏合都把它变成一个数，此后不再跟窗格走；`⌘0` 回到 `auto`。从 `auto` 按 `⌘=` 是「屏幕上的下一档」（适应在 70% 时按一档到 80%，不是 125%）。用 `scrollMemory.ts` 的 `rememberZoom` / `recallZoom` 按文稿记；`auto` 不记（下次打开还是适应它当时的窗格）。
-- **三条带共用纸的左右边**：页眉行（`styles.css` 的 `.manuscript-head-row`）、工具条（`.we-bar`，覆盖写在本组 `nav/nav.css`）、选择行（`.we-actions`）的宽都是纸在屏幕上的实际宽度，不是窗格的宽度。三个数由缩放写成自定义属性：`--we-paper`（纸画出来的宽 = 794 × 生效缩放）、`--we-pad`（纸画出来的内边距）、`--we-desk`（纸两侧剩下的桌面宽，页眉用它让出笔的竖条）。实测 1280 / 900 / 右栏开关 / 最窄窗格五档下三条边与纸的差都 ≤ 0.01px，滚动区 `scrollWidth == clientWidth`（不横向滚、不裁）。工具条的内边距仍由 `editor.css` 的 clamp 给（下限 24px）：控件是界面自己的尺寸不随纸缩，若把纸的缩放内边距也写进去，1280 下 66px 会吃掉 552px 纸带的四分之一，把本该在行上的分组折进「更多」。
+- **三条带共用纸的左右边**：页眉行（`styles.css` 的 `.manuscript-head-row`）、工具条（`.we-bar`，覆盖写在本组 `nav/nav.css`）、选择行（`.we-actions`）的宽都是纸在屏幕上的实际宽度，不是窗格的宽度。三个数由缩放写成自定义属性：`--we-paper`（纸画出来的宽 = 794 × 生效缩放）、`--we-pad`（纸画出来的内边距）、`--we-desk`（纸两侧剩下的桌面宽，页眉用它让出笔的竖条）。实测 1280 / 900 / 右栏开关 / 最窄窗格五档下三条边与纸的差都 ≤ 0.01px，滚动区 `scrollWidth == clientWidth`（不横向滚、不裁）。工具条又在这条外沿之内统一内缩 `--we-band-pad`（12px，屏幕 px，不随纸缩），页眉行读同一个变量（见七之十四）。
 - **数值缩放超出窗格时**：三条带加 `max-width: 100%`，所以纸画到 150% 时带子停在窗格内、控件不会跑到窗口外；纸本身仍按 `--we-paper` 向右溢出并可横向滚到，工具条用 `left: 0` 贴住窗格不随纸滑走。`auto` 下纸永远在窗格里，这条不会生效。
 - **页头的百分比**：`auto` 时是适应出来的值，用控件自己的 `--ink-3`；变成数之后（`data-mode="number"`）深一档到 `--ink-2`，不再加字解释状态。
 - **居中与横向滚动**：`.we-zoom` 的 `margin-inline: auto`。缩小时盒子比窗格窄，纸面居中；放大超过窗格时 auto 边距归零，纸面左沿停在能被滚到的位置，多出来的宽度向右溢出，滚动区出现横向滚动。工具条是纸面的带，横向滚动时用 `left: 0` 贴在窗格上，不随纸滑走。
@@ -326,19 +326,35 @@
 
 地标：`we-outline`（region）、`we-outline-row`（row），都在 `src/shared/debug.ts` 的 `LANDMARKS` 里。
 
+调试：`pnpm dbg goto 「manuscript:<文稿>」 --state overlay:outline` 点页头的「大纲」按钮，等 `[data-landmark="we-outline"]`——常驻与浮层两种形态都算到达（判据是树在不在，不是 `data-mode`）。没有标题的文稿（种子里的「未命名文稿」「实验记录」）按钮是禁用的，`goto` 直接报这个事实；导览把这一格记成 unreachable 并写明原因。导览格是 `matrix.mjs` 的 `PLACE_STATES.manuscript.overlays`（`overlay-outline`），它按地标对账（`LANDMARK_OVERLAYS`），因为常驻形态在静止时就在屏幕上，不写进 `snapshot.overlays`。
+
 调试与场景：`e2e/writing-nav.e2e.mjs` 两组——「长文的树与标题数相同，点第 4 章跳过去并把光标放在标题末尾」（1900 宽：树行数 = 标题数、编号与纸面 `data-number` 一致、同级的行共左沿与编号右沿、右沿 ≤ 纸面左沿、上沿在工具条下、真实点击第 4 章后该标题落在视口上部四分之一内、光标在标题末尾、亮着的行是点的行、滚动 2600px 后高亮跟着走、离开再回来开关记得）；「1280 下不占位，点开关是浮层，点条目、点外面、Esc 都收起」（宽度 200、左沿 = 窗格 + 8、不压右栏与工具条、点条目跳转并收起、点纸面收起、Esc 收起、变宽自动收起且不改开关、再回来常驻的大纲跟着开关回来）。截图 `/tmp/aside-e2e/shots/nav-outline-resident-{light,dark}.png`（1900 常驻，当前节在第 4 章）、`nav-outline-overlay-{light,dark}.png`（1280 浮层打开）。
 
 ## 七之十三、写作右键菜单（2026-12-04）
 
 正文上按右键，菜单在指针处出现（`writing/editor/nav/contextMenu.ts`；行与位置的算术在 `nav/menu.ts`）。盒子就是工具条各菜单的那一只：`.we-menu` + `--paper-raise` / `--shadow-pop` / `--r-md`，`position: fixed` 挂在 `body` 上，地标 `data-landmark="we-context-menu"`；`.we-menu-context` 只加最小宽度（176px），高亮是 `.we-menu-item.is-active`（与悬停同一个底色），不可用的行 `button.disabled` + `--ink-3`。
 
-- **组与分隔线**：先 `剪切 ⌘X / 复制 ⌘C / 粘贴 ⌘V / 粘贴为纯文本 ⇧⌘V`，之后是 `ctx.contextMenuAt(pos, target)` 返回的各组（图片、表格、列表……），组间一条分隔线。空组整组消失，也不留它前面的线；没有选区时 `剪切` / `复制` 不可用。有非空选区时末组是 `改写`（id `selection-rewrite`，前面一条分隔线），调 `ctx.selectionAction('rewrite')`，打开与浮钮「改写」同一个请求行；没有选区时这一组不出。
+- **组与分隔线**：先 `剪切 ⌘X / 复制 ⌘C / 粘贴 ⌘V / 粘贴为纯文本 ⇧⌘V`，之后是 `ctx.contextMenuAt(pos, target)` 返回的各组（图片、表格、列表……），组间一条分隔线。空组整组消失，也不留它前面的线；没有选区时 `剪切` / `复制` 不可用。选区是**非空的文本选区**（`TextSelection`）时末组是 `改写`（id `selection-rewrite`，前面一条分隔线），调 `ctx.selectionAction('rewrite')`，打开与浮钮「改写」同一个请求行；没有选区、或者选中的是一个节点（图片、表格这种 `NodeSelection`）时这一组不出——`改写` 要的是一段文字，节点没有可改写的段落，而 `剪切` / `复制` 仍然可用（它们要的就是这个节点）。
 - **位置**：指针右下、间距 2px、距窗格边 8px；下方放不下翻到上方，右边放不下向左收，不越过滚动窗格（`placeMenuAt`；`e2e/writing-nav.e2e.mjs` 量了贴底翻上与四边不出界）。
 - **键盘**：面板自己拿焦点，↑/↓ 在可用行之间走（跳过不可用的行，首尾相接），Enter 执行，Esc / Tab 关闭并把焦点交回正文；外面按下、滚动、窗口失焦、改窗口大小也关闭（交回焦点只在前两种键盘关闭时做）。
 - **右键的落点**：按在选区外先把光标放到点击处；按在图片上选中 figure（`NodeSelection`），图片组的行由此而来。
 - **粘贴**：`复制` / `剪切` 用 `document.execCommand('copy'/'cut')`，走 ProseMirror 自己的 copy/cut。`粘贴` 不能用 `execCommand('paste')`（这个渲染器返回 false），改为 `navigator.clipboard.read()` 读出的 text/html、text/plain 装进 `DataTransfer`，在 `view.dom` 上派发一个**应用合成的** `ClipboardEvent('paste')`，进入文本组同一个 `transformPastedHTML` / `handlePaste`；图片作为 `File` 交给同一条路。`粘贴为纯文本` 用 `readText()` + 文本组的 `plainTextTransaction`。剪贴板为空或读取被拒时该行什么都不写，不弹错。
 
 截图：`/tmp/aside-e2e/shots/nav-menu-body-{light,dark}.png`、`nav-menu-selection-{light,dark}.png`（`ASIDE_NAV_SHOTS=1`）。测试：`tests/writing/writingNavMenu.test.mjs`（组装、禁用、空组、翻转与收边），`e2e/writing-nav.e2e.mjs`（真实右键、↓ Enter 把选区复制进系统剪贴板、无选区时没有「改写」、有选区时末组「改写」打开请求行、图片/表格组、贴底翻转、滚动关闭、菜单粘贴与 ⌘V 的产出对比、纯文本粘贴）。
+
+## 七之十四、页眉与底栏对齐（2026-12-04）
+
+纸面上下的两条带（页眉行、工具条）与底部一行（字数 + 笔记浮钮）改成一组几何：两条带同一水平内缩，页眉两端与工具条两段对齐，底部一行整行落在纸内。
+
+- **`--we-band-pad`（12px）**：两条带共用的水平内边距，写在 `nav/nav.css` 的 `.we-bar` 上，页眉行读同一个变量（`styles.css` 的 `.manuscript-head-row` 写 `padding-inline: var(--we-band-pad, 12px)`）。是屏幕 px 的界面间距，不随纸缩放；两条带的外沿仍是纸的左右沿。
+- **工具条两段**（`.we-bar-left` / `.we-bar-right`）：左段是格式组加 `更多`，右段只有 `建议模式 / 审阅`（`margin-left: auto`，`padding-left: 8px`）。右段永不折叠。`更多` 现在站在左段末尾（原来在整行末尾）。
+- **量到的边**（`e2e/writing.e2e.mjs` 的「共边」场景，1900 / 1280+右栏 / 900+右栏 / 900 无右栏）：页眉第一个控件左沿 = 工具条左段第一个控件左沿，页眉最后一个控件右沿 = 工具条右段右沿，两个都 ≤ 1px；且都内缩于纸的左右沿（是内缩，不是外沿重合）。实测 1280+右栏：纸 294.2–845.8，页眉 306.2 / 833.8，工具条 306.2 / 833.8；900+右栏：纸 76.4–623.6，页眉 88.4 / 611.6，工具条 88.4 / 611.6；1900：纸 563.2–1356.9，页眉 575.2 / 1344.8，工具条 575.2 / 1344.8。
+- **页头图标按钮同一个形态**：`.manuscript-back`、缩放 `−`/`+`、大纲、历史、导出都是 28×28、`--r-sm` 圆角，静止无底色无边框，悬停 `--fill-hover`，打开或按下用 `--fill-active`（大纲的 `aria-pressed`、历史与导出的 `aria-expanded`）；不可用 0.4 透明度。`历史` / `导出` 在任何宽度下都只有图标，名字走 `data-name` 悬停名（不再有原生 `title`），`.manuscript-act-label` 一律不显示——原来 620px 以上会显示「历史」「导出」两个字并把按钮画成带底色的胶囊。
+- **标题占满剩余宽度**：`.manuscript-head-title` 是 `flex: 1 1 auto; min-width: 56px`，页眉里唯一有弹性的东西，所以 1900 宽时标题不再在还有空位时被截断，只有真放不下才出省略号。
+- **底部一行**：字数（`.we-word-count`）与笔记浮钮（`.note-dock`）同一条线。字数右沿 = 浮钮左沿 − 8px，浮钮右沿 = 纸的右沿（±1），浮钮的脚是页面底边、与字数中线对齐；底部这一行不越出纸的左右沿。两个位置都从 `--we-paper-inset`（纸右沿到滚动区右沿的距离，`nav/zoom.ts` 写到 `.page` 上）算出来，`--note-slot` 不再是这一行的依据。
+- **只改写作页**：浮钮的定位规则是 `.page:has(> .manuscript-body) .note-dock:not(.is-free)`，其它页面（对话、文件、文献库）仍用 `--note-dock-inset` 的竖条；浮钮被拖成自由位置（`.is-free`）时不受这条影响，仍由 `placeLauncher` 放在窗口边缘。
+
+调试与场景：`e2e/writing.e2e.mjs` 的「文稿页眉、工具条、纸面共用一条边」在三档宽度和四次视图切换后逐项断言上面这些边、页头四个按钮的 28×28 / 无底色 / 无边框、以及底部一行的 8px 间距与中线；`pnpm dbg run -` 用 `geom`/`eval` 量同一组数字。截图 `/tmp/aside-e2e/shots/polish-{1900,1280-convo,900-convo,900}-{light,dark}.png`（四种宽度 × 浅/深）、`polish-hover-history-light.png`（悬停）、`polish-outline-pressed-light.png`（大纲按下 + 浮层）。
 
 ## 八、样张与截图
 

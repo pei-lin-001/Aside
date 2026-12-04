@@ -28,8 +28,12 @@ import { indentStep, inListItem } from '../../src/renderer/src/writing/editor/na
  * it 500. Seven groups — 样式 84, 加粗 斜体 104, 对齐 31, 缩进 57, 列表 引文 83,
  * 插入 31, 建议模式 审阅 57 — and six boundaries of 2px margin, 2px gap and 6px
  * of padding plus hairline (`nav/nav.css`).
+ *
+ * Only the left segment is this file's subject: 建议模式 / 审阅 are the row's
+ * right segment and are never folded (`formatBar.ts`), so they are not a part
+ * here and their width is not in `TOTAL`.
  */
-const TOTAL = 476
+const TOTAL = 476 - 57
 
 /**
  * The parts that may leave, in row order, with what each one saves the row.
@@ -46,9 +50,7 @@ const PARTS = [
   { id: 'indent', width: 52 + 10 },
   // 无序 / 有序 / 引文.
   { id: 'list', width: 78 + 10 },
-  { id: 'insert', width: 26 + 10 },
-  // 建议模式 / 审阅 — the row's last group, so no boundary behind it.
-  { id: 'suggest', width: 52 }
+  { id: 'insert', width: 26 + 10 }
 ]
 /** The 更多 button, and the boundary it stands in. */
 const MORE = 26 + 2 + 4
@@ -88,35 +90,28 @@ test('at 900 the row still fits, and the first parts to leave are the design’s
   // A 900 window also leaves 500px (the left column is folded there by default).
   assert.deepEqual(fold(500), [], '900 宽的默认档也放得下整行')
   // With the left column unfolded by hand the same window leaves 280px, and
-  // that is the case the fold order exists for: 第 5 组 → 第 4 组 → 上下标.
-  assert.deepEqual(fold(460), ['list'], '先折的是第 5 组（列表 / 引文）')
-  assert.deepEqual(fold(380), ['list', 'indent'], '其次第 4 组（缩进）')
+  // that is the case the fold order exists for: 第 5 组 → 第 4 组 → 上下标,
+  // 对齐, then 插入.
+  assert.deepEqual(fold(400), ['list'], '先折的是第 5 组（列表 / 引文）')
+  assert.deepEqual(fold(360), ['list', 'indent'], '其次是第 4 组（缩进）')
   assert.deepEqual(
     fold(300),
-    ['list', 'indent', 'mark-sub', 'mark-sup', 'suggest'],
-    '再折第 2 组的上下标，然后才是 建议模式/审阅'
+    ['list', 'indent', 'mark-sub'],
+    '再折第 2 组的上下标'
   )
   // 对齐 and 插入 are still on the row at that width.
-  assert.deepEqual(rowIds(300), ['align', 'insert'])
+  assert.deepEqual(rowIds(300), ['mark-sup', 'align', 'insert'])
 })
 
 test('at 600 the row keeps the insertions and drops the rest, without overflowing', () => {
   const available = 280
-  assert.deepEqual(fold(available), ['list', 'indent', 'mark-sub', 'mark-sup', 'suggest'])
+  assert.deepEqual(fold(available), ['list', 'indent', 'mark-sub'])
   assert.ok(rowWidth(available) <= available, `折完还占 ${rowWidth(available)}，放不进 ${available}`)
   // No real window is narrower than 900, but the order still holds if one were:
   // 对齐 goes before 插入, and 插入 goes last of all.
-  assert.deepEqual(fold(240), ['list', 'indent', 'mark-sub', 'mark-sup', 'suggest', 'align'])
-  assert.deepEqual(fold(200), [
-    'list',
-    'indent',
-    'mark-sub',
-    'mark-sup',
-    'suggest',
-    'align',
-    'insert'
-  ])
-  assert.equal(fold(120).length, 7, '没有可折的了，答案不再变短')
+  assert.deepEqual(fold(240), ['list', 'indent', 'mark-sub', 'mark-sup', 'align'])
+  assert.deepEqual(fold(200), ['list', 'indent', 'mark-sub', 'mark-sup', 'align', 'insert'])
+  assert.equal(fold(120).length, 6, '没有可折的了，答案不再变短')
   assert.deepEqual(rowIds(120), [], '样式和加粗斜体永远在行上')
 })
 
@@ -131,8 +126,7 @@ test('the table strip is context: it leaves last, and only when it is there', ()
     'indent',
     'mark-sub',
     'mark-sup',
-    'table',
-    'suggest'
+    'table'
   ])
   // A row that never had a strip never loses one.
   assert.equal(fold(300).includes('table'), false)
@@ -141,17 +135,16 @@ test('the table strip is context: it leaves last, and only when it is there', ()
 test('the order never reaches 样式 or 加粗 斜体, and 插入 goes last of all', () => {
   assert.deepEqual(
     FOLD_ORDER,
-    ['list', 'indent', 'mark-sub', 'mark-sup', 'table', 'suggest', 'align', 'insert'],
-    '折叠顺序：第 5 组 → 第 4 组 → 第 2 组的上下标 → 建议模式/审阅 → 对齐 → 插入'
+    ['list', 'indent', 'mark-sub', 'mark-sup', 'table', 'align', 'insert'],
+    '折叠顺序：第 5 组 → 第 4 组 → 第 2 组的上下标 → 对齐 → 插入'
   )
-  assert.deepEqual(fold(0).slice().sort(), [
+  assert.deepEqual(fold(0).filter((id) => id !== 'table').sort(), [
     'align',
     'indent',
     'insert',
     'list',
     'mark-sub',
-    'mark-sup',
-    'suggest'
+    'mark-sup'
   ])
   for (const id of ['style', 'mark-bold', 'mark-italic']) {
     assert.equal(fold(0).includes(id), false, `${id} 不该被折起`)

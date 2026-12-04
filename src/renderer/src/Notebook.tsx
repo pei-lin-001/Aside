@@ -1408,7 +1408,13 @@ export function Notebook() {
         style={
           free
             ? { left: free.x, top: free.y }
-            : { bottom: `calc(${composerHeight}px + var(--note-dock-gap))` }
+            : // A page that is a sheet has no composer: its bottom row is the
+              // count and the pen, and the pen's place in it is the row's own
+              // (`styles.css`, the writing page's dock). Every other page keeps
+              // the gap above its composer.
+              viewKind === 'manuscript'
+              ? undefined
+              : { bottom: `calc(${composerHeight}px + var(--note-dock-gap))` }
         }
       >
         <button

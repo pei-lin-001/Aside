@@ -49,6 +49,42 @@
   max-width: 100%;
 }
 
+/* --- one band, two segments ---------------------------------------------
+   The bar's left segment starts where the head's first control does; its right
+   segment (建议模式 / 审阅) ends where the head's last control does. The two
+   edges are the same number in both bands — `--we-band-pad` — so the page's
+   chrome reads as one frame around the paper instead of two rows that happen to
+   be centred on it. */
+.we-bar {
+  /* The two bands' shared horizontal inset, in screen px: it is interface
+     spacing, not the printed margin, so it does not scale with the paper. The
+     head reads the same variable (`styles.css`). */
+  --we-band-pad: 12px;
+  justify-content: space-between;
+  padding-inline: var(--we-band-pad);
+}
+
+.we-bar-left {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  /* 更多 stands at this segment's end, past the group it folds. */
+  gap: 0;
+}
+
+/* The mode switches, flush with the paper's right edge. Never folded, so they
+   are never behind 更多: a mode the reader can only reach through a menu is a
+   mode they do not know is on. The padding is the gap the two segments keep
+   between them, so the row never runs its two halves together. */
+.we-bar-right {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-left: 8px;
+}
+
 /* The selection band's row is `styles.css`'s and reads the same two numbers
    there, so this file has nothing to add for it. */
 
@@ -77,6 +113,25 @@
 .we-bar .we-bar-group + .we-bar-group {
   margin-left: 2px;
   padding-left: 5px;
+}
+
+/* The groups live inside the left segment now, so the first one starts the
+   segment instead of leading with a separator margin. */
+.we-bar-left > .we-bar-group:first-child,
+.we-bar-left > .we-table-bar:first-child {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+/* 更多 sits at the left segment's end, after whatever it holds. */
+.we-bar-left > .we-bar-more {
+  margin-left: 2px;
+  padding-left: 5px;
+  border-left: 1px solid var(--hair);
+}
+.we-bar-left > .we-bar-more[hidden] {
+  display: none;
 }
 
 /* The 插入 menu and the 对齐 menu are the app's menu box; their rows are one

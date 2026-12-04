@@ -156,8 +156,14 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  height: 24px;
-  padding: 0 var(--note-slot) 0 24px;
+  /* The row is as tall as the note launcher that stands at its right end, so the
+     number and the pen share one centre line. */
+  height: var(--note-dock-size);
+  /* The count ends where the page's bottom row ends: its right edge is the
+     paper's own (`--we-paper-inset`, written by `nav/zoom.ts`), and what is kept
+     free past it is the pen's width plus one 8px step, so the pen stands beside
+     the number in the same line rather than on top of it. */
+  padding: 0 calc(var(--we-paper-inset, var(--note-slot)) + var(--note-dock-size) + 8px) 0 24px;
   color: var(--ink-3);
   font-family: var(--ui);
   font-size: var(--fs-2xs);

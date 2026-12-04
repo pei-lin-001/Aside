@@ -11,8 +11,14 @@
  * order, and the two the audit asked for (插入 and 对齐) are last, so a row that
  * is merely narrow (500px of room, which is what a 900 or 1280 window leaves)
  * keeps all of them. Below that — a 900 window with the left column unfolded by
- * hand, 280px of room — the row would overflow instead, so the order continues:
- * 建议模式/审阅, then 对齐, then 插入, the most used of the three.
+ * hand, 280px of room — the order continues: 对齐, then 插入, the most used of
+ * the two.
+ *
+ * 建议模式 / 审阅 and 更多 are not in this file's answer at all: they are the
+ * row's right segment (`formatBar.ts`), the mode switches and the menu that holds
+ * whatever left. The right segment never folds — a mode the reader can only reach
+ * through a menu is a mode they do not know is on — and it is the thing the
+ * head's last control lines up with.
  *
  * The numbers are widths the bar measured, not the ones written here: `total`
  * is the row with every part on it, `more` is what the 更多 button costs once
@@ -21,16 +27,7 @@
  */
 
 /** The parts of the row that may leave, in the order they leave it. */
-export const FOLD_ORDER = [
-  'list',
-  'indent',
-  'mark-sub',
-  'mark-sup',
-  'table',
-  'suggest',
-  'align',
-  'insert'
-] as const
+export const FOLD_ORDER = ['list', 'indent', 'mark-sub', 'mark-sup', 'table', 'align', 'insert'] as const
 
 export type FoldId = (typeof FOLD_ORDER)[number]
 
@@ -42,7 +39,6 @@ export const ROW_ORDER: readonly FoldId[] = [
   'indent',
   'list',
   'insert',
-  'suggest',
   'table'
 ]
 

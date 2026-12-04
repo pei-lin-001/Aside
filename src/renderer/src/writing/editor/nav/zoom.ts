@@ -300,6 +300,39 @@ export function attachManuscriptZoom(input: {
   sheet.style.transformOrigin = '0 0'
 
   /** The numbers one paint needs, read from the boxes themselves. */
+  /**
+   * The page's own box, which is what the things beside the paper read.
+   *
+   * The note launcher and the word count's right end are siblings of the sheet,
+   * not children of it, so the custom properties the sheet's root carries never
+   * reach them. They are also not only the writing page's: the pen is the
+   * notebook's, drawn on every page. So this writes the numbers on the one
+   * box that belongs to this view (`.page` holding `.manuscript-mount`), and the
+   * stylesheet only reads them under that page's own selector — every other page
+   * keeps the placement it had.
+   */
+  function pageHost(): HTMLElement | null {
+    const mount = root.parentElement
+    const page = mount?.closest<HTMLElement>('.page') ?? null
+    return page && page.contains(root) ? page : null
+  }
+
+  /**
+   * The room between the painted paper's right edge and the scroller's right
+   * edge, in screen px, written where the two things beside the paper can read
+   * it (`--we-paper-inset`).
+   */
+  function paperInset(): void {
+    const host = pageHost()
+    if (!host) return
+    const scrollBox = scroller.getBoundingClientRect()
+    const painted = sheet.getBoundingClientRect()
+    const paperBox =
+      sheet.querySelector<HTMLElement>('.we-page')?.getBoundingClientRect() ?? painted
+    const inset = Math.max(0, scrollBox.right - paperBox.right)
+    host.style.setProperty('--we-paper-inset', `${inset}px`)
+  }
+
   function measure(): {
     paper: number
     pad: number
@@ -410,6 +443,10 @@ export function attachManuscriptZoom(input: {
     root.style.setProperty('--we-paper', `${channel.paper}px`)
     root.style.setProperty('--we-pad', `${channel.pad}px`)
     root.style.setProperty('--we-desk', `${channel.desk}px`)
+    // The page's own box carries the same room, so the two things beside the
+    // paper that are not the sheet's children — the note launcher and the word
+    // count's right end — can end on the paper's right edge (`styles.css`).
+    paperInset()
 
     // Where the sheet now is inside the scrollable content, and where the eye
     // has to be for the page to have the same point under it. `anchorScroll`
@@ -533,6 +570,7 @@ export function attachManuscriptZoom(input: {
     root.style.removeProperty('--we-paper')
     root.style.removeProperty('--we-pad')
     root.style.removeProperty('--we-desk')
+    pageHost()?.style.removeProperty('--we-paper-inset')
     if (wrapper.parentElement) wrapper.replaceWith(sheet)
   }
 }

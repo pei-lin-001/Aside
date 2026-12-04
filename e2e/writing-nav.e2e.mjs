@@ -718,6 +718,9 @@ test('右键菜单：图片选中并给出图片组，表格给出表格组，�
     assert.deepEqual(imageRows.slice(0, 4), ['剪切', '复制', '粘贴', '粘贴为纯文本'])
     assert.ok(imageRows.includes('替换图片'), `图片组没有出现在菜单里：${imageRows.join(' / ')}`)
     assert.ok(imageRows.includes('删除'), `图片组没有出现在菜单里：${imageRows.join(' / ')}`)
+    // 改写 asks for a new version of a *passage*: pressing a picture is a node
+    // selection, so there is nothing to rewrite and the row must not be offered.
+    assert.ok(!imageRows.includes('改写'), `右键图片的菜单里出现了「改写」：${imageRows.join(' / ')}`)
     await page.keyboard.press('Escape')
     await page.waitForFunction(
       () => document.querySelector('[data-landmark="we-context-menu"]')?.hidden !== false,
@@ -2123,6 +2126,64 @@ test('大纲：1280 下不占位，点开关是浮层，点条目、点外面、
     console.log(await app.screenshot('writing-nav-outline-overlay-fail'))
     console.log(app.consoleLines.join('\n'))
     throw error
+  }
+})
+
+test('纸面上下两条带的截图：四种宽度 × 浅/深，另加悬停与按下各一张', { timeout: 240_000, skip: !SHOTS }, async (t) => {
+  const dir = '/tmp/aside-e2e/shots'
+  await mkdir(dir, { recursive: true })
+  // 1900 (a resident outline's desk), 1280 and 900 with the right pane open,
+  // 900 without it: the four widths the polish list measures its edges at.
+  const sizes = [
+    { name: 'polish-1900', width: 1900, height: 1000, convo: true },
+    { name: 'polish-1280-convo', width: 1280, height: 900, convo: true },
+    { name: 'polish-900-convo', width: 900, height: 900, convo: true },
+    { name: 'polish-900', width: 900, height: 900, convo: false }
+  ]
+  for (const theme of ['light', 'dark']) {
+    const { page } = await boot(t, `writing-polish-shots-${theme}`, {
+      theme,
+      seed: async ({ root }) => writeManuscript(root, '长文', LONG)
+    })
+    for (const size of sizes) {
+      await page.setViewportSize({ width: size.width, height: size.height })
+      await page.waitForFunction((next) => window.innerWidth === next, size.width, { timeout: 10000 })
+      await openManuscript(page, '长文')
+      if (size.convo) {
+        await page.waitForSelector('.margin', { timeout: 5000 })
+      } else {
+        await act(page, 'click:right-pane control=关闭对话')
+        await page.waitForFunction(() => !document.querySelector('.margin'), undefined, {
+          timeout: 5000
+        })
+      }
+      // The outline is the head's switch, and at 1900 the reader's own choice
+      // puts the tree beside the paper — the band the shots are about is the one
+      // it must not disturb.
+      if (size.width >= 1900) await pressOutlineSwitch(page)
+      await page.mouse.move(size.width / 2, size.height - 40)
+      await settle(page)
+      await page.evaluate(() => document.getAnimations().forEach((animation) => animation.finish()))
+      await page.screenshot({ path: join(dir, `${size.name}-${theme}.png`), animations: 'disabled' })
+      if (size.width === 1900) await pressOutlineSwitch(page)
+    }
+
+    if (theme !== 'light') continue
+    // Two states, not two widths: a head button under the pointer, and the
+    // outline switch held down (its pressed tone).
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 1280, undefined, { timeout: 10000 })
+    await openManuscript(page, '长文')
+    const history = await boxOf(page, '.manuscript-history')
+    await page.mouse.move(history.left + history.width / 2, history.top + history.height / 2)
+    await settle(page)
+    await page.evaluate(() => document.getAnimations().forEach((animation) => animation.finish()))
+    await page.screenshot({ path: join(dir, 'polish-hover-history-light.png'), animations: 'disabled' })
+    await page.mouse.move(640, 700)
+    await pressOutlineSwitch(page)
+    await settle(page)
+    await page.screenshot({ path: join(dir, 'polish-outline-pressed-light.png'), animations: 'disabled' })
+    await pressOutlineSwitch(page)
   }
 })
 

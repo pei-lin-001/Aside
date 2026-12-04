@@ -6811,6 +6811,19 @@ button.branch-group-head:focus-visible {
   pointer-events: none;
 }
 
+/* On the writing page the pen ends on the paper's own right edge instead of the
+   pane's strip: the page's bottom row is one line — the count, then the pen — and
+   nothing on it runs past the paper (`--we-paper-inset` is the room between the
+   paper's right edge and the scroller's, written by `nav/zoom.ts`). Every other
+   page keeps the strip above: the pen is the notebook's, not the page's. */
+.page:has(> .manuscript-body) .note-dock:not(.is-free) {
+  right: var(--we-paper-inset, var(--note-dock-inset));
+  /* The bottom row of the page is `--note-dock-size` tall (`text/text.css`), so
+     the pen stands in that row rather than above it: its centre is the count's
+     centre, and its foot is the page's. */
+  bottom: 0;
+}
+
 /* Once the pen has a place of its own it belongs to the window, not the pane. */
 .note-dock.is-free {
   position: fixed;
@@ -8892,32 +8905,71 @@ button.branch-group-head:focus-visible {
      paper fits, and the column once it does not: every control stays reachable,
      and in `auto` (the fit) the two are the same number anyway. */
   max-width: 100%;
-  padding-inline: var(--we-pad, var(--sheet-pad, var(--sheet-margin, 2.5cm)));
+  /* One inset for the page's two bands: the head row and the toolbar's two
+     segments (`nav/nav.css`, `--we-band-pad`). It is interface spacing in screen
+     px, not the printed margin, so it does not scale with the paper — the head's
+     first control starts on the toolbar's first control, and its last ends where
+     the toolbar's right segment ends. The row's outer edges are still the
+     paper's, which is what the width above says. */
+  padding-inline: var(--we-band-pad, 12px);
   margin-inline: auto;
   -webkit-app-region: no-drag;
 }
 
-/* The way back to the list: one chevron, no label. */
-.manuscript-back {
+/* The head's icon buttons are one shape: 28×28, one radius, no fill and no
+   border at rest, `--fill-hover` under the pointer, and one pressed tone for a
+   control that is open or on (the outline's `aria-pressed`, the history panel's
+   `aria-expanded`). The way back, the zoom's two steps, the outline, 历史 and
+   导出 are all of them — a row of controls that only differ by what they do,
+   not by how they are drawn. */
+.manuscript-back,
+.manuscript-head .file-zoom-step,
+.manuscript-head .manuscript-outline,
+.manuscript-head .manuscript-history,
+.manuscript-head .manuscript-export {
   flex: 0 0 auto;
-  display: grid;
+  display: inline-grid;
   place-items: center;
-  width: var(--ctl-sm);
-  height: var(--ctl-sm);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
   border-radius: var(--r-sm);
+  background: none;
   color: var(--ink-3);
   transition: background var(--motion-instant) var(--ease-out),
     color var(--motion-instant) var(--ease-out);
 }
-.manuscript-back:hover {
+
+.manuscript-back:hover,
+.manuscript-head .file-zoom-step:hover:not(:disabled),
+.manuscript-head .manuscript-outline:hover:not(:disabled),
+.manuscript-head .manuscript-history:hover:not(:disabled),
+.manuscript-head .manuscript-export:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.manuscript-head .manuscript-outline[aria-pressed='true'],
+.manuscript-head .manuscript-history[aria-expanded='true'],
+.manuscript-head .manuscript-export[aria-expanded='true'] {
   background: var(--fill-active);
   color: var(--ink);
 }
 
+.manuscript-back:disabled,
+.manuscript-head .manuscript-outline:disabled,
+.manuscript-head .manuscript-history:disabled,
+.manuscript-head .manuscript-export:disabled {
+  opacity: 0.4;
+}
+
 .manuscript-head-title {
-  flex: 1;
-  /* Never narrower than three characters: a title squeezed to an ellipsis in a
-     one-character box says nothing, so the row gives up the other labels first. */
+  /* The title takes every pixel the controls beside it do not: it is the row's
+     only elastic thing, so the room it is given is what decides between its own
+     words and an ellipsis — never a fixed slack. The floor keeps a title from
+     being squeezed into a box too narrow to read at all. */
+  flex: 1 1 auto;
   min-width: 56px;
   margin: 0;
   overflow: hidden;
@@ -8955,19 +9007,12 @@ button.branch-group-head:focus-visible {
   color: var(--danger);
 }
 
-/* Narrow head: the two menus keep their glyph, lose their word. The label is a
-   span so it can leave while the icon stays, and `aria-label`/`title` already
-   carry the name. */
-@container (max-width: 620px) {
-  .manuscript-act-label {
-    display: none;
-  }
-  .manuscript-history,
-  .manuscript-export {
-    width: var(--ctl);
-    padding: 0;
-    justify-content: center;
-  }
+/* 历史 and 导出 are glyphs at every width, with their names in the hover name
+   (`data-name`): a head of six buttons reads as one row of controls rather than
+   two chips beside four icons, and the word costs the title room at exactly the
+   widths where the title needs it. */
+.manuscript-act-label {
+  display: none;
 }
 
 /* Narrower still: 已保存 becomes the dot. */

@@ -183,37 +183,37 @@ test('几何：工具条、页眉、纸面同一条左沿；900 宽页眉收成�
     await openManuscript(page)
 
     const edges = await page.evaluate(() => {
-      const contentLeft = (selector) => {
+      const box = (selector) => {
         const el = document.querySelector(selector)
-        if (!el) return null
-        const box = el.getBoundingClientRect()
-        const style = getComputedStyle(el)
-        return (
-          box.left +
-          parseFloat(style.paddingLeft || '0') +
-          parseFloat(style.borderLeftWidth || '0')
-        )
+        return el ? el.getBoundingClientRect() : null
       }
-      const prose = document.querySelector('.we-prose')
+      const bar = box('.we-bar')
+      const firstGroup = box('.we-bar-left > .we-bar-group')
+      const paper = box('.we-page')
       return {
-        prose: prose.getBoundingClientRect().left,
-        bar: contentLeft('.we-bar'),
-        head: contentLeft('.manuscript-back'),
-        paper: document.querySelector('.we-page').getBoundingClientRect().left,
-        column: document.querySelector('.manuscript-body').getBoundingClientRect().right
+        bar: bar?.left ?? null,
+        first: firstGroup?.left ?? null,
+        head: box('.manuscript-back')?.left ?? null,
+        paper: paper?.left ?? null,
+        column: box('.manuscript-body')?.right ?? null
       }
     })
-    // One left edge: the prose's text, the toolbar's first group and the head's
-    // back chevron all start on the same column.
-    for (const [name, value] of [
-      ['工具条', edges.bar],
-      ['页眉', edges.head]
-    ]) {
-      assert.ok(
-        Math.abs(value - edges.prose) <= 2,
-        `${name}与正文左沿差 ${(value - edges.prose).toFixed(1)}px`
-      )
-    }
+    // One inset on both bands: the head's back chevron and the toolbar's first
+    // control start on the same column, and both sit inside the paper's left
+    // edge — the bands are the paper's width, inset by the interface's own 12px,
+    // not by the printed margin (`--we-band-pad`, docs/ui-assets.md 七之十四).
+    assert.ok(
+      Math.abs(edges.bar - edges.paper) <= 1,
+      `工具条外沿与纸面左沿差 ${(edges.bar - edges.paper).toFixed(1)}px`
+    )
+    assert.ok(
+      Math.abs(edges.head - edges.first) <= 1,
+      `页眉与工具条的第一个控件左沿差 ${(edges.head - edges.first).toFixed(1)}px`
+    )
+    assert.ok(
+      edges.first - edges.paper >= 8,
+      `工具条的第一个控件没有内缩，离纸沿只有 ${(edges.first - edges.paper).toFixed(1)}px`
+    )
 
     await atWidth(app, 900)
     const narrow = await page.evaluate(() => {

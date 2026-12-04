@@ -228,12 +228,17 @@ export function createContextMenu(ctx: ExtensionContext): ContextMenu {
   function show(view: EditorView, event: MouseEvent, pos: number): void {
     close()
     const target = event.target instanceof HTMLElement ? event.target : null
-    const hasSelection = !view.state.selection.empty
+    // A range of words, not merely a non-empty selection: pressing a picture or
+    // a table selects a node, and 改写 has no passage to rewrite there. 复制/剪切
+    // still apply — the node itself is what they would carry.
+    const selection = view.state.selection
+    const hasSelection = !selection.empty
+    const hasText = selection instanceof TextSelection && hasSelection
     const entries = buildMenuEntries({
       hasSelection,
       actions,
       groups: ctx.contextMenuAt(pos, target ?? view.dom),
-      selection: hasSelection ? selectionRows() : undefined
+      selection: hasText ? selectionRows() : undefined
     })
     fill(entries)
     // The height of a previous menu must not decide this one's placement.

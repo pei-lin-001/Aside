@@ -239,9 +239,6 @@ const PART_HEADING: Record<FoldId, string> = {
   indent: '缩进',
   list: '格式',
   insert: '插入',
-  // 建议模式 and 审阅 name themselves; a heading over two rows that say what
-  // they are would only repeat them.
-  suggest: '',
   table: '表格'
 }
 
@@ -735,17 +732,18 @@ export function createFormatBar(options: BarOptions): FormatBar {
   moreWrap.hidden = true
   moreWrap.append(moreButton)
 
-  root.append(
-    styleGroup,
-    markGroup,
-    alignGroup,
-    indentGroup,
-    blockGroup,
-    insertGroup,
-    tailGroup,
-    strip,
-    moreWrap
-  )
+  // The row is two segments: the formatting controls on the left, where the row
+  // begins, and the mode switches (建议模式 / 审阅) on the right, flush with the
+  // paper's right edge. Modes are not formatting — Pages keeps them in their own
+  // place too — and it is the right segment that lets the head's last control
+  // and the bar's last control end on one edge (see `nav/nav.css`).
+  const leftSegment = document.createElement('div')
+  leftSegment.className = 'we-bar-left'
+  leftSegment.append(styleGroup, markGroup, alignGroup, indentGroup, blockGroup, insertGroup, strip, moreWrap)
+  const rightSegment = document.createElement('div')
+  rightSegment.className = 'we-bar-right'
+  rightSegment.append(tailGroup)
+  root.append(leftSegment, rightSegment)
 
   const morePanel = attachPanel(moreMenu, () => moreButton.getBoundingClientRect(), () => ({
     bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
@@ -810,8 +808,6 @@ export function createFormatBar(options: BarOptions): FormatBar {
             runAction(item.action)
           })
         )
-      case 'suggest':
-        return [moreRowFor(suggestButton), moreRowFor(reviewButton)]
       case 'table':
         return stripButtons.map((element) => moreRowFor(element))
     }
@@ -1141,7 +1137,6 @@ export function createFormatBar(options: BarOptions): FormatBar {
     indent: [indentGroup],
     list: [blockGroup],
     insert: [insertGroup],
-    suggest: [tailGroup],
     table: [strip]
   }
   let fitting = false
@@ -1163,14 +1158,22 @@ export function createFormatBar(options: BarOptions): FormatBar {
       moreWrap.hidden = false
       const barStyle = getComputedStyle(root)
       // The fractional width: `clientWidth` rounds down, and half a pixel of
-      // rounding is what decides whether the last part still fits.
+      // rounding is what decides whether the last part still fits. The right
+      // segment is never folded, so its width is spent before anything is
+      // measured against the row, together with the gap the two segments keep.
       const available =
-        root.getBoundingClientRect().width - parseFloat(barStyle.paddingLeft) - parseFloat(barStyle.paddingRight)
+        root.getBoundingClientRect().width -
+        parseFloat(barStyle.paddingLeft) -
+        parseFloat(barStyle.paddingRight) -
+        rightSegment.getBoundingClientRect().width -
+        parseFloat(getComputedStyle(rightSegment).paddingLeft || '0')
       // `gap` is one more space between groups, on top of each group's separator
       // margin: measuring the boxes alone leaves the row short.
       const gap = parseFloat(barStyle.columnGap || '0') || 0
       const stripVisible = strip.classList.contains('is-visible')
-      const rowGroups = [styleGroup, markGroup, alignGroup, indentGroup, blockGroup, insertGroup, tailGroup]
+      // Only the left segment folds: 建议模式 / 审阅 are the reader's mode
+      // switches, always reachable, never behind 更多.
+      const rowGroups = [styleGroup, markGroup, alignGroup, indentGroup, blockGroup, insertGroup]
       const items = stripVisible ? [...rowGroups, strip] : rowGroups
       // The row as it stands: from the first control's left edge to the last
       // one's right edge. Measured rather than added up, so the separators are
