@@ -26,12 +26,7 @@ import { cellAround, CellSelection, findTable, TableView } from 'prosemirror-tab
 
 import type { ExtensionContext } from '../extensions.ts'
 import { appendColumnAtEnd, appendRowAtEnd } from './edits.ts'
-import {
-  clampColumnWidths,
-  declaredColumnWidths,
-  renderedColumnWidths,
-  setColumnWidths
-} from './widths.ts'
+import { clampColumnWidths, renderedColumnWidths, setColumnWidths } from './widths.ts'
 
 /**
  * The table as `TableView` draws it, with the landmark the harness and the
@@ -47,8 +42,23 @@ export class ManuscriptTableView extends TableView {
   }
 }
 
-/** A drag on a grip is in flight: the next document change is its width. */
+/**
+ * The drag in flight, if there is one.
+ *
+ * `resizing` says a grip was pressed; `dragged` is the table it belongs to and
+ * `draggedBefore` the widths that table had before the drag, so a press that
+ * moved nothing is not mistaken for a drag (a click on the boundary is not an
+ * edit the author made).
+ */
 let resizing = false
+let dragged: HTMLTableElement | null = null
+let draggedBefore: number[] = []
+
+function endDrag(): void {
+  resizing = false
+  dragged = null
+  draggedBefore = []
+}
 
 /** How close to an edge a press counts as being on the edge itself. */
 const EDGE = 9
@@ -176,8 +186,19 @@ export function tableChromePlugin(ctx: ExtensionContext): Plugin {
             // into whatever edit came before it — sealing here starts its group.
             view.dispatch(closeHistory(view.state.tr))
             resizing = true
+            dragged = target.closest('table')
+            draggedBefore = dragged ? renderedColumnWidths(dragged) : []
           }
           return edgeSelection(view, event as MouseEvent)
+        },
+        mouseup: () => {
+          // The drag's own width write is dispatched by a listener on the window,
+          // which this handler cannot order against: a microtask here runs before
+          // it. A task of its own runs after both, so a press that moved no
+          // boundary leaves nothing behind for the next document change to
+          // mistake for a drag.
+          setTimeout(endDrag, 0)
+          return false
         }
       }
     },
@@ -192,7 +213,7 @@ export function tableChromePlugin(ctx: ExtensionContext): Plugin {
       /** The table the pointer is at the edge of, and which of its edges. */
       let near: { table: HTMLTableElement; kind: 'row' | 'col' } | null = null
       let frame = 0
-      let pinFrame = 0
+      let widthFrame = 0
 
       function tablesOf(): HTMLTableElement[] {
         return [...ctx.root.querySelectorAll<HTMLTableElement>('table[data-landmark="we-table"]')]
@@ -288,39 +309,56 @@ export function tableChromePlugin(ctx: ExtensionContext): Plugin {
         hide()
       }
 
-      /**
-       * Keeps the table a drag just widened inside the measure.
-       *
-       * A drag writes the width of one column, and the browser then lays the
-       * others out from the sheet, which can add up to more than the text column:
-       * the table block scrolls sideways and the right-hand column leaves the
-       * paper. The widths on screen are the only ones that exist at that moment,
-       * so they are measured and pinned to the measure — every column, once, as
-       * part of the drag's own undo step.
-       */
-      function pinToMeasure(): void {
+      /** The text column of the sheet, in pixels. */
+      function measureOf(): number {
         const page = ctx.root.querySelector<HTMLElement>('.we-page')
-        if (!page) return
+        if (!page) return 0
         const style = getComputedStyle(page)
-        const measure =
-          page.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
-        if (!(measure > 0)) return
-        for (const table of tablesOf()) {
-          const rect = table.getBoundingClientRect()
-          if (rect.width <= measure + 1) continue
-          const rendered = renderedColumnWidths(table)
-          if (rendered.length < 2) continue
-          const hit = view.posAtCoords({ left: rect.left + 2, top: rect.top + 2 })
-          const found = hit ? findTable(view.state.doc.resolve(hit.pos)) : null
-          if (!found) continue
-          // A column the drag wrote keeps the width it was dragged to; the others
-          // only have the squeezed width the overflow left them with.
-          const declared = declaredColumnWidths(found.node)
-          const wanted = rendered.map((width, column) => declared[column] ?? width)
-          const transaction = setColumnWidths(view.state, found.pos, clampColumnWidths(wanted, measure))
-          if (transaction) view.dispatch(transaction)
-          return
-        }
+        return page.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+      }
+
+      /**
+       * Writes the widths a drag left on screen into the document — every column.
+       *
+       * `columnResizing` writes the one width that was dragged and leaves the
+       * others to the browser's own layout, so a table is drawn with some columns
+       * declared and some not, and the export then has to guess what the rest
+       * were. Measuring all of them once, at the end of the drag, freezes what the
+       * author saw: from here the table keeps these widths (Word's tables behave
+       * the same way) and the page prints the proportions that are on screen.
+       *
+       * A drag can push the table past the measure — dragging one column wider
+       * squeezes the others but does not make room — so the measured widths go
+       * through the cap first, exactly as they did when only the overflow was
+       * pinned.
+       *
+       * Runs a frame after the drag's own transaction, so the browser has laid the
+       * new widths out; measuring inside `update` would read the drag's preview.
+       * The write is marked as part of that transaction below, so the reader's one
+       * undo takes the whole drag back.
+       */
+      function declareWidths(table: HTMLTableElement, before: readonly number[]): void {
+        if (!table.isConnected) return
+        const rendered = renderedColumnWidths(table)
+        if (!rendered.length) return
+        // A press that moved no boundary wrote nothing worth writing down.
+        if (rendered.length === before.length && rendered.every((width, column) => width === before[column])) return
+        const rect = table.getBoundingClientRect()
+        const hit = view.posAtCoords({ left: rect.left + 2, top: rect.top + 2 })
+        const found = hit ? findTable(view.state.doc.resolve(hit.pos)) : null
+        if (!found) return
+        const measure = measureOf()
+        const widths = measure > 0 ? clampColumnWidths(rendered, measure) : rendered
+        const transaction = setColumnWidths(view.state, found.pos, widths)
+        if (!transaction) return
+        // This write belongs to the drag that produced it. History groups changes
+        // by the ranges they touch, and the drag wrote every row of one column —
+        // a table-wide write starts somewhere else and would become an undo of its
+        // own, so the reader's one ⌘Z would stop with the table half declared.
+        // Marking the transaction as part of that dispatch is what the editor's
+        // own `appendTransaction` does; nothing but the history plugin reads it.
+        transaction.setMeta('appendedTransaction', view.state.tr)
+        view.dispatch(transaction)
       }
 
       addRowButton.addEventListener('click', () => run(appendRowAtEnd))
@@ -335,19 +373,23 @@ export function tableChromePlugin(ctx: ExtensionContext): Plugin {
           // The table may have moved or grown under the pointer: keep the plus
           // sign against the edge it is drawn at.
           if (near) place()
-          if (!resizing || current.state.doc === previous.doc) return
-          resizing = false
+          if (current.state.doc === previous.doc) return
+          if (!resizing) return
+          const table = dragged
+          const before = draggedBefore
+          endDrag()
+          if (!table) return
           // After the frame the browser has laid the new widths out: measuring
           // inside the update would read the drag's own preview, not the table.
-          if (pinFrame) cancelAnimationFrame(pinFrame)
-          pinFrame = requestAnimationFrame(() => {
-            pinFrame = 0
-            pinToMeasure()
+          if (widthFrame) cancelAnimationFrame(widthFrame)
+          widthFrame = requestAnimationFrame(() => {
+            widthFrame = 0
+            declareWidths(table, before)
           })
         },
         destroy() {
           if (frame) cancelAnimationFrame(frame)
-          if (pinFrame) cancelAnimationFrame(pinFrame)
+          if (widthFrame) cancelAnimationFrame(widthFrame)
           ctx.scroller.removeEventListener('mousemove', onMove)
           ctx.scroller.removeEventListener('mouseleave', onLeave)
           ctx.scroller.removeEventListener('scroll', onScroll)

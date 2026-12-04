@@ -11,8 +11,10 @@ import {
 } from '../src/renderer/src/writing/editor/table/paste.ts'
 import {
   capTableWidths,
+  cellColumnWidths,
   clampColumnWidths,
   MIN_COLUMN_WIDTH,
+  setColumnWidths,
   tableColumnWidths
 } from '../src/renderer/src/writing/editor/table/widths.ts'
 import { EditorState, TextSelection } from 'prosemirror-state'
@@ -21,9 +23,10 @@ import { appendColumnAtEnd, appendRowAtEnd, caretTablePosition } from '../src/re
 /**
  * The table group's own arithmetic, without a browser.
  *
- * Three things here decide what a table is: the size the picker is pointing at,
- * the grid a paste turns into, and the widths a drag is allowed to leave behind.
- * The DOM — the picker's grid, the grips, the plus signs — is checked in
+ * Four things here decide what a table is: the size the picker is pointing at,
+ * the grid a paste turns into, the widths a drag is allowed to leave behind, and
+ * the widths a drag writes down so the page prints what the author saw. The DOM —
+ * the picker's grid, the grips, the plus signs, the measuring — is checked in
  * `e2e/writing-table.e2e.mjs`, where a real pointer reaches it.
  */
 
@@ -315,4 +318,73 @@ test('a column too narrow to use takes its floor from the widest one', () => {
   const capped = clampColumnWidths([1, 999], 100)
   assert.deepEqual(capped, [MIN_COLUMN_WIDTH, 100 - MIN_COLUMN_WIDTH])
   assert.equal(capped.reduce((sum, width) => sum + width, 0), 100)
+})
+
+// --- the widths a drag writes down ----------------------------------------
+
+/** 3 columns: the first row merges the first two, the second row is plain. */
+function mergedTable() {
+  return node('table', null, [
+    node('table_row', null, [
+      node('table_header', { colspan: 2 }, [para('合并')]),
+      node('table_header', null, [para('c')])
+    ]),
+    node('table_row', null, [
+      node('table_cell', null, [para('1')]),
+      node('table_cell', null, [para('2')]),
+      node('table_cell', null, [para('3')])
+    ])
+  ])
+}
+
+test('every cell of a table takes the width of each column it covers', () => {
+  // A merged cell is one cell and carries both of its columns' widths: that is
+  // what prosemirror-tables reads back when it lays the column group out.
+  const cells = cellColumnWidths(mergedTable(), [120, 200, 280])
+  assert.deepEqual(
+    cells.map(({ column, colwidth }) => ({ column, colwidth })),
+    [
+      { column: 0, colwidth: [120, 200] },
+      { column: 2, colwidth: [280] },
+      { column: 0, colwidth: [120] },
+      { column: 1, colwidth: [200] },
+      { column: 2, colwidth: [280] }
+    ]
+  )
+  // A list that is not one width per column says nothing at all.
+  assert.deepEqual(cellColumnWidths(mergedTable(), [120, 200]), [])
+})
+
+test('a row of measured widths becomes one step that declares every column', () => {
+  const doc = node('doc', { lang: 'zh' }, [
+    node('table_block', { id: 't' }, [node('table_caption'), mergedTable()])
+  ])
+  const state = EditorState.create({ doc, schema })
+  let tablePos = -1
+  state.doc.descendants((node_, pos) => {
+    if (node_.type.name === 'table') {
+      tablePos = pos
+      return false
+    }
+    return true
+  })
+  assert.ok(tablePos > 0)
+
+  // The widths a drag measured on screen, in px: three columns, none declared.
+  assert.equal(tableColumnWidths(state.doc.nodeAt(tablePos)), null)
+  const step = setColumnWidths(state, tablePos, [120, 200, 280])
+  assert.ok(step, '一笔事务')
+  const next = state.apply(step)
+  // Five cells (the merged header counts once), one step each: nothing is left
+  // undeclared for a later reader to guess at.
+  assert.equal(step.steps.length, 5, '五个单元格各一处')
+  assert.deepEqual(tableColumnWidths(next.doc.nodeAt(tablePos)), [120, 200, 280])
+  // Both rows say the same thing, so no reader of the document has to guess.
+  const table = next.doc.nodeAt(tablePos)
+  assert.deepEqual(table.child(0).child(0).attrs.colwidth, [120, 200])
+  assert.deepEqual(table.child(1).child(2).attrs.colwidth, [280])
+
+  // The same widths again are no edit: an empty undo is a step the author did
+  // not make.
+  assert.equal(setColumnWidths(next, tablePos, [120, 200, 280]), null)
 })

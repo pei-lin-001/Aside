@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
+
+import { strFromU8, unzipSync } from 'fflate'
 
 import { makeSession, projectRow, settingsFor, writeProject, writeSession, writeSettings } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
@@ -562,5 +566,122 @@ test('表格截图：选择器、三线表、空表、拖列宽中，浅色与�
       console.log(app.consoleLines.join('\n'))
       throw error
     }
+  }
+})
+
+test('表格：拖过列宽之后，屏幕上的比例就是 Word 里的比例，一次 ⌘Z 全收回', { timeout: 120_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-table-widths')
+  try {
+    await openManuscript(page)
+    await openPicker(page)
+    await press(page, '.we-table-picker-cell[data-row="4"][data-col="3"]')
+    await waitTables(page, 1)
+    await settle(page)
+
+    /** Every column's drawn width, in px, in column order. */
+    const rendered = () =>
+      page.evaluate(() =>
+        [...document.querySelector('table[data-landmark="we-table"]').rows[0].cells].map((cell) =>
+          Number(cell.getBoundingClientRect().width.toFixed(2))
+        )
+      )
+    const declared = async () => (await tables(page))[0].map((row) => row.map((cell) => cell.colwidth))
+
+    const before = await rendered()
+    assert.equal(before.length, 3, '4×3：三列')
+    assert.ok(
+      (await declared()).every((row) => row.every((colwidth) => colwidth === null)),
+      '还没拖过：这张表不声明列宽，按内容排'
+    )
+
+    // One boundary is dragged. The two columns the reader never touched are
+    // exactly the ones an export used to have to guess at.
+    const grip = await point(page, '[data-landmark="we-table-col-grip"]')
+    await page.mouse.move(grip.x, grip.y)
+    await page.mouse.down()
+    await page.mouse.move(grip.x - 60, grip.y, { steps: 12 })
+    await page.mouse.up()
+    await settle(page)
+    // The widths are written a frame after the drag's own step.
+    await page.waitForFunction(
+      () => {
+        let written = 0
+        let cells = 0
+        window.__asideWritingEditor
+          .getManuscript()
+          .doc.descendants((node) => {
+            if (node.type.name !== 'table_row') return true
+            node.forEach((cell) => {
+              cells += 1
+              if (Array.isArray(cell.attrs.colwidth)) written += 1
+            })
+            return true
+          })
+        return cells > 0 && written === cells
+      },
+      undefined,
+      { timeout: 5000 }
+    )
+
+    const after = await rendered()
+    assert.ok(after[0] < before[0] - 20, `第一列应被拖窄：${before[0]} → ${after[0]}`)
+    // Every cell of every row says what the column is, not only the dragged one:
+    // a table with widths is a table that keeps them.
+    const widths = await declared()
+    for (const [row, cells] of widths.entries()) {
+      for (const [column, colwidth] of cells.entries()) {
+        assert.ok(Array.isArray(colwidth), `第 ${row + 1} 行第 ${column + 1} 格也写了列宽`)
+        assert.ok(
+          Math.abs(colwidth[0] - after[column]) <= 1,
+          `第 ${column + 1} 列写的是屏幕上的 ${after[column]}，文档里是 ${colwidth[0]}`
+        )
+      }
+    }
+
+    // --- the page prints those proportions --------------------------------
+    const target = join(app.userData, 'exports', '表格实验.docx')
+    await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
+    await act(page, 'click:page-head control=导出')
+    await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+    await page.locator('.manuscript-export-menu .library-menu-row', { hasText: 'Word' }).click({ timeout: 5000 })
+    await page.waitForFunction(() => /已导出/.test(document.querySelector('.notice')?.textContent ?? ''), undefined, {
+      timeout: 30_000
+    })
+
+    const document = strFromU8(unzipSync(new Uint8Array(readFileSync(target)))['word/document.xml'])
+    const grid = [...document.matchAll(/<w:gridCol w:w="(\d+)"/g)].map((match) => Number(match[1]))
+    assert.equal(grid.length, 3, `Word 的表格应是三列：${JSON.stringify(grid)}`)
+    const onScreen = after.reduce((sum, width) => sum + width, 0)
+    const onPage = grid.reduce((sum, width) => sum + width, 0)
+    after.forEach((width, column) => {
+      const screenShare = width / onScreen
+      const pageShare = grid[column] / onPage
+      assert.ok(
+        Math.abs(screenShare - pageShare) <= 0.02,
+        `第 ${column + 1} 列：屏幕 ${(screenShare * 100).toFixed(1)}%，Word ${(pageShare * 100).toFixed(1)}%（${JSON.stringify(grid)}）`
+      )
+    })
+
+    // --- one ⌘Z takes the whole drag back ---------------------------------
+    // The export left the focus on the menu button; the reader's undo is the
+    // editor's, so the caret goes back into the table first.
+    await pressCell(page, 1, 0)
+    await page.keyboard.press('Meta+z')
+    await settle(page)
+    assert.ok(
+      (await declared()).every((row) => row.every((colwidth) => colwidth === null)),
+      '一次 ⌘Z 之后这张表不再声明列宽'
+    )
+    const restored = await rendered()
+    restored.forEach((width, column) => {
+      assert.ok(
+        Math.abs(width - before[column]) <= 1,
+        `第 ${column + 1} 列回到拖之前：${before[column]} → ${width}`
+      )
+    })
+  } catch (error) {
+    console.log(await app.screenshot('writing-table-widths-fail'))
+    console.log(app.consoleLines.join('\n'))
+    throw error
   }
 })

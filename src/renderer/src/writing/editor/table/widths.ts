@@ -8,11 +8,19 @@
  * does not break the page: it scrolls inside its own block, which is a way to
  * lose a column off the right edge of the paper without noticing.
  *
- * So widths are capped: `clampColumnWidths` says what they become when they do
- * not fit, `setColumnWidths` writes that back into the document, and
- * `capTableWidths` finds the tables that need it. The arithmetic is pure — the
- * two functions that touch the DOM read rectangles and nothing else — so the
- * sum can be checked under node without a browser (`tests/writingTable.test.mjs`).
+ * So a drag declares *every* column, not only the one that was dragged: the
+ * widths on screen at the end of the drag are measured and written into all the
+ * cells, and from then on the table keeps them — it does not follow the pane the
+ * way Word's tables do not. `clampColumnWidths` says what those widths become
+ * when they do not fit, `setColumnWidths` writes them into the document, and
+ * `capTableWidths` finds the tables that later need the cap. The arithmetic is
+ * pure — the functions that touch the DOM read rectangles and nothing else — so
+ * the sum can be checked under node without a browser
+ * (`tests/writingTable.test.mjs`).
+ *
+ * This is also what makes the export agree with the screen: a table whose
+ * columns are all declared has one set of proportions, and the plan scales that
+ * same set to the text column instead of guessing the widths the drag left out.
  *
  * The export plan caps the same sums again when it turns `colwidth` into the
  * page's twips, because it lays the table out on the printed page rather than in
@@ -105,19 +113,41 @@ export function tableColumnWidths(table: PMNode): number[] | null {
  * The widths the table is drawn with, one per column, read off the screen.
  *
  * A table whose columns are not all declared has no widths to read from the
- * document; the browser's own layout is the only place they exist. A cell that
- * spans several columns gives its width to each of them, which is what the
- * browser did with it.
+ * document; the browser's own layout is the only place they exist, and it is the
+ * only place a drag's result exists until it is written down.
+ *
+ * A column covered by a cell that spans one column is that cell's box, exactly.
+ * A column only ever covered by merged cells takes its share of the merged box,
+ * which is how the browser laid it out. Rows walked down keep the columns that a
+ * `rowspan` from above still holds, the same arithmetic `TableMap` does.
  */
 export function renderedColumnWidths(table: HTMLTableElement): number[] {
-  const row = table.rows[0]
-  if (!row) return []
-  const widths: number[] = []
-  for (const cell of [...row.cells]) {
-    const colspan = Math.max(1, cell.colSpan || 1)
-    const width = cell.getBoundingClientRect().width / colspan
-    for (let offset = 0; offset < colspan; offset += 1) widths.push(Math.round(width))
+  const exact: Array<number | null> = []
+  const shared: Array<number | null> = []
+  const held: number[] = []
+  const put = (list: Array<number | null>, column: number, width: number): void => {
+    while (list.length <= column) list.push(null)
+    if (list[column] == null) list[column] = Math.round(width)
   }
+  for (const row of [...table.rows]) {
+    let column = 0
+    for (const cell of [...row.cells]) {
+      while ((held[column] ?? 0) > 0) column += 1
+      const colspan = Math.max(1, cell.colSpan || 1)
+      const rowspan = Math.max(1, cell.rowSpan || 1)
+      const width = cell.getBoundingClientRect().width
+      if (colspan === 1) put(exact, column, width)
+      for (let offset = 0; offset < colspan; offset += 1) {
+        if (colspan > 1) put(shared, column + offset, width / colspan)
+        held[column + offset] = Math.max(held[column + offset] ?? 0, rowspan)
+      }
+      column += colspan
+    }
+    for (let index = 0; index < held.length; index += 1) held[index] = Math.max(0, (held[index] ?? 0) - 1)
+  }
+  const count = Math.max(exact.length, shared.length)
+  const widths: number[] = []
+  for (let column = 0; column < count; column += 1) widths.push(exact[column] ?? shared[column] ?? 0)
   return widths
 }
 
@@ -138,6 +168,43 @@ export function setColumnWidths(
   return writeColumnWidths(transaction, tablePos, widths) ? transaction : null
 }
 
+/** One cell's width entry: where it starts and one width per column it covers. */
+export interface CellWidths {
+  /** The cell's offset from the table's own start, as `TableMap` reports it. */
+  offset: number
+  /** The column the cell starts in. */
+  column: number
+  /** One width per column the cell covers: a merged cell carries all of them. */
+  colwidth: number[]
+}
+
+/**
+ * What each cell's `colwidth` becomes, when the columns are `widths` wide.
+ *
+ * One entry per cell in document order — a merged cell is one cell and gets one
+ * array, which is prosemirror-tables' convention and the thing Word's `w:gridSpan`
+ * means too. Empty when the table does not have that many columns.
+ */
+export function cellColumnWidths(table: PMNode, widths: readonly number[]): CellWidths[] {
+  const map = TableMap.get(table)
+  if (map.width !== widths.length) return []
+  const cells: CellWidths[] = []
+  const written = new Set<number>()
+  for (let index = 0; index < map.map.length; index += 1) {
+    const offset = map.map[index]
+    // The cell's first slot is its top-left corner: the slots after it are the
+    // same cell again, and it is written once.
+    if (written.has(offset)) continue
+    written.add(offset)
+    const cell = table.nodeAt(offset)
+    if (!cell) continue
+    const column = map.colCount(offset)
+    const colspan = Math.max(1, Number(cell.attrs.colspan) || 1)
+    cells.push({ offset, column, colwidth: widths.slice(column, column + colspan) })
+  }
+  return cells
+}
+
 /** Writes the widths into `transaction`; false when there was nothing to write. */
 function writeColumnWidths(
   transaction: Transaction,
@@ -146,23 +213,18 @@ function writeColumnWidths(
 ): boolean {
   const table = transaction.doc.nodeAt(tablePos)
   if (!table || table.type.name !== 'table' || !widths.length) return false
-  const map = TableMap.get(table)
-  if (map.width !== widths.length) return false
-  for (let row = 0; row < map.height; row += 1) {
-    for (let col = 0; col < map.width; col += 1) {
-      const index = row * map.width + col
-      const offset = map.map[index]
-      // The same cell covers this slot as the one before it: written once.
-      if (col > 0 && map.map[index - 1] === offset) continue
-      const cell = table.nodeAt(offset)
-      if (!cell) continue
-      const start = map.colCount(offset)
-      const slice = widths.slice(start, start + Math.max(1, Number(cell.attrs.colspan) || 1))
-      if (slice.every((width, at) => (cell.attrs.colwidth as number[] | null)?.[at] === width)) continue
-      transaction.setNodeMarkup(tablePos + 1 + offset, undefined, { ...cell.attrs, colwidth: slice })
+  let wrote = false
+  for (const cell of cellColumnWidths(table, widths)) {
+    const node = table.nodeAt(cell.offset)
+    if (!node) continue
+    const current = node.attrs.colwidth as number[] | null
+    if (current?.length === cell.colwidth.length && current.every((width, at) => width === cell.colwidth[at])) {
+      continue
     }
+    transaction.setNodeMarkup(tablePos + 1 + cell.offset, undefined, { ...node.attrs, colwidth: cell.colwidth })
+    wrote = true
   }
-  return true
+  return wrote
 }
 
 /**
