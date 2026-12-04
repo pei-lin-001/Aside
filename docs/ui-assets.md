@@ -250,6 +250,31 @@
 
 截图：`/tmp/aside-e2e/shots/tour/` 的 `08-notes-list-*`（搜索框）、`09/10-manuscripts-*`（页头一对按钮）、`01/02-library-*`、`27/28-*-empty-*` 与 `/tmp/aside-e2e/shots/lists/` 的同名 `-after-` 对，均由 `e2e/uiTour.mjs`（`ASIDE_TOUR_ONLY=library,notes,manuscripts,empty`）与 `e2e/listShots.mjs` 生成。
 
+## 七之八、写作表格（2026-12-04）
+
+工具条的「表格」（今天收在「插入」菜单的第一组里，也仍可自己在工具条上占一行）不再固定插一张 3×3，这一轮是表格自己的三处界面：
+
+- **尺寸选择器**（`.we-table-picker`，`data-landmark="popover"`）：8×8 的方格，每格 15px、间距 2px、2px 圆角、边 `--rule`；悬停到第 r 行第 c 列时，前 r 行前 c 列填 `--accent-wash`、边 `--accent` 50%，紧挨指针那一行一列 75%；网格下方只有一行数字 `r × c`（`--ink-3`、`--fs-2xs`、tabular-nums、居中）。面板是 `--paper-raise` + `--shadow-pop` + `--r-md`，内距 8/8/6，与浮层一族同一个盒。位置交给 `editor/floating.ts`：挂在打开它的那个控件下方（左沿对齐、间距 6px）——「表格」自己一行时是那一行，它在「插入」菜单里时是那个「插入」按钮，因为菜单会在按下之后关掉；下方放不下翻到上方，不越过工具条的上沿和窗格；两个控件都不在屏幕上（折进 `更多`、工具条还没排版）时挂在光标那一行。`e2e/writing-table.e2e.mjs` 量了左沿与控件相等（±2px）、上沿在控件下沿之下 6px（±2px）。键盘：方向键移格、Enter 插入、Esc 关闭；按下格子在 `mousedown` 上生效，编辑器选区不动。
+- **列宽拖柄**（`.we-table-grip`，`data-landmark="we-table-col-grip"`）：每一格右沿一条 11px 宽的透明条，跨在列边界上（`transform: translateX(50%)`），`cursor: col-resize`；悬停时中间一条 2px 的 `--accent` 竖线（55%）。它落在单元格内部，所以拖动本身仍由 prosemirror-tables 做：拖动中那一列有 2px `--accent`（65%）的 `.column-resize-handle`，被拖的格子加 5% 强调色底（`column-resize-dragging`）。拖完总宽超过纸上的文字列时，各列按测量宽度等比收回。
+- **表格边上的两个「+」**（`.we-table-add`，`data-landmark="we-table-add"`）：光标进入表格右沿或下沿 26px 内时出现一个 20px 圆钮，`--paper-raise` 底、`--rule-2` 1px 描边、`--shadow-pop`、`--ink-2` 的 `+`，悬停换成 `--accent-wash` 底 / `--accent-ink`；右下角两者都够近时取更近的一边。它浮在编辑器自己的一层（`.we-table-add-layer`，`position: absolute; inset: 0; pointer-events: none`，按钮自己 `auto`），因为表格块的横向滚动会裁掉伸出表格的东西；层在工具条的 3 之下，所以「+」滚到工具条底下时让位。
+- **三线表与编辑态网格**（`table/table.css`，覆盖 `editor.css` 的同名规则）：表顶、表底 1.5px `--ink`，表头下 1px `--ink`，没有竖线；编辑时每格再画 1px 虚线（`--ink` 13%）的网格、空单元格保持一行高（`min-height: 1.45em`），所以空表也看得出几行几列。这些线只在屏幕上：导出读文档，纸上是三线。
+- **整行整列**：表格左沿或上沿 9px 内按下，选中整行 / 整列（prosemirror-tables 的单元格选区，选中格的淡色底是 `editor.css` 既有的 `.selectedCell::after`）。这要求单元格是定位祖先，`.we-prose th, .we-prose td` 加了 `position: relative`。
+
+新增的界面资源：`writing/editor/table/` 的 `index.ts`（挂接）、`grid.ts`（选择器的算术）、`paste.ts`（剪贴板表格）、`widths.ts`（列宽上限）、`edits.ts`（末尾加行/加列、插入后光标在 A1）、`picker.ts`（选择器）、`chrome.ts`（拖柄、两个「+」、边缘选择、带 `data-landmark` 的 `TableView` 子类）、`menus.ts`（右键九项）、`table.css`。地标：`we-table`（每个表格）、`we-table-col-grip`、`we-table-add`，选择器复用 `popover`。没有新增颜色、令牌或图标；列宽以 `colwidth`（CSS px）进文档，导出时换算成 twips（`export/plan.ts`）。测试：`tests/writingTable.test.mjs`、`e2e/writing-table.e2e.mjs`（真实指针）。
+
+截图（浅 / 深，1280）：`/tmp/aside-e2e/shots/` 的 `table-picker-*`（6×4 高亮与数字）、`table-filled-*`（有内容的三线表）、`table-empty-*`（空表与网格）、`table-drag-*`（拖列宽中）、`table-add-*`（下沿的「+」），由 `e2e/writing-table.e2e.mjs` 的截图场景生成。
+
+## 七之九、写作逐页分页（2026-12-04）
+
+一页一页地看（`docs/plan/writing-native.md` 三「视图」）：正文仍是一份连续文档，分页由视图装饰画出，本轮的界面只有两样。
+
+- **缝**（`.pg-break`，`pagination/pagination.css`）：每个分页处一个装饰 widget，高度由插件按实测的行盒算出来（内容区剩下的那截 + 页的下边距 + 缝 + 下一页的上边距），用一条 `linear-gradient` 只画中间那段缝：底色是页面的 `--paper`，两侧留白透明，所以纸面从上一页的正文一直延续到下一页的正文。宽度向左右各出血一个 `--sheet-pad`，缝才是整张纸宽，而不是只到文字列。缝不接收指针、不参与选区。缝的宽度是 `pageLayout.ts` 的 `PAGE_GAP_PX`（32px，经 `--sheet-gap` 落到 CSS）：页间空白是屏幕上的东西，导出的纸上没有。页数、页距与不劈行的几何由 `e2e/writing-pagination.e2e.mjs` 量。
+- **分页符**（`.we-prose .page-break`，schema 的 `page_break` 节点）：一条 1px `--hair` 虚线加一行 `--ink-3`、9pt 的「分页符」标签，最小高度 2.2em，所以它是看得见、点得到的一块；选中时虚线与标签换成 `--accent`。它是状态标签，不是解释文字。节点本身没有内容，导出由各自的导出器写成换页（Word `w:br type=page`、Typst `pagebreak()`、LaTeX `\newpage`）。
+
+新增的界面资源：`writing/editor/pagination/`（`index.ts` 挂接与插件、`breaks.ts` 断点算术、`geometry.ts` 纸面几何、`measure.ts` 行盒测量、`pagination.css`），`pageLayout.ts` 的 `PAGE_GAP_PX` 与 `--sheet-gap`。没有新增颜色或图标；字号沿用 `--fs-2xs` 一档。
+
+截图：`/tmp/aside-e2e/shots/page-seam.png`（两页交界）、`page-math-seam.png`（行内公式所在段落跨页）、`page-break-node.png`（分页符）、`page-after-typing.png`（第二页打十行之后），由 `e2e/writing-pagination.e2e.mjs` 生成。
+
 ## 八、样张与截图
 
 | 项 | 位置 |

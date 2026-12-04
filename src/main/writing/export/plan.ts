@@ -346,12 +346,13 @@ class PlanBuilder {
         node.forEach((child) => {
           if (child.type.name === 'table_caption') caption = this.inline(child)
           if (child.type.name === 'table') {
-            // A stored grid wins (the table worker writes one when a column is
-            // dragged); otherwise the cells' own widths, then an even split.
+            // Widths the reader dragged win over everything: they are the
+            // newest thing the document says about the table, and a .docx import
+            // leaves a `grid` behind that would otherwise freeze the table at its
+            // imported proportions. A stored grid is next (twips), then an even
+            // split.
             grid =
-              (child.attrs.grid as number[] | null) ??
-              gridFromColwidths(child) ??
-              deriveGrid(child)
+              gridFromWidths(child) ?? (child.attrs.grid as number[] | null) ?? deriveGrid(child)
             rows = []
             child.forEach((row) => {
               const cells: Cell[] = []
@@ -636,14 +637,54 @@ function isSuperscriptStyle(marker: string): boolean {
   return /^\[[0-9]/.test(marker) || /^[0-9]/.test(marker)
 }
 
-function deriveGrid(table: PMNode): number[] {
-  // `rowsLeft[c]` is how many rows below the current one column `c` is still
-  // occupied by a cell whose rowspan started above. It is rebuilt per row: a
-  // column released at the end of one row must be free again at the next, or a
-  // 5-row, 4-column table ends up with 16 grid columns and four cells per row —
-  // which is the shape Word repairs or drops on open (audit item 18).
+/**
+ * The text column, in twips: A4 less its two 2.5 cm margins.
+ *
+ * The plan's `grid` is a list of twips because that is what Word's `w:tblGrid`
+ * holds, and this is the number `export/word/styles.ts` writes into the page
+ * (`TEXT_WIDTH`; `tests/writing/exportTables.test.mjs` fails if the two drift).
+ * Typst and LaTeX read the list's length only.
+ */
+const TEXT_WIDTH_TWIPS = 9070
+
+/**
+ * Twips per CSS pixel — 1440 to the inch, 96 to the inch — which is how the
+ * editor's `colwidth` (pixels on the screen) crosses into the page's units.
+ *
+ * One CSS pixel is one pixel of a 96 dpi screen, which is the unit the Word
+ * writer also sizes pictures in (`textWidthPx()` in `word/styles.ts`), so a
+ * column dragged to half the measure is half the text column on paper.
+ */
+const TWIPS_PER_PX = 1440 / 96
+
+/** `MIN_COLUMN_WIDTH` from the editor's `widths.ts` (40 px), in twips. */
+const MIN_COLUMN_TWIPS = 40 * TWIPS_PER_PX
+
+interface TableShape {
+  /** How many columns the widest row has: the grid's width. */
+  columns: number
+  /** Each column's dragged width in CSS pixels; null where no cell declares one. */
+  declared: Array<number | null>
+}
+
+/**
+ * The table's grid width and the widths its cells declare.
+ *
+ * `rowsLeft[c]` is how many rows below the current one column `c` is still
+ * occupied by a cell whose rowspan started above. It is rebuilt per row: a
+ * column released at the end of one row must be free again at the next, or a
+ * 5-row, 4-column table ends up with 16 grid columns and four cells per row —
+ * which is the shape Word repairs or drops on open (audit item 18).
+ *
+ * The widths are read wherever a cell has one (prosemirror-tables writes all
+ * rows of a dragged column, and a merged cell holds one entry per column it
+ * spans), first declaration winning. A grid with no width at all is what an
+ * untouched or imported table looks like.
+ */
+function tableShape(table: PMNode): TableShape {
   let rowsLeft: number[] = []
   let columns = 0
+  const declared: Array<number | null> = []
   table.forEach((row) => {
     let column = 0
     const next: number[] = []
@@ -654,9 +695,14 @@ function deriveGrid(table: PMNode): number[] {
         next[column] = rowsLeft[column] - 1
         column += 1
       }
+      const list = Array.isArray(cell.attrs.colwidth) ? (cell.attrs.colwidth as unknown[]) : []
       for (let span = 0; span < colspan; span += 1) {
         next[column + span] = Math.max(next[column + span] ?? 0, rowspan - 1)
         rowsLeft[column + span] = 0
+        if (declared[column + span] == null) {
+          const width = Number(list[span])
+          if (Number.isFinite(width) && width > 0) declared[column + span] = width
+        }
       }
       column += colspan
       columns = Math.max(columns, column)
@@ -666,38 +712,87 @@ function deriveGrid(table: PMNode): number[] {
       if ((rowsLeft[c] ?? 0) > 0 && next[c] === undefined) next[c] = rowsLeft[c] - 1
     rowsLeft = next
   })
-  return Array.from({ length: columns }, () => Math.floor(9350 / Math.max(1, columns)))
+  return { columns, declared: Array.from({ length: columns }, (_, index) => declared[index] ?? null) }
+}
+
+/** Even columns, for a table that says nothing about its widths. */
+function deriveGrid(table: PMNode): number[] {
+  const { columns } = tableShape(table)
+  return Array.from({ length: columns }, () => Math.floor(TEXT_WIDTH_TWIPS / Math.max(1, columns)))
 }
 
 /**
- * The column widths the table worker stored on its cells, in CSS pixels.
+ * The grid for a table whose columns have been dragged, in twips.
  *
- * prosemirror-tables writes a dragged width as `colwidth` on every cell of that
- * column (a merged cell holds one entry per column it spans). The first row
- * describes every column, so it is the one read; a table where any cell in it
- * lacks a width has no usable grid and the caller falls back to an even split.
+ * A drag stores `colwidth` in CSS pixels on the cells of the column it dragged
+ * (see `src/renderer/src/writing/editor/table/widths.ts`), and leaves the other
+ * columns without a width: the editor lays those out from what is left of its
+ * measure. The export lays the table out on the page it prints, so the measure
+ * here is the text column in twips and the pixels cross over at `TWIPS_PER_PX`.
+ *
+ * A column that declares no width takes its share from the table's stored `grid`
+ * when there is one — an imported .docx keeps its own proportions — and
+ * otherwise from an even split of what the declared columns left. The sum is
+ * then capped at the text width by `gridToTextWidth`, which is also where a
+ * table dragged wider than the page is pulled back onto it.
+ *
+ * Null when no cell declares a width: the caller then prefers a stored grid and
+ * falls back to an even split.
  */
-function gridFromColwidths(table: PMNode): number[] | null {
-  const widths: number[] = []
-  let first = true
-  let complete = true
-  table.forEach((row) => {
-    if (!first) return
-    first = false
-    row.forEach((cell) => {
-      const list = cell.attrs.colwidth
-      if (!Array.isArray(list) || !list.length) {
-        complete = false
-        return
-      }
-      for (const value of list) {
-        const width = Number(value)
-        if (!Number.isFinite(width) || width <= 0) complete = false
-        else widths.push(width)
-      }
-    })
+function gridFromWidths(table: PMNode): number[] | null {
+  const { columns, declared } = tableShape(table)
+  if (!columns || declared.every((width) => width === null)) return null
+  const widths = declared.map((width) =>
+    width === null ? 0 : Math.max(1, Math.round(width * TWIPS_PER_PX))
+  )
+  const missing: number[] = []
+  declared.forEach((width, column) => {
+    if (width === null) missing.push(column)
   })
-  return complete && widths.length ? widths : null
+  const known = widths.reduce((sum, width) => sum + width, 0)
+  const remainder = Math.max(0, Math.floor(TEXT_WIDTH_TWIPS - known))
+  const stored = Array.isArray(table.attrs.grid) ? (table.attrs.grid as number[]) : null
+  const weights = missing.map((column) =>
+    stored && stored.length === columns ? Number(stored[column]) : 0
+  )
+  const useStored = weights.length > 0 && weights.every((weight) => Number.isFinite(weight) && weight > 0)
+  const total = weights.reduce((sum, weight) => sum + weight, 0)
+  missing.forEach((column, index) => {
+    widths[column] = useStored
+      ? Math.floor((remainder * weights[index]) / total)
+      : Math.floor(remainder / Math.max(1, missing.length))
+  })
+  return gridToTextWidth(widths)
+}
+
+/**
+ * `widths` as they fit the text column, in twips.
+ *
+ * The rule is the editor's own — proportional scaling, a floor of
+ * `MIN_COLUMN_WIDTH` per column, and the widest columns giving that floor back —
+ * and it is written twice on purpose: the renderer may not import a main-process
+ * module, and the plan is shared by four writers, so `plan.ts` cannot import
+ * `editor/table/widths.ts` either. `tests/writing/exportTables.test.mjs` checks
+ * that the two produce the same proportions.
+ */
+function gridToTextWidth(widths: number[]): number[] {
+  const total = widths.reduce((sum, width) => sum + width, 0)
+  if (total <= TEXT_WIDTH_TWIPS) return widths
+  if (total <= 0) return widths.map(() => 0)
+  const floor = Math.max(1, Math.min(Math.round(MIN_COLUMN_TWIPS), Math.floor(TEXT_WIDTH_TWIPS / widths.length)))
+  const scaled = widths.map((width) => Math.max(floor, Math.floor((width * TEXT_WIDTH_TWIPS) / total)))
+  let sum = scaled.reduce((acc, width) => acc + width, 0)
+  while (sum > TEXT_WIDTH_TWIPS) {
+    let widest = -1
+    for (let index = 0; index < scaled.length; index += 1) {
+      if (scaled[index] <= floor) continue
+      if (widest < 0 || scaled[index] > scaled[widest]) widest = index
+    }
+    if (widest < 0) break
+    scaled[widest] -= 1
+    sum -= 1
+  }
+  return sum > TEXT_WIDTH_TWIPS ? widths.map(() => Math.floor(TEXT_WIDTH_TWIPS / widths.length)) : scaled
 }
 
 // ---------------------------------------------------------------------------

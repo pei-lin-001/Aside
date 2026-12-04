@@ -8,7 +8,7 @@
  *
  * The grid's arithmetic is `grid.ts`; this file draws it, follows the keyboard
  * and turns a chosen cell into a `table_block` with the caret in its first
- * cell. Placement is `floating.ts`: the panel is anchored to the button that
+ * cell. Placement is `floating.ts`: the panel is anchored to the control that
  * opened it and flips above when the pane has no room below.
  */
 import { closeHistory } from 'prosemirror-history'
@@ -25,8 +25,22 @@ export interface TablePicker {
   destroy(): void
 }
 
-/** The toolbar button the grid hangs under; the bar is the editor's, found by its label. */
-const TABLE_BUTTON = '.we-bar [aria-label="表格"]'
+/**
+ * The controls the grid hangs under.
+ *
+ * The bar keeps 表格 either on a row of its own or as a row of the 插入 menu. A
+ * menu row is the second case: the menu closes behind the press that opens the
+ * grid, so the panel hangs under the 插入 trigger that row came from — a box
+ * that is still there a moment later — rather than under a row that has gone.
+ */
+const TABLE_CONTROL = '[aria-label="表格"]'
+const INSERT_TRIGGER = '.we-bar [aria-label="插入"]'
+
+/** A control's box, when it is on screen. */
+function box(element: Element | null | undefined): Rect | null {
+  const rect = element?.getBoundingClientRect()
+  return rect && rect.width > 0 && rect.height > 0 ? rect : null
+}
 
 export function createTablePicker(ctx: ExtensionContext): TablePicker {
   const panel = document.createElement('div')
@@ -83,15 +97,18 @@ export function createTablePicker(ctx: ExtensionContext): TablePicker {
   }))
 
   /**
-   * The button's box: the panel lines up under the control that asked for it.
+   * The control's box: the panel lines up under the thing that asked for it.
    *
-   * When the bar has folded that group into 更多 — or has not been laid out yet —
-   * there is no button to hang under, and the picker opens at the caret instead:
+   * When neither control is on screen — the bar has folded that group into 更多,
+   * or has not been laid out yet — the picker opens at the caret instead:
    * anywhere on the page is better than a panel at the window's corner.
    */
   function anchor(): Rect | null {
-    const rect = ctx.root.querySelector<HTMLElement>(TABLE_BUTTON)?.getBoundingClientRect()
-    if (rect && rect.width > 0 && rect.height > 0) return rect
+    const table = document.querySelector<HTMLElement>(TABLE_CONTROL)
+    const onRow = table && !table.closest('[role="menu"]') ? box(table) : null
+    if (onRow) return onRow
+    const trigger = box(document.querySelector<HTMLElement>(INSERT_TRIGGER))
+    if (trigger) return trigger
     const view = ctx.view()
     const coords = view.coordsAtPos(view.state.selection.from)
     return coords ? { ...coords, width: 0, height: coords.bottom - coords.top } : null

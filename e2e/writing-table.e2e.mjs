@@ -84,6 +84,73 @@ async function point(page, selector) {
  * caret leaves a table, and a press planned against a button that is still
  * moving (or still inside 更多) would land nowhere.
  */
+/**
+ * One row of the bar's 插入 menu, pressed where it sits.
+ *
+ * The rows are buttons whose name is a `.we-menu-text` span, so the row is
+ * matched on that text and pressed by its own centre — a real pointer, like the
+ * bar's buttons. The press goes through the same click a pointer makes.
+ */
+async function pressMenuItem(page, label) {
+  const at = await page.evaluate((needle) => {
+    const rows = [...document.querySelectorAll('[role="menuitem"]')]
+    const row = rows.find((element) => element.querySelector('.we-menu-text')?.textContent === needle)
+    if (!row) return null
+    const rect = row.getBoundingClientRect()
+    if (rect.width < 1 || rect.height < 1) return null
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
+  }, label)
+  assert.ok(at, `菜单里没有可见的「${label}」`)
+  await page.mouse.click(at.x, at.y)
+  return at
+}
+
+/**
+ * Opens the size grid the way the reader does.
+ *
+ * The bar keeps the table action either on a row of its own or inside the 插入
+ * menu, so the press follows whichever the bar is showing rather than pinning
+ * one shape of the bar. Both end with the same grid under the control pressed.
+ */
+async function openPicker(page) {
+  const onRow = await page.evaluate(() => {
+    const button = document.querySelector('.we-bar [aria-label="表格"]')
+    const rect = button?.getBoundingClientRect()
+    return !!rect && rect.width > 1 && rect.height > 1
+  })
+  const control = onRow ? '.we-bar [aria-label="表格"]' : '.we-bar [aria-label="插入"]'
+  if (onRow) await press(page, control)
+  else {
+    await press(page, control)
+    await pressMenuItem(page, '表格')
+  }
+  await page.waitForSelector('.we-table-picker:not([hidden])', { timeout: 5000 })
+  return control
+}
+
+/**
+ * The grid hangs under the control that opened it: same left edge, one gap
+ * below. Measured, because a panel that drifts off its button still looks like
+ * a panel in a screenshot.
+ */
+async function assertUnderPicker(page, control) {
+  const geometry = await page.evaluate((selector) => {
+    const panel = document.querySelector('.we-table-picker')?.getBoundingClientRect()
+    const trigger = document.querySelector(selector)?.getBoundingClientRect()
+    if (!panel || !trigger) return null
+    return { left: panel.left, top: panel.top, triggerLeft: trigger.left, triggerBottom: trigger.bottom }
+  }, control)
+  assert.ok(geometry, '选择器与它挂着的控件都在页面上')
+  assert.ok(
+    Math.abs(geometry.left - geometry.triggerLeft) <= 2,
+    `选择器左沿 ${geometry.left.toFixed(1)} 应与控件的 ${geometry.triggerLeft.toFixed(1)} 对齐`
+  )
+  assert.ok(
+    Math.abs(geometry.top - (geometry.triggerBottom + 6)) <= 2,
+    `选择器上沿 ${geometry.top.toFixed(1)} 应在控件下沿 ${geometry.triggerBottom.toFixed(1)} 之下 6px`
+  )
+}
+
 async function press(page, selector) {
   await page.waitForFunction(
     (needle) => {
@@ -179,8 +246,7 @@ test('表格：选大小插入、光标在 A1、拖列宽、加行、删列、�
     await openManuscript(page)
 
     // --- the toolbar's 表格 opens a size grid, not a fixed 3×3 -------------
-    await press(page, '.we-bar [aria-label="表格"]')
-    await page.waitForSelector('.we-table-picker:not([hidden])', { timeout: 5000 })
+    await assertUnderPicker(page, await openPicker(page))
 
     // The pointer picks the size; the label under the grid is the size in numbers.
     const cell = await point(page, '.we-table-picker-cell[data-row="4"][data-col="3"]')
@@ -350,8 +416,7 @@ test('表格：Tab 在最后一格加行，行首与列顶选中整行整列', {
   const { app, page } = await boot(t, 'writing-table-keys')
   try {
     await openManuscript(page)
-    await press(page, '.we-bar [aria-label="表格"]')
-    await page.waitForSelector('.we-table-picker:not([hidden])', { timeout: 5000 })
+    await openPicker(page)
     await press(page, '.we-table-picker-cell[data-row="2"][data-col="2"]')
     await waitTables(page, 1)
     // The landmark the harness and the debug bridge reach a table by.
@@ -433,8 +498,7 @@ test('表格截图：选择器、三线表、空表、拖列宽中，浅色与�
     try {
       await openManuscript(page)
 
-      await press(page, '.we-bar [aria-label="表格"]')
-      await page.waitForSelector('.we-table-picker:not([hidden])', { timeout: 5000 })
+      await openPicker(page)
       const cell = await point(page, '.we-table-picker-cell[data-row="6"][data-col="4"]')
       await page.mouse.move(cell.x, cell.y)
       await page.waitForFunction(
@@ -487,8 +551,7 @@ test('表格截图：选择器、三线表、空表、拖列宽中，浅色与�
       // A second, empty table: the grid an author sees before typing into it.
       await page.keyboard.press('Meta+ArrowDown')
       await settle(page)
-      await press(page, '.we-bar [aria-label="表格"]')
-      await page.waitForSelector('.we-table-picker:not([hidden])', { timeout: 5000 })
+      await openPicker(page)
       await press(page, '.we-table-picker-cell[data-row="3"][data-col="3"]')
       await waitTables(page, 2)
       await page.keyboard.press('Meta+ArrowDown')

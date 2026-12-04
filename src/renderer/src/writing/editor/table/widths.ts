@@ -13,6 +13,13 @@
  * `capTableWidths` finds the tables that need it. The arithmetic is pure — the
  * two functions that touch the DOM read rectangles and nothing else — so the
  * sum can be checked under node without a browser (`tests/writingTable.test.mjs`).
+ *
+ * The export plan caps the same sums again when it turns `colwidth` into the
+ * page's twips, because it lays the table out on the printed page rather than in
+ * this pane: `src/main/writing/export/plan.ts`, `gridToTextWidth`. It is a second
+ * implementation of this rule (a main-process module may not import the renderer,
+ * and the plan is shared by four writers); `tests/writing/exportTables.test.mjs`
+ * holds the two to the same proportions.
  */
 import type { Node as PMNode } from 'prosemirror-model'
 import type { EditorState, Transaction } from 'prosemirror-state'
