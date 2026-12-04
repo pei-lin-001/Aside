@@ -528,7 +528,13 @@
    breaks where it will break on paper. Both come from `pageLayout.ts` (mirrored
    from the exporters and tested). On a narrow pane the side margin gives way
    first — `--sheet-pad` keeps the 16cm measure until it reaches 24px — so the
-   page keeps its reading column instead of just getting smaller. */
+   page keeps its reading column instead of just getting smaller.
+
+   Shown page by page, this element is only the holder the text flows in: the
+   papers are drawn behind it, one per page, and its background, shadow and
+   printed bottom padding go with them (`pagination/pagination.css`). Its
+   `min-height` is then the page's own height (`--sheet-h`), not the width's
+   ratio, so a narrow pane narrows the measure and leaves the page a page. */
 .we-page {
   --paper-w: min(100cqw, var(--sheet-w, 21cm));
   position: relative;

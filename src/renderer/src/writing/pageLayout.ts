@@ -147,15 +147,31 @@ export function sideMarginPx(paperWidth: number): number {
   return Math.max(MIN_SIDE_MARGIN_PX, Math.min(SHEET.marginCm * PX_PER_CM, wanted))
 }
 
+/**
+ * The seam between two pages when the manuscript is shown page by page.
+ *
+ * Not the exporter's: paper has no gap. It is what tells the reader that the
+ * paper ends and the next one starts (`pagination/sheets.ts` leaves it as bare
+ * ground between two sheets). 32px is two control heights' worth of quiet —
+ * enough that the two sheets read as two, small enough that a page is still the
+ * thing on screen.
+ */
+export const PAGE_GAP_PX = 32
+
 /** The custom properties both the editor root and the manuscript head set. */
 export function sheetStyle(): Record<string, string> {
   return {
     '--sheet-w': `${SHEET.widthMm}mm`,
+    // The page's own height. It does not follow the width: a pane too narrow for
+    // A4 narrows the measure, not the page (`pagination/geometry.ts` reads this
+    // height off the sheet to lay the pages out).
+    '--sheet-h': `${SHEET.heightMm}mm`,
     '--sheet-margin': `${SHEET.marginCm}cm`,
     '--sheet-text': `${TEXT_WIDTH_CM}cm`,
     '--sheet-pad': sheetSideMargin(),
     '--sheet-ratio': String(SHEET.heightMm / SHEET.widthMm),
     '--sheet-body': `${SHEET.bodySizePt}pt`,
-    '--sheet-leading': String(SHEET.lineSpacing)
+    '--sheet-leading': String(SHEET.lineSpacing),
+    '--sheet-gap': `${PAGE_GAP_PX}px`
   }
 }

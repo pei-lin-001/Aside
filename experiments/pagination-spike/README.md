@@ -1,5 +1,7 @@
 # 逐页分页试做（pagination spike）
 
+> **状态（2026-12-04）：这一版已被正式实现取代**，代码在 `src/renderer/src/writing/editor/pagination/`（断点算术、行盒测量、插件与样式），验收在 `tests/writingPagination.test.mjs` 与 `e2e/writing-pagination.e2e.mjs`。本目录只保留为当时的测量与结论记录：第五节列的缺陷 1、3、4 已在正式实现里修掉，本节数字不再代表现在的表现。
+>
 > 目标：在真编辑器里把「连续文档 + 只读视图装饰」做成分页显示，用实测数字决定走 / 不走
 > （`docs/plan/writing-native.md` 第三节「视图」、第五节：50 页文稿每次按键重新分页 < 8 ms）。
 > 本文只报试做结果；代码留在本目录，通过验收后可作为实现起点。
