@@ -363,7 +363,7 @@ export const OVERLAY_ENTRY = {
   branchColumn: '页头的「分支栏」按钮（.branch-bar-toggle）',
   exportMenu: '页头的「导出」按钮（.manuscript-export）',
   historyPanel: '页头的「历史」按钮（.manuscript-history）',
-  referencePicker: '工具条的「引用文献」按钮（.we-bar-button[aria-label="引用文献"]）',
+  referencePicker: '工具条「插入」菜单的「引用文献」行（[data-insert="cite"]，折进「更多」时是那里的同名一行）',
   toolbarMore: '工具条的「更多」按钮（.we-bar-more button）',
   styleMenu: '工具条的样式按钮（.we-bar-style-button）',
   rowMenu: '论文库行上的「所属项目」按钮（.library-row .library-act[aria-label="所属项目"]），或文稿列表行上的「更多」按钮（.manuscript-row .library-act[aria-label="更多"]）',

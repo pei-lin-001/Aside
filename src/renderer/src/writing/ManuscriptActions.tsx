@@ -28,7 +28,7 @@ import { PickChip } from '../PickChip'
 import { Presence } from '../Presence'
 import { Spinner } from '../Spinner'
 import { resolvePreset } from '../presets'
-import { releasePick, watchSelection, type PickedPassage } from '../selection'
+import { keepPick, releasePick, watchSelection, type PickedPassage } from '../selection'
 import { selectionMarkdown } from '../selectionMarkdown'
 import { useChat } from '../store'
 import { escapeTaken } from '../transient'
@@ -143,6 +143,22 @@ export function ManuscriptActions({
     setRun(next)
   }, [])
 
+  /**
+   * The passage the chips hang off, read from the editor's own selection.
+   *
+   * One reader for both doors onto the chips — a selection the reader made and a
+   * menu row asking for a rewrite — so the two cannot disagree about what is
+   * selected or where the chip goes. The editor is asked, not the DOM: the press
+   * that opens a menu collapses the browser's selection.
+   */
+  const currentPick = useCallback((): Pick | null => {
+    if (!editor) return null
+    const selection = editor.selection()
+    const at = selection ? chipAt(editor.boxOf(selection.from, selection.to)) : null
+    if (!selection || !selection.text.trim() || !at) return null
+    return { from: selection.from, to: selection.to, text: selection.text, at }
+  }, [editor])
+
   // One document-level watcher for every pane; this registers the page.
   useEffect(() => {
     if (!mount || !editor) return
@@ -155,18 +171,45 @@ export function ManuscriptActions({
       // The reader moved to another passage: a count or a failure about the old
       // one has done its job and must not hang over the new words.
       if (runRef.current && runRef.current.phase !== 'running') remember(null)
-      const selection = editor.selection()
-      const at = selection ? chipAt(editor.boxOf(selection.from, selection.to)) : null
-      if (!selection || !selection.text.trim() || !at) {
+      const next = currentPick()
+      if (!next) {
         setPick(null)
         return
       }
-      setPick({ from: selection.from, to: selection.to, text: selection.text, at })
-      setPickAt(at)
+      setPick(next)
+      setPickAt(next.at)
       // A new selection is not the one the last request was about.
       setAsking(false)
     })
-  }, [mount, editor])
+  }, [mount, editor, currentPick, remember])
+
+  // A row of the right-click menu asks for the same thing the chip's 改写 asks
+  // for. The row cannot press the chip — the press that opened the menu already
+  // dismissed it — so the request row is opened from here instead, on the
+  // passage the editor still holds. An empty selection asks for nothing.
+  useEffect(() => {
+    if (!editor) return
+    return editor.onSelectionAction((kind) => {
+      if (kind !== 'rewrite') return
+      const next = currentPick()
+      if (!next) return
+      setPick(next)
+      setPickAt(next.at)
+      setAsking(true)
+    })
+  }, [editor, currentPick])
+
+  // The chips leave by this layer's own state while the request row is up, and
+  // `selection.ts` never heard about that: the row takes the keyboard, the
+  // selection collapses, and the watcher lets go of a chip it believes is gone.
+  // When the chips are drawn again the watcher has to know, or the next press
+  // leaves them standing (the press is answered by nobody). Same condition as
+  // `PickChip`'s `open`, because that is what "on screen" means here — and in
+  // the layout phase, so a chip is never painted before it is registered.
+  useLayoutEffect(() => {
+    if (!mount || !pick || asking || run) return
+    keepPick(mount)
+  }, [mount, pick, asking, run])
 
   // A running rewrite follows the passage: the reader keeps typing while the
   // model thinks, and the chip must stay on the words it is about (or leave,
@@ -233,6 +276,15 @@ export function ManuscriptActions({
     cancel()
     remember(null)
   }, [editor, cancel, remember])
+
+  // The row takes the keyboard when it opens, whichever door opened it — the
+  // chip's press, or a menu row asking through `onSelectionAction`. In an effect
+  // rather than beside `setAsking(true)`: the input is mounted by the commit, and
+  // a frame asked for from a plain listener can come before that commit.
+  useEffect(() => {
+    if (!asking) return
+    inputRef.current?.focus()
+  }, [asking])
 
   // A press outside the request row closes it. Not `onBlur`: pressing a preset
   // moves focus to that button, and a blur-driven close would unmount the row
@@ -450,11 +502,7 @@ export function ManuscriptActions({
               className="fork-pick quote-pick"
               data-landmark="quote-pick"
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                setAsking(true)
-                // The row is the next surface; the chips step aside for it.
-                requestAnimationFrame(() => inputRef.current?.focus())
-              }}
+              onClick={() => setAsking(true)}
             >
               改写
             </button>

@@ -118,6 +118,15 @@ export interface WritingEditor {
    */
   contextMenuAt(pos: number, target: HTMLElement): ContextMenuGroup[]
   /**
+   * Hears a selection action asked from outside the page — a row of the
+   * right-click menu — the way the chip's own button asks for it (`'rewrite'`
+   * opens the request row on the reader's passage). Returns the unsubscribe.
+   *
+   * The chip cannot be the door here: the press that opens the menu dismisses
+   * it. The listener is told only when the editor has something selected.
+   */
+  onSelectionAction(listener: (kind: 'rewrite') => void): () => void
+  /**
    * Puts the caret on [from, to) and scrolls the passage into view. Used when a
    * quote is clicked and its anchor has been found in the document as it is now.
    * The scroll and the selection are done in that order: an off-screen block has

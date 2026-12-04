@@ -14,6 +14,7 @@ import { createFormatBar } from '../../src/renderer/src/writing/editor/formatBar
 import { createReviewList } from '../../src/renderer/src/writing/editor/review.ts'
 import { buildBibliography } from '../../src/renderer/src/writing/editor/bibliography.ts'
 import { ICONS } from '../../src/renderer/src/icons/icons.ts'
+import { NAV_GLYPHS } from '../../src/renderer/src/writing/editor/nav/glyphs.ts'
 
 /**
  * A stand-in for `document`, enough for these modules.
@@ -254,32 +255,177 @@ test('the bar offers every action the editor implements, and nothing else', () =
   const labels = barButtons(bar).map((button) => button.dataset.name)
 
   // Exactly these, no more: the list below is the whole bar. 更多 is the row's
-  // overflow control, not an action, but it is still a button on the bar.
+  // overflow control, not an action, but it is still a button on the bar; the
+  // insertions are one 插入 menu rather than eight buttons (see the test below).
   assert.deepEqual(labels.slice().sort(), [
     '上标',
     '下标',
-    '交叉引用',
-    '公式',
     '加粗 ⌘B',
-    '图片',
+    '对齐',
+    '减少缩进 ⌘[',
+    '增加缩进 ⌘]',
     '审阅',
     '更多',
-    '引用文献',
-    '目录',
     '建议模式',
     '引文块 ⇧⌘.',
     '斜体 ⌘I',
     '无序列表 ⇧⌘8',
     '有序列表 ⇧⌘7',
-    '代码 ⌘`',
-    '表格',
-    '脚注'
+    '插入'
   ].sort())
 
   for (const button of barButtons(bar)) {
     assert.ok(button.getAttribute('aria-label'), `${button.dataset.name} has an aria-label`)
     assert.ok(button.children.length, `${button.dataset.name} has an icon`)
   }
+  bar.destroy()
+  void dom
+})
+
+test('the 插入 menu carries every insertion, and a row runs the same action as a button', () => {
+  const dom = installDom()
+  const { bar, calls } = barWith()
+  bar.setState({ marks: {}, heading: 0, recording: false, canCite: true, hasToc: false, pendingSuggestions: 0 })
+
+  const insert = barButtons(bar).find((button) => button.dataset.name === '插入')
+  assert.ok(insert, 'the row has one 插入 button')
+  assert.equal(insert.getAttribute('aria-haspopup'), 'menu')
+  const menu = globalThis.document.body.all('we-menu-insert')[0]
+  assert.ok(menu, 'the insert menu is on `body`, not inside the row')
+  assert.equal(menu.hidden, true, 'closed until asked')
+
+  const rows = menu.all('we-menu-item')
+  const labels = () => rows.map((row) => row.all('we-menu-text')[0].textContent)
+  assert.deepEqual(labels(), [
+    '图片',
+    '表格',
+    '公式',
+    '行内公式',
+    '脚注',
+    '引用文献',
+    '交叉引用',
+    '目录',
+    '分页符'
+  ])
+  assert.ok(menu.all('we-menu-sep').length >= 1, 'the two kinds are separated')
+  // Every row is a button with a glyph; nothing on this menu is a sentence.
+  for (const row of rows) assert.ok(row.all('we-icon').length, `${row.textContent} has a glyph`)
+
+  // 表格 is the bar's own `table` action, so the table group's picker takes the
+  // row over through `barActions` without this file knowing about it.
+  const row = (label) => rows.find((candidate) => candidate.all('we-menu-text')[0].textContent === label)
+  row('分页符').fire('click')
+  assert.deepEqual(calls.actions, ['page-break'], 'the row reports the action, not a click on a button')
+  row('行内公式').fire('click')
+  assert.deepEqual(calls.actions, ['page-break', 'formula-inline'])
+
+  // A title holds words, not objects: the four insertions that belong in a line
+  // of text are drawn unavailable there, and the two blocks are not.
+  bar.setState({
+    marks: {},
+    heading: 0,
+    recording: false,
+    canCite: true,
+    hasToc: false,
+    pendingSuggestions: 0,
+    onTitle: true
+  })
+  assert.equal(row('脚注').disabled, true, '标题行上脚注无处可落')
+  assert.equal(row('引用文献').disabled, true, '标题行上引用无处可落')
+  assert.equal(row('表格').disabled, false, '表格可以放在标题后面')
+
+  // 引用文献 without a picker, and a second 目录, are drawn unavailable.
+  bar.setState({
+    marks: {},
+    heading: 0,
+    recording: false,
+    canCite: false,
+    hasToc: true,
+    pendingSuggestions: 0,
+    onTitle: false
+  })
+  assert.equal(row('引用文献').disabled, true, 'no picker, no citation row')
+  assert.equal(row('目录').disabled, true, 'one list per document')
+  bar.destroy()
+  void dom
+})
+
+test('the 对齐 menu ticks the caret’s alignment and drops 两端 for an object', () => {
+  const dom = installDom()
+  const { bar, calls } = barWith()
+  bar.setState({
+    marks: {},
+    heading: 0,
+    recording: false,
+    canCite: true,
+    pendingSuggestions: 0,
+    layout: { align: 'center', indentFirst: true, indentLeft: 0, block: 'paragraph' }
+  })
+  const button = barButtons(bar).find((candidate) => candidate.dataset.name === '对齐')
+  // The glyph is the alignment at the caret; the menu carries the four choices.
+  assert.ok(button.all('we-icon').length, 'the align button draws a glyph')
+  const menu = globalThis.document.body.all('we-menu-align')[0]
+  const rows = menu.all('we-menu-item')
+  assert.deepEqual(rows.map((row) => row.all('we-menu-text')[0].textContent), [
+    '两端对齐',
+    '左对齐',
+    '居中',
+    '右对齐',
+    '首行缩进'
+  ])
+  assert.deepEqual(rows.slice(0, 4).map((row) => row.classList.contains('is-checked')), [
+    false,
+    false,
+    true,
+    false
+  ])
+  assert.equal(rows[4].classList.contains('is-checked'), true, '首行缩进 is on')
+
+  rows[2].fire('click')
+  assert.deepEqual(calls.actions, ['align-center'])
+  rows[4].fire('click')
+  assert.deepEqual(calls.actions, ['align-center', 'indent-first'])
+
+  // A picture, a table or an equation is placed left, centred or right: no
+  // 两端对齐, and a first-line indent on it has no meaning.
+  bar.setState({
+    marks: {},
+    heading: 0,
+    recording: false,
+    canCite: true,
+    pendingSuggestions: 0,
+    layout: { align: 'left', indentFirst: null, indentLeft: 0, block: 'figure' }
+  })
+  assert.deepEqual(rows.map((row) => row.hidden), [true, false, false, false, true])
+  assert.equal(rows[1].classList.contains('is-checked'), true, 'the object’s alignment is ticked')
+  bar.destroy()
+  void dom
+})
+
+test('the two indent buttons are unavailable at the ends of the step range', () => {
+  const dom = installDom()
+  const { bar } = barWith()
+  const byTitle = (title) => barButtons(bar).find((button) => button.dataset.name === title)
+  const at = (indentLeft, block = 'paragraph') =>
+    bar.setState({
+      marks: {},
+      heading: 0,
+      recording: false,
+      canCite: true,
+      pendingSuggestions: 0,
+      layout: { align: null, indentFirst: null, indentLeft, block }
+    })
+
+  at(0)
+  assert.equal(byTitle('减少缩进 ⌘[').disabled, true, 'nothing to narrow')
+  assert.equal(byTitle('增加缩进 ⌘]').disabled, false)
+  at(2)
+  assert.equal(byTitle('减少缩进 ⌘[').disabled, false)
+  at(4)
+  assert.equal(byTitle('增加缩进 ⌘]').disabled, true, 'the step range ends at 4')
+  // A picture carries no paragraph indent.
+  at(0, 'figure')
+  assert.equal(byTitle('增加缩进 ⌘]').disabled, true)
   bar.destroy()
   void dom
 })
@@ -362,7 +508,12 @@ test('the bar shows the state it is given: marks, style, recording, review count
   assert.equal(byTitle('加粗 ⌘B').classList.contains('is-active'), true)
   assert.equal(byTitle('斜体 ⌘I').classList.contains('is-active'), false)
   assert.equal(byTitle('建议模式').classList.contains('is-active'), true)
-  assert.equal(byTitle('引用文献').disabled, true, 'no picker, no citation button')
+  const insertRow = (label) =>
+    globalThis.document.body
+      .all('we-menu-insert')[0]
+      .all('we-menu-item')
+      .find((row) => row.all('we-menu-text')[0].textContent === label)
+  assert.equal(insertRow('引用文献').disabled, true, 'no picker, no citation row')
 
   // The review control carries the count as a number, and is only usable when
   // there is something to review.
@@ -379,7 +530,7 @@ test('the bar shows the state it is given: marks, style, recording, review count
     pendingSuggestions: 0
   })
   assert.equal(byTitle('建议模式').classList.contains('is-active'), false)
-  assert.equal(byTitle('引用文献').disabled, false)
+  assert.equal(insertRow('引用文献').disabled, false)
   assert.equal(reviewButton.disabled, true, 'nothing to review')
   assert.equal(reviewButton.all('we-bar-badge')[0].textContent, '')
   assert.equal(bar.element.all('we-bar-style')[0].classList.contains('is-heading'), false)
@@ -578,11 +729,16 @@ test('every icon the bar uses is in the icon set, drawn on the shared grid', () 
   const dom = installDom()
   const { bar } = barWith()
   const used = bar.element.all('we-icon').length
-  assert.ok(used >= 23, `the bar draws its icons (${used})`)
-  // The bar takes its shapes from `ICONS`, so a missing name is an empty glyph.
-  for (const name of ['bold', 'italic', 'superscript', 'subscript', 'code', 'list-bullet', 'list-ordered', 'table', 'image', 'formula', 'footnote', 'cite', 'cross-ref', 'suggest', 'review', 'chevron', 'row-add', 'row-remove', 'column-add', 'column-remove', 'cell-merge', 'cell-split', 'quote']) {
+  assert.ok(used >= 20, `the bar draws its icons (${used})`)
+  // The bar's shapes come from `ICONS` and from the nav group's own eight
+  // (`nav/glyphs.ts`), so a missing name is an empty glyph either way.
+  for (const name of ['bold', 'italic', 'superscript', 'subscript', 'list-bullet', 'list-ordered', 'suggest', 'review', 'chevron', 'row-add', 'row-remove', 'column-add', 'column-remove', 'cell-merge', 'cell-split', 'quote', 'plus']) {
     assert.ok(ICONS[name], `icons.ts has ${name}`)
     assert.ok(ICONS[name].includes('<'), `${name} has mark-up`)
+  }
+  for (const name of ['align-justify', 'align-left', 'align-center', 'align-right', 'indent-increase', 'indent-decrease', 'indent-first', 'math-inline', 'page-break']) {
+    assert.ok(NAV_GLYPHS[name], `nav/glyphs.ts has ${name}`)
+    assert.ok(NAV_GLYPHS[name].includes('<'), `${name} has mark-up`)
   }
   bar.destroy()
   void dom

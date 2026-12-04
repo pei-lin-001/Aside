@@ -38,6 +38,22 @@ export interface ExtensionContext {
    * `undefined` that surfaces later as a missing selection.
    */
   view(): EditorView
+  /**
+   * Every group's rows for a right-click at `pos`, in group order. Same
+   * contract as `view()`: callable only once the editor has been built.
+   */
+  contextMenuAt(pos: number, target: HTMLElement): ContextMenuGroup[]
+  /**
+   * Asks the layer over the page to act on the selection the reader had —
+   * `'rewrite'` opens the request row exactly as the chip's 改写 does.
+   *
+   * A menu row cannot press the chip: the press that opened the menu already
+   * dismissed it (`selection.ts` hides the chip on any press outside it). So the
+   * row calls this instead, and the action is read from the editor's own
+   * selection rather than from the DOM one, which the press has collapsed. An
+   * empty selection does nothing.
+   */
+  selectionAction(kind: 'rewrite'): void
 }
 
 /** One row of the right-click menu, drawn by whoever owns the menu surface. */

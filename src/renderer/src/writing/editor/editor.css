@@ -504,12 +504,14 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  /* The pane scrolls down. The sideways axis has nothing wider than the pane to
-     scroll — the bar's band is its shadow, which paints outside the box without
-     being part of it — so a normal manuscript never shows a horizontal bar.
-     Left at the `auto` that `overflow-y` already implies rather than hidden or
-     clipped: content that ever is wider than the pane can then be reached
-     instead of being cut off with nothing to say so. */
+  /* The paper is A4 at every window width (`editor.css` below), so a pane
+     narrower than 210mm scrolls sideways instead of cropping the page: the
+     reader can always reach the paper's right edge. Both axes are written out,
+     because `overflow-y: auto` alone leaves the sideways axis to the browser's
+     own default and a later `overflow: hidden` would silently turn a scroll into
+     a crop. The bar's band is the bar's shadow, which paints outside the box
+     without being part of it, so it adds no sideways range of its own. */
+  overflow-x: auto;
   overflow-y: auto;
   scroll-behavior: smooth;
 }
@@ -519,32 +521,43 @@
      for the page's own min-height: one geometry for width, ratio and margin. */
   container-type: inline-size;
   display: flex;
-  justify-content: center;
+  /* `safe center`: centred while the row can hold the paper, and aligned to the
+     row's content start when it cannot. A plain `center` overflows on *both*
+     sides, and the left edge of a page wider than the pane would then be
+     unreachable — no scroll position shows it. The paper also carries auto
+     margins for its own centring (`.we-page`), so a zoom wrapper beside it
+     keeps its own alignment. */
+  justify-content: safe center;
   min-width: 0;
   padding: 32px var(--page-pad) 96px;
 }
 
-/* A4's ratio, and the printed margin while the pane can hold it, so a line
-   breaks where it will break on paper. Both come from `pageLayout.ts` (mirrored
-   from the exporters and tested). On a narrow pane the side margin gives way
-   first — `--sheet-pad` keeps the 16cm measure until it reaches 24px — so the
-   page keeps its reading column instead of just getting smaller.
+/* A4's own geometry, whatever the pane is: the paper is 210mm wide, its measure
+   16cm less its margins, its height A4's ratio — so a line breaks, and a page
+   ends, where the exporters print it, at every window width (`pageLayout.ts`,
+   mirrored from the exporters and tested). A pane narrower than A4 does not
+   narrow the paper; the navigation group's fit-to-width zoom makes it fit on
+   screen, and until that lands a narrow pane scrolls sideways.
 
    Shown page by page, this element is only the holder the text flows in: the
    papers are drawn behind it, one per page, and its background, shadow and
    printed bottom padding go with them (`pagination/pagination.css`). Its
    `min-height` is then the page's own height (`--sheet-h`), not the width's
-   ratio, so a narrow pane narrows the measure and leaves the page a page. */
+   ratio. */
 .we-page {
-  --paper-w: min(100cqw, var(--sheet-w, 21cm));
+  --paper-w: var(--sheet-w, 21cm);
   position: relative;
   width: var(--paper-w);
-  /* A wide child must not draw the sheet past its column: the width above is
-     already the column's, this keeps a long table or formula from overruling
-     it (the shell clips, so an overflow would be invisible, not scrollable). */
-  max-width: 100%;
+  /* A flex item shrinks by default; the paper is a page and does not. */
+  flex: 0 0 auto;
+  /* Centred in a pane that can hold it, flush with the scroll box's content
+     start in one that cannot (`justify-content: flex-start` above). */
+  margin-inline: auto;
   min-height: calc(var(--paper-w) * var(--sheet-ratio, 1.4142857));
-  padding: var(--sheet-margin, 2.5cm) var(--sheet-pad, var(--sheet-margin, 2.5cm));
+  /* The printed margin, always: it is what makes the text column 16cm, which is
+     the measure the export line-breaks against (`--sheet-pad` narrows with the
+     pane for the head row's words, not for the paper). */
+  padding: var(--sheet-margin, 2.5cm);
   border-radius: var(--r-md);
   background: var(--paper-raise);
   box-shadow: var(--shadow-sheet);

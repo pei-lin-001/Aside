@@ -154,9 +154,7 @@ test('每个地方都用到了地标清单里的 id（没有拼错的 data-landm
   }
   // Registered ahead of the 12-04 editor groups so no two workers edit
   // src/shared/debug.ts at once; each id leaves this list when its UI lands.
-  const pending = new Set([
-    'we-outline', 'we-outline-row', 'we-context-menu', 'we-zoom'
-  ])
+  const pending = new Set([])
   const missing = [...known].filter((id) => !used.has(id) && !pending.has(id))
   assert.deepEqual(missing, [], `这些地标没有任何界面挂上：${missing.join('、')}`)
 })

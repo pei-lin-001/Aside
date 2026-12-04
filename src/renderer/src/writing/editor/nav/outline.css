@@ -1,0 +1,141 @@
+/* The head's switch (`.manuscript-outline`, `ManuscriptView.tsx`). It sits
+   beside 历史 and 导出 because it is about the page the reader is on, and it
+   follows them: an icon only, its name in `aria-label` and the hover name, so
+   the row does not grow a word. Its geometry is the head's own button scale,
+   and `aria-pressed` says whether the tree is open. This lives with the tree
+   rather than in `styles.css` because the two are one feature and one file is
+   easier to keep honest. */
+.manuscript-outline {
+  flex: 0 0 auto;
+  width: var(--ctl);
+  padding: 0;
+  justify-content: center;
+  color: var(--ink-3);
+}
+
+.manuscript-outline[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+.we-outline {
+  position: fixed;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  /* A tree longer than the pane is cut at its own box, not scrolled with a
+     scrollbar (no scrollbar anywhere, styles.css). The wheel over it stays the
+     tree's, so reading a long outline does not scroll the page underneath. */
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px;
+  border-radius: var(--r-md);
+  font-family: var(--ui);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  /* The one-off panel lies over the paper, so it is a raised surface with the
+     pop shadow; the resident tree stands on the pane's own paper. */
+  background: transparent;
+}
+
+.we-outline[hidden] {
+  display: none;
+}
+
+.we-outline[data-mode='overlay'] {
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  border-radius: var(--r-lg);
+}
+
+.we-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.we-outline-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--icon-gap);
+  width: 100%;
+  min-width: 0;
+  /* One grid step of padding over a 16px line: the row is 26px tall, which is
+     the app's row height (`--ctl-sm`) and what makes a tree of twenty sections
+     fit beside a page. */
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  font: inherit;
+  line-height: 16px;
+  color: inherit;
+  text-align: left;
+  transition:
+    background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+
+/* The levels are a tree, so the indent is the level: 2 and 3 step in by one
+   grid step each, which is what the paper's own headings do. */
+.we-outline-row[data-level='2'] {
+  padding-left: 20px;
+}
+.we-outline-row[data-level='3'] {
+  padding-left: 32px;
+}
+
+.we-outline-number {
+  flex: 0 0 auto;
+  /* A column of its own, wide enough for "1.10" and right-aligned: the number's
+     own width changes from 1 to 1.10, and a column that grew with it would step
+     the words right by a character on every tenth section. Right-aligned, the
+     number sits against the words and every row's text starts on one edge. */
+  width: 2.6em;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-2xs);
+  text-align: right;
+  /* The number is beside the words, not above them: on a two-line heading the
+     number sits on the first line, the way a printed one does. */
+  align-self: flex-start;
+  line-height: inherit;
+}
+
+/* The number column is drawn on every row, empty or not (摘要, 参考文献): the
+   words of every row start on one edge, so a row without a number is not a row
+   that starts 24px to the left of the others. */
+.we-outline-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* One line a row: the tree is a map, and a heading long enough to wrap would
+     make one row taller than three others. The full words are the row's
+     `data-name`, which is the app's hover name. */
+  white-space: nowrap;
+}
+
+.we-outline-row:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.we-outline-row:active {
+  background: var(--fill-active);
+}
+
+/* Where the reader is: the one row with the page's own ink, and the wash the
+   selected rail row uses. Not the accent — the tree is not a thing being
+   chosen, it is where the reader already stands. */
+.we-outline-row.is-active {
+  background: var(--fill-hover);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.we-outline-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}

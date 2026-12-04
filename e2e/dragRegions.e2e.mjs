@@ -282,14 +282,21 @@ test('macOS 拖窗区：每个可交互控件都必须是 no-drag', { timeout: 6
       timeout: 5000
     })
 
-    // 文献浮层, whose button folds into 更多 when the bar is narrow.
-    const cite = page.locator('.we-bar-button[aria-label="引用文献"]')
-    if (await cite.isVisible()) {
-      await cite.click()
+    // 文献浮层, a row of the toolbar's 插入 menu (`[data-insert="cite"]`); a bar
+    // narrow enough to fold 插入 keeps the same row in 更多.
+    const insertButton = '.we-bar-button[aria-label="插入"]'
+    const onRow = await page.evaluate(
+      (selector) => Boolean(document.querySelector(selector)?.offsetParent),
+      insertButton
+    )
+    if (onRow) {
+      await page.locator(insertButton).click({ timeout: 5000 })
+      await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+      await page.locator('[data-insert="cite"]').click({ timeout: 5000 })
     } else {
-      await page.locator('.we-bar-more button').click()
+      await page.locator('.we-bar-more button').click({ timeout: 5000 })
       await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
-      await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click()
+      await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })
     }
     await page.waitForSelector('.reference-sheet', { timeout: 5000 })
     await settle(page)

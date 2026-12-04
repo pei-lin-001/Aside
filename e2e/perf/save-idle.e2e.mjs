@@ -40,6 +40,22 @@ import {
 import { makeFolder, manuscript, writeManuscript } from '../../scripts/e2eWriting.mjs'
 import { act, launchApp, settle } from '../harness.mjs'
 
+/**
+ * The insertions the bar keeps in its 插入 menu rather than on the row
+ * (`writing/editor/formatBar.ts` → `INSERTS`).
+ */
+const INSERT_ROWS = new Set([
+  '图片',
+  '表格',
+  '公式',
+  '行内公式',
+  '脚注',
+  '引用文献',
+  '交叉引用',
+  '目录',
+  '分页符'
+])
+
 const FOLDER = '开题报告'
 const SECOND = '第二篇'
 
@@ -341,24 +357,38 @@ test('每种操作停手 2 秒内回到已保存，静止期间不再触发 onCh
   }
 
   /**
-   * One toolbar action by name, whether the button is on the row or folded into
-   * 更多.
+   * One toolbar action by name: on the row, a row of the 插入 menu, or folded
+   * into 更多.
    *
    * The bar is one row by rule (`docs/ui-assets.md`: 工具条始终只有一行，放不下的
    * 分组从右往左整组收进「更多」), so which buttons are on it depends on the pane's
-   * width — at 1280 with a manuscript open 引用文献 is already in the menu. A
-   * press on the row's hidden copy would hang until its timeout and measure
-   * nothing. The fold follows the pane's width, so it is read once the page is
-   * quiet, and the press itself goes through `act`, which checks it would land
-   * before it sends anything.
+   * width — at 1280 with a manuscript open the last groups are already in the
+   * menu. A press on the row's hidden copy would hang until its timeout and
+   * measure nothing. The fold follows the pane's width, so it is read once the
+   * page is quiet, and the press itself goes through `act`, which checks it
+   * would land before it sends anything.
+   *
+   * The insertions (图片 / 表格 / 引用文献 / …) are rows of the 插入 menu rather
+   * than buttons of their own (`writing/editor/formatBar.ts` → `INSERTS`); a bar
+   * narrow enough to fold 插入 keeps the same rows in 更多.
    */
   async function barAction(name) {
     await settle(page)
-    const onRow = await page.evaluate(
-      (label) => Boolean(document.querySelector(`.we-bar-button[aria-label="${label}"]`)?.offsetParent),
-      name
-    )
-    if (onRow) return act(page, `click:toolbar control=${name}`)
+    const onScreen = (selector) =>
+      page.evaluate((sel) => Boolean(document.querySelector(sel)?.offsetParent), selector)
+    if (await onScreen(`.we-bar-button[aria-label="${name}"]`)) {
+      return act(page, `click:toolbar control=${name}`)
+    }
+    const insert = '.we-bar-button[aria-label="插入"]'
+    if (INSERT_ROWS.has(name) && (await onScreen(insert))) {
+      await act(page, 'click:toolbar control=插入')
+      await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+      // The whole name: 公式 is also inside 行内公式.
+      return page
+        .locator('.we-menu-insert .we-menu-item')
+        .filter({ hasText: new RegExp(`^${name}$`) })
+        .click({ timeout: 5000 })
+    }
     await act(page, 'click:toolbar control=更多')
     await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
     return page.locator('.we-menu-more .we-menu-item', { hasText: name }).click({ timeout: 5000 })

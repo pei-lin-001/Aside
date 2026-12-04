@@ -398,14 +398,19 @@ for (const theme of ['light', 'dark']) {
       .locator('.manuscript-row[data-manuscript-folder="survey"] .library-main')
       .click({ timeout: 5000 })
     await page.waitForSelector('.we-prose', { timeout: 20000 })
-    // The paragraph is enough to put the caret in the page; the toolbar's
-    // 引用文献 lives on the row whatever the block under the caret.
+    // The paragraph is enough to put the caret in the page; the toolbar's 插入
+    // menu keeps 引用文献 as a row whatever the block under the caret.
     await page.locator('.we-prose p').first().click({ timeout: 5000 })
-    const onRow = await page.evaluate(() =>
-      Boolean(document.querySelector('.we-bar-button[aria-label="引用文献"]')?.offsetParent)
+    const insertButton = '.we-bar-button[aria-label="插入"]'
+    const onRow = await page.evaluate(
+      (selector) => Boolean(document.querySelector(selector)?.offsetParent),
+      insertButton
     )
-    if (onRow) await page.locator('.we-bar-button[aria-label="引用文献"]').click({ timeout: 5000 })
-    else {
+    if (onRow) {
+      await page.locator(insertButton).click({ timeout: 5000 })
+      await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+      await page.locator('[data-insert="cite"]').click({ timeout: 5000 })
+    } else {
       await page.locator('.we-bar-more button').click({ timeout: 5000 })
       await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
       await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })

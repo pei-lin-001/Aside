@@ -28,8 +28,9 @@ export interface MeasuredLine extends LineBox {
    * The same box in client pixels, as the browser reports it.
    *
    * `top`/`bottom` are in the column's own coordinates (the page breaks taken
-   * out) because that is what the break arithmetic works in; a caret read back
-   * from the DOM comes in client pixels, so the two must not be compared.
+   * out) and in layout pixels — the page's zoom is divided out — because that is
+   * what the break arithmetic works in; a caret read back from the DOM comes in
+   * client pixels, so the two must not be compared.
    */
   clientTop: number
   clientBottom: number
@@ -105,7 +106,14 @@ export function measure(view: EditorView, lineHeightPx: number): MeasuredDoc | n
   if (!(rect.width > 0)) return null
   const origin = rect.top
   const widgets = widgetBoxes(view)
-  const unwrap = (y: number): number => y - origin - shiftAbove(widgets, y)
+  // The break arithmetic works in *layout* pixels — the ones the export prints —
+  // so every box the browser painted is divided by the page's scale. The zoom is
+  // a transform on the sheet, and its rounding would otherwise move a line that
+  // sits exactly at a page's foot from one page to the next at one zoom level and
+  // not at another. `clientTop`/`clientBottom` stay in painted pixels: they are
+  // compared with boxes read back from the DOM (`lineStart`), never with breaks.
+  const scale = pageScale(view)
+  const unwrap = (y: number): number => (y - origin - shiftAbove(widgets, y)) / scale
 
   const blocks: MeasuredBlock[] = []
   view.state.doc.forEach((node, offset) => {
@@ -155,6 +163,22 @@ export function measure(view: EditorView, lineHeightPx: number): MeasuredDoc | n
     })
   })
   return { blocks, lineHeight: lineHeightPx, breakTops: widgets.map((widget) => unwrap(widget.top)) }
+}
+
+/**
+ * What the browser paints one layout pixel at.
+ *
+ * The page's zoom is a transform on the sheet, so a box read off the DOM is in
+ * painted pixels while the page's own geometry is in layout ones. `offsetWidth`
+ * is the layout width and ignores the transform; their quotient is the scale
+ * however the zoom got there. A view that is not laid out yet measures as 1, so
+ * a caller can divide unconditionally.
+ */
+function pageScale(view: EditorView): number {
+  const width = view.dom.offsetWidth
+  if (!(width > 0)) return 1
+  const painted = view.dom.getBoundingClientRect().width
+  return painted > 0 ? painted / width : 1
 }
 
 /**
@@ -485,10 +509,12 @@ function snapToBreakAbove(
     if (widget.bottom < line.clientTop - lineHeight) continue
     const drop = line.clientTop - widget.bottom
     if (!(drop > 0.5)) return
+    // Both sides stay in painted pixels here; the layout box is then read off the
+    // snapped client box, so the two coordinate spaces never mix.
     line.clientTop = widget.bottom
     line.clientBottom -= drop
-    line.top = unwrap(widget.bottom)
-    line.bottom -= drop
+    line.top = unwrap(line.clientTop)
+    line.bottom = unwrap(line.clientBottom)
     return
   }
 }

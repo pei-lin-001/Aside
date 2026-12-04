@@ -154,6 +154,30 @@ async function caretIn(page, selector, offset) {
  * followed by the assumption that the debounce is over. `last` is kept for the
  * failure message: what the disk said the last time it could be parsed.
  */
+/**
+ * 引用文献: one row of the toolbar's 插入 menu.
+ *
+ * The bar keeps every insertion in that menu (`[data-insert="cite"]`, the
+ * stable handle `writing/editor/formatBar.ts` puts on each row); a bar narrow
+ * enough to fold 插入 keeps the same rows in 更多, flattened.
+ */
+async function citeRow(page) {
+  const insertButton = '.we-bar-button[aria-label="插入"]'
+  const onRow = await page.evaluate(
+    (selector) => Boolean(document.querySelector(selector)?.offsetParent),
+    insertButton
+  )
+  if (onRow) {
+    await page.locator(insertButton).click({ timeout: 5000 })
+    await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+    await page.locator('[data-insert="cite"]').click({ timeout: 5000 })
+    return
+  }
+  await page.locator('.we-bar-more button').click({ timeout: 5000 })
+  await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+  await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })
+}
+
 async function savedDocument(app, folder, check, timeout = 10000) {
   const path = join(app.seed.project, '文稿', folder, 'document.json')
   let last = ''
@@ -334,13 +358,7 @@ test('引用标插在光标处，不是段落末尾', { timeout: 90_000 }, async
     // The caret goes four characters in: after 「第一段，」.
     await caretIn(page, '.we-prose p', 4)
 
-    const cite = page.locator('.we-bar-button[aria-label="引用文献"]')
-    if (await cite.isVisible()) await cite.click({ timeout: 5000 })
-    else {
-      await page.locator('.we-bar-more button').click({ timeout: 5000 })
-      await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
-      await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })
-    }
+    await citeRow(page)
     await page.waitForSelector('.reference-sheet', { timeout: 5000 })
     await page.locator('.reference-row').first().click({ timeout: 8000 })
     await page.waitForFunction(() => !document.querySelector('.reference-sheet'), undefined, {

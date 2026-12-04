@@ -132,9 +132,26 @@ async function settledFold(page, name) {
   }, name)
 }
 
+/** The rows the bar keeps in its 插入 menu rather than on the row. */
+const INSERT_ROWS = new Set(['图片', '表格', '公式', '行内公式', '脚注', '引用文献', '交叉引用', '目录', '分页符'])
+
 /**
- * One toolbar action by name, whether the button is on the row or folded into
- * 更多. Both are the reader's own paths and a narrow window takes the second.
+ * The 目录 row, opened from the 插入 menu it lives in.
+ *
+ * The caller presses Escape (or picks the row) itself: this leaves the menu on
+ * screen so the assertion can read the row's own state.
+ */
+async function tocRow(page) {
+  await page.locator('.we-bar-button[aria-label="插入"]').click({ timeout: 5000 })
+  await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+  const row = page.locator('.we-menu-insert .we-menu-item', { hasText: '目录' })
+  await row.waitFor({ timeout: 5000 })
+  return row
+}
+
+/**
+ * One toolbar action by name, along both of the reader's paths: on the row, as
+ * a row of the 插入 menu, or — when the row is narrow — inside 更多.
  */
 async function barAction(page, name) {
   const { onRow } = await settledFold(page, name)
@@ -144,6 +161,15 @@ async function barAction(page, name) {
     // arrives is the failure this whole wait exists for.
     await act(page, `click:toolbar control=${name}`)
     return
+  }
+  if (INSERT_ROWS.has(name)) {
+    // 插入 is itself one of the groups that can fold; at a wide row it is there.
+    if (await page.locator('.we-bar-button[aria-label="插入"]').isVisible()) {
+      await act(page, 'click:toolbar control=插入')
+      await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+      await page.locator('.we-menu-insert .we-menu-item', { hasText: name }).click({ timeout: 5000 })
+      return
+    }
   }
   await act(page, 'click:toolbar control=更多')
   await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
@@ -447,11 +473,10 @@ test('目录：只能有一处，插在光标所在的块后面，屏幕上跟�
       '2　新的小节'
     ])
 
-    const { onRow: tocOnRow } = await settledFold(page, '目录')
-    const disabled = tocOnRow
-      ? await page.evaluate(() => document.querySelector('.we-bar-button[aria-label="目录"]').disabled)
-      : null
-    if (disabled !== null) assert.equal(disabled, true, '已有目录时「目录」仍可点击')
+    // A second list is not offered: the row is there, drawn unavailable.
+    const toc = await tocRow(page)
+    assert.equal(await toc.isDisabled(), true, '已有目录时「目录」仍可点击')
+    await page.keyboard.press('Escape')
 
     // The 「目录」 label selects the block as a whole (entries jump to their
     // heading instead); Delete then removes it.
@@ -555,7 +580,7 @@ test('空标题导出：文件按文件夹名，正文照常；清空标题后�
   }
 })
 
-test('窄窗口：目录在「更多」里，样式菜单里也有编号', { timeout: 90_000 }, async (t) => {
+test('窄窗口：目录在「插入」菜单里，样式菜单里也有编号', { timeout: 90_000 }, async (t) => {
   const { app, page } = await boot(t, 'structure-narrow', async ({ root }) => {
     await writeManuscript(root, '开题报告', {
       schemaVersion: 1,
@@ -572,43 +597,26 @@ test('窄窗口：目录在「更多」里，样式菜单里也有编号', { tim
     return {}
   })
   try {
-    // The window the app opens at, with the right pane open: the insert group
-    // folds into 更多, and that path has to reach the new item.
+    // The window the app opens at, with the right pane open, leaves the bar
+    // 500px: the insertions are one button there, and the menu holds 目录.
     await openList(page, 1)
     await openManuscript(page, '开题报告')
-    const folded = !(await settledFold(page, '目录')).onRow
-    if (folded) {
-      // In 更多, not only in the row it stands for.
-      await page.locator('.we-bar-more button').click({ timeout: 5000 })
-      await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
-      assert.equal(
-        await page.locator('.we-menu-more .we-menu-item', { hasText: '目录' }).count(),
-        1,
-        '「更多」里没有「目录」'
-      )
-      await page.keyboard.press('Escape')
-    }
     await barAction(page, '目录')
     await page.waitForSelector('.we-prose .toc-atom', { timeout: 5000 })
 
-    // A second 目录 is not offered, through either door.
-    const secondFolded = !(await settledFold(page, '目录')).onRow
-    if (secondFolded) {
-      await page.locator('.we-bar-more button').click({ timeout: 5000 })
-      await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
-      assert.equal(
-        await page.locator('.we-menu-more .we-menu-item', { hasText: '目录' }).isDisabled(),
-        true,
-        '已有目录时「更多」里的「目录」还能点'
-      )
-      await page.keyboard.press('Escape')
-    } else {
-      assert.equal(
-        await page.evaluate(() => document.querySelector('.we-bar-button[aria-label="目录"]')?.disabled),
-        true,
-        '已有目录时行上的「目录」还能点'
-      )
-    }
+    // A second 目录 is not offered, and the row stays reachable at the narrowest
+    // window the app allows: 900 folds the left column and leaves the row 500.
+    await page.setViewportSize({ width: 900, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 900, undefined, { timeout: 10000 })
+    await settle(page)
+    assert.equal(
+      await page.locator('.we-bar-button[aria-label="插入"]').isVisible(),
+      true,
+      '900 宽时「插入」被折进「更多」了'
+    )
+    const secondToc = await tocRow(page)
+    assert.equal(await secondToc.isDisabled(), true, '已有目录时「插入」里的「目录」还能点')
+    await page.keyboard.press('Escape')
 
     // The heading's 编号 is in the style menu, folded or not.
     await page.locator('.we-prose h2').first().click({ timeout: 5000 })

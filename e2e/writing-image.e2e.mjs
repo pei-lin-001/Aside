@@ -169,8 +169,11 @@ test('图片：单击选中、拖角缩放、⌘Z 复原、拖动换位', { time
     // Paste with the caret in the first paragraph: the figure lands between the
     // two paragraphs, which is where the move and the Backspace below need it.
     const first = await boxOf(page, '.we-prose > p')
+    // The caret goes to the end of the line. ⌘→, not End: in a contenteditable on
+    // macOS, End scrolls the pane to the document's end and leaves the caret —
+    // which put the picture this paste inserts above the viewport.
     await page.mouse.click(first.left + 6, first.top + 8)
-    await page.keyboard.press('End')
+    await page.keyboard.press('Meta+ArrowRight')
     await pastePicture(page)
     assert.deepEqual(await outline(page), ['title', 'p:第一段正', 'figure', 'p:第二段正'])
 
@@ -250,7 +253,7 @@ test('图片：对齐高亮、双击看原图、右键菜单、Delete 删除并�
     await openManuscript(page)
     const first = await boxOf(page, '.we-prose > p')
     await page.mouse.click(first.left + 6, first.top + 8)
-    await page.keyboard.press('End')
+    await page.keyboard.press('Meta+ArrowRight')
     await pastePicture(page)
 
     const picture = middle(await boxOf(page, '[data-landmark="we-image"] img'))
@@ -318,7 +321,7 @@ test('图片：对齐高亮、双击看原图、右键菜单、Delete 删除并�
     //    it takes a second press (Delete) to take it away.
     const below = await boxOf(page, '.we-prose > p:nth-of-type(2)')
     await page.mouse.click(below.left + 6, below.top + 8)
-    await page.keyboard.press('Home')
+    await page.keyboard.press('Meta+ArrowLeft')
     await page.keyboard.press('Backspace')
     await settle(page)
     assert.equal((await selectionState(page)).figure, true, '图后段首退格没有先选中图')
@@ -421,7 +424,7 @@ test('截图：选中态与拖动中，浅色深色各一张', { timeout: 150_00
     // autosave is what carries it across the theme change's reload.
     const first = await boxOf(page, '.we-prose > p')
     await page.mouse.click(first.left + 6, first.top + 8)
-    await page.keyboard.press('End')
+    await page.keyboard.press('Meta+ArrowRight')
     await pastePicture(page)
     await page.waitForFunction(
       () => document.querySelector('.manuscript-save')?.textContent?.includes('已保存'),
@@ -484,41 +487,37 @@ test('截图：选中态与拖动中，浅色深色各一张', { timeout: 150_00
 // smaller, and at 150% the same drag stored nothing, because the picture was
 // already clamped to a column it had silently exceeded.
 //
-// The zoom is applied here, directly, in the shape the reader's keys give it: a
-// `transform: scale()` on the sheet, whose box — and therefore whose layout — is
-// left as it is. The keys themselves are not pressed, because a paste currently
-// scrolls the page to its end (see `bringPictureIntoView`), and `data-zoom` is
-// not written: nothing under test reads it, the scale is measured from the box
-// the page paints.
+// The zoom is the reader's own: ⌘= and ⌘- walk the stops the file reader uses
+// (`zoom.ts`), the sheet is painted larger with a `transform: scale()` while its
+// layout — and therefore its own CSS pixels — stay as they are, and the editor's
+// root carries the factor in `data-zoom`.
 
 const ZOOMS = [0.67, 1, 1.5]
 
-/** Scales the sheet the way the reader's zoom does, and checks what it paints. */
-async function zoomPage(page, factor) {
-  await page.evaluate((value) => {
-    const sheet = document.querySelector('.we-sheet')
-    sheet.style.transformOrigin = '0 0'
-    sheet.style.transform = value === 1 ? '' : `scale(${value})`
-  }, factor)
-  await settle(page)
+/** Presses ⌘= / ⌘- (⌘0 at fit) until `data-zoom` is `factor`. */
+async function zoomTo(page, factor) {
+  const settled = () =>
+    page.evaluate(() => Number(document.querySelector('.we')?.dataset.zoom ?? 1))
+  let value = await settled()
+  for (let step = 0; step < 12 && Math.abs(value - factor) > 1e-6; step += 1) {
+    const was = value
+    await page.keyboard.press(was < factor ? 'Meta+=' : was > factor ? 'Meta+-' : 'Meta+0')
+    await page.waitForFunction(
+      (previous) => Number(document.querySelector('.we')?.dataset.zoom ?? 1) !== previous,
+      was,
+      { timeout: 5000 }
+    )
+    await settle(page)
+    value = await settled()
+  }
+  assert.equal(value, factor, `缩放没有走到 ${factor}`)
+  // The factor the page reports and the factor it paints are one number: the two
+  // widths this scenario subtracts are read from either side of it.
   const painted = await page.evaluate(() => {
     const sheet = document.querySelector('.we-sheet')
     return sheet ? sheet.getBoundingClientRect().width / sheet.offsetWidth : 1
   })
-  assert.ok(Math.abs(painted - factor) <= 0.01, `缩放 ${factor} 画出来是 ${painted}`)
-}
-
-/**
- * Brings the picture back into the viewport.
- *
- * Pasted into the first paragraph, the picture lands above the viewport: the
- * page scrolls to its own end (`scrollTop` 0 → its maximum), which a reader would
- * notice and this gesture is not about. A reader scrolls back to the words they
- * just placed; so does this.
- */
-async function bringPictureIntoView(page) {
-  await page.locator('[data-landmark="we-image"] img').scrollIntoViewIfNeeded({ timeout: 5000 })
-  await settle(page)
+  assert.ok(Math.abs(painted - value) <= 0.01, `缩放 ${value} 画出来是 ${painted}`)
 }
 
 /** The picture as the document has it and as the screen draws it. */
@@ -542,16 +541,14 @@ test(
       // 1:1 first — the paste's own condition is the file drawn at its own width.
       const first = await boxOf(page, '.we-prose > p')
       await page.mouse.click(first.left + 6, first.top + 8)
-      await page.keyboard.press('End')
+      await page.keyboard.press('Meta+ArrowRight')
       await pastePicture(page)
-      await bringPictureIntoView(page)
 
       const centre = middle(await boxOf(page, '[data-landmark="we-image"] img'))
       await page.mouse.click(centre.x, centre.y)
       await settle(page)
-      // Narrower than a third of the column at every zoom below: the column
-      // shrinks with the page, and a picture held at `max-width` cannot be
-      // widened at all, so a wide one would hide the bug behind the clamp.
+      // Narrower than a third of the column: a picture held at `max-width` cannot
+      // be widened at all, so one clamped by the column would hide the bug.
       const corner = middle(await boxOf(page, '[data-landmark="we-image-handle"][data-corner="se"]'))
       await page.mouse.move(corner.x, corner.y)
       await page.mouse.down()
@@ -562,8 +559,7 @@ test(
       assert.ok(small.stored < NATURAL.width / 2, `起点的宽度没有缩小：${small.stored}`)
 
       for (const zoom of ZOOMS) {
-        await zoomPage(page, zoom)
-        await bringPictureIntoView(page)
+        await zoomTo(page, zoom)
 
         // The picture is pressed again after the scale changed, as a reader would
         // after pressing ⌘+: it is also what re-places the strip.
@@ -573,9 +569,9 @@ test(
         assert.equal((await selectionState(page)).strip, true, `${zoom}：选中图片后没有浮条`)
 
         // The strip straddles the picture's top edge, centred on it — at every
-        // zoom, because a fixed surface on the body is placed in screen pixels;
-        // inside the zoomed page it would be drawn at the zoom's factor of its
-        // own placement, off the picture and the wrong size.
+        // zoom, because it hangs off a screen-space box and lives outside the
+        // transformed sheet, so the scale is applied to the picture once and not
+        // again to the surface pointing at it.
         const strip = await boxOf(page, '.we-image-bar')
         const picture = await boxOf(page, '[data-landmark="we-image"] img')
         assert.ok(

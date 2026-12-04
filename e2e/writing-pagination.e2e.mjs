@@ -20,7 +20,7 @@ import test from 'node:test'
 
 import { makeSession, projectRow, settingsFor, writeProject, writeSession, writeSettings } from './fixtures.mjs'
 import { makeFolder, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { frames, goto, launchApp, setWindowSize, waitUntil } from './harness.mjs'
+import { act, frames, goto, launchApp, setWindowSize, waitUntil } from './harness.mjs'
 
 const FIXTURES = new URL('../tests/fixtures/writing/', import.meta.url)
 const LONG = JSON.parse(await readFile(new URL('long.json', FIXTURES), 'utf8'))
@@ -1202,6 +1202,310 @@ test('表格跨页：在行间断开，下一页重复表头，行数不变', { 
     await dark.app.screenshot('table-break-dark')
   } catch (error) {
     console.log(await app.screenshot('pagination-table-fail'))
+    console.log(app.consoleLines.slice(-20).join('\n'))
+    throw error
+  }
+})
+
+/**
+ * Where the paper is in the pane, and whether both of its edges can be reached.
+ *
+ * The scroll box is driven to both of its ends: a page wider than the pane is
+ * only honest if the reader can scroll from its left edge to its right one, and
+ * a centred box that overflows in both directions leaves the left edge
+ * unreachable from any scroll position.
+ */
+async function paperFacts(page) {
+  return page.evaluate(() => {
+    const pane = document.querySelector('.we-scroll')
+    const column = document.querySelector('.we-page')
+    const read = () => {
+      const rect = column.getBoundingClientRect()
+      const box = pane.getBoundingClientRect()
+      return { left: rect.left, right: rect.right, width: rect.width, paneLeft: box.left, paneRight: box.left + pane.clientWidth }
+    }
+    const style = getComputedStyle(column)
+    // The paper's *layout* width: a zoom paints it larger by transform, and the
+    // A4 check is about the layout, not about the reader's scale.
+    const layoutWidth = parseFloat(style.width) || 0
+    pane.style.scrollBehavior = 'auto'
+    const keep = pane.scrollLeft
+    pane.scrollLeft = 0
+    const atStart = read()
+    pane.scrollLeft = pane.scrollWidth
+    const atEnd = read()
+    const maxScroll = pane.scrollLeft
+    pane.scrollLeft = keep
+    // The sheet a reader sees as a page: the column is one continuous document
+    // and holds every page, so A4's ratio is the page drawn in the layer behind.
+    const paper = document.querySelector('[data-landmark="we-page"]')
+    const sheetBox = paper.getBoundingClientRect()
+    return {
+      width: atStart.width,
+      layoutWidth,
+      sheetWidth: sheetBox.width,
+      sheetHeight: sheetBox.height,
+      margin: parseFloat(style.paddingLeft) || 0,
+      marginTop: parseFloat(style.paddingTop) || 0,
+      panePadding: parseFloat(getComputedStyle(pane).paddingLeft) || 0,
+      panePaddingRight: parseFloat(getComputedStyle(pane).paddingRight) || 0,
+      // The sheet's own side padding: the pane keeps a strip, the sheet keeps the
+      // page's pad, and the paper starts after both.
+      sheetPadding: parseFloat(getComputedStyle(document.querySelector('.we-sheet')).paddingLeft) || 0,
+      pane: { clientWidth: pane.clientWidth, scrollWidth: pane.scrollWidth, maxScroll: Math.round(maxScroll) },
+      overflowX: getComputedStyle(pane).overflowX,
+      atStart,
+      atEnd,
+      // How much of the paper no scroll position shows. Both zero, always.
+      leftCut: Math.max(0, Math.round(atStart.paneLeft - atStart.left)),
+      rightCut: Math.max(0, Math.round(atEnd.right - atEnd.paneRight)),
+      zoom: document.querySelector('[data-zoom]')?.dataset.zoom ?? null
+    }
+  })
+}
+
+/** The paper is A4, and neither of its edges is ever out of reach. */
+function assertPaper(where, item, reference) {
+  const A4 = 297 / 210
+  assert.ok(Math.abs(item.layoutWidth - 793.7) <= 1.5, `${where}：纸宽 ${item.layoutWidth.toFixed(1)}，A4 应是 793.7`)
+  // The sheet layer draws the paper the reader sees; a zoom paints both, and the
+  // ratio is what has to hold.
+  const zoom = Number(item.zoom ?? 1) || 1
+  assert.ok(
+    Math.abs(item.sheetWidth - item.layoutWidth * zoom) <= 0.5 * zoom,
+    `${where}：纸壳宽 ${item.sheetWidth.toFixed(1)} 与文字栏 ${(item.layoutWidth * zoom).toFixed(1)} 不一致`
+  )
+  assert.ok(
+    Math.abs(item.sheetHeight / item.sheetWidth - A4) <= A4 * 0.01,
+    `${where}：纸的宽高比是 ${(item.sheetHeight / item.sheetWidth).toFixed(4)}，A4 是 ${A4.toFixed(4)}`
+  )
+  assert.ok(Math.abs(item.margin - 94.5) <= 1, `${where}：纸的印刷边距是 ${item.margin.toFixed(1)}px，应是 2.5cm`)
+  // Nothing of the paper is clipped: a pane narrower than A4 scrolls, and the
+  // reader can reach both of its edges.
+  assert.equal(item.leftCut, 0, `${where}：纸的左沿在窗格左边之外 ${item.leftCut}px，滚不过去`)
+  assert.equal(item.rightCut, 0, `${where}：纸的右沿超出窗格的滚动范围 ${item.rightCut}px，滚不过去`)
+  if (item.pane.scrollWidth > item.pane.clientWidth + 1) {
+    assert.equal(item.overflowX, 'auto', `${where}：窗格宽 ${item.pane.clientWidth} 装不下纸，overflow-x 却是 ${item.overflowX}`)
+  }
+  if (reference) {
+    assert.equal(item.pages, reference.pages, `${where}：页数 ${item.pages}，宽窗下是 ${reference.pages}`)
+    assert.deepEqual(item.breaks, reference.breaks, `${where}：断点的文档位置与宽窗下不同`)
+  }
+}
+
+test('纸永远是 A4：窄窗、宽窗、有右栏与无右栏，纸的比例与断点都不变', { timeout: 150_000 }, async (t) => {
+  const { app, page } = await boot(t, 'pagination-paper', {
+    seed: async ({ root }) => {
+      await writeManuscript(root, '长文', LONG, REFERENCES)
+      return {}
+    }
+  })
+  try {
+    await openManuscript(page, '长文')
+    const base = await stablePages(page, { pages: 10 })
+    const readings = []
+    const measure = async (label, width) => {
+      await setWindowSize(page, width, 1000)
+      const state = await stablePages(page, { pages: 10, timeout: 60000 })
+      await quietPages(page)
+      readings.push({ label, width, pages: state.pages, breaks: state.breaks, ...(await paperFacts(page)) })
+    }
+
+    await measure('宽窗', WIDE[0])
+    await measure('1280', 1280)
+    await measure('900', 900)
+    // The conversation column folded away: the pane's width is not the paper's.
+    await setWindowSize(page, 1280, 1000)
+    await stablePages(page, { pages: 10, timeout: 60000 })
+    await act(page, 'click:right-pane control=关闭对话')
+    await page.waitForFunction(() => !document.querySelector('.margin'), undefined, { timeout: 10000 })
+    await measure('1280 无右栏', 1280)
+
+    const first = readings[0]
+    for (const item of readings) assertPaper(`${item.label} @${item.width}`, item, first)
+    // A pane that can hold the paper centres it on its own column; one that
+    // cannot shows it from the content's own start (the left edge is where a
+    // page begins, and the rest is a scroll to the right until the fit-to-width
+    // zoom lands).
+    for (const item of readings) {
+      const where = `${item.label} @${item.width}`
+      if (item.pane.clientWidth < item.width + item.panePadding + item.panePaddingRight) {
+        const start = item.atStart.paneLeft + item.panePadding + item.sheetPadding
+        assert.ok(
+          Math.abs(item.atStart.left - start) <= 1.5,
+          `${where}：窄窗下纸的左沿在 ${item.atStart.left}，内容起点是 ${start}`
+        )
+      } else {
+        const middle = item.atStart.paneLeft + item.pane.clientWidth / 2
+        assert.ok(
+          Math.abs(item.atStart.left + item.width / 2 - middle) <= 1,
+          `${where}：纸没有在窗格里居中（差 ${(item.atStart.left + item.width / 2 - middle).toFixed(1)}px）`
+        )
+      }
+    }
+    // The reader's own zoom: the page is painted smaller or larger by a
+    // transform, and where its lines fall is a layout fact, so the breaks must
+    // not move. They did once — the measurement read painted pixels, and the
+    // transform's rounding pushed the line at a page's foot onto the next one.
+    await setWindowSize(page, 1280, 1000)
+    await page.locator('.we-prose').click()
+    await page.keyboard.press('Meta+0')
+    await stablePages(page, { pages: 10, timeout: 60000 })
+    await quietPages(page)
+    const zoomed = []
+    const atZoom = async (label, presses) => {
+      for (const key of presses) await page.keyboard.press(key)
+      await stablePages(page, { pages: 10, timeout: 60000 })
+      await quietPages(page)
+      const state = await paginated(page)
+      zoomed.push({ label, zoom: (await paperFacts(page)).zoom, breaks: state.breaks, pages: state.pages })
+    }
+    await atZoom('67%', ['Meta+0', 'Meta+-', 'Meta+-'])
+    await atZoom('150%', ['Meta+0', 'Meta+=', 'Meta+='])
+    await atZoom('100%', ['Meta+0'])
+    for (const item of zoomed) {
+      assert.deepEqual(item.breaks, first.breaks, `${item.label}：断点随缩放变了（${item.breaks.join(',')}）`)
+      assert.equal(item.pages, first.pages, `${item.label}：页数 ${item.pages}，宽窗下是 ${first.pages}`)
+    }
+    assert.deepEqual(zoomed.map((item) => item.zoom), ['0.67', '1.5', '1'], '缩放的档位不是 67%、150%、100%')
+
+    console.log(
+      JSON.stringify({
+        pages: base.pages,
+        readings: readings.map((item) => ({
+          label: item.label,
+          width: Math.round(item.sheetWidth),
+          height: Math.round(item.sheetHeight),
+          pane: item.pane.clientWidth,
+          scroll: item.pane.scrollWidth,
+          maxScroll: item.pane.maxScroll,
+          zoom: item.zoom,
+          breaks: item.breaks
+        })),
+        zoomed: zoomed.map((item) => ({ label: item.label, zoom: item.zoom, breaks: item.breaks, pages: item.pages }))
+      })
+    )
+  } catch (error) {
+    console.log(await app.screenshot('pagination-paper-fail'))
+    console.log(app.consoleLines.slice(-20).join('\n'))
+    throw error
+  }
+})
+
+/**
+ * The paper is never cut off, in any state the reader can put the pane in.
+ *
+ * A page wider than its pane is a scroll, not a crop: the scroll box has to have
+ * a sideways range, and the whole paper has to sit inside it — from its left edge
+ * at the start of the range to its right edge at the end. Every one of these
+ * states was reachable before this rule (a rail unfolded by hand, the right
+ * column dragged wide, the page zoomed in), and every one of them is a way to
+ * lose the right-hand half of a page with nothing the reader can do about it.
+ */
+test('纸不被裁：左栏展开、右栏拉宽、放大之后，纸的两沿都滚得到', { timeout: 180_000 }, async (t) => {
+  const { app, page } = await boot(t, 'pagination-unclipped', {
+    seed: async ({ root }) => {
+      await writeManuscript(root, '长文', LONG, REFERENCES)
+      return {}
+    }
+  })
+  try {
+    // The rail unfolded by the reader at a window too narrow for it (900px): the
+    // columns are squeezed and the paper keeps its width.
+    await setWindowSize(page, 900, 900)
+    await openManuscript(page, '长文')
+    await stablePages(page, { pages: 10, timeout: 60000 })
+    await quietPages(page)
+    await page.locator('.page-head .rail-unfold').click()
+    await stablePages(page, { pages: 10, timeout: 60000 })
+    await quietPages(page)
+    const narrow = []
+    for (const width of [900, 840, 780, 720]) {
+      await setWindowSize(page, width, 900)
+      await stablePages(page, { pages: 10, timeout: 60000 })
+      await quietPages(page)
+      narrow.push({ width, ...(await paperFacts(page)) })
+    }
+    for (const item of narrow) {
+      assertPaper(`左栏展开 @${item.width}`, item)
+      // Nothing of the paper is off the pane: either the fit-to-width zoom has
+      // painted it small enough to fit, or the pane scrolls to it — never a crop.
+      const fits = Number(item.zoom) < 1 || item.pane.scrollWidth <= item.pane.clientWidth + 1
+      assert.ok(
+        fits,
+        `${item.width} 宽、左栏展开：纸比窗格宽（zoom ${item.zoom}，${JSON.stringify(item.pane)}），装不下又没有滚动`
+      )
+    }
+
+    // The right column dragged as wide as it goes, and the page zoomed in: the
+    // paper is painted larger than its layout box, and the scroll box follows.
+    await setWindowSize(page, 1280, 900)
+    await stablePages(page, { pages: 10, timeout: 60000 })
+    // The rail comes back on its own at 1280 (it is the 900px window that has to
+    // fold it), so there is no unfold button left to press here.
+    assert.equal(await page.locator('.page-head .rail-unfold').count(), 0, '1280 宽时还有展开左栏的按钮')
+    // The conversation column is opened the way the reader opens it: it is the
+    // column whose width is dragged below.
+    if (!(await page.locator('.margin').count())) {
+      await page.locator('.manuscript-head .file-act', { hasText: '对话' }).click({ timeout: 10000 })
+      await page.waitForSelector('.margin', { timeout: 10000 })
+    }
+    await quietPages(page)
+    const grip = await page.locator('.margin-grip').boundingBox()
+    assert.ok(grip, '右栏的分隔条不在')
+    const y = Math.round(grip.y + Math.min(300, grip.height - 10))
+    await page.mouse.move(grip.x + grip.width / 2, y)
+    await page.mouse.down()
+    await page.mouse.move(grip.x + grip.width / 2 + 260, y, { steps: 12 })
+    await page.mouse.up()
+    await quietPages(page)
+    const dragged = await paperFacts(page)
+    assertPaper('右栏拉宽 @1280', dragged)
+
+    await page.locator('.we-prose').click()
+    await page.keyboard.press('Meta+0')
+    // The stop list is the reader's (100 → 125 → 150), and a keypress that lands
+    // while the page is still re-anchoring is dropped: step until the head says
+    // 150% rather than assuming how many presses reach it.
+    for (let press = 0; press < 4 && (await page.evaluate(() => document.querySelector('[data-zoom]')?.dataset.zoom)) !== '1.5'; press += 1) {
+      await page.keyboard.press('Meta+=')
+      await quietPages(page)
+    }
+    const zoomed = await paperFacts(page)
+    assert.equal(zoomed.zoom, '1.5', `放大到不了 150%（${zoomed.zoom}）`)
+    assertPaper('150% @1280', zoomed)
+    assert.ok(
+      zoomed.pane.scrollWidth > zoomed.pane.clientWidth,
+      `150% 时窗格没有横向滚动：${JSON.stringify(zoomed.pane)}`
+    )
+    // And the proxy for what the reader actually does: the scroll wheel over the
+    // page moves it sideways to its end.
+    await page.evaluate(() => {
+      const pane = document.querySelector('.we-scroll')
+      pane.scrollLeft = 0
+    })
+    await page.mouse.move(zoomed.atStart.paneLeft + 200, zoomed.atStart.paneLeft + 200)
+    await page.mouse.wheel(600, 0)
+    await page.waitForFunction(
+      () => document.querySelector('.we-scroll').scrollLeft > 0,
+      undefined,
+      { timeout: 10000 }
+    )
+    const wheeled = await page.evaluate(() => {
+      const pane = document.querySelector('.we-scroll')
+      const paper = document.querySelector('.we-page').getBoundingClientRect()
+      const box = pane.getBoundingClientRect()
+      return {
+        scrollLeft: Math.round(pane.scrollLeft),
+        rightGap: Math.round(box.left + pane.clientWidth - paper.right)
+      }
+    })
+    assert.ok(wheeled.scrollLeft > 0, '滚轮没有把纸横向滚动')
+    console.log(JSON.stringify({ narrow: narrow.map((item) => item.pane), dragged: dragged.pane, zoomed: zoomed.pane, wheeled }))
+    await page.keyboard.press('Meta+0')
+    await quietPages(page)
+  } catch (error) {
+    console.log(await app.screenshot('pagination-unclipped-fail'))
     console.log(app.consoleLines.slice(-20).join('\n'))
     throw error
   }

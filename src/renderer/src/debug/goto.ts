@@ -194,15 +194,30 @@ function pressTab(tab: SettingsTab): void {
 
 // --- overlays --------------------------------------------------------------
 
+/** The toolbar's 插入 button, the first press of every insertion's door. */
+const INSERT_BUTTON = '.we-bar-button[aria-label="插入"]'
+
+/** Its menu, on `body` like the bar's other popovers. */
+const INSERT_MENU = '.we-menu-insert'
+
+/** Whether the caret sits on the title line, where the inline inserts are disabled. */
+function caretOnTitle(): boolean {
+  const anchor = document.getSelection()?.anchorNode ?? null
+  const element =
+    anchor === null ? null : anchor.nodeType === Node.TEXT_NODE ? anchor.parentElement : (anchor as Element)
+  return Boolean(element?.closest('.manuscript-title'))
+}
+
 /**
  * Puts the caret in the manuscript's body before a door that needs it there.
  *
- * 引用文献 sits in the toolbar everywhere, and the editor disables it while the
- * caret is on the title line — a title holds words, not objects (`inTitle` in
- * `writing/editor/index.ts`). A page whose caret opens on the title (an untitled
- * manuscript, the one 新建文稿 writes) therefore has the button, disabled, and a
- * `click()` on a disabled button does nothing: the picker never appears and the
- * wait times out as if the door were missing.
+ * The insertions are rows of the toolbar's 插入 menu, and the editor disables
+ * the inline ones while the caret is on the title line — a title holds words,
+ * not objects (`INLINE_ACTIONS` in `writing/editor/index.ts`, drawn unavailable
+ * by `syncInsert` in `formatBar.ts`). A page whose caret opens on the title (an
+ * untitled manuscript, the one 新建文稿 writes) therefore has the row, disabled,
+ * and a `click()` on it does nothing: the picker never appears and the wait
+ * times out as if the door were missing.
  *
  * The setup is the reader's own — a click on the first line of body text — and
  * it only moves the caret: the document is untouched. A page with no body block
@@ -210,22 +225,53 @@ function pressTab(tab: SettingsTab): void {
  * instead of waiting 15 s for a sheet that cannot open.
  */
 async function caretInBody(): Promise<void> {
-  const button = document.querySelector<HTMLElement>('.we-bar-button[aria-label="引用文献"]')
-  if (!button || !(button as HTMLButtonElement).disabled) return
+  if (!caretOnTitle()) return
   const body = [...document.querySelectorAll<HTMLElement>('.we-prose > *')].find(
     (block) => !block.classList.contains('manuscript-title')
   )
   if (!body)
-    throw new Error('goto: 文稿只有标题行，正文里没有可以插入引用的位置（标题行上引用是禁用的）')
+    throw new Error('goto: 文稿只有标题行，正文里没有可以插入引用的位置（标题行上插入是禁用的）')
   pressInText(body)
   try {
-    await waitFor('the caret to leave the title', () => !(button as HTMLButtonElement).disabled, 5_000)
+    await waitFor('the caret to leave the title', () => !caretOnTitle(), 5_000)
   } catch {
-    // A button that stays disabled in the body is no caret problem: the editor
-    // disables it when it has no picker at all (`setInsertCommands`), and that
-    // must read as its own fact rather than as a sheet that never opened.
-    throw new Error('goto: 引用文献按钮在正文里仍然禁用，编辑器没有接 pickReference')
+    throw new Error('goto: 点了正文，光标仍然停在标题行')
   }
+}
+
+/**
+ * One row of the toolbar's 插入 menu, pressed the way the reader presses it:
+ * the menu, then the row.
+ *
+ * The row is addressed by `data-insert`, the stable handle `formatBar.ts` puts
+ * on every insertion (`image`, `table`, `formula`, `formula-inline`, `footnote`,
+ * `cite`, `cross-ref`, `toc`, `page-break`): a menu row's visible text is its
+ * name, and two rows can share a word. A bar narrow enough to fold 插入 keeps
+ * the same rows in 更多, flattened and without that handle, so that path presses
+ * the row by its name instead.
+ */
+async function insertRow(action: string, label: string): Promise<void> {
+  if (!visibleBySelector(INSERT_MENU)) {
+    if (document.querySelector(INSERT_BUTTON)) {
+      press(INSERT_BUTTON)
+      await waitFor('the 插入 menu', () => visibleBySelector(INSERT_MENU))
+    } else {
+      press('.we-bar-more button')
+      await waitFor('the 更多 menu', () => visibleBySelector('.we-menu-more'))
+      pressText('.we-menu-more', label)
+      return
+    }
+  }
+  const row = `[data-insert="${action}"]`
+  const element = document.querySelector<HTMLButtonElement>(row)
+  if (!element) throw new Error(`goto: ${INSERT_MENU} 里没有 ${row}`)
+  if (element.disabled) {
+    // A row the editor draws unavailable has nothing behind it: 引用文献 does
+    // this when there is no library to pick from (`canCite`), and that must read
+    // as its own fact rather than as a sheet that never opened.
+    throw new Error(`goto: 「${label}」行（${row}）是禁用的，编辑器没有接 pickReference`)
+  }
+  element.click()
 }
 
 /**
@@ -244,14 +290,27 @@ async function caretInBody(): Promise<void> {
  *
  * `before` is the reader's own setup for a door that is only offered somewhere
  * else on the page — the caret, never the document. It runs before the press.
+ *
+ * `open` is for a door that is a menu rather than a button: 引用文献 is one row of
+ * the toolbar's 插入 menu, so reaching it takes two presses (the menu, then the
+ * row) and cannot be said with a selector. When it is given, it does the whole
+ * door and `openers` is only the list of controls it is made of, for the error.
  */
-const OPENERS: Record<OverlayId, { openers: string[]; ready: string; before?: () => Promise<void> }> = {
+type Opener = {
+  openers: string[]
+  ready: string
+  before?: () => Promise<void>
+  open?: () => Promise<void>
+}
+
+const OPENERS: Record<OverlayId, Opener> = {
   exportMenu: { openers: ['.manuscript-export'], ready: '.manuscript-export-menu' },
   historyPanel: { openers: ['.manuscript-history'], ready: '.history-panel' },
   referencePicker: {
-    openers: ['.we-bar-button[aria-label="引用文献"]'],
+    openers: [INSERT_BUTTON, '[data-insert="cite"]'],
     ready: '.reference-sheet',
-    before: caretInBody
+    before: caretInBody,
+    open: () => insertRow('cite', '引用文献')
   },
   toolbarMore: { openers: ['.we-bar-more button'], ready: '.we-menu-more' },
   styleMenu: { openers: ['.we-bar-style-button'], ready: '.we-menu-style' },
@@ -279,9 +338,12 @@ export async function openOverlay(overlay: OverlayId): Promise<void> {
   }
   if (!visibleBySelector(plan.ready)) {
     if (plan.before) await plan.before()
-    const opener = plan.openers.find((selector) => document.querySelector(selector))
-    if (!opener) throw new Error(`goto: 页面上没有可以打开 ${overlay} 的控件（${plan.openers.join(' / ')}）`)
-    press(opener)
+    if (plan.open) await plan.open()
+    else {
+      const opener = plan.openers.find((selector) => document.querySelector(selector))
+      if (!opener) throw new Error(`goto: 页面上没有可以打开 ${overlay} 的控件（${plan.openers.join(' / ')}）`)
+      press(opener)
+    }
   }
   await waitFor(`the ${overlay}`, () => visibleBySelector(plan.ready))
 }

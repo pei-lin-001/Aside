@@ -8218,6 +8218,16 @@ button.branch-group-head:focus-visible {
   padding: 0 3px;
 }
 
+/* The manuscript's zoom, in the two states `nav/zoom.ts` has. `auto` is the
+   percentage the pane fits, and it keeps the control's own muted ink (`--ink-3`):
+   it is a measurement, not a number the reader chose. `number` is a scale the
+   reader set — ⌘=, the +, a pinch — and reads one step darker, so the two states
+   are told apart without a word of explanation. `:not(:hover)` leaves the
+   control's own hover rule free to darken it to full ink. */
+.manuscript-zoom[data-mode='number'] .file-zoom-value:not(:hover) {
+  color: var(--ink-2);
+}
+
 .file-zoom-step:hover,
 .file-zoom-value:hover {
   background: var(--fill-hover);
@@ -8837,16 +8847,26 @@ button.branch-group-head:focus-visible {
      the column is half the window, and it is the column the head must fit. */
   container-type: inline-size;
   /* The pen's strip is taken on the head as the body takes it, so the head row
-     is read against the paper's own box: its side margin (`--sheet-pad`) and
-     its centring then resolve to the prose's column at every width, including
-     the frames in which the columns are still handing their width over. */
-  padding-inline: calc(var(--page-pad) + var(--note-slot-edge));
+     is read against the paper's own box: its side margin and its centring then
+     resolve to the prose's column at every width, including the frames in which
+     the columns are still handing their width over.
+     The second term is the ceiling: the room beside the paper on screen
+     (`--we-desk`, written by the zoom as a length — a percentage here would
+     resolve against the pane, not the head). Once the paper is fitted to a
+     narrow pane there is less room beside it than the pen's strip asks for, and
+     the strip has already given way: the paper's own desk is what keeps the pen
+     off the words there. So the row is either centred with the strip reserved (a
+     wide pane) or flush and exactly as wide as the paper (a narrow one). */
+  padding-inline: min(calc(var(--page-pad) + var(--note-slot-edge)), var(--we-desk, 100vw));
 }
 
 /* With the rail folded the unfold button keeps its room on the left; the pen's
-   strip is taken on both sides the same way. */
+   strip is taken on both sides the same way, under the same ceiling. */
 .shell.rail-folded .manuscript-head {
-  padding-inline: max(calc(var(--page-pad) + var(--note-slot-edge)), var(--rail-unfold-clear));
+  padding-inline: min(
+    max(calc(var(--page-pad) + var(--note-slot-edge)), var(--rail-unfold-clear)),
+    var(--we-desk, 100vw)
+  );
 }
 
 /* The band the selection layer draws in is part of the head's paper: it sits
@@ -8857,14 +8877,22 @@ button.branch-group-head:focus-visible {
   display: flex;
   align-items: center;
   gap: 12px;
-  /* The sheet's own edges and inner margin (`pageLayout.ts` via the header's
-     CSS variables), so the head, the toolbar and the paper share one column.
-     The side margin is the paper's own: it narrows with the pane down to 24px
-     before the text column does, keeping the head's words on the paper's. The
-     width is the paper's too — the head's padding has already taken the pen's
-     strip (U4). */
-  width: min(100%, var(--sheet-w, 21cm));
-  padding-inline: var(--sheet-pad, var(--sheet-margin, 2.5cm));
+  /* The paper's own edges and inner margin, so the head, the toolbar, the band
+     and the paper share one column. The paper is A4 at every pane width and the
+     zoom paints it (`nav/zoom.ts`), so the two numbers come from the zoom when
+     a sheet has measured one — `--we-paper` is its painted width, `--we-pad`
+     its painted margin. Before that (a head drawn for a manuscript whose editor
+     has not been built yet) they fall back to the printed A4 and the margin
+     `pageLayout.ts` gives the head: the paper's own, narrowing with the pane
+     down to 24px. The head's padding has already taken the pen's strip (U4). */
+  width: var(--we-paper, min(100%, var(--sheet-w, 21cm)));
+  /* A scale the reader chose can paint the paper wider than the column it sits
+     in, and the head is not the thing that scrolls — its buttons would go off
+     the window with the paper's right edge. So the row is the paper while the
+     paper fits, and the column once it does not: every control stays reachable,
+     and in `auto` (the fit) the two are the same number anyway. */
+  max-width: 100%;
+  padding-inline: var(--we-pad, var(--sheet-pad, var(--sheet-margin, 2.5cm)));
   margin-inline: auto;
   -webkit-app-region: no-drag;
 }
@@ -9920,19 +9948,26 @@ button.branch-group-head:focus-visible {
   display: flex;
   flex-direction: column;
   /* The toolbar's own box, so the row's first control starts where the bar's
-     first control and the paper's prose do. */
-  width: min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm));
+     first control and the paper's prose do. The band's box is set inline from
+     the manuscript page (`ManuscriptView.tsx`), which is where the zoom's two
+     numbers arrive; these are the fallbacks for a band drawn outside that page,
+     and they are the rule `editor.css` gives the bar (the pane less its padding,
+     capped at A4). */
+  width: var(--we-paper, min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)));
+  /* The same cap as the head row: the band is a row of controls, not a surface
+     the reader scrolls, so a paper painted wider than the column cannot take it
+     off the window. */
+  max-width: 100%;
   margin-inline: auto;
-  /* The sheet's own margin, read against this row's width (`100cqw`), the way
-     the paper reads it: the inherited `--sheet-pad` resolves off a containing
-     block instead and lands a few pixels right of the prose. Written out rather
-     than redefining the token, because the page sets that token inline. */
-  padding-inline: clamp(
-    24px,
-    calc(
-      (min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)) - var(--sheet-text, 16cm)) / 2
-    ),
-    var(--sheet-margin, 2.5cm)
+  padding-inline: var(
+    --we-pad,
+    clamp(
+      24px,
+      calc(
+        (min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)) - var(--sheet-text, 16cm)) / 2
+      ),
+      var(--sheet-margin, 2.5cm)
+    )
   );
 }
 

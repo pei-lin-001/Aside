@@ -576,12 +576,20 @@ async function settledLayout(page) {
         (node) => node.offsetParent !== null
       )
       const tops = groups.map((node) => node.getBoundingClientRect().top)
-      const paperWidth = document.querySelector('.we-page').getBoundingClientRect().width
+      const paperBox = document.querySelector('.we-page').getBoundingClientRect()
+      const paperWidth = paperBox.width
+      // The scale painted on the paper (`nav/zoom.ts`): the paper is laid out as
+      // A4 and painted at this factor, so a length on screen is a layout length
+      // times it. `auto` fits the paper to the pane, so at a narrow window the
+      // screen shows a proportionally smaller page, not a narrower one.
+      const zoom = paperBox.width / parseFloat(getComputedStyle(document.querySelector('.we-page')).width)
       const scroller = document.querySelector('.we-scroll')
       const scrollerBox = scroller.getBoundingClientRect()
       // 96dpi, the unit the browser lays out in.
       const cm = 96 / 2.54
       return {
+        zoom,
+        paperLayout: parseFloat(getComputedStyle(document.querySelector('.we-page')).width),
         header: edge('.manuscript-head-row'),
         bar: edge('.we-bar'),
         paper: edge('.we-page'),
@@ -599,8 +607,10 @@ async function settledLayout(page) {
           document.querySelector('.we-scroll').scrollWidth - document.querySelector('.we-scroll').clientWidth
         ),
         prose: document.querySelector('.we-prose').getBoundingClientRect().width,
-        // The measure the request guarantees: the printed 16cm, or the paper
-        // minus the 24px floor of its two side margins.
+        // The measure the request guarantees, in the paper's own layout pixels:
+        // the printed 16cm, or the paper minus the 24px floor of its two side
+        // margins. The screen length is this times the painted scale, and it is
+        // the layout length that has to hold — a fitted page is the same page.
         measure: Math.min(16 * cm, paperWidth - 48),
         more: !document.querySelector('.we-bar-more').hidden
       }
@@ -689,16 +699,30 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
         `${where}：工具条高 ${item.barHeight}，单行应为 ${item.barOneLine}`
       )
       assert.ok(item.overflow <= 1, `${where}：工具条横向溢出 ${item.overflow}px`)
-      // The measure: the margin gives way before the text column does.
+      // The paper is painted, never re-laid out: what is on screen is A4 times
+      // the zoom (`nav/zoom.ts`), so the fit at a narrow pane shows the same
+      // page smaller rather than a narrower page with other line breaks.
       assert.ok(
-        item.prose >= item.measure - 1,
-        `${where}：正文行宽 ${item.prose} < 保底 ${item.measure}`
+        Math.abs(item.paperLayout - (21 * 96) / 2.54) <= 1,
+        `${where}：纸面的版式宽 ${item.paperLayout} 不是 A4`
+      )
+      assert.ok(
+        Math.abs(item.paper.right - item.paper.left - item.paperLayout * item.zoom) <= 1,
+        `${where}：纸面不是按 ${item.zoom} 画出来的`
+      )
+      // The measure: the margin gives way before the text column does. Compared
+      // in the paper's own pixels — the screen length divided by the painted
+      // scale — because the guarantee is about the line the exporters print,
+      // and a fitted page is that same line drawn smaller.
+      assert.ok(
+        item.prose / item.zoom >= item.measure - 1,
+        `${where}：正文行宽 ${(item.prose / item.zoom).toFixed(1)} < 保底 ${item.measure.toFixed(1)}`
       )
     }
 
-    // 更多: with the right pane open at 1024 the last group does not fit, so it
-    // folds; the menu carries its buttons with the same glyph and name, and
-    // choosing one runs the real button.
+    // 更多: with the right pane open at 1024 the row does not fit, so the list
+    // and indent groups fold; the menu carries their buttons with the same glyph
+    // and name, and choosing one runs the real button.
     await page.setViewportSize({ width: 1024, height: 900 })
     await page.waitForFunction(() => window.innerWidth === 1024, undefined, { timeout: 10000 })
     await settledLayout(page)
@@ -735,22 +759,20 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
     await page.waitForFunction(() => document.querySelector('.we-menu-more')?.hidden !== false, undefined, {
       timeout: 5000
     })
-    // Choosing an item runs the button it stands for: 建议模式 flips the bar's
-    // own state, so the click is visible in the DOM that made it.
+    // Choosing an item runs the button it stands for: 无序列表 is one of the
+    // folded rows here, and the paragraph under the caret becomes a list — a
+    // change in the document, not only in the bar.
+    await page.locator('.we-prose p').first().click({ timeout: 5000 })
     await act(page, 'click:toolbar control=更多')
     await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
-    await page.locator('.we-menu-more .we-menu-item', { hasText: '建议模式' }).click()
-    await page.waitForFunction(
-      () => document.querySelector('.we-bar-button[aria-label="建议模式"]')?.classList.contains('is-active'),
-      undefined,
-      { timeout: 5000 }
-    )
+    await page.locator('.we-menu-more .we-menu-item', { hasText: '无序列表' }).click()
+    await page.waitForSelector('.we-prose ul li', { timeout: 5000 })
     // Turn it back off through the same menu, then check the row survived it.
     await act(page, 'click:toolbar control=更多')
     await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
-    await page.locator('.we-menu-more .we-menu-item', { hasText: '建议模式' }).click()
+    await page.locator('.we-menu-more .we-menu-item', { hasText: '无序列表' }).click()
     await page.waitForFunction(
-      () => !document.querySelector('.we-bar-button[aria-label="建议模式"]')?.classList.contains('is-active'),
+      () => document.querySelectorAll('.we-prose ul').length === 0,
       undefined,
       { timeout: 5000 }
     )

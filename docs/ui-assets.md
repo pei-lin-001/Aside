@@ -255,7 +255,7 @@
 工具条的「表格」（今天收在「插入」菜单的第一组里，也仍可自己在工具条上占一行）不再固定插一张 3×3，这一轮是表格自己的三处界面：
 
 - **尺寸选择器**（`.we-table-picker`，`data-landmark="popover"`）：8×8 的方格，每格 15px、间距 2px、2px 圆角、边 `--rule`；悬停到第 r 行第 c 列时，前 r 行前 c 列填 `--accent-wash`、边 `--accent` 50%，紧挨指针那一行一列 75%；网格下方只有一行数字 `r × c`（`--ink-3`、`--fs-2xs`、tabular-nums、居中）。面板是 `--paper-raise` + `--shadow-pop` + `--r-md`，内距 8/8/6，与浮层一族同一个盒。位置交给 `editor/floating.ts`：挂在打开它的那个控件下方（左沿对齐、间距 6px）——「表格」自己一行时是那一行，它在「插入」菜单里时是那个「插入」按钮，因为菜单会在按下之后关掉；下方放不下翻到上方，不越过工具条的上沿和窗格；两个控件都不在屏幕上（折进 `更多`、工具条还没排版）时挂在光标那一行。`e2e/writing-table.e2e.mjs` 量了左沿与控件相等（±2px）、上沿在控件下沿之下 6px（±2px）。键盘：方向键移格、Enter 插入、Esc 关闭；按下格子在 `mousedown` 上生效，编辑器选区不动。
-- **列宽拖柄**（`.we-table-grip`，`data-landmark="we-table-col-grip"`）：每一格右沿一条 11px 宽的透明条，跨在列边界上（`transform: translateX(50%)`），`cursor: col-resize`；悬停时中间一条 2px 的 `--accent` 竖线（55%）。它落在单元格内部，所以拖动本身仍由 prosemirror-tables 做：拖动中那一列有 2px `--accent`（65%）的 `.column-resize-handle`，被拖的格子加 5% 强调色底（`column-resize-dragging`）。拖完总宽超过纸上的文字列时，各列按测量宽度等比收回。
+- **列宽拖柄**（`.we-table-grip`，`data-landmark="we-table-col-grip"`）：每一格右沿一条 11px 宽的透明条，跨在列边界上（`transform: translateX(50%)`），`cursor: col-resize`；悬停时中间一条 2px 的 `--accent` 竖线（55%）。它落在单元格内部，所以拖动本身仍由 prosemirror-tables 做：拖动中那一列有 2px `--accent`（65%）的 `.column-resize-handle`，被拖的格子加 5% 强调色底（`column-resize-dragging`）。松开后，这一帧画出来的**每一列**宽度（px，取整）写进各单元格的 `colwidth`，合并格写成它跨过的各列宽度数组——从此这张表不随窗格宽度变化，Word 里也是这样；没拖过的表照旧由浏览器按内容排。写之前总宽超过纸上文字列时，各列先按测量宽度等比收回（`widths.ts` 的 `clampColumnWidths`）。这一笔与拖动本身是同一个撤销步：一次 ⌘Z 把列宽和 `colwidth` 一起收回。
 - **表格边上的两个「+」**（`.we-table-add`，`data-landmark="we-table-add"`）：光标进入表格右沿或下沿 26px 内时出现一个 20px 圆钮，`--paper-raise` 底、`--rule-2` 1px 描边、`--shadow-pop`、`--ink-2` 的 `+`，悬停换成 `--accent-wash` 底 / `--accent-ink`；右下角两者都够近时取更近的一边。它浮在编辑器自己的一层（`.we-table-add-layer`，`position: absolute; inset: 0; pointer-events: none`，按钮自己 `auto`），因为表格块的横向滚动会裁掉伸出表格的东西；层在工具条的 3 之下，所以「+」滚到工具条底下时让位。
 - **三线表与编辑态网格**（`table/table.css`，覆盖 `editor.css` 的同名规则）：表顶、表底 1.5px `--ink`，表头下 1px `--ink`，没有竖线；编辑时每格再画 1px 虚线（`--ink` 13%）的网格、空单元格保持一行高（`min-height: 1.45em`），所以空表也看得出几行几列。这些线只在屏幕上：导出读文档，纸上是三线。
 - **整行整列**：表格左沿或上沿 9px 内按下，选中整行 / 整列（prosemirror-tables 的单元格选区，选中格的淡色底是 `editor.css` 既有的 `.selectedCell::after`）。这要求单元格是定位祖先，`.we-prose th, .we-prose td` 加了 `position: relative`。
@@ -266,14 +266,79 @@
 
 ## 七之九、写作逐页分页（2026-12-04）
 
-一页一页地看（`docs/plan/writing-native.md` 三「视图」）：正文仍是一份连续文档，分页由视图装饰画出，本轮的界面只有两样。
+一页一页地看（`docs/plan/writing-native.md` 三「视图」）：正文仍是一份连续文档，分页由视图装饰画出，纸由纸壳层画出。界面是四样：一张张分开的纸、每页的页码、页间的缝，以及一条分页符。
 
-- **缝**（`.pg-break`，`pagination/pagination.css`）：每个分页处一个装饰 widget，高度由插件按实测的行盒算出来（内容区剩下的那截 + 页的下边距 + 缝 + 下一页的上边距），用一条 `linear-gradient` 只画中间那段缝：底色是页面的 `--paper`，两侧留白透明，所以纸面从上一页的正文一直延续到下一页的正文。宽度向左右各出血一个 `--sheet-pad`，缝才是整张纸宽，而不是只到文字列。缝不接收指针、不参与选区。缝的宽度是 `pageLayout.ts` 的 `PAGE_GAP_PX`（32px，经 `--sheet-gap` 落到 CSS）：页间空白是屏幕上的东西，导出的纸上没有。页数、页距与不劈行的几何由 `e2e/writing-pagination.e2e.mjs` 量。
+- **每页一张纸**（`.pg-sheet`，`data-landmark="we-page"`，`pagination/pagination.css`）：正文仍是一份连续文档，纸却是分页画出来的——文字栏（`.we-page`，加 `is-paged`）只剩宽度、内距和行宽，自己不画纸；它下面一层 `.pg-sheets`（`position: absolute; inset: 0; z-index: -1; pointer-events: none`）按分页结果排着每页一块圆角纸壳：`--paper-raise` 底、`--r-md` 圆角、`--shadow-sheet` 阴影，与文件、PDF 的纸面同一套语言（`docs/design.md` §纸面）。页与页之间露出桌面（`--paper`），宽度是 `pageLayout.ts` 的 `PAGE_GAP_PX`（32px，经 `--sheet-gap` 落到 CSS）：页间空白是屏幕上的东西，导出的纸上没有。纸壳的高度和位置由 `pagination/sheets.ts` 算：一块 widget 的底边正好是下一页正文的起点，所以每张纸都是整页高，末页也是整页（`.pg-tail` 把栏补到最后一张纸的底边，纸下面留给桌面的 96px 是面板自己的内距）。纸永远是印刷的 A4，不随窗格变（`.we-page { --paper-w: var(--sheet-w) }`；原来的 `min(100cqw, …)` 已去掉）：宽 210mm、页高 A4 的比例、左右各 2.5cm 印刷边距，所以行宽恒为 16cm，断行和断页与导出的纸一致，窗口宽度不影响页数（`e2e/writing-pagination.e2e.mjs` 的「纸永远是 A4」量 1700/1280/900 三档与右栏开关四种情况：宽高比 297/210 ±1%、页数与断点文档位置完全相同）。窗格比纸窄时**不裁纸**：`.we-scroll` 明确写 `overflow-x: auto`，滚轮横滚或滚动条都能把纸的右沿滚到窗格右沿（同一场景的「纸不被裁」量左栏手展开、右栏拉宽、150% 缩放三种挤法下纸的两沿都滚得到）；纸在能容下它的窗格里由 `margin-inline: auto` 居中，容不下时贴着窗格内容起点（`.we-sheet` 的 `justify-content: safe center`，避免溢出时左侧滚不过去）。窄窗的适配由导航组的「适合宽度」自动缩放接手，落地后窄窗不再出现横向滚动。 分页的测量一律在**版式 px** 里做：屏幕上量到的盒子除以纸的缩放（`rect.width / offsetWidth`，与图片组的 `pageScale` 同一思路），页高、页边距、缝隙也从 CSS 声明读而不是从绘制盒子读，所以 67%、100%、150% 下断点的文档位置逐个相同（`e2e/writing-pagination.e2e.mjs` 的「纸永远是 A4」在同一条里量三档缩放与四档窗口宽度，`breaks()` 全等）。`geometrySignature` 里也不再含缩放——缩放不是「纸变了」，不该触发一次分页重排。
+- **页码**（`.pg-num`，纸壳里的一个 `span`）：每张纸底部居中、页下边距里，`--fs-2xs` + `--ink-3`、tabular-nums；`user-select: none`，在正文之外，所以选不中、改不到，也进不了文档。页码数字随分页重排，1、2、3…
+- **缝**（`.pg-break`，`pagination/pagination.css`）：每个分页处一个装饰 widget，高度由插件按实测的行盒算出来（内容区剩下的那截 + 页的下边距 + 缝 + 下一页的上边距）。它只占高度，不画东西：缝是两张纸壳之间露出的桌面。widget 不接收指针、不参与选区，光标一次越过。页数、页距、纸的张数与不劈行的几何由 `e2e/writing-pagination.e2e.mjs` 量（缝里 `elementFromPoint` 命中的不是纸、每张纸的矩形互不重叠且等宽、页码连续）。
+- **表格跨页**（`.pg-table-break`、`.pg-table-head`，`pagination/pagination.css`）：表格在行与行之间断开，不再整块推页。一行的内容永不拆开；单行比一页还高时它溢出（允许，页格往下走若干页，`breaks.ts` 的算术有单测）。断点处的 widget 是**这张表自己的两行**：上面一行 `tr.pg-break.pg-table-break`（`display: table-row`，跨满全部列、无边框无内距，高度就是这一页剩下的那截；`measure.ts` 的 `breakTail` 把下面那一行也算进「它推下去多少」），下面一行是表头的 DOM 克隆 `tr.pg-table-head`——同一张表里的一行，所以列宽天然对齐。克隆上沿的 1.5px `--ink` 粗线用 `box-shadow: inset` 画，下沿沿用表头自己的 1px 实线：都是绘制、不占布局，所以克隆与原表头一样高，下一页的版心顶不会被它挤偏。克隆 `contenteditable="false"`、`user-select: none`、`pointer-events: none`、`aria-hidden`：不可编辑、不可选中、不挡指针，也不在文档里（`document.json` 的行数不变）。表题（`table_caption`）与表格首行同页：表格块只在行间断开，第一行正文永远不单独起一页。`e2e/writing-pagination.e2e.mjs` 的「表格跨页」量：每处表头克隆都在下一页的版心顶、与原表头同字、不可编辑不可选中，表题与首行同页，在第二页的单元格里打字落在按下的那个单元格，文档里的 61 行（60 行 + 表头）一行不变。
 - **分页符**（`.we-prose .page-break`，schema 的 `page_break` 节点）：一条 1px `--hair` 虚线加一行 `--ink-3`、9pt 的「分页符」标签，最小高度 2.2em，所以它是看得见、点得到的一块；选中时虚线与标签换成 `--accent`。它是状态标签，不是解释文字。节点本身没有内容，导出由各自的导出器写成换页（Word `w:br type=page`、Typst `pagebreak()`、LaTeX `\newpage`）。
 
-新增的界面资源：`writing/editor/pagination/`（`index.ts` 挂接与插件、`breaks.ts` 断点算术、`geometry.ts` 纸面几何、`measure.ts` 行盒测量、`pagination.css`），`pageLayout.ts` 的 `PAGE_GAP_PX` 与 `--sheet-gap`。没有新增颜色或图标；字号沿用 `--fs-2xs` 一档。
+新增的界面资源：`writing/editor/pagination/`（`index.ts` 挂接与插件、`breaks.ts` 断点算术、`sheets.ts` 纸壳排版算术、`geometry.ts` 纸面几何、`measure.ts` 行盒测量、`pagination.css`），`pageLayout.ts` 的 `PAGE_GAP_PX`、`--sheet-gap` 与 `--sheet-h`（页面自己的高度，纸面比例的同一个数）。没有新增颜色或图标；圆角、阴影、字号都沿用既有令牌（`--r-md`、`--shadow-sheet`、`--fs-2xs`）。
 
-截图：`/tmp/aside-e2e/shots/page-seam.png`（两页交界）、`page-math-seam.png`（行内公式所在段落跨页）、`page-break-node.png`（分页符）、`page-after-typing.png`（第二页打十行之后），由 `e2e/writing-pagination.e2e.mjs` 生成。
+截图：`/tmp/aside-e2e/shots/page-seam-light.png` 与 `page-seam-dark.png`（两页交界，浅色与深色）、`page-narrow-900.png`（900 宽的窄窗）、`page-overview.png`（缩到 27% 的整页三张）、`page-selection.png`（跨页的选区）、`page-math-seam.png`（行内公式所在段落跨页）、`page-break-node.png`（分页符）、`page-after-typing.png`（第二页打十行之后）、`table-break-light.png` / `table-break-seam-light.png` / `table-break-dark.png`（表格跨页处）、`pagination-zoom-67.png` / `pagination-zoom-150.png`（缩放下的同一处跨页），由 `e2e/writing-pagination.e2e.mjs` 生成。
+
+## 七之十、写作工具条（2026-12-04）
+
+工具条改成分组的一行，从左到右七组：`样式 | 加粗 斜体 上标 下标 | 对齐菜单 + 首行缩进 | 缩进 ± | 列表 / 引文 | 插入菜单 | 建议模式 / 审阅`（`writing/editor/formatBar.ts` → `createFormatBar`）。原来各占一颗按钮的九种插入收进「插入」菜单，行上只留一个加号。
+
+- **样式**（`.we-bar-style-button`）：按钮上写的是光标所在块的样式（`正文` / `标题 1–3`，标题行上写 `标题`），宽度固定，所以在正文与标题 3 之间来回时不会推挤右边的按钮。菜单（`.we-menu-style`）是四个级别、`文稿标题`（只在光标落在第一块时出现）、`编号`（只在标题上出现，勾选项，按下不关菜单）。
+- **加粗 / 斜体 / 上标 / 下标**：前两个永远在行上；上下标是同一组的尾，先从右边折走。
+- **对齐菜单**（`.we-bar-align`）：一颗按钮，图标就是光标所在块的对齐方式；菜单里是 `两端对齐 / 左对齐 / 居中 / 右对齐`（`data-align`，勾选态是 `aria-checked` + `is-checked`），分隔线下面是 `首行缩进`（`data-indent-first`，勾选项）。图片、表格、公式这类对象块上，`两端对齐` 与 `首行缩进` 不出现：它们没有段落对齐这回事。
+- **缩进 ±**：一步两个汉字宽，段落与标题里可用；到 0 或 4 那一端按钮画成不可用，而不是按下没反应。
+- **列表 / 引文**：`无序列表`、`有序列表`、`引文块` 三颗一组。
+- **插入菜单**（`.we-bar-insert`，加号图标；菜单 `.we-menu-insert`，`data-landmark="popover"`，挂在 `body` 上，右边缘对齐按钮、往下长，放不下翻到上方）：九行，顺序是 `图片 / 表格 / 公式 / 行内公式 / 脚注`，一条分隔线，然后 `引用文献 / 交叉引用 / 目录 / 分页符`——前五种往文字里放东西，后四种指向别处。每一行带稳定钩子 `data-insert="<action>"`（`image / table / formula / formula-inline / footnote / cite / cross-ref / toc / page-break`），因为菜单行可见的文字是它的名字，两行可能共用一个词（`公式` 与 `行内公式`）。不可用的行是 `button.disabled`，不另设类名：标题行上 `脚注 / 引用文献 / 交叉引用 / 公式`（标题里只放字，不放对象，与编辑器 `INLINE_ACTIONS` 同一条规则）；没有文献库时 `引用文献`（`canCite`）；文档里已经有一个目录时 `目录`（`hasToc`）。
+- **建议模式 / 审阅**：两颗开关，排在最后；`审阅` 的计数徽标与另外两处建议数同源，0 条时按钮不可用。
+
+收起：一行永远不换行，放不下的分组从右往左整组进 `更多`，走的顺序是 `列表 → 缩进 → 上下标 → 表格 → 建议模式/审阅 → 对齐 → 插入`（`nav/fold.ts` 的 `FOLD_ORDER`，插入最后才走）。`更多`（`.we-menu-more`）把折起来的分组摊平成原名行，前面有分组名 `样式 / 格式 / 对齐 / 缩进 / 插入 / 表格`；插入菜单折进去时是九行同名的行，不是一层子菜单——菜单不能再开菜单。
+
+地标：工具条本身是 `data-landmark="toolbar"`；四个浮层（样式、对齐、插入、更多）都是 `data-landmark="popover"`，各自是 `.we-menu-style`、`.we-menu-align`、`.we-menu-insert`、`.we-menu-more`。审阅面板是 `.we-menu-review`（`role="dialog"`），没有地标。
+
+调试与场景：`pnpm dbg goto "<地方>" --state overlay:referencePicker` 走的是读者的两步——开 `插入`，点 `[data-insert="cite"]`（`src/renderer/src/debug/goto.ts` 的 `insertRow`；`插入` 折进 `更多` 时改成那里的同名行）。光标停在标题行时先点一下正文第一段，因为行内插入在标题行上是禁用的。e2e 取插入项一律按 `[data-insert="<action>"]`，不再按 `aria-label` 找一颗工具条按钮。分组与折叠的几何在 `e2e/writing-nav.e2e.mjs`（1280 与 900 下插入 / 对齐 / 建议模式都在行上，插入菜单收着全部九行），插入行的行为在 `e2e/writing-structure.e2e.mjs`、`e2e/writing-io.e2e.mjs`、`e2e/writing-references.e2e.mjs`（三个文件属其他组，这一轮没有动）。
+
+## 七之十一、文稿纸面缩放（2026-12-04）
+
+文稿的纸面可以缩放，和 PDF / 图片阅读器同一套：档位 `0.5 / 0.67 / 0.8 / 1 / 1.25 / 1.5 / 2 / 3 / 4`，`⌘=` / `⌘-` / `⌘0`，触控板捏合（`wheel` + `ctrlKey`，以指针为中心），以及页头的 `− 100% +` 控件（`data-landmark="we-zoom"`，`styles.css` 的 `.file-zoom` 那一套，与文件页头同形）。档位、捏合比例和锚点算术复用 `src/renderer/src/zoom.ts`，不改它。
+
+- **画大，不重排**：缩放是 `transform: scale()` 加在 `.we-sheet` 上（`writing/editor/nav/zoom.ts`），外面套一层 `.we-zoom` 盒子，宽高写成缩放后的尺寸。纸面的布局宽度、字号和文字列都不变，所以分页断点、光标落点（`posAtCoords`）、拖选范围在 150% / 67% 下都和不缩放时一样；只是画得更大或更小。100% 时没有 transform。
+- **两档状态：适应宽度 / 一个数**：纸宽是 A4（210mm，分页组定的，导出器印的也是这一页），窄窗格放不下整张纸，所以默认状态是 `auto` —— 整列（纸 + 两侧桌面）按 `min(1, 窗格 ÷ 列宽)` 画到窗格里。`⌘=` / `⌘-` / 页头 `+` `−` / 捏合都把它变成一个数，此后不再跟窗格走；`⌘0` 回到 `auto`。从 `auto` 按 `⌘=` 是「屏幕上的下一档」（适应在 70% 时按一档到 80%，不是 125%）。用 `scrollMemory.ts` 的 `rememberZoom` / `recallZoom` 按文稿记；`auto` 不记（下次打开还是适应它当时的窗格）。
+- **三条带共用纸的左右边**：页眉行（`styles.css` 的 `.manuscript-head-row`）、工具条（`.we-bar`，覆盖写在本组 `nav/nav.css`）、选择行（`.we-actions`）的宽都是纸在屏幕上的实际宽度，不是窗格的宽度。三个数由缩放写成自定义属性：`--we-paper`（纸画出来的宽 = 794 × 生效缩放）、`--we-pad`（纸画出来的内边距）、`--we-desk`（纸两侧剩下的桌面宽，页眉用它让出笔的竖条）。实测 1280 / 900 / 右栏开关 / 最窄窗格五档下三条边与纸的差都 ≤ 0.01px，滚动区 `scrollWidth == clientWidth`（不横向滚、不裁）。工具条的内边距仍由 `editor.css` 的 clamp 给（下限 24px）：控件是界面自己的尺寸不随纸缩，若把纸的缩放内边距也写进去，1280 下 66px 会吃掉 552px 纸带的四分之一，把本该在行上的分组折进「更多」。
+- **数值缩放超出窗格时**：三条带加 `max-width: 100%`，所以纸画到 150% 时带子停在窗格内、控件不会跑到窗口外；纸本身仍按 `--we-paper` 向右溢出并可横向滚到，工具条用 `left: 0` 贴住窗格不随纸滑走。`auto` 下纸永远在窗格里，这条不会生效。
+- **页头的百分比**：`auto` 时是适应出来的值，用控件自己的 `--ink-3`；变成数之后（`data-mode="number"`）深一档到 `--ink-2`，不再加字解释状态。
+- **居中与横向滚动**：`.we-zoom` 的 `margin-inline: auto`。缩小时盒子比窗格窄，纸面居中；放大超过窗格时 auto 边距归零，纸面左沿停在能被滚到的位置，多出来的宽度向右溢出，滚动区出现横向滚动。工具条是纸面的带，横向滚动时用 `left: 0` 贴在窗格上，不随纸滑走。
+- **锚点**：捏合以指针为中心；`⌘=` / `⌘-` / 页头按钮以光标那一行为锚（光标不在视口里时用窗格上方），缩放后调整 `scrollTop/scrollLeft`，把同一个文档点留在原来的屏幕位置。这次滚动用 `auto` 写，不走 `scroll-behavior: smooth`，否则连按两档时第二档会从上一档还在滑动的中间值算起。
+- **记住**：每篇文稿自己一档，存在 `scrollMemory.ts` 现有的视图偏好里（`rememberZoom` / `recallZoom`，key 是 `manuscript:<projectId>:<folder>`），和文件阅读器一样只记在这个窗口。编辑器重建（恢复版本、关掉再打开）后还是那一档。
+- **`data-zoom`**：编辑器根 `.we` 上写着当前因子（`1`、`1.5`、`0.67`），供按 client px 做手势算术的组读（图片组的缩放手柄）。
+
+调试与场景：`e2e/writing-nav.e2e.mjs` 三组——「缩放：⌘= 两次…」一档一档走档位、页头百分比、150% 下的横向滚动、块位置不变、⌘0 回适应、重开记住；「缩放 150%：真实点击…」150% / 67% 下真实鼠标点字（光标落在该字旁）、拖选、67% 居中、捏合放大且变成数；「适应宽度」1280 / 900 / 1000 / 右栏开关 / 最窄窗格下三条带与纸共边、纸按 A4×缩放画、不裁不横滚、⌘= 之后不跟窗格、⌘0 回适应。截图 `/tmp/aside-e2e/shots/fit-{1280,1280-convo,900,900-convo,900-convo-number}.png`（浅色）、`nav-zoom-{67,150}-{light,dark}.png`。
+
+## 七之十二、文稿大纲（2026-12-04）
+
+长文稿没有大纲与跳转（`docs/plan/writing-friction.md` 第 10 条：261 块的文稿只能滚）。这一项补的是三件事：一眼看到章节树、点一下到那一节、知道自己在哪一节。
+
+- **位置由纸决定，不由大纲决定**：纸面是 A4，永远优先。大纲只站在纸面左侧的空白里——那个空白 ≥ 216px 时，200px 的树才常驻（`outlineRoom`：宽 = `min(200, 空白 − 16)`）；空白不够时（1280、右栏开着、900 都算），常驻形态不出现，纸面一格不让。这条是负责人 12-04 定的：读者看的是纸，纸面大小优先于大纲常驻。
+- **状态机**（`nav/outline.ts`）：存储状态是读者自己的开关 `outlinePinned`（`localStorage`，默认关，跨稿共用）。空白够且开关开 → 常驻；空白够而开关关 → 什么都不画。空白不够 → 永不自动出现，页头按钮只开一个一次性浮层，浮层不改开关。从宽变窄时常驻的大纲直接隐藏、开关保持原值，再变宽时它自己回来。没有标题的文稿没有树、浮层也自动收起，页头按钮画成禁用（位置不变，不写提示句）。
+- **页头开关**（`.manuscript-outline`，样式在 `nav/outline.css`，`aria-label="大纲"`，`toc` 图标，`aria-pressed` 表示树是不是开着）。图标按钮不带原生 `title`：悬停名走 `data-name`（`HoverNames.tsx`，审计的 `name` 检查），和页头其他图标按钮同一套。
+- **树**（`[data-landmark="we-outline"]`，每行 `we-outline-row`，`nav/outlinePanel.ts` 画、`nav/outline.css` 上样式）：文稿标题下的标题 1–3，按文档顺序；编号用 `numberDocument` 那一次遍历，所以和纸面印的编号逐字相同（不编号的 摘要 / 参考文献 没有号，后面的编号不跳）。缩进表示层级（1 级 8px、2 级 20px、3 级 32px），编号一列右对齐 2.6em（1.1 与 1.10 不会把文字挤右一个字符），文字一行、超出用省略号、完整标题在悬停名里。当前节是阅读线（窗格顶 + 96px）之上最后一个标题，用 `coordsAtPos` 实测（分页装饰和缩放都算在内），落在 `.is-active` 行上并带 `aria-current="location"`；树比窗格高时，当前节滚进视野，用 `block: 'nearest'` 只在不完整可见时动。
+- **点一行**：`coordsAtPos` 量出标题在屏幕上的位置，把它的顶边滚到阅读线以上 12px（`READING_LEAD`，这样标题明确地是「当前节」，不会因为一两个像素而翻面），滚动用 `auto` 写，不走纸面的 `scroll-behavior: smooth`；然后把光标放到标题文本末尾（`TextSelection.near(doc.resolve(end), -1)`），读者可以接着写。浮层形态下点条目还会收起浮层。
+- **浮层形态**（`data-mode="overlay"`）：同一棵树，`position: fixed`，宽 200，左沿 = 窗格左沿 + 8，上沿在工具条之下，`--paper-raise` 底 + `--shadow-pop`，有意盖住纸面左侧（纸面页边距约 65px，200px 的浮层必然压到正文，这是设计决定的）。点条目、点外面、按 Esc 都收起；窗口变宽到空白足够时也收起，之后由开关决定常驻与否。
+- **常驻形态**（`data-mode="resident"`）：透明底，站在窗格自己的纸色上，不画表面、不画阴影；行高 26px、`--r-sm` 圆角、悬停 `--fill-hover`。矩形上永不与纸面相交：空白 ≥ 216 时宽 ≤ 空白 − 16。
+
+地标：`we-outline`（region）、`we-outline-row`（row），都在 `src/shared/debug.ts` 的 `LANDMARKS` 里。
+
+调试与场景：`e2e/writing-nav.e2e.mjs` 两组——「长文的树与标题数相同，点第 4 章跳过去并把光标放在标题末尾」（1900 宽：树行数 = 标题数、编号与纸面 `data-number` 一致、同级的行共左沿与编号右沿、右沿 ≤ 纸面左沿、上沿在工具条下、真实点击第 4 章后该标题落在视口上部四分之一内、光标在标题末尾、亮着的行是点的行、滚动 2600px 后高亮跟着走、离开再回来开关记得）；「1280 下不占位，点开关是浮层，点条目、点外面、Esc 都收起」（宽度 200、左沿 = 窗格 + 8、不压右栏与工具条、点条目跳转并收起、点纸面收起、Esc 收起、变宽自动收起且不改开关、再回来常驻的大纲跟着开关回来）。截图 `/tmp/aside-e2e/shots/nav-outline-resident-{light,dark}.png`（1900 常驻，当前节在第 4 章）、`nav-outline-overlay-{light,dark}.png`（1280 浮层打开）。
+
+## 七之十三、写作右键菜单（2026-12-04）
+
+正文上按右键，菜单在指针处出现（`writing/editor/nav/contextMenu.ts`；行与位置的算术在 `nav/menu.ts`）。盒子就是工具条各菜单的那一只：`.we-menu` + `--paper-raise` / `--shadow-pop` / `--r-md`，`position: fixed` 挂在 `body` 上，地标 `data-landmark="we-context-menu"`；`.we-menu-context` 只加最小宽度（176px），高亮是 `.we-menu-item.is-active`（与悬停同一个底色），不可用的行 `button.disabled` + `--ink-3`。
+
+- **组与分隔线**：先 `剪切 ⌘X / 复制 ⌘C / 粘贴 ⌘V / 粘贴为纯文本 ⇧⌘V`，之后是 `ctx.contextMenuAt(pos, target)` 返回的各组（图片、表格、列表……），组间一条分隔线。空组整组消失，也不留它前面的线；没有选区时 `剪切` / `复制` 不可用。有非空选区时末组是 `改写`（id `selection-rewrite`，前面一条分隔线），调 `ctx.selectionAction('rewrite')`，打开与浮钮「改写」同一个请求行；没有选区时这一组不出。
+- **位置**：指针右下、间距 2px、距窗格边 8px；下方放不下翻到上方，右边放不下向左收，不越过滚动窗格（`placeMenuAt`；`e2e/writing-nav.e2e.mjs` 量了贴底翻上与四边不出界）。
+- **键盘**：面板自己拿焦点，↑/↓ 在可用行之间走（跳过不可用的行，首尾相接），Enter 执行，Esc / Tab 关闭并把焦点交回正文；外面按下、滚动、窗口失焦、改窗口大小也关闭（交回焦点只在前两种键盘关闭时做）。
+- **右键的落点**：按在选区外先把光标放到点击处；按在图片上选中 figure（`NodeSelection`），图片组的行由此而来。
+- **粘贴**：`复制` / `剪切` 用 `document.execCommand('copy'/'cut')`，走 ProseMirror 自己的 copy/cut。`粘贴` 不能用 `execCommand('paste')`（这个渲染器返回 false），改为 `navigator.clipboard.read()` 读出的 text/html、text/plain 装进 `DataTransfer`，在 `view.dom` 上派发一个**应用合成的** `ClipboardEvent('paste')`，进入文本组同一个 `transformPastedHTML` / `handlePaste`；图片作为 `File` 交给同一条路。`粘贴为纯文本` 用 `readText()` + 文本组的 `plainTextTransaction`。剪贴板为空或读取被拒时该行什么都不写，不弹错。
+
+截图：`/tmp/aside-e2e/shots/nav-menu-body-{light,dark}.png`、`nav-menu-selection-{light,dark}.png`（`ASIDE_NAV_SHOTS=1`）。测试：`tests/writing/writingNavMenu.test.mjs`（组装、禁用、空组、翻转与收边），`e2e/writing-nav.e2e.mjs`（真实右键、↓ Enter 把选区复制进系统剪贴板、无选区时没有「改写」、有选区时末组「改写」打开请求行、图片/表格组、贴底翻转、滚动关闭、菜单粘贴与 ⌘V 的产出对比、纯文本粘贴）。
 
 ## 八、样张与截图
 

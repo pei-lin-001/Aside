@@ -93,6 +93,7 @@ import { buildBibliography, renderBibliography } from './bibliography.ts'
 import { closeMathPanel, openMathPanel } from './mathPanel.ts'
 import type { Rect } from './floating.ts'
 import { measureImage } from './measureImage.ts'
+import { layoutAt } from './layout/commands.ts'
 import { mergeExtensions, type ExtensionContext } from './extensions.ts'
 import { imageExtension } from './image/index.ts'
 import { tableExtension } from './table/index.ts'
@@ -160,6 +161,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   // an image's key binding is asked before a table's, and both before the
   // base keymap's.
   let editorView: EditorView | null = null
+  // Who wants to hear a selection action asked from a menu row; the layer over
+  // the page subscribes through `onSelectionAction`.
+  const selectionListeners = new Set<(kind: 'rewrite') => void>()
   const context: ExtensionContext = {
     schema,
     options,
@@ -172,6 +176,16 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
         )
       }
       return editorView
+    },
+    contextMenuAt(pos: number, target: HTMLElement) {
+      return extensions.contextMenu(context.view(), pos, target)
+    },
+    selectionAction(kind: 'rewrite') {
+      // The row was offered while the reader had words selected; the press that
+      // dismisses the chip collapses the DOM selection, so the passage is read
+      // from the editor, and an empty one asks for nothing.
+      if (context.view().state.selection.empty) return
+      for (const listener of selectionListeners) listener(kind)
     }
   }
   const extensions = mergeExtensions([
@@ -497,6 +511,7 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
         code: isMarkActive(view.state, 'code')
       },
       heading: headingLevel(view.state),
+      layout: layoutAt(view.state),
       onTitle: onTitle(view.state),
       canSetTitle: canSetTitle(view.state),
       onHeading: currentHeading(view.state) !== null,
@@ -507,7 +522,6 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       pendingSuggestions: pending.length
     })
     bar.setTableVisible(inTable(view.state))
-    setInsertCommands()
     for (const render of tocRenders) render()
     updateBubble(pending)
     if (!derived) return
@@ -563,43 +577,6 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
    * the title line they are disabled rather than silently doing nothing.
    */
   const inTitle = (): boolean => onTitle(view.state)
-
-  /**
-   * The bar's buttons that put an object *at the caret*, by the labels it gives
-   * them. A title holds words: a citation, a footnote, a cross reference or an
-   * inline formula there is either refused by the schema or becomes something
-   * the author cannot move out again. Inserts that place a block after the
-   * block (a table, a figure, a display formula, the contents) leave the title
-   * untouched and stay available.
-   */
-  const INLINE_INSERT_LABELS = ['引用文献', '交叉引用', '脚注', '公式']
-
-  /**
-   * Keeps those buttons in step with the caret.
-   *
-   * Disabled is not only the attribute: `is-disabled` and `aria-disabled` say
-   * the same thing to the style and to a screen reader, and the 更多 menu copies
-   * the attribute when it folds a group into itself.
-   */
-  function setInsertCommands(): void {
-    const title = inTitle()
-    for (const element of bar.element.querySelectorAll<HTMLButtonElement>('.we-bar-button')) {
-      const label = element.getAttribute('aria-label') ?? ''
-      if (!INLINE_INSERT_LABELS.includes(label) && label !== '目录') continue
-      if (label === '目录') {
-        // One list per document: the item is disabled by the document, never by
-        // where the caret is — a contents list belongs after the title block.
-        element.disabled = hasToc(view.state.doc)
-        element.classList.toggle('is-disabled', element.disabled)
-        element.setAttribute('aria-disabled', String(element.disabled))
-        continue
-      }
-      const disabled = title || (label === '引用文献' && !options.pickReference)
-      element.disabled = disabled
-      element.classList.toggle('is-disabled', disabled)
-      element.setAttribute('aria-disabled', String(disabled))
-    }
-  }
 
   /**
    * The first block can become the title: a paragraph at the very start, in a
@@ -685,6 +662,9 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
         void pickImage()
         break
       case 'formula':
+        openMath(null, '', true, true)
+        break
+      case 'formula-inline':
         openMath(null, '', false, true)
         break
       case 'footnote':
@@ -1096,6 +1076,7 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     // The groups own surfaces of their own (an outline panel, a menu), so they
     // let go while the DOM they were given is still there to be cleaned up.
     extensions.destroy()
+    selectionListeners.clear()
     view.destroy()
     options.mount.replaceChildren()
   }
@@ -1146,6 +1127,12 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     // The rows the groups offer for a press at `pos`: navigation and menus owns
     // the surface that draws them, the position is read here.
     contextMenuAt: (pos: number, target: HTMLElement) => extensions.contextMenu(view, pos, target),
+    onSelectionAction: (listener: (kind: 'rewrite') => void) => {
+      selectionListeners.add(listener)
+      return () => {
+        selectionListeners.delete(listener)
+      }
+    },
     // The list the toolbar button owns, for the export menu's 先审阅: one list at
     // one place, reached from two doors.
     openReview: () => bar.openReview(),
@@ -1178,6 +1165,16 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   // edits arrive before the picker does. In the app `api.e2e` does not exist
   // and this is one property read.
   const e2e = (window as unknown as { api?: { e2e?: unknown } }).api?.e2e
-  if (e2e) (window as unknown as { __asideWritingEditor?: WritingEditor }).__asideWritingEditor = handle
+  if (e2e) {
+    (window as unknown as { __asideWritingEditor?: WritingEditor }).__asideWritingEditor = handle
+    // The menu rows are the app's only callers of `selectionAction`, and the
+    // menu is one group's surface; a scenario that means "the reader pressed
+    // 改写 in the menu" asks the same door rather than a second one.
+    ;(
+      window as unknown as { __asideSelectionAction?: (kind: 'rewrite') => void }
+    ).__asideSelectionAction = (kind: 'rewrite') => {
+      if (!destroyed) context.selectionAction(kind)
+    }
+  }
   return handle
 }

@@ -180,13 +180,45 @@ async function selectParagraph(page) {
   return true
 }
 
-/** One toolbar action by name, on the row or folded into 更多. */
+/**
+ * The insertions the bar keeps in its 插入 menu rather than on the row
+ * (`writing/editor/formatBar.ts` → `INSERTS`).
+ */
+const INSERT_ROWS = new Set([
+  '图片',
+  '表格',
+  '公式',
+  '行内公式',
+  '脚注',
+  '引用文献',
+  '交叉引用',
+  '目录',
+  '分页符'
+])
+
+/**
+ * One toolbar action by name: on the row, in the 插入 menu, or folded into 更多.
+ *
+ * The insertions are rows of that menu (`[data-insert="…"]`), so while 插入 is
+ * on the row their names are nowhere on it; a bar narrow enough to fold 插入
+ * keeps the same rows in 更多.
+ */
 async function barAction(page, label) {
-  const onRow = await page.evaluate(
-    (name) => Boolean(document.querySelector(`.we-bar-button[aria-label="${name}"]`)?.offsetParent),
-    label
-  )
-  if (onRow) return page.locator(`.we-bar-button[aria-label="${label}"]`).click({ timeout: 5000 })
+  const onScreen = (selector) =>
+    page.evaluate((sel) => Boolean(document.querySelector(sel)?.offsetParent), selector)
+  if (await onScreen(`.we-bar-button[aria-label="${label}"]`)) {
+    return page.locator(`.we-bar-button[aria-label="${label}"]`).click({ timeout: 5000 })
+  }
+  const insert = '.we-bar-button[aria-label="插入"]'
+  if (INSERT_ROWS.has(label) && (await onScreen(insert))) {
+    await page.locator(insert).click({ timeout: 5000 })
+    await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+    // The whole name: 公式 is also inside 行内公式.
+    return page
+      .locator('.we-menu-insert .we-menu-item')
+      .filter({ hasText: new RegExp(`^${label}$`) })
+      .click({ timeout: 5000 })
+  }
   await page.locator('.we-bar-more button').click({ timeout: 5000 })
   await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
   return page.locator('.we-menu-more .we-menu-item', { hasText: label }).click({ timeout: 5000 })

@@ -181,6 +181,10 @@ export function paginationPlugin(): Plugin<PaginationState> {
         const geometry = geometryOf(column)
         if (!geometry) return
         const top = column.getBoundingClientRect().top
+        // Every box here is read off the DOM and comes in painted pixels; the page
+        // grid (`geometry`) and the sheet's own style are layout lengths. One
+        // conversion, here.
+        const toLayout = (y: number): number => (y - top) / geometry.scale
         let flowBottom = 0
         for (const child of column.children) {
           if (child === layer || child === tail) continue
@@ -188,13 +192,13 @@ export function paginationPlugin(): Plugin<PaginationState> {
           // here would be page furniture of some other group, and following its box
           // would grow the column for ever.
           if (getComputedStyle(child).position !== 'static') continue
-          flowBottom = Math.max(flowBottom, child.getBoundingClientRect().bottom - top)
+          flowBottom = Math.max(flowBottom, toLayout(child.getBoundingClientRect().bottom))
         }
         const boxes = sheetBoxes({
           // The paper's grid is where the spacer ends, not where the repeated
           // head under it ends: the head is already inside the next page.
-          breakBottoms: [...editor.dom.querySelectorAll<HTMLElement>('.pg-break')].map(
-            (element) => element.getBoundingClientRect().bottom - top
+          breakBottoms: [...editor.dom.querySelectorAll<HTMLElement>('.pg-break')].map((element) =>
+            toLayout(element.getBoundingClientRect().bottom)
           ),
           pageHeight: geometry.pageHeight,
           marginTop: geometry.marginTop,
@@ -206,13 +210,13 @@ export function paginationPlugin(): Plugin<PaginationState> {
         while (layer.children.length > boxes.length) layer.lastElementChild?.remove()
         boxes.forEach((box, index) => {
           const sheet = layer.children[index] as HTMLElement
-          sheet.style.top = `${box.top / geometry.scale}px`
-          sheet.style.height = `${(box.bottom - box.top) / geometry.scale}px`
+          sheet.style.top = `${box.top}px`
+          sheet.style.height = `${box.bottom - box.top}px`
           const number = sheet.firstElementChild as HTMLElement | null
           const label = String(index + 1)
           if (number && number.textContent !== label) number.textContent = label
         })
-        tail.style.height = `${sheetTail(boxes, flowBottom) / geometry.scale}px`
+        tail.style.height = `${sheetTail(boxes, flowBottom)}px`
       }
 
       const run = (): void => {
@@ -410,7 +414,7 @@ export function paginate(editor: EditorView): number {
   editor.dispatch(
     editor.state.tr.setMeta(paginationKey, {
       breaks: placed,
-      decorations: breakSet(editor, placed, geometry),
+      decorations: breakSet(editor, placed),
       lastMs: ms,
       runs: (previous?.runs ?? 0) + 1,
       transactions: (previous?.transactions ?? 0) + 1
@@ -538,12 +542,12 @@ function positionOf(editor: EditorView, measured: MeasuredDoc, pageBreak: PageBr
  * the head it repeats is the row below it. Splitting them is also what makes the
  * repeated head line up with the body by construction — it is the same table.
  */
-function breakSet(editor: EditorView, placed: readonly PlacedBreak[], geometry: PageGeometry): DecorationSet {
+function breakSet(editor: EditorView, placed: readonly PlacedBreak[]): DecorationSet {
   if (!placed.length) return DecorationSet.empty
   const decorations: Decoration[] = []
   for (const item of placed) {
     decorations.push(
-      Decoration.widget(item.pos, () => breakElement(item, geometry), {
+      Decoration.widget(item.pos, () => breakElement(item), {
         side: -1,
         key: `page-break-${item.pos}-${Math.round(item.height)}`,
         stopEvent: () => true
@@ -571,16 +575,18 @@ function breakSet(editor: EditorView, placed: readonly PlacedBreak[], geometry: 
  *
  * Inside a table the spacer is a row, and the head the break repeats is drawn
  * under it, so the row carries only what is left of the break's height.
+ *
+ * The height is a layout length and the style it is written into is a layout
+ * length too: the zoom paints the whole sheet larger by its own transform, so a
+ * conversion here would paint the page at the wrong size.
  */
-function breakElement(item: PlacedBreak, geometry: PageGeometry): HTMLElement {
-  if (item.table) return tableSpacer(item, geometry)
+function breakElement(item: PlacedBreak): HTMLElement {
+  if (item.table) return tableSpacer(item)
   const element = document.createElement('div')
   element.className = 'pg-break'
   element.setAttribute('aria-hidden', 'true')
   element.setAttribute('contenteditable', 'false')
-  // Inline lengths are written in the style sheet's own pixels; the measurement
-  // is in client pixels, so the height is converted.
-  element.style.height = `${item.height / geometry.scale}px`
+  element.style.height = `${item.height}px`
   return element
 }
 
@@ -591,7 +597,7 @@ function breakElement(item: PlacedBreak, geometry: PageGeometry): HTMLElement {
  * It spans every column, so the table keeps the widths it had; it draws no cell
  * and carries nothing a caret could stand on.
  */
-function tableSpacer(item: PlacedBreak, geometry: PageGeometry): HTMLElement {
+function tableSpacer(item: PlacedBreak): HTMLElement {
   const row = document.createElement('tr')
   row.className = 'pg-break pg-table-break'
   row.setAttribute('aria-hidden', 'true')
@@ -600,7 +606,7 @@ function tableSpacer(item: PlacedBreak, geometry: PageGeometry): HTMLElement {
   cell.colSpan = item.table?.columns ?? 1
   // The head the break repeats is drawn under this row, inside the next page: it
   // does not come out of the break's own height.
-  cell.style.height = `${item.height / geometry.scale}px`
+  cell.style.height = `${item.height}px`
   row.append(cell)
   return row
 }

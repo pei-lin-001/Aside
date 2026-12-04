@@ -28,16 +28,46 @@ import { frames, launchApp, settle } from './harness.mjs'
 const SHOTS = '/tmp/aside-e2e/shots'
 
 /**
- * One toolbar action by name, whether the button is on the row or folded into
+ * The insertions the bar keeps in its 插入 menu rather than on the row
+ * (`writing/editor/formatBar.ts` → `INSERTS`).
+ */
+const INSERT_ROWS = new Set([
+  '图片',
+  '表格',
+  '公式',
+  '行内公式',
+  '脚注',
+  '引用文献',
+  '交叉引用',
+  '目录',
+  '分页符'
+])
+
+/**
+ * One toolbar action by name: on the row, a row of the 插入 menu, or folded into
  * 更多 — at a narrow window the last group moves into the menu, and a shot that
  * clicks a hidden button hangs until its timeout instead of failing honestly.
+ *
+ * The insertions (图片 / 表格 / 引用文献 / …) are rows of that menu
+ * (`writing/editor/formatBar.ts` → `INSERTS`), not buttons of their own; a bar
+ * narrow enough to fold 插入 keeps the same rows in 更多.
  */
 async function barAction(page, name) {
-  const onRow = await page.evaluate(
-    (label) => Boolean(document.querySelector(`.we-bar-button[aria-label="${label}"]`)?.offsetParent),
-    name
-  )
-  if (onRow) return page.locator(`.we-bar-button[aria-label="${name}"]`).click({ timeout: 5000 })
+  const onScreen = (selector) =>
+    page.evaluate((sel) => Boolean(document.querySelector(sel)?.offsetParent), selector)
+  if (await onScreen(`.we-bar-button[aria-label="${name}"]`)) {
+    return page.locator(`.we-bar-button[aria-label="${name}"]`).click({ timeout: 5000 })
+  }
+  const insert = '.we-bar-button[aria-label="插入"]'
+  if (INSERT_ROWS.has(name) && (await onScreen(insert))) {
+    await page.locator(insert).click({ timeout: 5000 })
+    await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+    // The whole name: 公式 is also inside 行内公式.
+    return page
+      .locator('.we-menu-insert .we-menu-item')
+      .filter({ hasText: new RegExp(`^${name}$`) })
+      .click({ timeout: 5000 })
+  }
   await page.locator('.we-bar-more button').click({ timeout: 5000 })
   await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
   return page.locator('.we-menu-more .we-menu-item', { hasText: name }).click({ timeout: 5000 })

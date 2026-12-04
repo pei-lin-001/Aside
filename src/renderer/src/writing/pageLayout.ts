@@ -23,23 +23,27 @@ export const SHEET = {
 export const TEXT_WIDTH_CM = SHEET.widthMm / 10 - SHEET.marginCm * 2
 
 /**
- * The narrowest side margin.
+ * The narrowest side margin the head row keeps.
  *
- * A pane narrower than A4 first eats the margins, keeping the printed measure
- * for as long as it can; only when the margin has come down to this floor does
- * the text column itself narrow.
+ * The paper is A4 at every window width and always keeps the printed margin
+ * (`editor.css`). The page *head* is the row that gives way when the column is
+ * narrower than the measure: its margins shrink, keeping its words on the same
+ * column as the paper's, down to this floor.
  */
 export const MIN_SIDE_MARGIN_PX = 24
 
 /**
- * The page's side margin at the current sheet width, as CSS.
+ * The page head's side margin at the current column width, as CSS.
  *
- * On a full A4 sheet this is the printed 2.5cm. As the pane narrows the margin
- * is what gives way: the middle term is the space left over when the 16cm text
- * column is kept, so the measure stays put until the margin reaches 24px — and
- * only then does the column shrink. `100%` resolves against the box the margin
- * is used in (the sheet's inner width, which is the paper's and the head's), so
- * one expression serves both.
+ * On a wide window this is the printed 2.5cm, the same margin the paper uses. As
+ * the column narrows the margin is what gives way: the middle term is the space
+ * left over when the 16cm measure is kept, so the head's words stay on the paper's
+ * column until the margin reaches 24px. `100%` resolves against the box the
+ * margin is used in, so one expression serves the head at any width.
+ *
+ * The paper itself does not read this: it is A4 at every window width, with the
+ * printed margin, because the measure is what the export line-breaks against
+ * (`editor.css`; a pane narrower than A4 scrolls or is zoomed to fit).
  */
 export function sheetSideMargin(): string {
   return `clamp(${MIN_SIDE_MARGIN_PX}px, calc((min(100%, var(--sheet-w)) - var(--sheet-text)) / 2), var(--sheet-margin))`
@@ -70,8 +74,8 @@ export const CONTROL_PX = 30
  * What the sheet's pane keeps on each side of the paper: the note launcher's
  * slot (`--note-slot`), which is what the paper's own rule reads.
  *
- * The paper is `min(100% - 2 * --page-pad, --sheet-w)`, but the pane's body
- * reserves the launcher's strip beside it (`--page-pad + --note-slot-edge`,
+ * The paper is the printed 210mm, but the pane's body reserves the launcher's
+ * strip beside it (`--page-pad + --note-slot-edge`,
  * styles.css: `.we-scroll`), and on a pane that narrow the slot is wider than
  * the padding — so the slot is what narrows the paper, and it never goes below
  * `--page-pad`'s ceiling. The slot is `--note-dock-inset + --note-dock-size + 8`
@@ -136,11 +140,12 @@ export function railShownFor(input: {
 const PX_PER_CM = 96 / 2.54
 
 /**
- * The side margin the sheet uses at a given paper width, in CSS pixels.
+ * The side margin `sheetSideMargin` resolves to at a given box width, in CSS
+ * pixels.
  *
- * The CSS expression in `sheetSideMargin` is the one that styles the page; this
- * is the same arithmetic in numbers, so the floor and the full-width case can
- * be asserted without a browser.
+ * The CSS expression in `sheetSideMargin` is the one that styles the page head;
+ * this is the same arithmetic in numbers, so the floor and the full-width case
+ * can be asserted without a browser.
  */
 export function sideMarginPx(paperWidth: number): number {
   const wanted = (paperWidth - TEXT_WIDTH_CM * PX_PER_CM) / 2
@@ -162,9 +167,10 @@ export const PAGE_GAP_PX = 32
 export function sheetStyle(): Record<string, string> {
   return {
     '--sheet-w': `${SHEET.widthMm}mm`,
-    // The page's own height. It does not follow the width: a pane too narrow for
-    // A4 narrows the measure, not the page (`pagination/geometry.ts` reads this
-    // height off the sheet to lay the pages out).
+    // The page's own height. It does not follow the width, and neither does the
+    // width follow the pane: the paper is A4 (`editor.css`), and
+    // `pagination/geometry.ts` reads this height off the sheet to lay the pages
+    // out.
     '--sheet-h': `${SHEET.heightMm}mm`,
     '--sheet-margin': `${SHEET.marginCm}cm`,
     '--sheet-text': `${TEXT_WIDTH_CM}cm`,

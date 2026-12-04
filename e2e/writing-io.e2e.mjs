@@ -180,13 +180,18 @@ async function openManuscript(page, folder, projectId = 'p1') {
   await settle(page)
 }
 
-/** The 引用文献 button, or the same item inside 更多 when the bar has folded. */
+/** 引用文献: one row of the 插入 menu, the row the bar keeps its insertions in. */
 async function clickCite(page) {
-  if (await page.locator('.we-bar-button[aria-label="引用文献"]').isVisible())
-    return act(page, 'click:toolbar control=引用文献')
+  if (await page.locator('.we-bar-button[aria-label="插入"]').isVisible()) {
+    await act(page, 'click:toolbar control=插入')
+    await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+    await page.locator('.we-menu-insert .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })
+    return
+  }
+  // A bar narrow enough to fold 插入 keeps the same row in 更多.
   await act(page, 'click:toolbar control=更多')
   await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
-  await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click()
+  await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })
 }
 
 test('粘贴图片：落到 assets/<内容哈希>.<扩展名>，文档里引的是它', { timeout: 60_000 }, async (t) => {
@@ -588,33 +593,36 @@ test('两个快速新建：名字不冲突，各是各的文件夹', { timeout: 
   })
   try {
     await openManuscript(page, '开题报告')
-    // Two widths: at 1024 with the conversation open the citation button is
-    // folded into 更多, at 1728 it sits on the row. Both paths must open the
-    // same picker.
+    // Two widths: 1024 with the conversation open leaves the bar 364px of room
+    // and 1728 leaves it the paper's own 500 — the insert row is on the bar at
+    // both, and the picker behind it must be the same one.
     await page.waitForSelector('.margin', { timeout: 5000 })
     for (const width of [1024, 1728]) {
       await page.setViewportSize({ width, height: 900 })
       await page.waitForFunction((next) => window.innerWidth === next, width, { timeout: 10000 })
-      const folded = width === 1024
       // The right column re-clamps after the resize and may animate, so the bar
-      // can fold and unfold on the way: wait until the state has held for 300ms.
-      await page.evaluate(async (expected) => {
-        const folded = () =>
-          document.querySelector('.we-bar-button[aria-label="引用文献"]')?.offsetParent === null
+      // can fold and unfold on the way: wait until the row has held for 300ms.
+      await page.evaluate(async () => {
+        const state = () =>
+          [...document.querySelectorAll('.we-bar-group')]
+            .map((group) => (group.classList.contains('is-folded') ? '1' : '0'))
+            .join('')
         let since = performance.now()
+        let last = state()
         const end = since + 5000
         while (performance.now() < end) {
           await new Promise((resolve) => requestAnimationFrame(resolve))
-          if (folded() !== expected) since = performance.now()
+          const next = state()
+          if (next !== last) last = next
           else if (performance.now() - since > 300) return
         }
-      }, folded)
+      })
       assert.equal(
         await page.evaluate(
-          () => document.querySelector('.we-bar-button[aria-label="引用文献"]')?.offsetParent === null
+          () => document.querySelector('.we-bar-button[aria-label="插入"]')?.offsetParent !== null
         ),
-        folded,
-        `${width} 宽时「引用文献」的收折状态不对`
+        true,
+        `${width} 宽时「插入」不在工具条上，插入类操作又被藏起来了`
       )
       await clickCite(page)
       await page.waitForSelector('.reference-sheet', { timeout: 5000 })

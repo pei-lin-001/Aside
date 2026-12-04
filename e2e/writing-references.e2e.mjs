@@ -129,9 +129,15 @@ async function openManuscript(page, folder) {
   await page.waitForSelector('.we-prose', { timeout: 15000 })
 }
 
+/** 引用文献: one row of the 插入 menu, the row the bar keeps its insertions in. */
 async function clickCite(page) {
-  if (await page.locator('.we-bar-button[aria-label="引用文献"]').isVisible())
-    return act(page, 'click:toolbar control=引用文献')
+  if (await page.locator('.we-bar-button[aria-label="插入"]').isVisible()) {
+    await act(page, 'click:toolbar control=插入')
+    await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+    await page.locator('.we-menu-insert .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })
+    return
+  }
+  // A bar narrow enough to fold 插入 keeps the same row in 更多.
   await act(page, 'click:toolbar control=更多')
   await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
   await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })

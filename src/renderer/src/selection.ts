@@ -61,7 +61,37 @@ interface Watcher {
  * happened to collapse the selection before its `mouseup` arrived.
  */
 const watchers = new Map<Element, Watcher>()
-/** The pane currently showing a chip; a scroll or an empty selection clears it. */
+/**
+ * The pane whose chip this module believes is on screen.
+ *
+ * It is the licence for everything else here: `hide()` and `releasePick()` do
+ * nothing while it is null, and `read()` keeps it in step with what it draws.
+ *
+ * Set:
+ *
+ * - by `read()`, right after it draws a chip for a pane — the release of a drag,
+ *   a `selectionchange`, both coalesced into one frame;
+ * - by `keepPick()`, when a layer puts its own chip back on screen without
+ *   `read()` having drawn it.
+ *
+ * Cleared — after telling that pane to drop the chip — by:
+ *
+ * - `hide()`, which every dismissal goes through: a press outside the chip
+ *   (`onPointerDown`), the selection collapsing (`onSelectionChange`), Esc
+ *   (`onKeyDown`), a scroll (`onScroll`), the window losing focus (`onBlur`),
+ *   the layer acting on the passage (`releasePick()`), and `read()` itself when
+ *   another pane shows a chip;
+ * - the pane unregistering: `watchSelection`'s unsubscribe, when it is the one
+ *   showing.
+ *
+ * What it is not is proof that a chip is on screen: a layer can stop drawing
+ * its chip without a hide — the manuscript draws its request row in the chips'
+ * place, and the row taking the keyboard collapses the selection, so the chip
+ * goes through `hide()` while the layer still holds the passage and brings the
+ * chips back when the row closes. Without `keepPick()` this module would then
+ * believe nothing was up, and the reader's next press would leave the chip
+ * standing.
+ */
 let showing: Watcher | null = null
 let gate: PickGate = newPickGate()
 /** A show waiting for the next frame; a press before it fires retires it. */
@@ -142,6 +172,22 @@ function hide(how: 'dismiss' | 'quiet' = 'quiet') {
  */
 export function releasePick(): void {
   hide('dismiss')
+}
+
+/**
+ * The pane at `root` is showing a chip again, drawn by its owner rather than by
+ * this module's `read()`.
+ *
+ * A layer that borrows the chip's place for something else (the manuscript's
+ * request row) hides the chip itself; when it gives the chips back, this is how
+ * they become this module's again — so the next press, scroll, Esc or blur takes
+ * them away as it would any other chip. Does nothing when another pane is the
+ * one showing: two chips on screen is not a state to invent.
+ */
+export function keepPick(root: Element): void {
+  if (showing) return
+  const watcher = watchers.get(root)
+  if (watcher) showing = watcher
 }
 
 /**

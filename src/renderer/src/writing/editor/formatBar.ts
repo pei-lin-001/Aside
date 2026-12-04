@@ -16,9 +16,19 @@
  * - every surface that opens from the bar is placed by `floating.ts`, on `body`,
  *   so it is never clipped by the bar, never scrolls with the sheet and never
  *   covers the passage it describes.
+ *
+ * The row is one line, left to right: 样式 · 加粗 斜体 上标 下标 · 对齐 · 缩进 ·
+ * 列表 引文 · 插入 · 建议模式 审阅. The insertions live in one 插入 menu rather
+ * than as five buttons of their own: the audit (`docs/plan/writing-friction.md`,
+ * 12 and 19) found 引用文献 already folded into 更多 at 1280, and a menu of
+ * insertions is what buys that width back. Which groups may fold, and in what
+ * order, is `nav/fold.ts`'s answer; this file only applies it.
  */
 import { ICONS, type IconName } from '../../icons/icons.ts'
 import { attachPanel, paneBounds } from './floating.ts'
+import type { LayoutInfo } from './layout/commands.ts'
+import { foldedParts, ROW_ORDER, type FoldId, type FoldPart } from './nav/fold.ts'
+import { NAV_GLYPHS, type NavGlyph } from './nav/glyphs.ts'
 import type { ReviewList } from './review.ts'
 
 export type BarAction =
@@ -33,11 +43,20 @@ export type BarAction =
   | 'table'
   | 'image'
   | 'formula'
+  | 'formula-inline'
+  | 'page-break'
   | 'footnote'
   | 'cite'
   | 'cross-ref'
   | 'toc'
   | 'suggest'
+  | 'align-justify'
+  | 'align-left'
+  | 'align-center'
+  | 'align-right'
+  | 'indent-first'
+  | 'indent-increase'
+  | 'indent-decrease'
 
 export type TableAction =
   | 'row-add'
@@ -47,6 +66,9 @@ export type TableAction =
   | 'cell-merge'
   | 'cell-split'
   | 'delete'
+
+/** The four paragraph alignments, by the command each one runs. */
+export type BarAlign = 'justify' | 'left' | 'center' | 'right'
 
 export interface BarState {
   marks: Record<'bold' | 'italic' | 'sup' | 'sub' | 'code', boolean>
@@ -66,12 +88,21 @@ export interface BarState {
   canCite: boolean
   /** How many suggestions are pending, for the 审阅 button's badge. */
   pendingSuggestions: number
+  /**
+   * The layout at the caret: alignment, the indents, and what kind of block the
+   * caret is in (see `layoutAt` in `./layout/commands.ts`).
+   *
+   * Optional because a bar can be built and driven without a document behind it
+   * (the unit tests, and any caller that only wants the row); absent, the bar
+   * draws the paragraph case, which is the general one.
+   */
+  layout?: LayoutInfo | null
 }
 
 export interface FormatBar {
   element: HTMLElement
   setState(state: BarState): void
-  /** Shows the cross-reference list under its button; `onPick` gets the object id. */
+  /** Shows the cross-reference list under the 插入 menu; `onPick` gets the object id. */
   openCrossRefs(entries: Array<{ id: string; label: string }>, onPick: (id: string) => void): void
   /**
    * Opens the review list, which the 审阅 button owns.
@@ -116,29 +147,30 @@ interface BarOptions {
   review: ReviewList
 }
 
+/** A glyph from the shared set or from the nav group's own eight. */
+type BarIcon = IconName | NavGlyph
+
 /**
  * The label each button carries: a name plus its shortcut, never a sentence.
- * The same string is the `data-name` (the delayed hover tip), the `aria-label`
- * and — through CSS — nothing else, so there is one place to keep true.
+ * The same string is the `data-name` (the delayed hover tip) and the
+ * `aria-label`, so there is one place to keep true.
  */
-const LABELS: Record<BarAction, string> = {
+const LABELS = {
   bold: '加粗 ⌘B',
   italic: '斜体 ⌘I',
   sup: '上标',
   sub: '下标',
-  code: '代码 ⌘`',
   'list-bullet': '无序列表 ⇧⌘8',
   'list-ordered': '有序列表 ⇧⌘7',
   blockquote: '引文块 ⇧⌘.',
-  table: '表格',
-  image: '图片',
-  formula: '公式',
-  footnote: '脚注',
-  cite: '引用文献',
-  'cross-ref': '交叉引用',
-  toc: '目录',
-  suggest: '建议模式'
-}
+  align: '对齐',
+  'indent-decrease': '减少缩进 ⌘[',
+  'indent-increase': '增加缩进 ⌘]',
+  insert: '插入',
+  suggest: '建议模式',
+  review: '审阅',
+  more: '更多'
+} as const
 
 /** The paragraph styles, by the names the document itself uses. */
 const STYLES: Array<{ level: number; label: string; shortcut: string }> = [
@@ -147,6 +179,47 @@ const STYLES: Array<{ level: number; label: string; shortcut: string }> = [
   { level: 2, label: '标题 2', shortcut: '⌥⌘2' },
   { level: 3, label: '标题 3', shortcut: '⌥⌘3' }
 ]
+
+/** The four alignments, as the menu names them and as the keys reach them. */
+const ALIGN_OPTIONS: ReadonlyArray<{ align: BarAlign; action: BarAction; label: string; hint: string }> = [
+  { align: 'justify', action: 'align-justify', label: '两端对齐', hint: '⇧⌘J' },
+  { align: 'left', action: 'align-left', label: '左对齐', hint: '⇧⌘L' },
+  { align: 'center', action: 'align-center', label: '居中', hint: '⇧⌘E' },
+  { align: 'right', action: 'align-right', label: '右对齐', hint: '⇧⌘R' }
+]
+
+/**
+ * The 插入 menu, in the order the reader meets them: the things that go in the
+ * text, then the ones that point at something.
+ *
+ * 表格 is the bar's existing `table` action, so a group that replaces the plain
+ * insert (the table group's grid picker) takes this row over too, through the
+ * same `barActions` hook the button used.
+ */
+const INSERTS: ReadonlyArray<{ action: BarAction; icon: BarIcon; label: string; hint: string }> = [
+  { action: 'image', icon: 'image', label: '图片', hint: '' },
+  { action: 'table', icon: 'table', label: '表格', hint: '' },
+  { action: 'formula', icon: 'formula', label: '公式', hint: '' },
+  { action: 'formula-inline', icon: 'math-inline', label: '行内公式', hint: '' },
+  { action: 'footnote', icon: 'footnote', label: '脚注', hint: '' },
+  { action: 'cite', icon: 'cite', label: '引用文献', hint: '' },
+  { action: 'cross-ref', icon: 'cross-ref', label: '交叉引用', hint: '' },
+  { action: 'toc', icon: 'toc', label: '目录', hint: '' },
+  { action: 'page-break', icon: 'page-break', label: '分页符', hint: '' }
+]
+
+/** Where the 插入 list changes kind, so the two runs do not read as one. */
+const INSERT_BREAK_AFTER: ReadonlySet<BarAction> = new Set(['footnote'])
+
+/**
+ * The insertions that belong inside a line of text, and so have nowhere to go on
+ * the title line: a title holds words, not objects.
+ *
+ * The editor refuses these at the caret as well (`INLINE_ACTIONS` in
+ * `../index.ts`); the menu says so first, because a row that is offered and then
+ * does nothing reads as a broken menu.
+ */
+const TITLE_BLOCKED: ReadonlySet<BarAction> = new Set(['footnote', 'cite', 'cross-ref', 'formula'])
 
 const TABLE_LABELS: Record<TableAction, { icon: IconName; label: string }> = {
   'row-add': { icon: 'row-add', label: '加一行' },
@@ -158,8 +231,22 @@ const TABLE_LABELS: Record<TableAction, { icon: IconName; label: string }> = {
   delete: { icon: 'trash', label: '删除表格' }
 }
 
+/** The heading a folded part gets in the 更多 menu; empty means none. */
+const PART_HEADING: Record<FoldId, string> = {
+  'mark-sup': '格式',
+  'mark-sub': '格式',
+  align: '对齐',
+  indent: '缩进',
+  list: '格式',
+  insert: '插入',
+  // 建议模式 and 审阅 name themselves; a heading over two rows that say what
+  // they are would only repeat them.
+  suggest: '',
+  table: '表格'
+}
+
 /** One glyph on the shared 24-grid pen; `icons.ts` supplies only the shapes. */
-function icon(name: IconName): SVGSVGElement {
+function icon(name: BarIcon): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   svg.setAttribute('viewBox', '0 0 24 24')
   svg.setAttribute('fill', 'none')
@@ -169,11 +256,11 @@ function icon(name: IconName): SVGSVGElement {
   svg.setAttribute('stroke-linejoin', 'round')
   svg.setAttribute('aria-hidden', 'true')
   svg.setAttribute('class', 'we-icon')
-  svg.innerHTML = ICONS[name]
+  svg.innerHTML = NAV_GLYPHS[name as NavGlyph] ?? ICONS[name as IconName]
   return svg
 }
 
-function button(name: IconName, label: string, onClick: () => void): HTMLButtonElement {
+function button(name: BarIcon, label: string, onClick: () => void): HTMLButtonElement {
   const element = document.createElement('button')
   element.type = 'button'
   element.className = 'we-bar-button'
@@ -200,6 +287,39 @@ function group(...children: HTMLElement[]): HTMLElement {
 function splitLabel(label: string): [string, string] {
   const match = /^(.*\S)\s+([⌘⌥⇧⌃][^\s]*)$/.exec(label)
   return match ? [match[1], match[2]] : [label, '']
+}
+
+/**
+ * One row of a menu: glyph, name, shortcut.
+ *
+ * A menu row is a button, not an anchor with a click handler, so Tab reaches it
+ * and Enter runs it. `mousedown` is cancelled for the same reason the bar's
+ * buttons cancel it: the command about to run acts on the selection.
+ *
+ * The glyph is either a name from the two icon sets or, for a row that stands
+ * for a bar button, that button's own drawn `<svg>`: a folded control keeps its
+ * shape, so the reader recognises it in the menu.
+ */
+function menuRow(glyph: Node | BarIcon | null, label: string, hint: string, run: () => void): HTMLButtonElement {
+  const item = document.createElement('button')
+  item.type = 'button'
+  item.className = 'we-menu-item'
+  item.setAttribute('role', 'menuitem')
+  if (typeof glyph === 'string') item.append(icon(glyph))
+  else if (glyph) item.append(glyph)
+  const text = document.createElement('span')
+  text.className = 'we-menu-text'
+  text.textContent = label
+  item.append(text)
+  if (hint) {
+    const shortcut = document.createElement('span')
+    shortcut.className = 'we-menu-hint'
+    shortcut.textContent = hint
+    item.append(shortcut)
+  }
+  item.addEventListener('mousedown', (event) => event.preventDefault())
+  item.addEventListener('click', run)
+  return item
 }
 
 /**
@@ -341,38 +461,199 @@ export function createFormatBar(options: BarOptions): FormatBar {
     }
   })
 
-  const markButtons = {
-    bold: button('bold', LABELS.bold, () => runAction('bold')),
-    italic: button('italic', LABELS.italic, () => runAction('italic')),
-    sup: button('superscript', LABELS.sup, () => runAction('sup')),
-    sub: button('subscript', LABELS.sub, () => runAction('sub')),
-    code: button('code', LABELS.code, () => runAction('code'))
+  // --- marks ---------------------------------------------------------------
+  // 加粗 and 斜体 are the two the author presses while writing, so they never
+  // leave the row. 上标 and 下标 are trailing marks of the same group and fold
+  // from the right when the row runs out of room.
+  const boldButton = button('bold', LABELS.bold, () => runAction('bold'))
+  const italicButton = button('italic', LABELS.italic, () => runAction('italic'))
+  const supButton = button('superscript', LABELS.sup, () => runAction('sup'))
+  const subButton = button('subscript', LABELS.sub, () => runAction('sub'))
+
+  // --- alignment -----------------------------------------------------------
+  // One button whose glyph is the alignment at the caret. Word and Pages both
+  // show a single control here rather than four; the four commands stay one
+  // press away in its menu.
+  const alignButton = button('align-justify', LABELS.align, () => toggleAlign())
+  alignButton.classList.add('we-bar-align')
+  alignButton.setAttribute('aria-haspopup', 'menu')
+  alignButton.setAttribute('aria-expanded', 'false')
+
+  const alignMenu = document.createElement('div')
+  alignMenu.className = 'we-menu we-menu-align'
+  alignMenu.setAttribute('data-landmark', 'popover')
+  alignMenu.setAttribute('role', 'menu')
+  alignMenu.hidden = true
+  const alignRows: Array<{ align: BarAlign; element: HTMLButtonElement }> = []
+  for (const option of ALIGN_OPTIONS) {
+    const item = menuRow(iconForAlign(option.align), option.label, option.hint, () => {
+      closeAlign()
+      runAction(option.action)
+    })
+    item.setAttribute('role', 'menuitemradio')
+    item.dataset.align = option.align
+    alignRows.push({ align: option.align, element: item })
+    alignMenu.append(item)
   }
+  const alignSeparator = document.createElement('div')
+  alignSeparator.className = 'we-menu-sep'
+  // 首行缩进: a switch, not a choice among four, which is why it sits below the
+  // rule. On a picture, a table or an equation it has no meaning and is gone.
+  const indentFirstRow = menuRow(icon('indent-first'), '首行缩进', '', () => {
+    closeAlign()
+    runAction('indent-first')
+  })
+  indentFirstRow.setAttribute('role', 'menuitemcheckbox')
+  indentFirstRow.dataset.indentFirst = 'true'
+  alignMenu.append(alignSeparator, indentFirstRow)
+  document.body.append(alignMenu)
+
+  const alignPanel = attachPanel(alignMenu, () => alignButton.getBoundingClientRect(), () => ({
+    bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
+    align: 'start',
+    maxHeight: 320
+  }))
+  alignMenu.hidden = true
+
+  function iconForAlign(align: BarAlign): BarIcon {
+    return `align-${align}` as BarIcon
+  }
+
+  function closeAlign(): void {
+    if (alignMenu.hidden) return
+    alignPanel.hide()
+    alignButton.setAttribute('aria-expanded', 'false')
+  }
+
+  function toggleAlign(): void {
+    if (alignMenu.hidden) {
+      syncAlign()
+      alignPanel.show()
+      setOrigin(alignMenu, alignButton)
+      alignButton.setAttribute('aria-expanded', 'true')
+    } else {
+      closeAlign()
+    }
+  }
+
+  /** The menu follows the block at the caret, so it is refreshed with the state. */
+  function syncAlign(): void {
+    const layout = layoutOf(currentState)
+    const object = isObjectBlock(layout)
+    const align = effectiveAlign(layout)
+    for (const row of alignRows) {
+      // 两端对齐 has no meaning for a picture, a table or an equation: those three
+      // are placed left, centred or right.
+      row.element.hidden = object && row.align === 'justify'
+      const checked = row.align === align
+      row.element.setAttribute('aria-checked', String(checked))
+      row.element.classList.toggle('is-checked', checked)
+    }
+    indentFirstRow.hidden = object
+    alignSeparator.hidden = object
+    const first = layout.indentFirst === true
+    indentFirstRow.setAttribute('aria-checked', String(first))
+    indentFirstRow.classList.toggle('is-checked', first)
+    alignButton.replaceChildren(icon(iconForAlign(align)))
+  }
+
+  // --- indents -------------------------------------------------------------
+  // Two steps, the way Word's ruler buttons work: one two-hanzi step wider or
+  // narrower. In a list item ⌘[ and ⌘] are 降级/升级 (the text group's keys win
+  // first), so these two act on body text and in a table cell.
+  const indentDecrease = button('indent-decrease', LABELS['indent-decrease'], () =>
+    runAction('indent-decrease')
+  )
+  const indentIncrease = button('indent-increase', LABELS['indent-increase'], () =>
+    runAction('indent-increase')
+  )
+
+  // --- lists and a quotation ----------------------------------------------
   const blockButtons = [
     button('list-bullet', LABELS['list-bullet'], () => runAction('list-bullet')),
     button('list-ordered', LABELS['list-ordered'], () => runAction('list-ordered')),
     button('quote', LABELS.blockquote, () => runAction('blockquote'))
   ]
-  const objectButtons = [
-    button('table', LABELS.table, () => runAction('table')),
-    button('image', LABELS.image, () => runAction('image')),
-    button('formula', LABELS.formula, () => runAction('formula')),
-    button('footnote', LABELS.footnote, () => runAction('footnote'))
-  ]
-  const citeButton = button('cite', LABELS.cite, () => runAction('cite'))
-  // The editor builds the list and calls `openCrossRefs`; the button only asks
-  // for it, so there is one place that knows which objects are referenceable.
-  const crossRefButton = button('cross-ref', LABELS['cross-ref'], () => runAction('cross-ref'))
 
-  // 目录 sits with the insertions: it is one block, like a table or a figure.
-  // The bar folds it into 更多 like any other group, so a narrow window still
-  // reaches it.
-  const tocButton = button('toc', LABELS.toc, () => runAction('toc'))
-  const suggestButton = button('suggest', LABELS['suggest'], () => runAction('suggest'))
+  // --- insertions ----------------------------------------------------------
+  // One menu for everything that puts something into the page. The button is a
+  // single glyph: five buttons of their own took the room this menu gives back,
+  // and the audit found them folded at 1280.
+  const insertButton = button('plus', LABELS.insert, () => toggleInsert())
+  insertButton.classList.add('we-bar-insert')
+  insertButton.setAttribute('aria-haspopup', 'menu')
+  insertButton.setAttribute('aria-expanded', 'false')
+
+  const insertMenu = document.createElement('div')
+  insertMenu.className = 'we-menu we-menu-insert'
+  insertMenu.setAttribute('data-landmark', 'popover')
+  insertMenu.setAttribute('role', 'menu')
+  insertMenu.hidden = true
+  const insertRows = new Map<BarAction, HTMLButtonElement>()
+  for (const item of INSERTS) {
+    const row = menuRow(item.icon, item.label, item.hint, () => {
+      closeInsert()
+      // The row runs the same action the button would: one implementation, and
+      // a group that takes the action over takes it over here too.
+      runAction(item.action)
+    })
+    // A stable handle for tooling (a menu row's visible text is its name, and
+    // two rows can share a word): the debug bridge reaches 引用文献 by action.
+    row.dataset.insert = item.action
+    insertRows.set(item.action, row)
+    insertMenu.append(row)
+    if (INSERT_BREAK_AFTER.has(item.action)) {
+      const separator = document.createElement('div')
+      separator.className = 'we-menu-sep'
+      insertMenu.append(separator)
+    }
+  }
+  document.body.append(insertMenu)
+
+  const insertPanel = attachPanel(insertMenu, () => anchorFor(insertButton).getBoundingClientRect(), () => ({
+    bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
+    // The button sits in the right half of the row: the menu grows left from its
+    // right edge, so its longer rows stay on the paper.
+    align: 'end',
+    maxHeight: 360
+  }))
+  insertMenu.hidden = true
+
+  function closeInsert(): void {
+    if (insertMenu.hidden) return
+    insertPanel.hide()
+    insertButton.setAttribute('aria-expanded', 'false')
+  }
+
+  function toggleInsert(): void {
+    if (insertMenu.hidden) {
+      syncInsert()
+      insertPanel.show()
+      setOrigin(insertMenu, anchorFor(insertButton))
+      insertButton.setAttribute('aria-expanded', 'true')
+    } else {
+      closeInsert()
+    }
+  }
+
+  /**
+   * 引用文献 without a library to pick from, a second 目录, and the insertions
+   * that cannot land in the title line are drawn unavailable.
+   */
+  function syncInsert(): void {
+    for (const [action, row] of insertRows) {
+      const onTitle = currentState.onTitle === true && TITLE_BLOCKED.has(action)
+      const unavailable =
+        action === 'cite' ? !currentState.canCite : action === 'toc' ? currentState.hasToc === true : false
+      row.disabled = onTitle || unavailable
+    }
+  }
+
+  // --- suggestions and the review list ------------------------------------
+  const suggestButton = button('suggest', LABELS.suggest, () => runAction('suggest'))
   suggestButton.classList.add('is-toggle')
 
-  // --- review --------------------------------------------------------------
-  const reviewButton = button('review', '审阅', () => openReview())
+  const reviewButton = button('review', LABELS.review, () => openReview())
   reviewButton.classList.add('is-toggle')
   const reviewBadge = document.createElement('span')
   reviewBadge.className = 'we-bar-badge'
@@ -412,35 +693,41 @@ export function createFormatBar(options: BarOptions): FormatBar {
     reviewButton.setAttribute('aria-expanded', 'false')
   }
 
+  // The row's order. Each group is one unit for the separator rule (see
+  // `nav/nav.css`); the ones in `partElements` can also leave it.
   const styleGroup = group(styleWrap)
-  const markGroup = group(...Object.values(markButtons))
+  const markGroup = group(boldButton, italicButton, supButton, subButton)
+  const alignGroup = group(alignButton)
+  const indentGroup = group(indentDecrease, indentIncrease)
   const blockGroup = group(...blockButtons)
-  const objectGroup = group(...objectButtons)
-  const insertGroup = group(citeButton, crossRefButton, tocButton, suggestButton, reviewButton)
+  const insertGroup = group(insertButton)
+  const tailGroup = group(suggestButton, reviewButton)
 
   // --- table strip ---------------------------------------------------------
   const strip = document.createElement('div')
   strip.className = 'we-table-bar'
+  const stripButtons: HTMLButtonElement[] = []
   for (const [action, { icon: iconName, label }] of Object.entries(TABLE_LABELS) as Array<
     [TableAction, { icon: IconName; label: string }]
   >) {
     const element = button(iconName, label, () => options.onTable(action))
     if (action === 'delete') element.classList.add('is-danger')
+    stripButtons.push(element)
     strip.append(element)
   }
 
   // --- more ---------------------------------------------------------------
-  // One row, always. The groups that do not fit fold from the right into this
-  // button; the menu lists them with the same glyph and name the bar shows, so
-  // a control does not change identity by moving. The table strip is the bar's
-  // context rather than one of its actions, so it is the last thing to fold.
+  // One row, always. What leaves it is decided by `foldedParts`; the menu lists
+  // the parts that are gone, in the order they sit on the row, with the same
+  // glyph and name the row would have shown, so a control does not change
+  // identity by moving.
   const moreMenu = document.createElement('div')
   moreMenu.className = 'we-menu we-menu-more'
   moreMenu.setAttribute('data-landmark', 'popover')
   moreMenu.setAttribute('role', 'menu')
   moreMenu.hidden = true
   document.body.append(moreMenu)
-  const moreButton = button('more', '更多', () => (moreMenu.hidden ? openMore() : closeMore()))
+  const moreButton = button('more', LABELS.more, () => (moreMenu.hidden ? openMore() : closeMore()))
   moreButton.setAttribute('aria-haspopup', 'menu')
   moreButton.setAttribute('aria-expanded', 'false')
   const moreWrap = document.createElement('div')
@@ -448,7 +735,17 @@ export function createFormatBar(options: BarOptions): FormatBar {
   moreWrap.hidden = true
   moreWrap.append(moreButton)
 
-  root.append(styleGroup, markGroup, blockGroup, objectGroup, insertGroup, strip, moreWrap)
+  root.append(
+    styleGroup,
+    markGroup,
+    alignGroup,
+    indentGroup,
+    blockGroup,
+    insertGroup,
+    tailGroup,
+    strip,
+    moreWrap
+  )
 
   const morePanel = attachPanel(moreMenu, () => moreButton.getBoundingClientRect(), () => ({
     bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
@@ -458,51 +755,85 @@ export function createFormatBar(options: BarOptions): FormatBar {
     maxHeight: 360
   }))
 
-  function menuItem(
-    glyph: Node | null,
-    label: string,
-    hint: string,
-    run: () => void
-  ): HTMLButtonElement {
-    const item = document.createElement('button')
-    item.type = 'button'
-    item.className = 'we-menu-item'
-    item.setAttribute('role', 'menuitem')
-    if (glyph) item.append(glyph)
-    const text = document.createElement('span')
-    text.className = 'we-menu-text'
-    text.textContent = label
-    item.append(text)
-    if (hint) {
-      const shortcut = document.createElement('span')
-      shortcut.className = 'we-menu-hint'
-      shortcut.textContent = hint
-      item.append(shortcut)
+  /**
+   * The rows that stand for one folded part, in the order the part reads.
+   *
+   * A row that stands for a real button clicks that button, so the part has one
+   * implementation whether it is reached from the row or from 更多. The menus
+   * inside the row (对齐, 插入) are flattened: a menu cannot open a menu.
+   */
+  function rowsForPart(id: FoldId): HTMLButtonElement[] {
+    switch (id) {
+      case 'mark-sup':
+        return [moreRowFor(supButton)]
+      case 'mark-sub':
+        return [moreRowFor(subButton)]
+      case 'align': {
+        // The same four choices as the menu on the row, flattened — a menu
+        // cannot open a menu — and ticked, so this path says which one the caret
+        // is on instead of leaving the reader to open the other menu to find out.
+        const layout = layoutOf(currentState)
+        const object = isObjectBlock(layout)
+        const current = effectiveAlign(layout)
+        const tick = (row: HTMLButtonElement, on: boolean): HTMLButtonElement => {
+          row.setAttribute('role', 'menuitemradio')
+          row.setAttribute('aria-checked', String(on))
+          row.classList.toggle('is-checked', on)
+          return row
+        }
+        const rows = ALIGN_OPTIONS.filter((option) => !object || option.align !== 'justify').map((option) => {
+          const row = menuRow(iconForAlign(option.align), option.label, option.hint, () => {
+            closeMore()
+            runAction(option.action)
+          })
+          row.dataset.align = option.align
+          return tick(row, option.align === current)
+        })
+        if (!object) {
+          const first = menuRow(icon('indent-first'), '首行缩进', '', () => {
+            closeMore()
+            runAction('indent-first')
+          })
+          first.dataset.indentFirst = 'true'
+          rows.push(tick(first, layout.indentFirst === true))
+        }
+        return rows
+      }
+      case 'indent':
+        return [moreRowFor(indentDecrease), moreRowFor(indentIncrease)]
+      case 'list':
+        return blockButtons.map((element) => moreRowFor(element))
+      case 'insert':
+        return INSERTS.map((item) =>
+          menuRow(item.icon, item.label, item.hint, () => {
+            closeMore()
+            runAction(item.action)
+          })
+        )
+      case 'suggest':
+        return [moreRowFor(suggestButton), moreRowFor(reviewButton)]
+      case 'table':
+        return stripButtons.map((element) => moreRowFor(element))
     }
-    item.addEventListener('mousedown', (event) => event.preventDefault())
-    item.addEventListener('click', run)
+  }
+
+  /** A real bar button, as a menu row. */
+  function moreRowFor(source: HTMLButtonElement): HTMLButtonElement {
+    const [label, hint] = splitLabel(source.dataset.name ?? '')
+    const glyph = source.querySelector('svg')?.cloneNode(true) ?? null
+    const item = menuRow(glyph, label, hint, () => {
+      closeMore()
+      // The real button runs the action: one implementation, two places to
+      // reach it.
+      source.click()
+    })
+    item.disabled = source.disabled
+    if (source.classList.contains('is-danger')) item.classList.add('is-danger')
     return item
   }
 
-  // What each folded group is called once it is in the list. On the row the
-  // glyphs and the separators carry the grouping; a column of names needs the
-  // names, or 引用 reads as a peer of 加粗.
-  const GROUP_LABEL = new Map<HTMLElement, string>([
-    [styleGroup, '样式'],
-    [markGroup, '格式'],
-    [blockGroup, '格式'],
-    [objectGroup, '结构'],
-    [insertGroup, '插入'],
-    [strip, '表格']
-  ])
-
   function fillMoreMenu(): void {
     moreMenu.replaceChildren()
-    const folded = [styleGroup, markGroup, blockGroup, objectGroup, insertGroup, strip].filter((group) =>
-      group.classList.contains('is-folded')
-    )
-    // One heading per change of kind: 加粗 and 列表 are both 格式, so they share
-    // one.
     let labeled = ''
     const name = (label: string): void => {
       if (!label || label === labeled) return
@@ -513,59 +844,10 @@ export function createFormatBar(options: BarOptions): FormatBar {
       heading.textContent = label
       moreMenu.append(heading)
     }
-    for (const group of folded) {
-      if (group === styleGroup) {
-        name(GROUP_LABEL.get(group) ?? '')
-        for (const style of STYLES) {
-          const checked = style.level === currentLevel
-          const item = menuItem(icon('text-heading'), style.label, style.shortcut, () => {
-            closeMore()
-            options.onHeading(style.level)
-          })
-          item.setAttribute('role', 'menuitemradio')
-          item.setAttribute('aria-checked', String(checked))
-          item.classList.toggle('is-checked', checked)
-          moreMenu.append(item)
-        }
-        // 文稿标题 and 编号 travel with the style rows: they act on the same
-        // block the style choice acts on, and both disappear when they do not
-        // apply — exactly as on the row.
-        if (!titleItem.hidden) {
-          const item = menuItem(null, '文稿标题', '', () => {
-            closeMore()
-            if (!item.disabled) options.onTitle()
-          })
-          item.setAttribute('role', 'menuitemradio')
-          item.setAttribute('aria-checked', String(currentOnTitle))
-          item.classList.toggle('is-checked', currentOnTitle)
-          item.disabled = currentOnTitle
-          moreMenu.append(item)
-        }
-        if (!numberingItem.hidden) {
-          const item = menuItem(null, '编号', '', () => options.onHeadingNumbered(!currentNumbered))
-          item.setAttribute('role', 'menuitemcheckbox')
-          item.setAttribute('aria-checked', String(currentNumbered))
-          item.classList.toggle('is-checked', currentNumbered)
-          moreMenu.append(item)
-        }
-        continue
-      }
-      for (const source of group.querySelectorAll<HTMLButtonElement>('button.we-bar-button')) {
-        // 审阅 is its own kind inside 插入: it opens a list rather than
-        // inserting anything.
-        name(source === reviewButton ? '审阅' : (GROUP_LABEL.get(group) ?? ''))
-        const [label, hint] = splitLabel(source.dataset.name ?? '')
-        const glyph = source.querySelector('svg')?.cloneNode(true) ?? null
-        const item = menuItem(glyph, label, hint, () => {
-          closeMore()
-          // The real button runs the action: one implementation, two places to
-          // reach it.
-          source.click()
-        })
-        item.disabled = source.disabled
-        if (source.classList.contains('is-danger')) item.classList.add('is-danger')
-        moreMenu.append(item)
-      }
+    for (const id of ROW_ORDER) {
+      if (!folded.includes(id)) continue
+      name(PART_HEADING[id])
+      for (const row of rowsForPart(id)) moreMenu.append(row)
     }
   }
 
@@ -590,7 +872,9 @@ export function createFormatBar(options: BarOptions): FormatBar {
   popover.setAttribute('role', 'dialog')
   popover.hidden = true
   document.body.append(popover)
-  const popoverPanel = attachPanel(popover, () => anchorFor(crossRefButton).getBoundingClientRect(), () => ({
+  // Anchored under the 插入 button: that is where the reader asked for it, and
+  // while 插入 is folded the anchor falls back to 更多 (see `anchorFor`).
+  const popoverPanel = attachPanel(popover, () => anchorFor(insertButton).getBoundingClientRect(), () => ({
     bounds: paneBounds(options.scroller, root.getBoundingClientRect().bottom),
     align: 'start',
     maxHeight: 320
@@ -604,9 +888,10 @@ export function createFormatBar(options: BarOptions): FormatBar {
   }
 
   let currentLevel = 0
-  let currentOnTitle = false
   let currentNumbered = true
   let lastPending = -1
+  /** The parts that are not on the row, as of the last `fit()`. */
+  let folded: FoldId[] = []
 
   // A menu opened from the More button anchors under it; a button still on the
   // row anchors under itself. A folded button has no offset parent, which is
@@ -639,11 +924,16 @@ export function createFormatBar(options: BarOptions): FormatBar {
   const bar: FormatBar = {
     element: root,
     setState(state) {
-      for (const [name, element] of Object.entries(markButtons)) {
+      currentState = state
+      for (const [name, element] of Object.entries({
+        bold: boldButton,
+        italic: italicButton,
+        sup: supButton,
+        sub: subButton
+      })) {
         element.classList.toggle('is-active', state.marks[name as keyof typeof state.marks])
       }
       currentLevel = state.heading
-      currentOnTitle = state.onTitle
       currentNumbered = state.headingNumbered
       // The title line has a style of its own, and it is not one of the four
       // heading levels: an empty title reads 标题, not 正文.
@@ -666,11 +956,19 @@ export function createFormatBar(options: BarOptions): FormatBar {
       numberingSeparator.hidden = !state.onHeading
       numberingItem.setAttribute('aria-checked', String(state.headingNumbered))
       numberingItem.classList.toggle('is-checked', state.headingNumbered)
+      // The layout at the caret: the alignment glyph and menu, and the two
+      // indent buttons' limits. 0 and 4 are the ends of the step range, so a
+      // button that could do nothing is drawn unavailable rather than pressed
+      // to no effect.
+      const layout = layoutOf(state)
+      const text = layout.block === 'paragraph' || layout.block === 'heading'
+      indentDecrease.disabled = !text || layout.indentLeft <= 0
+      indentIncrease.disabled = !text || layout.indentLeft >= 4
+      syncAlign()
       suggestButton.classList.toggle('is-active', state.recording)
-      citeButton.disabled = !state.canCite
+      syncInsert()
       // One list per document: an existing one disables the item rather than
       // inserting a second (which validation would refuse to save).
-      tocButton.disabled = state.hasToc
       reviewButton.disabled = state.pendingSuggestions === 0
       reviewBadge.textContent = state.pendingSuggestions ? String(state.pendingSuggestions) : ''
       reviewButton.classList.toggle('has-count', state.pendingSuggestions > 0)
@@ -703,12 +1001,14 @@ export function createFormatBar(options: BarOptions): FormatBar {
         popover.append(item)
       }
       popoverPanel.show()
-      setOrigin(popover, anchorFor(crossRefButton))
+      setOrigin(popover, anchorFor(insertButton))
     },
     openReview,
     closePopover() {
       close()
       closeMore()
+      closeAlign()
+      closeInsert()
       stylePanel.hide()
       styleButton.setAttribute('aria-expanded', 'false')
       closeReview()
@@ -730,13 +1030,44 @@ export function createFormatBar(options: BarOptions): FormatBar {
       document.removeEventListener('keydown', onKeyDown)
       popoverPanel.destroy()
       stylePanel.destroy()
+      alignPanel.destroy()
+      insertPanel.destroy()
       reviewPanel.destroy()
       morePanel.destroy()
       popover.remove()
       styleMenu.remove()
+      alignMenu.remove()
+      insertMenu.remove()
       reviewSurface.remove()
       moreMenu.remove()
     }
+  }
+
+  // What the bar draws for a document it was not told about: the paragraph case.
+  function layoutOf(state: BarState): LayoutInfo {
+    return state.layout ?? { align: null, indentFirst: null, indentLeft: 0, block: 'paragraph' }
+  }
+
+  // `null` alignment is the layout's own, which is justified text: the glyph
+  // says 两端, and the menu ticks it.
+  function effectiveAlign(layout: LayoutInfo): BarAlign {
+    return layout.align ?? 'justify'
+  }
+
+  const isObjectBlock = (layout: LayoutInfo): boolean =>
+    layout.block === 'figure' || layout.block === 'table' || layout.block === 'math'
+
+  let currentState: BarState = {
+    marks: { bold: false, italic: false, sup: false, sub: false, code: false },
+    heading: 0,
+    onTitle: false,
+    canSetTitle: false,
+    onHeading: false,
+    headingNumbered: true,
+    hasToc: false,
+    recording: false,
+    canCite: false,
+    pendingSuggestions: 0
   }
 
   // Clicking elsewhere, or Esc, closes whatever the bar opened — the same rule
@@ -747,7 +1078,9 @@ export function createFormatBar(options: BarOptions): FormatBar {
       stylePanel.hide()
       styleButton.setAttribute('aria-expanded', 'false')
     }
-    if (!popover.hidden && !popover.contains(target) && !crossRefButton.contains(target)) close()
+    if (!alignMenu.hidden && !alignMenu.contains(target) && !alignButton.contains(target)) closeAlign()
+    if (!insertMenu.hidden && !insertMenu.contains(target) && !insertButton.contains(target)) closeInsert()
+    if (!popover.hidden && !popover.contains(target) && !insertButton.contains(target)) close()
     if (!reviewSurface.hidden && !reviewSurface.contains(target) && !reviewButton.contains(target)) closeReview()
     if (!moreMenu.hidden && !moreMenu.contains(target) && !moreButton.contains(target)) closeMore()
   }
@@ -757,6 +1090,16 @@ export function createFormatBar(options: BarOptions): FormatBar {
         event.stopPropagation()
         stylePanel.hide()
         styleButton.setAttribute('aria-expanded', 'false')
+        return
+      }
+      if (!alignMenu.hidden) {
+        event.stopPropagation()
+        closeAlign()
+        return
+      }
+      if (!insertMenu.hidden) {
+        event.stopPropagation()
+        closeInsert()
         return
       }
       if (!popover.hidden) {
@@ -777,9 +1120,11 @@ export function createFormatBar(options: BarOptions): FormatBar {
     }
     // The menus close on any click, so a keyboard walk through them has to be
     // able to leave as well.
-    if (event.key === 'Tab' && (!styleMenu.hidden || !moreMenu.hidden)) {
+    if (event.key === 'Tab' && (!styleMenu.hidden || !moreMenu.hidden || !alignMenu.hidden || !insertMenu.hidden)) {
       stylePanel.hide()
       styleButton.setAttribute('aria-expanded', 'false')
+      closeAlign()
+      closeInsert()
       closeMore()
     }
   }
@@ -787,60 +1132,67 @@ export function createFormatBar(options: BarOptions): FormatBar {
   document.addEventListener('keydown', onKeyDown)
 
   // --- one row -------------------------------------------------------------
-  const rowGroups = [styleGroup, markGroup, blockGroup, objectGroup, insertGroup]
+  // Which element each foldable part is, in the bar's own order. A part is
+  // either a whole group or one button inside the marks group.
+  const partElements: Record<FoldId, HTMLElement[]> = {
+    'mark-sup': [supButton],
+    'mark-sub': [subButton],
+    align: [alignGroup],
+    indent: [indentGroup],
+    list: [blockGroup],
+    insert: [insertGroup],
+    suggest: [tailGroup],
+    table: [strip]
+  }
   let fitting = false
 
   const marginOf = (element: HTMLElement): number => parseFloat(getComputedStyle(element).marginLeft || '0') || 0
 
   /**
-   * Folds whole groups from the right until the row fits, and measures with
-   * every fold lifted first so a hidden group's width is never read as zero.
-   * It runs inside the ResizeObserver callback — after layout, before paint —
-   * so a width change never shows an intermediate row.
+   * Folds the parts `nav/fold.ts` names, and measures with every fold lifted
+   * first so a hidden part's width is never read as zero. It runs inside the
+   * ResizeObserver callback — after layout, before paint — so a width change
+   * never shows an intermediate row.
    */
   function fit(): void {
     if (fitting || !root.isConnected || !root.clientWidth) return
     fitting = true
     try {
-      // Where the row stood before this fit: folding is decided by the budget,
-      // unfolding also needs a step of room (see `FOLD_SLACK`).
-      const settled = rowGroups.findIndex((group) => group.classList.contains('is-folded'))
-      const wasKeeping = settled === -1 ? rowGroups.length : settled
-      for (const group of [...rowGroups, strip]) group.classList.remove('is-folded')
-      moreWrap.hidden = true
+      const wasFolded = folded.length > 0
+      for (const id of ROW_ORDER) for (const element of partElements[id]) element.classList.remove('is-folded')
+      moreWrap.hidden = false
       const barStyle = getComputedStyle(root)
       // The fractional width: `clientWidth` rounds down, and half a pixel of
-      // rounding is what decides whether the last group still fits.
+      // rounding is what decides whether the last part still fits.
       const available =
         root.getBoundingClientRect().width - parseFloat(barStyle.paddingLeft) - parseFloat(barStyle.paddingRight)
-      // `gap` is one more 4px between items, on top of each group's separator
-      // margin: measuring the boxes alone leaves the row 16px short.
+      // `gap` is one more space between groups, on top of each group's separator
+      // margin: measuring the boxes alone leaves the row short.
       const gap = parseFloat(barStyle.columnGap || '0') || 0
-      const widths = rowGroups.map(
-        (group, index) => group.getBoundingClientRect().width + marginOf(group) + (index ? gap : 0)
-      )
-      const stripWidth = strip.classList.contains('is-visible')
-        ? strip.getBoundingClientRect().width + marginOf(strip)
-        : 0
-      let total = widths.reduce((sum, width) => sum + width, 0) + stripWidth
-      if (total <= available) return
-      moreWrap.hidden = false
-      const budget = available - (moreWrap.getBoundingClientRect().width + marginOf(moreWrap) + gap)
-      let keep = rowGroups.length
-      while (keep > 0 && total > budget) {
-        keep -= 1
-        total -= widths[keep]
+      const stripVisible = strip.classList.contains('is-visible')
+      const rowGroups = [styleGroup, markGroup, alignGroup, indentGroup, blockGroup, insertGroup, tailGroup]
+      const items = stripVisible ? [...rowGroups, strip] : rowGroups
+      // The row as it stands: from the first control's left edge to the last
+      // one's right edge. Measured rather than added up, so the separators are
+      // whatever the stylesheet makes them.
+      const first = items[0].getBoundingClientRect()
+      const last = items[items.length - 1].getBoundingClientRect()
+      const total = last.right - first.left
+      // What each part costs the row: its own box, plus the separator and gap it
+      // stands in front of. A part inside a group (上标, 下标) owns none of that.
+      const widthOf = (element: HTMLElement): number => {
+        const width = element.getBoundingClientRect().width + marginOf(element)
+        return element.classList.contains('we-bar-group') ? width + gap : width
       }
-      // A group that fits by a pixel must not come back on the row and leave it
-      // again with the next keystroke: the review badge, a disabled item and a
-      // changed style label all move the row by one or two pixels, and a control
-      // that keeps crossing between the row and 更多 is a control the reader
-      // cannot aim at. Unfolding therefore keeps a small reserve.
-      if (keep > wasKeeping && total + FOLD_SLACK > budget) keep = wasKeeping
-      rowGroups.forEach((group, index) => group.classList.toggle('is-folded', index >= keep))
-      // The strip is context, not an action: it leaves only after every general
-      // group has, and only if what remains still overflows.
-      strip.classList.toggle('is-folded', stripWidth > 0 && total > budget)
+      const parts: FoldPart[] = ROW_ORDER.filter((id) => id !== 'table' || stripVisible).map((id) => ({
+        id,
+        width: widthOf(partElements[id][0])
+      }))
+      const more = moreWrap.getBoundingClientRect().width + marginOf(moreWrap) + gap
+      const hidden = foldedParts({ available, total, parts, more, reserve: wasFolded ? FOLD_SLACK : 0 })
+      for (const id of hidden) for (const element of partElements[id]) element.classList.add('is-folded')
+      folded = hidden
+      moreWrap.hidden = hidden.length === 0
     } finally {
       fitting = false
     }

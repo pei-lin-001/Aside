@@ -33,6 +33,8 @@ import { Spinner } from './Spinner'
 import { useChat } from './store'
 import { Autosave, bindAutosave, type SaveState } from './writing/autosave'
 import { createWritingEditor } from './writing/editor/index'
+import { manuscriptZoom, type ManuscriptZoomState } from './writing/editor/nav/zoom'
+import { manuscriptOutline, type OutlineState } from './writing/editor/nav/outline'
 import { pendingSuggestions } from './writing/editor/commands'
 import type { CitationInfo, WritingEditor } from './writing/editor/api'
 import { numberDocument } from '../../shared/writing/schema/numbering'
@@ -47,6 +49,7 @@ import { signatureOf, type ManuscriptLive } from './writing/manuscriptAsk'
 import { resolveAnchor } from '../../shared/writing/anchor'
 import { exportMenuItems, type ExportFormat } from './writing/exportMenu'
 import { ReferencePicker } from './writing/ReferencePicker'
+import { zoomPercent } from './zoom'
 // history
 import { HistoryCompare, HistoryPanel } from './writing/HistoryPanel'
 // history end
@@ -139,6 +142,74 @@ export function ManuscriptView({
   const docJump = useChat((s) => s.docJump)
   const clearDocJump = useChat((s) => s.clearDocJump)
   const manuscriptKey = `manuscript:${manuscript.projectId}:${manuscript.folder}`
+  // The page's zoom: the head owns the buttons, the editor owns the sheet, and
+  // both read the same channel (`nav/zoom.ts`). It is the manuscript's own
+  // scale, remembered beside the file reader's under the same view-preferences
+  // key, so closing and re-opening the manuscript comes back to it.
+  const zoom = useMemo(() => manuscriptZoom(manuscriptKey), [manuscriptKey])
+  const [zoomState, setZoomState] = useState<ManuscriptZoomState>(() => ({
+    value: zoom.value,
+    auto: zoom.auto,
+    paper: zoom.paper,
+    pad: zoom.pad,
+    desk: zoom.desk
+  }))
+  useEffect(() => {
+    setZoomState({
+      value: zoom.value,
+      auto: zoom.auto,
+      paper: zoom.paper,
+      pad: zoom.pad,
+      desk: zoom.desk
+    })
+    return zoom.subscribe(setZoomState)
+  }, [zoom])
+  // The outline's switch. The tree is the editor's (it owns the document), the
+  // button is the head's, and both read this channel (`nav/outline.ts`), the way
+  // the head and the sheet share the zoom: the count is what decides whether
+  // the button has anything to open — a document without headings does not.
+  const outline = useMemo(() => manuscriptOutline(manuscriptKey), [manuscriptKey])
+  const [outlineState, setOutlineState] = useState<OutlineState>(() => ({
+    pinned: outline.pinned,
+    overlay: outline.overlay,
+    gap: outline.gap,
+    count: outline.count,
+    mode: outline.mode
+  }))
+  useEffect(() => {
+    // The count is the editor's and outlives the editor: the channel keeps it,
+    // and a head drawn before the next editor has read the document shows the
+    // switch the same way it was last seen rather than flickering it away.
+    setOutlineState({
+      pinned: outline.pinned,
+      overlay: outline.overlay,
+      gap: outline.gap,
+      count: outline.count,
+      mode: outline.mode
+    })
+    return outline.subscribe(setOutlineState)
+  }, [outline, live])
+  /**
+   * The head and the selection band are the paper's column too: the head is
+   * `styles.css`'s and the band is the selection layer's, so neither can read
+   * the editor's own box. The zoom publishes the painted paper as three custom
+   * properties (`nav/zoom.ts`), and these two rows are sized from them, so the
+   * head, the toolbar and the paper share one left and one right edge at every
+   * pane width. Absolute rather than the paper's layout width times a scale,
+   * because nothing here should have to know the A4 arithmetic.
+   */
+  const zoomStyle = useMemo(
+    () =>
+      zoomState.paper > 0
+        ? ({
+            '--we-zoom': String(zoomState.value),
+            '--we-paper': `${zoomState.paper}px`,
+            '--we-pad': `${zoomState.pad}px`,
+            '--we-desk': `${zoomState.desk}px`
+          } as React.CSSProperties)
+        : undefined,
+    [zoomState]
+  )
   const writer = useRef<Autosave<Payload> | null>(null)
   // A picker request is shown here, not by the editor, so the overlay follows
   // this app's transient contract; the answer travels back through the promise.
@@ -630,7 +701,7 @@ export function ManuscriptView({
     <>
       <header
         className="page-head manuscript-head"
-        style={sheetStyle() as React.CSSProperties}
+        style={{ ...(sheetStyle() as React.CSSProperties), ...zoomStyle }}
         data-landmark="page-head"
       >
         <DragStrip />
@@ -660,11 +731,70 @@ export function ManuscriptView({
             {title}
           </h1>
           <SaveLine state={save} onRetry={() => void flush()} />
+          {/* The page's zoom: the same control, the same labels and the same
+              stops as the file head's (`−  100%  +`). It lives on the head, not
+              on the toolbar: the toolbar scrolls with the page at a zoom past
+              the pane, and the control belongs beside the title. */}
+          <span
+            className={`file-zoom manuscript-zoom${zoomState.auto ? ' is-auto' : ''}`}
+            data-landmark="we-zoom"
+            data-mode={zoomState.auto ? 'auto' : 'number'}
+          >
+            <button
+              type="button"
+              className="file-zoom-step"
+              onClick={() => zoom.step(-1)}
+              aria-label="缩小"
+              data-name="缩小"
+              disabled={compare !== null}
+            >
+              <Icon name="minus" size="sm" />
+            </button>
+            <button
+              type="button"
+              className="file-zoom-value"
+              onClick={() => zoom.fit()}
+              aria-label="适应宽度"
+              data-name="适应宽度"
+              disabled={compare !== null}
+            >
+              {`${zoomPercent(zoomState.value)}%`}
+            </button>
+            <button
+              type="button"
+              className="file-zoom-step"
+              onClick={() => zoom.step(1)}
+              aria-label="放大"
+              data-name="放大"
+              disabled={compare !== null}
+            >
+              <Icon name="plus" size="sm" />
+            </button>
+          </span>
           {!convoOpen && focusThreadId === null && (
             <button type="button" className="file-act" onClick={() => setConvoOpen(true)}>
               对话
             </button>
           )}
+          {/* 大纲: the tree beside the paper. One switch, two jobs — where the
+              desk is wide enough it pins the tree beside the paper and the
+              reader's choice is remembered; where it is not, it opens the same
+              rows as a one-off panel over the paper and changes nothing. It is
+              always on the row, in the same place: a control that appears with
+              the first heading would move the ones beside it. A document with
+              no headings has no tree to open, so the switch is drawn dead. */}
+          <button
+            type="button"
+            className="btn btn-quiet manuscript-outline"
+            aria-label="大纲"
+            aria-pressed={outlineState.mode === 'resident' || outlineState.mode === 'overlay'}
+            data-name="大纲"
+            data-mode={outlineState.mode}
+            disabled={compare !== null || outlineState.count === 0}
+            onClick={() => outline.toggle()}
+          >
+            <Icon name="toc" size="sm" />
+          </button>
           {/* history */}
           <button
             type="button"
@@ -726,13 +856,21 @@ export function ManuscriptView({
             {/* The band the selection layer draws in: between the head and the
                 page, so its row takes room from the sheet instead of covering
                 the passage. Zero height while it is empty. */}
-            <div ref={setBand} className="manuscript-band" style={sheetStyle() as React.CSSProperties} />
+            <div
+              ref={setBand}
+              className="manuscript-band"
+              style={{ ...(sheetStyle() as React.CSSProperties), ...zoomStyle }}
+            />
             {/* The editor owns the scroller and the paper sheet inside it; the
                 view only gives it the room the head left. It stays mounted under
                 a comparison so 返回 needs no re-read and loses no place. */}
+            {/* The zoom channel's name: the editor reads it off the mount it is
+                built into (`nav/zoom.ts`), so the head and the sheet agree on
+                which manuscript's scale this is. */}
             <div
               ref={setMount}
               className="manuscript-mount"
+              data-manuscript-key={manuscriptKey}
               hidden={compare !== null}
             />
             {/* history */}

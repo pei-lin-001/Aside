@@ -106,6 +106,30 @@ async function barAction(page, name) {
 }
 
 /**
+ * One row of the toolbar's 插入 menu (`[data-insert="…"]`), pressed the way the
+ * reader presses it: the menu, then the row.
+ *
+ * A bar narrow enough to fold 插入 keeps the same rows in 更多, flattened and
+ * without that handle, so that path presses the row by its name.
+ */
+async function insertRow(page, action, name) {
+  const insertButton = '.we-bar-button[aria-label="插入"]'
+  const onRow = await page.evaluate(
+    (selector) => Boolean(document.querySelector(selector)?.offsetParent),
+    insertButton
+  )
+  if (onRow) {
+    await page.locator(insertButton).click({ timeout: 5000 })
+    await page.waitForSelector('.we-menu-insert:not([hidden])', { timeout: 5000 })
+    await page.locator(`[data-insert="${action}"]`).click({ timeout: 5000 })
+    return
+  }
+  await page.locator('.we-bar-more button').click({ timeout: 5000 })
+  await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
+  await page.locator('.we-menu-more .we-menu-item', { hasText: name }).click({ timeout: 5000 })
+}
+
+/**
  * Waits until a file satisfies `check`, then returns its text.
  *
  * The file on disk is the fact a save is proved by, so this polls it rather than
@@ -416,13 +440,7 @@ test('引用页码：插入后马上改页码，⌘Z 只撤销页码', { timeout
     // references, so the imported list has a row to press.
     await page.locator('.we-prose p').first().click({ timeout: 5000 })
     await page.keyboard.press('End')
-    const cite = page.locator('.we-bar-button[aria-label="引用文献"]')
-    if (await cite.isVisible().catch(() => false)) await cite.click({ timeout: 5000 })
-    else {
-      await page.locator('.we-bar-more button').click({ timeout: 5000 })
-      await page.waitForSelector('.we-menu-more:not([hidden])', { timeout: 5000 })
-      await page.locator('.we-menu-more .we-menu-item', { hasText: '引用文献' }).click({ timeout: 5000 })
-    }
+    await insertRow(page, 'cite', '引用文献')
     await page.waitForSelector('.reference-sheet', { timeout: 5000 })
     // The seeded manuscript's references are not the paper library: the picker
     // lists papers (and an import), and this run has none — so the citation is
@@ -487,7 +505,7 @@ test('引用页码：插入后马上改页码，⌘Z 只撤销页码', { timeout
   }
 })
 
-test('标题行里不插行内对象：按钮禁用；打开已有文稿时光标在第一段', { timeout: 120_000 }, async (t) => {
+test('标题行里不插行内对象：插入菜单的行禁用；打开已有文稿时光标在第一段', { timeout: 120_000 }, async (t) => {
   const { app, page } = await boot(t, 'seek-title')
   try {
     await openLong(page)
@@ -504,49 +522,36 @@ test('标题行里不插行内对象：按钮禁用；打开已有文稿时光�
     assert.equal(opened.title, false, '打开文稿时光标还落在标题里')
     assert.ok(opened.tag, '打开文稿后没有光标')
 
-    // On the title line, the inline inserts are disabled — the attribute, the
-    // class and aria-disabled all say so — and the block inserts are not.
+    // On the title line the inline inserts are unavailable: the 插入 menu's
+    // 脚注 / 引用文献 / 交叉引用 / 公式 rows are disabled, and the block inserts
+    // (图片, 表格) stay pressable. The rows live in that menu whether or not it is
+    // open — `syncInsert` runs on every state — so the disabled state is read
+    // from the rows themselves, without asking which way the bar folded.
     await page.locator('.manuscript-title').click({ timeout: 5000 })
     await page.waitForFunction(
-      () => {
-        const button = document.querySelector('.we-bar-button[aria-label="引用文献"]')
-        return button instanceof HTMLButtonElement && button.disabled
-      },
+      () => document.querySelector('[data-insert="cite"]')?.disabled === true,
       undefined,
       { timeout: 5000 }
     )
     const state = await page.evaluate(() =>
-      ['引用文献', '交叉引用', '脚注', '公式', '表格', '图片', '目录'].reduce((out, label) => {
-        const button = document.querySelector(`.we-bar-button[aria-label="${label}"]`)
-        out[label] = button instanceof HTMLButtonElement
-          ? {
-              disabled: button.disabled,
-              aria: button.getAttribute('aria-disabled'),
-              said: button.classList.contains('is-disabled')
-            }
-          : null
+      ['footnote', 'cite', 'cross-ref', 'formula', 'image', 'table'].reduce((out, action) => {
+        const row = document.querySelector(`[data-insert="${action}"]`)
+        out[action] = row instanceof HTMLButtonElement ? row.disabled : null
         return out
       }, {})
     )
-    for (const label of ['引用文献', '交叉引用', '脚注', '公式']) {
-      assert.deepEqual(
-        state[label],
-        { disabled: true, aria: 'true', said: true },
-        `标题行里「${label}」仍可点击`
-      )
+    for (const action of ['footnote', 'cite', 'cross-ref', 'formula']) {
+      assert.equal(state[action], true, `标题行里「插入」菜单的 ${action} 行仍可点击`)
     }
-    for (const label of ['表格', '图片']) {
-      assert.equal(state[label].disabled, false, `标题行里「${label}」被误禁用`)
+    for (const action of ['image', 'table']) {
+      assert.equal(state[action], false, `标题行里「插入」菜单的 ${action} 行被误禁用`)
     }
 
-    // Back in body text: the same buttons are usable again, so the rule follows
+    // Back in body text: the same rows are usable again, so the rule follows
     // the caret rather than the page.
     await page.locator('.we-prose p').first().click({ timeout: 5000 })
     await page.waitForFunction(
-      () => {
-        const button = document.querySelector('.we-bar-button[aria-label="引用文献"]')
-        return button instanceof HTMLButtonElement && !button.disabled
-      },
+      () => document.querySelector('[data-insert="cite"]')?.disabled === false,
       undefined,
       { timeout: 5000 }
     )

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { breakHeights, computeBreaks } from '../src/renderer/src/writing/editor/pagination/breaks.ts'
+import { geometrySignature } from '../src/renderer/src/writing/editor/pagination/geometry.ts'
 import { sheetBoxes, sheetTail } from '../src/renderer/src/writing/editor/pagination/sheets.ts'
 import { SHEET, sheetStyle } from '../src/renderer/src/writing/pageLayout.ts'
 
@@ -193,6 +194,29 @@ test('页面起点不是块顶：第一页从块自己的位置算起', () => {
   const blocks = [textAt(100, 60)]
   const breaks = computeBreaks(blocks, PAGE)
   assert.equal(breaks[0].top, 1100)
+})
+
+test('geometrySignature：纸宽与缩放都不进签名', () => {
+  // The paper is the printed 210mm at every window width, and the page is laid
+  // out in layout pixels, so neither a resize nor a zoom changes the measure —
+  // and neither may re-break the pages.
+  const page = {
+    scale: 1,
+    marginTop: 94.5,
+    marginBottom: 94.5,
+    contentHeight: 933.5,
+    pageHeight: 1122.5,
+    gapHeight: 221,
+    seam: 32
+  }
+  assert.equal(geometrySignature(page), geometrySignature({ ...page }))
+  assert.equal(
+    geometrySignature({ ...page, scale: 0.67 }),
+    geometrySignature(page),
+    '缩放进里了签名，缩放一次就会重排一次'
+  )
+  // What the page holds is what the signature is about.
+  assert.notEqual(geometrySignature({ ...page, contentHeight: 900 }), geometrySignature(page))
 })
 
 test('breakHeights：页顶落在整页加缝隙的格子上，断点越靠上 widget 越高', () => {

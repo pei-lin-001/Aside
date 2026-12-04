@@ -9,8 +9,9 @@
  * block taller than the page overflows) without a browser.
  *
  * Coordinates are whatever the measurement produced, as long as they are all
- * the same: the caller passes client pixels (a zoomed or scaled paper keeps its
- * own scale) and the answer means the same units.
+ * the same: the caller passes *layout* pixels (the page's zoom, a transform on
+ * the sheet, is divided out by `measure.ts`) and the answer means the same
+ * units — so the same document breaks in the same places at every zoom.
  */
 
 /** One laid-out line of a text block. */
