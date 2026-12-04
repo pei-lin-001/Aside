@@ -220,11 +220,39 @@ async function waitTables(page, count) {
   return tables(page)
 }
 
-/** The rendered width of the first cell of the first column, in pixels. */
+/**
+ * The first column in *painted* pixels: what the eye measures, and what the
+ * pointer moves through.
+ *
+ * The sheet is painted with a transform (`nav/zoom.ts`), so this is the layout
+ * width times the zoom, and at a fitted page it is smaller than the paper says.
+ */
 async function firstColumnWidth(page) {
   return page.evaluate(() => {
     const cell = document.querySelector('table[data-landmark="we-table"] th, table[data-landmark="we-table"] td')
     return cell ? cell.getBoundingClientRect().width : 0
+  })
+}
+
+/**
+ * The first column in *layout* pixels: the space `colwidth` is written in.
+ *
+ * `offsetWidth` ignores the transform, so this is the number the document holds
+ * however the sheet is painted.
+ */
+async function firstColumnLayoutWidth(page) {
+  return page.evaluate(() => {
+    const cell = document.querySelector('table[data-landmark="we-table"] th, table[data-landmark="we-table"] td')
+    return cell ? cell.offsetWidth : 0
+  })
+}
+
+/** The scale the sheet is painted at: 1 at 100%, below 1 on a fitted page. */
+async function pageScaleOf(page) {
+  return page.evaluate(() => {
+    const sheet = document.querySelector('.we-page')
+    if (!sheet || !sheet.offsetWidth) return 1
+    return sheet.getBoundingClientRect().width / sheet.offsetWidth
   })
 }
 
@@ -278,7 +306,9 @@ test('表格：选大小插入、光标在 A1、拖列宽、加行、删列、�
     assert.equal(table[3][2].text, '')
 
     // --- dragging the first column's edge makes it narrower -----------------
+    const scale = await pageScaleOf(page)
     const before = await firstColumnWidth(page)
+    const beforeLayout = await firstColumnLayoutWidth(page)
     const grip = await point(page, '[data-landmark="we-table-col-grip"]')
     await page.mouse.move(grip.x, grip.y)
     await page.mouse.down()
@@ -286,9 +316,17 @@ test('表格：选大小插入、光标在 A1、拖列宽、加行、删列、�
     await page.mouse.up()
     await settle(page)
     const after = await firstColumnWidth(page)
+    const afterLayout = await firstColumnLayoutWidth(page)
+    // The edge follows the pointer: 60 painted px of drag are 60 painted px of
+    // column, whatever the sheet is painted at.
     assert.ok(
       Math.abs(after - (before - 60)) <= 8,
-      `第一列应窄 60px：拖前 ${before.toFixed(1)}，拖后 ${after.toFixed(1)}`
+      `边缘应跟着指针走 60px：拖前 ${before.toFixed(1)}，拖后 ${after.toFixed(1)}（缩放 ${scale.toFixed(2)}）`
+    )
+    // …which is 60 / scale layout px, the space the width is written in.
+    assert.ok(
+      Math.abs(afterLayout - (beforeLayout - 60 / scale)) <= 8,
+      `版式 px 应窄 ${(60 / scale).toFixed(1)}：拖前 ${beforeLayout}，拖后 ${afterLayout}`
     )
     table = (await waitTables(page, 1))[0]
     assert.ok(
@@ -296,8 +334,8 @@ test('表格：选大小插入、光标在 A1、拖列宽、加行、删列、�
       `列宽写进 colwidth：${JSON.stringify(table[0][0].colwidth)}`
     )
     assert.ok(
-      Math.abs(table[0][0].colwidth[0] - (before - 60)) <= 20,
-      `colwidth 跟着拖动走：${JSON.stringify(table[0][0].colwidth)}，拖前 ${before.toFixed(1)}`
+      Math.abs(table[0][0].colwidth[0] - afterLayout) <= 1,
+      `colwidth 是版式 px，等于屏幕上的那列：${JSON.stringify(table[0][0].colwidth)}，列宽 ${afterLayout}`
     )
 
     // --- the plus at the bottom edge adds a row ----------------------------
@@ -579,11 +617,12 @@ test('表格：拖过列宽之后，屏幕上的比例就是 Word 里的比例�
     await settle(page)
 
     /** Every column's drawn width, in px, in column order. */
+    // Layout pixels: `colwidth` is written in them, and the sheet's zoom paints
+    // the page with a transform that `getBoundingClientRect` would include. The
+    // proportions below are the same either way; the widths written down are not.
     const rendered = () =>
       page.evaluate(() =>
-        [...document.querySelector('table[data-landmark="we-table"]').rows[0].cells].map((cell) =>
-          Number(cell.getBoundingClientRect().width.toFixed(2))
-        )
+        [...document.querySelector('table[data-landmark="we-table"]').rows[0].cells].map((cell) => cell.offsetWidth)
       )
     const declared = async () => (await tables(page))[0].map((row) => row.map((cell) => cell.colwidth))
 

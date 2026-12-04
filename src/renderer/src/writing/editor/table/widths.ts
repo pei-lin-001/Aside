@@ -14,8 +14,8 @@
  * way Word's tables do not. `clampColumnWidths` says what those widths become
  * when they do not fit, `setColumnWidths` writes them into the document, and
  * `capTableWidths` finds the tables that later need the cap. The arithmetic is
- * pure — the functions that touch the DOM read rectangles and nothing else — so
- * the sum can be checked under node without a browser
+ * pure — the functions that touch the DOM read a box and nothing else — so the
+ * sum can be checked under node without a browser
  * (`tests/writingTable.test.mjs`).
  *
  * This is also what makes the export agree with the screen: a table whose
@@ -102,6 +102,19 @@ export function declaredColumnWidths(table: PMNode): Array<number | null> {
   return widths
 }
 
+/**
+ * A pointer's offset, in the layout pixels the sheet is drawn in.
+ *
+ * The sheet is painted with `transform: scale()` and its layout is left alone
+ * (`nav/zoom.ts`), so a drag's client-pixel offset is not an offset in the space
+ * a column width is written in: at 70% one client px is 1.43 layout px. The
+ * quotient is the conversion, and a scale that is not a positive number is the
+ * 100% it means.
+ */
+export function layoutDelta(clientDelta: number, scale: number): number {
+  return scale > 0 && Number.isFinite(scale) ? clientDelta / scale : clientDelta
+}
+
 /** The pixel widths a table declares, or null when any column declares none. */
 export function tableColumnWidths(table: PMNode): number[] | null {
   const declared = declaredColumnWidths(table)
@@ -120,6 +133,14 @@ export function tableColumnWidths(table: PMNode): number[] | null {
  * A column only ever covered by merged cells takes its share of the merged box,
  * which is how the browser laid it out. Rows walked down keep the columns that a
  * `rowspan` from above still holds, the same arithmetic `TableMap` does.
+ *
+ * The numbers are *layout* pixels, because that is the space `colwidth` is in and
+ * the space the sheet's paper is measured in. `offsetWidth` is that space: the
+ * zoom paints the sheet with `transform: scale()` and leaves its layout alone
+ * (`nav/zoom.ts`), so a box read with `getBoundingClientRect` would be smaller
+ * than the width it has to be written down as — at 70% a 250px column would be
+ * recorded as 174 and the table would shrink by that much the moment the drag
+ * ended.
  */
 export function renderedColumnWidths(table: HTMLTableElement): number[] {
   const exact: Array<number | null> = []
@@ -135,7 +156,7 @@ export function renderedColumnWidths(table: HTMLTableElement): number[] {
       while ((held[column] ?? 0) > 0) column += 1
       const colspan = Math.max(1, cell.colSpan || 1)
       const rowspan = Math.max(1, cell.rowSpan || 1)
-      const width = cell.getBoundingClientRect().width
+      const width = cell.offsetWidth
       if (colspan === 1) put(exact, column, width)
       for (let offset = 0; offset < colspan; offset += 1) {
         if (colspan > 1) put(shared, column + offset, width / colspan)

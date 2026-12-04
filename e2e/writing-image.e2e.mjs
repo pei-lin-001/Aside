@@ -114,6 +114,34 @@ async function outline(page) {
   )
 }
 
+/**
+ * The page's scale: screen pixels per layout pixel.
+ *
+ * The sheet opens fitted to the reading column — a `transform: scale()` on
+ * `.we-sheet`, the factor on the editor's root in `data-zoom` (0.69 with the
+ * right column open at 1280) — so a picture the document says is 480 wide is 334
+ * pixels wide on screen. Read from the sheet's own box, the way the editor reads
+ * it, and 1 when there is no sheet yet.
+ */
+async function pageScale(page) {
+  return page.evaluate(() => {
+    const sheet = document.querySelector('.we-sheet')
+    if (!sheet || !(sheet.offsetWidth > 0)) return 1
+    const scale = sheet.getBoundingClientRect().width / sheet.offsetWidth
+    return Number.isFinite(scale) && scale > 0 ? scale : 1
+  })
+}
+
+/** The picture as the document has it and as the screen draws it. */
+async function pictureWidths(page) {
+  const [figure] = await figures(page)
+  const drawn = await page.evaluate(() => {
+    const picture = document.querySelector('[data-landmark="we-image"] img')
+    return picture ? picture.getBoundingClientRect().width : 0
+  })
+  return { stored: Number(figure.content[0].attrs.width), drawn }
+}
+
 /** What the page says about the picture's selection: frame, corners, strip. */
 async function selectionState(page) {
   return page.evaluate(() => {
@@ -143,8 +171,9 @@ async function pastePicture(page) {
     )
   }, FIGURE_BYTES.toString('base64'))
   // The editor awaits `saveAsset` before inserting the figure, so a decoded
-  // picture of the fixture's size is the condition: the document names it and
-  // it is on screen at its own width.
+  // picture of the fixture's size is the condition: the document names it, and it
+  // is laid out at that width. Not at that many *screen* pixels — the page is
+  // fitted to the column, so 480 of its own pixels are 334 on screen.
   await page.waitForFunction(
     (natural) => {
       const picture = document.querySelector('[data-landmark="we-image"] img')
@@ -152,7 +181,7 @@ async function pastePicture(page) {
         picture &&
           picture.complete &&
           picture.naturalWidth === natural.width &&
-          Math.round(picture.getBoundingClientRect().width) === natural.width
+          picture.offsetWidth === natural.width
       )
     },
     NATURAL,
@@ -190,7 +219,12 @@ test('图片：单击选中、拖角缩放、⌘Z 复原、拖动换位', { time
     for (const label of ['靠左', '居中', '靠右', '替换图片', '看原图'])
       assert.ok(selected.labels.includes(label), `浮条上没有「${label}」：${selected.labels.join('、')}`)
 
-    // 2. The bottom-right corner dragged 200px to the left: narrower, same ratio.
+    // 2. The bottom-right corner dragged 200 screen pixels to the left: narrower,
+    //    same ratio, and the edge follows the pointer for exactly those 200. The
+    //    width the document gets is the page's own pixels, which are larger than
+    //    the screen's while the page is fitted to the column.
+    const scale = await pageScale(page)
+    const before = await pictureWidths(page)
     const corner = middle(await boxOf(page, '[data-landmark="we-image-handle"][data-corner="se"]'))
     await page.mouse.move(corner.x, corner.y)
     await page.mouse.down()
@@ -207,8 +241,17 @@ test('图片：单击选中、拖角缩放、⌘Z 复原、拖动换位', { time
 
     const [scaled] = await figures(page)
     const image = scaled.content[0]
+    const expected = NATURAL.width - 200 / scale
     assert.ok(image.attrs.width < NATURAL.width, `拖动后宽度没有变小：${image.attrs.width}`)
-    assert.ok(Math.abs(image.attrs.width - 280) <= 4, `宽度应为 280 上下，实际 ${image.attrs.width}`)
+    assert.ok(
+      Math.abs(image.attrs.width - expected) <= 3,
+      `宽度应为 ${expected.toFixed(0)} 上下（200 屏幕像素 ÷ ${scale.toFixed(3)}），实际 ${image.attrs.width}`
+    )
+    const after = await pictureWidths(page)
+    assert.ok(
+      Math.abs(before.drawn - after.drawn - 200) <= 3,
+      `屏幕上的宽度应缩小 200，实际 ${(before.drawn - after.drawn).toFixed(1)}`
+    )
     assert.ok(
       Math.abs(image.attrs.width / image.attrs.height - NATURAL.width / NATURAL.height) < 0.02,
       `比例变了：${image.attrs.width}×${image.attrs.height}`
@@ -520,16 +563,6 @@ async function zoomTo(page, factor) {
   assert.ok(Math.abs(painted - value) <= 0.01, `缩放 ${value} 画出来是 ${painted}`)
 }
 
-/** The picture as the document has it and as the screen draws it. */
-async function pictureWidths(page) {
-  const [figure] = await figures(page)
-  const drawn = await page.evaluate(() => {
-    const picture = document.querySelector('[data-landmark="we-image"] img')
-    return picture ? picture.getBoundingClientRect().width : 0
-  })
-  return { stored: Number(figure.content[0].attrs.width), drawn }
-}
-
 test(
   '图片：67% / 100% / 150% 缩放下拖角，存下的是文档单位，屏幕上是手指走的距离',
   { timeout: 150_000 },
@@ -538,7 +571,8 @@ test(
     try {
       await openManuscript(page)
 
-      // 1:1 first — the paste's own condition is the file drawn at its own width.
+      // The picture goes in at the page's own scale (fitted to the column), and
+      // every drag below is a distance the reader's hand travelled on screen.
       const first = await boxOf(page, '.we-prose > p')
       await page.mouse.click(first.left + 6, first.top + 8)
       await page.keyboard.press('Meta+ArrowRight')
@@ -547,12 +581,12 @@ test(
       const centre = middle(await boxOf(page, '[data-landmark="we-image"] img'))
       await page.mouse.click(centre.x, centre.y)
       await settle(page)
-      // Narrower than a third of the column: a picture held at `max-width` cannot
-      // be widened at all, so one clamped by the column would hide the bug.
+      // Well under the column: a picture held at `max-width` cannot be widened at
+      // all, so one clamped by the column would hide the very numbers below.
       const corner = middle(await boxOf(page, '[data-landmark="we-image-handle"][data-corner="se"]'))
       await page.mouse.move(corner.x, corner.y)
       await page.mouse.down()
-      await page.mouse.move(corner.x - 280, corner.y, { steps: 10 })
+      await page.mouse.move(corner.x - 200, corner.y, { steps: 10 })
       await page.mouse.up()
       await settle(page)
       const small = await pictureWidths(page)

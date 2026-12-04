@@ -13,6 +13,7 @@ import {
   capTableWidths,
   cellColumnWidths,
   clampColumnWidths,
+  layoutDelta,
   MIN_COLUMN_WIDTH,
   setColumnWidths,
   tableColumnWidths
@@ -202,6 +203,18 @@ test('no column is capped below the drag floor, even when that leaves no room', 
   const widths = clampColumnWidths([500, 500], 60)
   assert.ok(widths.every((width) => width >= Math.min(MIN_COLUMN_WIDTH, 30)))
   assert.equal(widths.reduce((sum, width) => sum + width, 0), 60)
+})
+
+test('a pointer offset becomes layout pixels at whatever the sheet is painted at', () => {
+  // 100%: the pointer's own pixels are the page's.
+  assert.equal(layoutDelta(60, 1), 60)
+  // A fitted A4 in a narrow pane: the same 60px of drag moves the edge 86.3px of
+  // page, which is the width the column has to be written down as.
+  assert.ok(Math.abs(layoutDelta(60, 0.695) - 86.33) < 0.01)
+  assert.equal(layoutDelta(-60, 0.5), -120)
+  // A view that is not laid out yet asks for no conversion rather than a division.
+  assert.equal(layoutDelta(60, 0), 60)
+  assert.equal(layoutDelta(60, Number.NaN), 60)
 })
 
 test('the cap reads the widths the table declares and writes them back', () => {

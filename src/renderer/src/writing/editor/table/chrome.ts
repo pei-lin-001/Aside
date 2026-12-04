@@ -26,7 +26,7 @@ import { cellAround, CellSelection, findTable, TableView } from 'prosemirror-tab
 
 import type { ExtensionContext } from '../extensions.ts'
 import { appendColumnAtEnd, appendRowAtEnd } from './edits.ts'
-import { clampColumnWidths, renderedColumnWidths, setColumnWidths } from './widths.ts'
+import { clampColumnWidths, layoutDelta, renderedColumnWidths, setColumnWidths } from './widths.ts'
 
 /**
  * The table as `TableView` draws it, with the landmark the harness and the
@@ -58,6 +58,62 @@ function endDrag(): void {
   resizing = false
   dragged = null
   draggedBefore = []
+  stopScaling()
+}
+
+/**
+ * What the sheet is painted at: 1 when it is drawn at 100%.
+ *
+ * The zoom paints the sheet with `transform: scale()` and leaves its layout
+ * alone (`nav/zoom.ts`), so a box read off the DOM is in painted pixels while
+ * every width in the document is in layout ones. The quotient is the scale
+ * however the zoom got there (the same arithmetic `image/geometry.ts` and
+ * `pagination/measure.ts` make).
+ */
+function paintedScale(view: EditorView): number {
+  const layout = view.dom.offsetWidth
+  if (!(layout > 0)) return 1
+  const painted = view.dom.getBoundingClientRect().width
+  return painted > 0 ? painted / layout : 1
+}
+
+/** Removes the pointer conversion of the drag in flight, if one is installed. */
+let stopScaling: () => void = () => {}
+
+/**
+ * Makes a drag on a grip move the edge under the pointer, at any zoom.
+ *
+ * `columnResizing` adds the pointer's *client* offset to a *layout* column width
+ * — exact at 100%, and wrong at every other zoom: at 70% a 60px pointer move is
+ * 86 layout px, and the library would move the edge 60 layout px, so the edge
+ * falls behind the pointer and the width written down is not the width the
+ * reader dragged to.
+ *
+ * The gesture belongs to the library, but the numbers it reads come from the DOM:
+ * while the drag is in flight, a listener in the window's capture phase — it runs
+ * before the library's own, which is a bubble listener on the same object —
+ * expresses each pointer position in layout pixels, as if the sheet were drawn at
+ * 100%. The press itself needs no conversion; every later position is measured
+ * from it, so the drag stays anchored where it started.
+ */
+function scalePointerUntilRelease(win: Window, startX: number, scale: number): () => void {
+  const toLayout = (event: MouseEvent): void => {
+    Object.defineProperty(event, 'clientX', {
+      configurable: true,
+      value: startX + layoutDelta(event.clientX - startX, scale)
+    })
+  }
+  const rewrite = (event: Event): void => {
+    toLayout(event as MouseEvent)
+    if (event.type === 'mouseup') setTimeout(stop, 0)
+  }
+  const stop = (): void => {
+    win.removeEventListener('mousemove', rewrite, true)
+    win.removeEventListener('mouseup', rewrite, true)
+  }
+  win.addEventListener('mousemove', rewrite, true)
+  win.addEventListener('mouseup', rewrite, true)
+  return stop
 }
 
 /** How close to an edge a press counts as being on the edge itself. */
@@ -188,6 +244,15 @@ export function tableChromePlugin(ctx: ExtensionContext): Plugin {
             resizing = true
             dragged = target.closest('table')
             draggedBefore = dragged ? renderedColumnWidths(dragged) : []
+            const scale = paintedScale(view)
+            stopScaling()
+            if (Math.abs(scale - 1) > 0.001) {
+              stopScaling = scalePointerUntilRelease(
+                view.dom.ownerDocument.defaultView ?? window,
+                (event as MouseEvent).clientX,
+                scale
+              )
+            }
           }
           return edgeSelection(view, event as MouseEvent)
         },
@@ -388,6 +453,7 @@ export function tableChromePlugin(ctx: ExtensionContext): Plugin {
           })
         },
         destroy() {
+          stopScaling()
           if (frame) cancelAnimationFrame(frame)
           if (widthFrame) cancelAnimationFrame(widthFrame)
           ctx.scroller.removeEventListener('mousemove', onMove)
