@@ -17,7 +17,17 @@
  * connection nobody answers.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { createConnection } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -49,11 +59,24 @@ export function readMetas() {
     try {
       metas.push(JSON.parse(readFileSync(join(DBG_DIR, name), 'utf8')))
     } catch {
-      // A half-written file is not a session; it is removed below.
-      rmSync(join(DBG_DIR, name), { force: true })
+      // Not parsable right now: leave it. It is another worker's file, and a
+      // reader that deletes what it cannot read is why a live session's id went
+      // missing — the write is atomic now, so this is a foreign or damaged file
+      // and skipping it for one round costs nothing.
     }
   }
   return metas.sort((a, b) => b.startedAt - a.startedAt)
+}
+
+/** Whether a pid is alive. `EPERM` is a process this user cannot signal, so it exists. */
+function processAlive(pid) {
+  if (!Number.isFinite(pid)) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code === 'EPERM'
+  }
 }
 
 /** Whether something is listening on the socket, i.e. the server is alive. */
@@ -112,33 +135,73 @@ export function reapSessionApp(meta) {
 }
 
 /**
- * The sessions that are alive right now. A dead one's files are removed, so a
- * crash cannot leave a socket that the next command connects to and waits on.
+ * The sessions that are alive right now.
+ *
+ * A session is listed when its socket answers, and also when its server process
+ * is still running but the socket does not answer *this instant* — a boot that has
+ * written its meta and not yet listened, a server in the middle of a command, or a
+ * sandbox that shares the files but not the sockets. The second case is
+ * `reachable: false`: it has an id and a pid, which is what `ls` exists to say.
+ *
+ * Deleting a session's files here is reserved for the case where the process is
+ * gone too. Deleting on one unanswered connect is what made `ls` report an empty
+ * array while a session was running: two workers' commands overlapped, one of them
+ * read the other's meta in the boot window, and removed the meta and the socket of
+ * a session that was about to answer.
  */
 export async function liveSessions() {
   const alive = []
   for (const meta of readMetas()) {
     if (!meta?.id) continue
-    if (await socketAlive(socketPath(meta.id))) alive.push(meta)
-    else {
-      // The server is gone, so nothing can answer on that socket any more. Its
-      // files go now (a stale socket makes the next command hang), and so does
-      // the app it may have left running.
-      reapSessionApp(meta)
-      removeSessionFiles(meta.id)
+    if (await socketAlive(socketPath(meta.id))) {
+      alive.push({ ...meta, reachable: true })
+      continue
     }
+    if (processAlive(meta.pid)) {
+      alive.push({ ...meta, reachable: false })
+      continue
+    }
+    // The server is gone, so nothing can answer on that socket any more. Its
+    // files go now (a stale socket makes the next command hang), and so does
+    // the app it may have left running.
+    reapSessionApp(meta)
+    removeSessionFiles(meta.id)
   }
   return alive
 }
 
-/** The session a command goes to: `--id`, or the most recently started one. */
-export async function resolveSession(id) {
-  const alive = await liveSessions()
-  if (!alive.length) throw new Error('没有正在运行的调试会话，先运行 pnpm dbg start')
-  if (!id) return alive[0]
-  const found = alive.find((meta) => meta.id === id || meta.id.startsWith(id))
-  if (!found) throw new Error(`没有 id 为 ${id} 的会话，正在运行的是：${alive.map((meta) => meta.id).join('、')}`)
-  return found
+/**
+ * The session a command goes to: `--id`, or the most recently started one.
+ *
+ * A session whose socket does not answer cannot run a command, so it is not a
+ * candidate — unless the caller is `stop`, which has to be able to shut one down
+ * (`reachableOnly: false`). The error names them instead of saying 「没有会话」: an
+ * id and a pid are what a person needs to look at the log.
+ */
+export async function resolveSession(id, { reachableOnly = true } = {}) {
+  const live = await liveSessions()
+  if (id) {
+    const found = live.find((meta) => meta.id === id || meta.id.startsWith(id))
+    if (!found)
+      throw new Error(
+        `没有 id 为 ${id} 的会话，正在运行的是：${live.map((meta) => meta.id).join('、') || '（没有）'}`
+      )
+    if (reachableOnly && found.reachable === false)
+      throw new Error(
+        `会话 ${found.id} 的进程 ${found.pid} 还在，但它的 socket 连不上；用 pnpm dbg stop --id ${found.id} 结束它`
+      )
+    return found
+  }
+  const candidates = reachableOnly ? live.filter((meta) => meta.reachable !== false) : live
+  if (!candidates.length) {
+    const stuck = live.map((meta) => `${meta.id}（进程 ${meta.pid} 还在，socket 连不上）`)
+    throw new Error(
+      stuck.length
+        ? `有会话但连不上：${stuck.join('、')}。用 pnpm dbg stop --id <id> 结束它`
+        : '没有正在运行的调试会话，先运行 pnpm dbg start'
+    )
+  }
+  return candidates[0]
 }
 
 /** The newest mtime under a folder, skipping the build output and dependencies. */
@@ -274,8 +337,18 @@ export async function stopSession(meta, { timeoutMs = 10_000 } = {}) {
   return { id: meta.id, ms: Date.now() - started, forced: !gone }
 }
 
-/** The server's record of a command, so `ls` can say when it was last used. */
+/**
+ * The server's record of a command, so `ls` can say when it was last used.
+ *
+ * Written to a temp file and renamed into place: `writeFileSync` truncates first,
+ * so a reader in the same millisecond would see an empty file. Two workers' `ls`
+ * and commands do overlap (607 calls in one round), and the reader is not allowed
+ * to mistake that for a dead session.
+ */
 export function writeMeta(meta) {
   ensureDir()
-  writeFileSync(metaPath(meta.id), JSON.stringify(meta, null, 2))
+  const path = metaPath(meta.id)
+  const temp = `${path}.${process.pid}.tmp`
+  writeFileSync(temp, JSON.stringify(meta, null, 2))
+  renameSync(temp, path)
 }

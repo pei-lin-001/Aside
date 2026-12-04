@@ -27,7 +27,10 @@ const VALUE_FLAGS = new Set([
   // with `wrong` read as a positional would log a note about nothing.
   'kind',
   'cmd',
-  'who'
+  'who',
+  // `dbg eval --file <path>`: the script a step of `dbg run` would otherwise
+  // have to pass through two layers of quoting.
+  'file'
 ])
 
 /**
@@ -39,7 +42,8 @@ export function parseArgs(argv) {
   const flags = {}
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
-    if (!token.startsWith('-')) {
+    // A bare `-` is "read it from stdin" (`dbg run -`), not a flag with no name.
+    if (token === '-' || !token.startsWith('-')) {
       positionals.push(token)
       continue
     }
@@ -143,22 +147,26 @@ function parseTarget(text) {
 }
 
 /**
- * `act` shorthands: `hover:<landmark>[i]`, `click:…`, `select:…`,
- * `drag:<landmark>[i]:dx,dy`, `key:<keys>`.
+ * `act` shorthands: `hover:<landmark>[i]`, `click:…`, `rclick:…`, `type:<text>`,
+ * `select:…`, `drag:<landmark>[i]:dx,dy`, `key:<keys>`.
  *
- * `hover` and `click` also take ` control=<aria-label>`: the labelled control
- * inside that landmark, which is how a test names a toolbar button without
- * knowing its class (`'click:page-head control=导出'`).
+ * `hover`, `click` and `rclick` also take ` control=<aria-label>`: the labelled
+ * control inside that landmark, which is how a test names a toolbar button
+ * without knowing its class (`'click:page-head control=导出'`).
  */
 export function parseAct(shorthand) {
   const text = String(shorthand ?? '').trim()
   const colon = text.indexOf(':')
-  if (colon < 0) throw new Error(`act 的写法是 hover:<landmark> / click:<landmark> / select:<landmark> / drag:<landmark>:dx,dy / key:<keys>`)
+  if (colon < 0)
+    throw new Error(
+      'act 的写法是 hover:<landmark> / click:<landmark> / rclick:<landmark> / select:<landmark> / drag:<landmark>:dx,dy / key:<keys> / type:<文字>'
+    )
   const kind = text.slice(0, colon)
   const rest = text.slice(colon + 1).trim()
   switch (kind) {
     case 'hover':
-    case 'click': {
+    case 'click':
+    case 'rclick': {
       const { target, control } = parseTarget(rest)
       return { kind, ...target, ...(control === undefined ? {} : { control }) }
     }
@@ -175,13 +183,58 @@ export function parseAct(shorthand) {
       if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new Error('drag 的位移要写成 dx,dy 两个数')
       return { kind: 'drag', ...target, dx, dy }
     }
-    case 'key': {
-      if (!rest) throw new Error('key: 后面缺少按键，例如 key:Enter')
-      return { kind: 'key', keys: rest }
+    case 'key':
+      return { kind: 'key', keys: normalizeKeys(rest) }
+    case 'type': {
+      // The text is taken verbatim: leading spaces are how a test types " 甲".
+      // Only an empty entry is an error, and a blank-looking one is not a
+      // request to type nothing.
+      const body = text.slice(colon + 1)
+      if (!body.trim()) throw new Error('type: 后面缺少要输入的文字')
+      return { kind: 'type', text: body }
     }
     default:
       throw new Error(`不认识的 act 类型 ${kind}`)
   }
+}
+
+/**
+ * The modifiers a key chord can start with. Playwright takes chords as
+ * `Shift+ArrowDown`; a person writes `Shift-ArrowDown` at least as often, and
+ * nine calls in the first round failed on exactly that (`keyboard.press:
+ * Unknown key: "Shift-ArrowDown"`), so both spellings are the same key here.
+ */
+const KEY_MODIFIERS = new Set(['Shift', 'Alt', 'Meta', 'Control', 'Ctrl', 'Cmd', 'Command'])
+
+/**
+ * `Shift-ArrowDown` → `Shift+ArrowDown`; anything already using `+` is left
+ * alone. Only the first `-` is a candidate for a modifier separator: `a-b` is
+ * not a chord and stays the key Playwright may or may not know.
+ */
+export function normalizeKeys(keys) {
+  const text = String(keys ?? '').trim()
+  if (!text) throw new Error('key: 后面缺少按键，例如 key:Enter')
+  if (text.includes('+')) return text
+  const dash = text.indexOf('-')
+  if (dash < 0) return text
+  const head = text.slice(0, dash)
+  if (!KEY_MODIFIERS.has(head)) return text
+  return `${head}+${text.slice(dash + 1)}`
+}
+
+/**
+ * `geom`'s target: a landmark address (`we-page[0]`) or a CSS selector
+ * (`[data-landmark="we-page"]`, `.we-sheet`).
+ *
+ * The rule is the spelling, not a lookup: lowercase letters and dashes only —
+ * optionally with `[i]` — is a landmark, everything else is a selector. Whether
+ * that landmark exists is the page's answer to give (`dbg geom`).
+ */
+export function parseGeomTarget(text) {
+  const value = String(text ?? '').trim()
+  if (!value) throw new Error('geom 需要一个地标或 CSS 选择器，例如 geom we-page[0]')
+  if (/^[a-z][a-z-]*(?:\[\d+\])?$/.test(value)) return { kind: 'landmark', ...parseLandmark(value) }
+  return { kind: 'css', selector: value }
 }
 
 /** `--state rest` / `hover:<landmark>[i]` / `overlay:<id>` / `select:<landmark>[i]`. */

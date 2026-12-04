@@ -6,9 +6,11 @@
  *   pnpm dbg ls | stop [--id <id>]
  *   pnpm dbg goto <place> [--state …] [--snapshot] [--widths …] [--themes …]
  *   pnpm dbg snapshot | audit [--checks …]
- *   pnpm dbg act hover:<landmark>[i] | click:<landmark>[i] | select:… | drag:…:dx,dy | key:<keys>
+ *   pnpm dbg act hover:<landmark>[i] | click:<landmark>[i] | rclick:<landmark>[i] | select:… | drag:…:dx,dy | key:<keys> | type:<文字>
+ *   pnpm dbg doc [--compact] | geom <landmark[idx]|css>
  *   pnpm dbg shot <path>
- *   pnpm dbg eval <js>
+ *   pnpm dbg eval <js> | eval --file <path> [--await]
+ *   pnpm dbg run <file.json|->
  *   pnpm dbg size <w>x<h>
  *   pnpm dbg theme light|dark
  *   pnpm dbg reload | restart
@@ -23,6 +25,11 @@
  * numbers cannot carry. `usage` reads them back, because a tool that is asked to
  * judge itself has to keep books (docs/testing.md §1.7).
  *
+ * `run` is the envelope a worker's sandbox needs: the session lives for one
+ * process, the steps are the commands below, and the stop happens whatever the
+ * steps did (86 starts and 70 stops in one round). Its steps leave their own lines
+ * in the same log.
+ *
  * Every command prints JSON; `--md` prints the same answer as a table. The
  * command's own `ms` is in the reply, and `overBudget` marks the ones whose
  * budget in `src/shared/debug.ts` was exceeded — those exit non-zero, because a
@@ -32,6 +39,7 @@
  * they answer live in `matrix.mjs`; both are pure, so a unit test can pin the
  * report a person reads without starting an app.
  */
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { BUDGET_MS } from '../../src/shared/debug.ts'
 import {
@@ -39,6 +47,7 @@ import {
   matrixCells,
   parseAct,
   parseArgs,
+  parseGeomTarget,
   parsePlace,
   parseSize,
   parseThemes,
@@ -49,6 +58,7 @@ import { call } from './client.mjs'
 import { matrixReply, planCell, viewportOfReplies } from './matrix.mjs'
 import { readSeedData, resolvePlace } from './places.mjs'
 import { renderMarkdown } from './render.mjs'
+import { parseRunSteps, runSteps } from './runScript.mjs'
 import { ensureBuild, liveSessions, resolveSession, startSession, stopSession } from './session.mjs'
 import { runRepeat } from './repeat.mjs'
 import { runTour } from './tour.mjs'
@@ -60,8 +70,11 @@ const USAGE = `pnpm dbg <命令>
   ls | stop [--id <id>]
   goto <地方> [--state …] [--snapshot] [--widths …] [--themes …]
   snapshot | audit [--checks hit,overflow]
-  act hover:<landmark>[i] | click:<landmark>[i] | select:<landmark>[i] | drag:<landmark>[i]:dx,dy | key:<keys>
-  shot <路径> | eval <js> | size <宽x高> | theme light|dark
+  act hover:<landmark>[i] | click:<landmark>[i] | rclick:<landmark>[i]
+      | select:<landmark>[i] | drag:<landmark>[i]:dx,dy | key:<keys> | type:<文字>
+  doc [--compact] | geom <landmark[idx]|css>
+  shot <路径> | eval <js> | eval --file <路径> [--await] | size <宽x高> | theme light|dark
+  run <脚本.json|->
   reload | restart
   events [--since <ms>]
   tour [--audit] [--baseline <目录>] [--out <目录>]
@@ -72,6 +85,8 @@ const USAGE = `pnpm dbg <命令>
 地方：conversation:<标题或 id>、library、paper:<标题>、manuscripts、
       manuscript:<标题或文件夹>、file:<路径>、notes:session|all、settings:<页签>
 矩阵：--widths 900,1280,1600 --themes light,dark（每个格子一行结果）
+脚本：步骤是子命令的参数数组，如 [["goto","manuscript:开题报告"],["act","type:中文"],
+      {"eval":"js"}]；- 从 stdin 读
 输出：默认 JSON，加 --md 输出表格`
 
 /** The commands a cell is measured by; a resize, a theme and a re-goto are setup. */
@@ -192,14 +207,20 @@ async function finishMatrix(meta, matrix) {
   return { ...matrixReply(matrix), auditEntries: matrix, ...(restored ? { restored } : {}) }
 }
 
-/** `dbg start`: build if needed, then wait for a session that answers. */
-async function start(flags) {
+/** `dbg start`'s own flags, checked once: the same set `dbg run` needs. */
+function startOptions(flags) {
   const seed = typeof flags.seed === 'string' ? flags.seed : 'tour'
   const width = flags.w === undefined ? undefined : Number(flags.w)
   if (width !== undefined && !Number.isFinite(width)) throw new Error(`--w 不是数字：${flags.w}`)
   const theme = flags.theme
   if (theme !== undefined && theme !== 'light' && theme !== 'dark')
     throw new Error(`--theme 只能是 light 或 dark，收到 ${theme}`)
+  return { seed, width, theme }
+}
+
+/** `dbg start`: build if needed, then wait for a session that answers. */
+async function start(flags) {
+  const { seed, width, theme } = startOptions(flags)
   const built = ensureBuild({ quiet: true })
   const meta = await startSession({ seed, width, theme, build: false })
   return {
@@ -246,8 +267,7 @@ async function restart(flags) {
   }
 }
 
-async function goto(flags, positionals) {
-  const meta = await resolveSession(flags.id)
+async function goto(meta, flags, positionals) {
   const data = await readSeedData(meta.userData)
   const place = resolvePlace(parsePlace(positionals[0]), data)
   const state = flags.state === undefined ? undefined : parseUiState(flags.state)
@@ -293,11 +313,158 @@ async function gotoOnce(meta, commands) {
  * cells. A cell that measures a place re-gotos the session's remembered one
  * after the theme reload, which is what keeps every cell in the same place.
  */
-async function matrixOrOne(flags, command, budgetMs) {
-  const meta = await resolveSession(flags.id)
+async function matrixOrOne(meta, flags, command, budgetMs) {
   const cells = cellsFrom(flags, meta)
   if (!cells) return runOne(meta, command, { budgetMs })
   return finishMatrix(meta, await runMatrix(meta, cells, [command], { budgetMs }))
+}
+
+/**
+ * The commands that act on one live session, callable both from `dbg <name>` and
+ * from a step of `dbg run` (see `runScript.mjs`). Each takes the session the
+ * caller already resolved, its own flags and its own positionals — which is why
+ * `run` can reuse them instead of a second copy of the same command.
+ */
+const HANDLERS = {
+  reload: (meta) => runOne(meta, { cmd: 'reload' }, { budgetMs: BUDGET_MS.reload }),
+  goto: (meta, flags, positionals) => goto(meta, flags, positionals),
+  snapshot: (meta, flags) => matrixOrOne(meta, flags, { cmd: 'snapshot' }, BUDGET_MS.cell),
+  audit: (meta, flags) => {
+    const checks =
+      typeof flags.checks === 'string' ? flags.checks.split(',').map((item) => item.trim()) : undefined
+    return matrixOrOne(meta, flags, { cmd: 'audit', ...(checks ? { checks } : {}) }, BUDGET_MS.audit)
+  },
+  act: (meta, flags, positionals) => {
+    const act = parseAct(positionals[0])
+    // `--os` sends the same plan through the operating system (cliclick)
+    // instead of CDP: the only evidence a click survives the window server's
+    // drag regions. It needs a visible window, the reader's pointer and the
+    // 辅助功能 permission, so it is for acceptance runs only.
+    return runOne(meta, flags.os ? { cmd: 'act', act, os: true } : { cmd: 'act', act })
+  },
+  shot: (meta, flags, positionals) => {
+    const target = positionals[0]
+    if (!target) throw new Error('shot 需要一个路径')
+    const path = resolve(process.cwd(), target)
+    const cells = cellsFrom(flags, meta)
+    if (!cells) return runOne(meta, { cmd: 'shot', path })
+    // One file per cell: the path the caller gave, suffixed with the cell.
+    const commands = (entry) => [{ cmd: 'shot', path: withCell(path, entry) }]
+    return runMatrix(meta, cells, commands).then((matrix) => finishMatrix(meta, matrix))
+  },
+  eval: (meta, flags, positionals) => {
+    const file = typeof flags.file === 'string' ? flags.file : undefined
+    const source = file ? readFileSync(resolve(process.cwd(), file), 'utf8') : positionals.join(' ')
+    if (!source.trim()) throw new Error('eval 需要一段 JS，或 --file <路径>')
+    return runOne(meta, { cmd: 'eval', js: source, ...(flags.await === true ? { await: true } : {}) })
+  },
+  size: (meta, flags, positionals) => {
+    const { w, h } = parseSize(positionals[0])
+    return runOne(meta, { cmd: 'size', w, h })
+  },
+  theme: (meta, flags, positionals) => {
+    const theme = positionals[0]
+    if (theme !== 'light' && theme !== 'dark') throw new Error(`theme 只能是 light 或 dark，收到 ${theme}`)
+    return runOne(meta, { cmd: 'theme', theme })
+  },
+  events: (meta, flags) => {
+    const since = flags.since === undefined ? undefined : Number(flags.since)
+    return runOne(meta, { cmd: 'events', ...(Number.isFinite(since) ? { since } : {}) })
+  },
+  doc: (meta, flags) => runOne(meta, { cmd: 'doc', ...(flags.compact === true ? { compact: true } : {}) }),
+  geom: (meta, flags, positionals) =>
+    runOne(meta, { cmd: 'geom', target: parseGeomTarget(positionals[0]) })
+}
+
+/**
+ * One step of a `dbg run` script, sent the way the same command is sent from the
+ * keyboard: the step's own arguments go through `parseArgs`, so flags behave the
+ * same in both places (`["doc","--compact"]`, `["shot","/tmp/a.png"]`).
+ *
+ * An `eval` step awaits its Promise by default: an async action (a clipboard
+ * write, a save) is the reason the step exists, and the answer that arrives before
+ * it lands is the one that made workers read the document again.
+ */
+async function executeStep(meta, step) {
+  if (step.kind === 'eval' || step.kind === 'evalFile') {
+    const source =
+      step.kind === 'eval' ? step.js : readFileSync(resolve(process.cwd(), step.path), 'utf8')
+    return runOne(meta, { cmd: 'eval', js: source, await: true })
+  }
+  const { positionals, flags } = parseArgs(step.args)
+  // A script's eval waits for its Promise, in both spellings: a step whose answer
+  // arrives before the action it started is the answer that made workers read the
+  // document again. The standalone `dbg eval` keeps its own default (no wait).
+  if (step.cmd === 'eval') flags.await = true
+  const handler = HANDLERS[step.cmd]
+  if (!handler) throw new Error(`脚本里的命令 ${step.cmd} 不能这样跑`)
+  return handler(meta, flags, positionals)
+}
+
+/**
+ * `dbg run <file|->`: one session, the steps in order, and a stop whatever the
+ * steps did.
+ *
+ * A worker's sandbox collects the session when the command that started it ends,
+ * so the unit of work became "one bash line": start, the steps, stop. This is that
+ * line as one process — the session is started the same way `dbg start` starts
+ * one, every step is the same command (and leaves the same line in
+ * `dbg-calls.jsonl`), and `stop` runs in a `finally`, so a failed step still leaves
+ * no app behind. The first failure ends the run; the steps before it stay in the
+ * answer, because they are how far the session got.
+ */
+async function runScript(flags, positionals) {
+  const target = positionals[0]
+  if (!target) throw new Error('run 需要一个脚本路径，或 - 从 stdin 读')
+  const steps = parseRunSteps(
+    target === '-' ? readFileSync(0, 'utf8') : readFileSync(resolve(process.cwd(), target), 'utf8')
+  )
+  const { seed, width, theme } = startOptions(flags)
+  const started = Date.now()
+  const built = ensureBuild({ quiet: true })
+  const meta = await startSession({ seed, width, theme, build: false })
+  const session = {
+    id: meta.id,
+    seed: meta.seed,
+    width: meta.width,
+    height: meta.height,
+    theme: meta.theme,
+    userData: meta.userData,
+    startMs: meta.ms,
+    builtMs: built.ms,
+    log: meta.logPath
+  }
+  let outcome
+  let stopped
+  try {
+    outcome = await runSteps(steps, (step) => executeStep(meta, step), {
+      onStep: (entry) =>
+        logCall({
+          who: callerName(),
+          cmd: entry.step.cmd,
+          args: entry.step.args,
+          ok: entry.ok,
+          exit: entry.ok ? 0 : 1,
+          ms: entry.ms,
+          overBudget: entry.overBudget === true,
+          error: entry.error
+        })
+    })
+  } finally {
+    stopped = await stopSession(meta)
+  }
+  const failed = outcome.ok ? null : outcome.results[outcome.stoppedAt]
+  return {
+    ok: outcome.ok,
+    ...(failed ? { error: failed.error ?? `${failed.step.cmd} 这一步失败了` } : {}),
+    data: outcome.results,
+    ms: Date.now() - started,
+    extra: { session, stopped, stoppedAt: outcome.stoppedAt },
+    // A run has no budget of its own: each step is judged by its command's budget
+    // (its own line in `dbg-calls.jsonl`), and the start time is `session.startMs`.
+    // A flag here would name a number this reply does not print.
+    overBudget: false
+  }
 }
 
 async function dispatch(argv) {
@@ -309,7 +476,9 @@ async function dispatch(argv) {
     case 'start':
       return start(flags)
     case 'stop': {
-      const meta = await resolveSession(flags.id)
+      // A wedged session (its socket answers nothing) is exactly the one a person
+      // wants to stop, so this door does not insist on a reachable one.
+      const meta = await resolveSession(flags.id, { reachableOnly: false })
       const stopped = await stopSession(meta)
       return { data: stopped, ms: stopped.ms, overBudget: false }
     }
@@ -324,70 +493,17 @@ async function dispatch(argv) {
           height: meta.height,
           theme: meta.theme,
           startedAt: new Date(meta.startedAt).toISOString(),
-          idleMs: Date.now() - (meta.lastUsedAt ?? meta.startedAt)
+          idleMs: Date.now() - (meta.lastUsedAt ?? meta.startedAt),
+          // `false` means the server is running but its socket does not answer
+          // (a boot that has not listened yet, a server mid-command, a sandbox
+          // that shares files but not sockets). The id is still the answer.
+          reachable: meta.reachable !== false
         })),
         ms: 0
       }
     }
     case 'restart':
       return restart(flags)
-    case 'reload': {
-      const meta = await resolveSession(flags.id)
-      return runOne(meta, { cmd: 'reload' }, { budgetMs: BUDGET_MS.reload })
-    }
-    case 'goto':
-      return goto(flags, positionals)
-    case 'snapshot':
-      return matrixOrOne(flags, { cmd: 'snapshot' }, BUDGET_MS.cell)
-    case 'audit': {
-      const checks =
-        typeof flags.checks === 'string' ? flags.checks.split(',').map((item) => item.trim()) : undefined
-      return matrixOrOne(flags, { cmd: 'audit', ...(checks ? { checks } : {}) }, BUDGET_MS.audit)
-    }
-    case 'act': {
-      const meta = await resolveSession(flags.id)
-      const act = parseAct(positionals[0])
-      // `--os` sends the same plan through the operating system (cliclick)
-      // instead of CDP: the only evidence a click survives the window server's
-      // drag regions. It needs a visible window, the reader's pointer and the
-      // 辅助功能 permission, so it is for acceptance runs only.
-      return runOne(meta, flags.os ? { cmd: 'act', act, os: true } : { cmd: 'act', act })
-    }
-    case 'shot': {
-      const meta = await resolveSession(flags.id)
-      const target = positionals[0]
-      if (!target) throw new Error('shot 需要一个路径')
-      const path = resolve(process.cwd(), target)
-      const cells = cellsFrom(flags, meta)
-      if (cells) {
-        // One file per cell: the path the caller gave, suffixed with the cell.
-        const commands = (entry) => [{ cmd: 'shot', path: withCell(path, entry) }]
-        return finishMatrix(meta, await runMatrix(meta, cells, commands))
-      }
-      return runOne(meta, { cmd: 'shot', path })
-    }
-    case 'eval': {
-      const meta = await resolveSession(flags.id)
-      const source = positionals.join(' ')
-      if (!source) throw new Error('eval 需要一段 JS')
-      return runOne(meta, { cmd: 'eval', js: source })
-    }
-    case 'size': {
-      const meta = await resolveSession(flags.id)
-      const { w, h } = parseSize(positionals[0])
-      return runOne(meta, { cmd: 'size', w, h })
-    }
-    case 'theme': {
-      const meta = await resolveSession(flags.id)
-      const theme = positionals[0]
-      if (theme !== 'light' && theme !== 'dark') throw new Error(`theme 只能是 light 或 dark，收到 ${theme}`)
-      return runOne(meta, { cmd: 'theme', theme })
-    }
-    case 'events': {
-      const meta = await resolveSession(flags.id)
-      const since = flags.since === undefined ? undefined : Number(flags.since)
-      return runOne(meta, { cmd: 'events', ...(Number.isFinite(since) ? { since } : {}) })
-    }
     case 'note': {
       // A sentence about the tool, not about the app: nothing is connected and no
       // session is read, so it works in the middle of a failure too.
@@ -408,8 +524,15 @@ async function dispatch(argv) {
       return runTour(flags)
     case 'repeat':
       return runRepeat(positionals[0], flags)
-    default:
-      throw new Error(`不认识的命令 ${name}\n\n${USAGE}`)
+    case 'run':
+      return runScript(flags, positionals)
+    default: {
+      // Everything left acts on a live session; one resolution, then the same
+      // handler `dbg run` calls for a step.
+      const handler = HANDLERS[name]
+      if (!handler) throw new Error(`不认识的命令 ${name}\n\n${USAGE}`)
+      return handler(await resolveSession(flags.id), flags, positionals)
+    }
   }
 }
 
@@ -448,6 +571,10 @@ try {
           ok: result.ok !== false,
           data: result.data,
           ms: result.ms,
+          // What a command knows that is not the answer itself: `run`'s session and
+          // the stop that ended it. Nothing else sets it, so no other command's
+          // printed shape changes.
+          ...(result.extra ?? {}),
           ...(result.restored ? { restored: result.restored } : {}),
           ...(result.overBudget ? { overBudget: true } : {}),
           ...(result.error ? { error: result.error } : {})

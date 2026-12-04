@@ -114,6 +114,15 @@
 |---|---|
 | `pnpm -s dbg note "一句话" [--kind clumsy\|wrong\|missing] [--cmd <子命令>]` | 不连 app；记下不顺手 / 结果不对 / 想要但没有 |
 | `pnpm -s dbg usage [--since 2h] [--who <名字>] [--md]` | 按命令（次数、失败、超预算、p50 / p95）、按人、最近 30 条失败、按 kind 分组的备注 |
+| `pnpm -s dbg run <脚本.json\|-> [--seed …] [--w …] [--theme …]` | 一次进程内 start → 依次执行步骤 → stop；步骤是子命令的参数数组，或 `{"eval":"js"}` / `{"evalFile":"路径"}`；任一步失败即停，输出每步结果 |
+| `pnpm -s dbg doc [--compact]` | 当前写作编辑器的文档；`--compact` 每块一行（type、非默认 attrs、文字前 40 字）加选区 from/to |
+| `pnpm -s dbg geom <landmark[idx]\|css>` | 元素 rect、是否在视口内、所在滚动容器的 scrollTop/clientHeight、编辑器根的 data-zoom |
+| `pnpm -s dbg act type:<文字>` | 在焦点处输入文字（`insertText`，中文可用） |
+| `pnpm -s dbg act rclick:<landmark>[i]` | 右键，和 click 同一套命中检查 |
+| `pnpm -s dbg act select:<landmark>[i]` | 双击选中后检查确实选中了文字，没选中即失败 |
+| `pnpm -s dbg act key:<键>` | `Shift-ArrowDown` 与 `Shift+ArrowDown` 两种写法都收 |
+| `pnpm -s dbg eval <js> \| eval --file <路径> [--await]` | `--file` 从文件读脚本；`--await` 等 Promise 的结果 |
+| `pnpm -s dbg ls` | 有会话时给出 id；socket 连不上但进程还在的会话标 `reachable: false` |
 
 ---
 

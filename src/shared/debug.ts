@@ -281,10 +281,12 @@ export interface Violation {
 // ---------------------------------------------------------------------------
 
 export type Act =
-  | { kind: 'hover' | 'click'; landmark: LandmarkId; index?: number; control?: string }
+  | { kind: 'hover' | 'click' | 'rclick'; landmark: LandmarkId; index?: number; control?: string }
   | { kind: 'selectText'; landmark: LandmarkId; index?: number }
   | { kind: 'drag'; landmark: LandmarkId; index?: number; dx: number; dy: number }
   | { kind: 'key'; keys: string }
+  /** Text inserted at the focus as an input method would commit it (any script, no key names). */
+  | { kind: 'type'; text: string }
 
 export interface ActResult {
   ok: boolean

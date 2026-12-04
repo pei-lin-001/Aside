@@ -105,6 +105,14 @@ export function cliclickArgs(kind, point, extra = {}) {
       // region cannot swallow, so Playwright's own key press is already the
       // real evidence. Pretending a mouse click is one would be worse.
       throw new Error('key 不能用 --os：系统级点击只有鼠标，按键请用普通的 act（按键不经过拖窗区）')
+    case 'type':
+      // Same reason: text arrives through the input path an IME commits with, and
+      // nothing on the way from the window server can eat it.
+      throw new Error('type 不能用 --os：文字走输入法那条路，请用普通的 act')
+    case 'rclick':
+      // Not implemented over the system yet: the refusal is deliberate, so a
+      // scenario learns it instead of sending the wrong button.
+      throw new Error('rclick 还不能用 --os：右键目前只走 CDP（请去掉 --os）')
     default:
       throw new Error(`cliclickArgs：不认识的 act 类型 ${String(kind)}`)
   }

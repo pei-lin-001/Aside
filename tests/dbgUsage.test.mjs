@@ -277,7 +277,8 @@ test('cli 每次执行都记账：退出码、超预算、出错路径都写一�
   assert.match(source, /overBudget: outcome\.overBudget/, '记录里没有超预算')
   assert.match(source, /error: outcome\.error/, '出错的那一次没有记下错误')
   // 记账在所有分支之后：dispatch 抛错的那条路径也要留下这一行。
-  const logged = source.indexOf('logCall({')
+  // 最后一次才是这一行自己的记录；`dbg run` 的每一步也各写一行，排在前头。
+  const logged = source.lastIndexOf('logCall({')
   assert.ok(logged > source.indexOf('} catch (error) {'), '记账在 catch 之前，出错的调用会漏记')
   assert.match(source, /case 'note':/, 'cli.mjs 没有 note 子命令')
   assert.match(source, /case 'usage':/, 'cli.mjs 没有 usage 子命令')
