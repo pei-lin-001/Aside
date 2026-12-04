@@ -89,3 +89,10 @@ pgrep -fal "[/]tmp/aside-e2e"
 - 只碰 `/tmp/aside-e2e` 下的播种数据；绝不读写 `~/Library/Application Support/study-chat`，不跑 `tests/seed.mjs`。
 - 模型请求全部走 harness 的本地假服务器；不向真实供应商发请求。
 - 临时脚本放 `/tmp`；不改别人的场景来让自己的测试变绿。
+
+## 探查用 dbg，不自建 harness
+
+- 沙箱里会话随命令结束被回收：用 `pnpm dbg run -`（stdin 给步骤数组，一个进程里 start→步骤→stop，失败即停），不要分几条命令 start / goto / stop。
+- 读文档用 `dbg doc --compact`，量几何用 `dbg geom <地标[i]|css>`；`eval` 只在这两者不够时用（`--file` 读脚本、`--await` 等 Promise）。
+- 打中文 `act type:<文字>`，右键 `act rclick:<地标>`；视口外的地标会先滚进来。用法全表在 `docs/testing.md` §1.7。
+- 不顺手就 `pnpm dbg note "<事实>" --kind clumsy|wrong|missing --cmd <子命令>`，不要只写在报告里。
