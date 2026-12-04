@@ -5,7 +5,8 @@ import {
   MIN_COLUMN_SHARE,
   dropPositionAt,
   resizeImage,
-  scaledPercent
+  scaledPercent,
+  zoomFactor
 } from '../src/renderer/src/writing/editor/image/geometry.ts'
 
 /**
@@ -109,6 +110,43 @@ test('拖动中显示的百分比按版心宽算，取整', () => {
   assert.equal(scaledPercent(500, 500), 100)
   assert.equal(scaledPercent(50, 500), 10)
   assert.equal(scaledPercent(10, 0), 0)
+})
+
+test('缩放的换算：屏幕像素 ÷ 页面像素，量不到就是 1', () => {
+  // 100 的尺子画出来 67 / 100 / 150 像素。
+  assert.equal(zoomFactor(67, 100), 0.67)
+  assert.equal(zoomFactor(100, 100), 1)
+  assert.equal(zoomFactor(150, 100), 1.5)
+  // 量不到东西的时候不改变任何数：调用方可以无条件除。
+  assert.equal(zoomFactor(0, 100), 1)
+  assert.equal(zoomFactor(100, 0), 1)
+  assert.equal(zoomFactor(Number.NaN, 100), 1)
+})
+
+test('缩放下拖动 +40 屏幕像素：存下的是 40 ÷ 系数，屏幕上的变化仍是 40', () => {
+  // What the gesture does: the picture's drawn box and the pointer's travel are
+  // both screen pixels; both are divided by the factor before `resizeImage`.
+  for (const scale of [0.67, 1, 1.5]) {
+    const stored = 200
+    const start = { width: stored * scale, height: (stored * scale) / 2.4 }
+    const column = 480
+    const size = resizeImage({
+      start: { width: start.width / scale, height: start.height / scale },
+      corner: 'se',
+      dx: 40 / scale,
+      dy: 0,
+      columnWidth: column
+    })
+    const expected = stored + 40 / scale
+    assert.ok(
+      Math.abs(size.width - expected) <= expected * 0.03,
+      `${scale}：应为 ${expected} 上下，实际 ${size.width}`
+    )
+    // And the picture on screen grew by the reader's own 40 pixels.
+    const drawnBefore = start.width
+    const drawnAfter = Math.min(size.width, column) * scale
+    assert.ok(Math.abs(drawnAfter - drawnBefore - 40) <= 3, `${scale}：屏幕上变了 ${drawnAfter - drawnBefore}`)
+  }
 })
 
 test('落点：只认两个顶层块之间的缝，段落中间按上下半区吸到最近的缝', () => {

@@ -25,12 +25,27 @@ import type { ExtensionContext } from '../extensions.ts'
 import { columnWidth, pickReplacement } from './actions.ts'
 import { createImageStrip, type ImageAlign, type ImageStrip } from './bar.ts'
 import { figureAt, imageIn, selectedFigure } from './figure.ts'
-import { dropPositionAt, resizeImage, scaledPercent, type BlockBox, type Corner } from './geometry.ts'
+import { dropPositionAt, resizeImage, scaledPercent, zoomFactor, type BlockBox, type Corner } from './geometry.ts'
 import { rectOf } from './icons.ts'
 import type { OriginalView } from './original.ts'
 
 /** What a press has to travel before it is a drag rather than a click. */
 const DRAG_THRESHOLD = 4
+
+/**
+ * How much larger the page is painted than the document is written.
+ *
+ * Read from the picture itself rather than from the zoom's own setting or
+ * attribute: its `offsetWidth` is the width the document gave it, its box is the
+ * width on screen, and the quotient is the scale of *this* page however the zoom
+ * got there (a transform on the sheet, a zoom on anything above it). The page's
+ * zoom paints the sheet larger and leaves its layout alone, which is what makes
+ * the two numbers differ at all. A box that has not been laid out yet measures
+ * as 1, so a caller can divide unconditionally.
+ */
+function pageScale(element: HTMLElement): number {
+  return zoomFactor(element.getBoundingClientRect().width, element.offsetWidth)
+}
 
 /** Where the group can read and set a figure's alignment (see `image/index.ts`). */
 export interface AlignBridge {
@@ -171,13 +186,20 @@ export function imageNodeView(options: ImageNodeViewOptions) {
       if (pos === undefined) return
       const box = picture.getBoundingClientRect()
       if (box.width <= 0 || box.height <= 0) return
-      const column = columnWidth(view) || box.width
-      const start = { width: box.width, height: box.height }
+      // A zoomed page paints the picture larger than the document says it is,
+      // and the pointer travels in the same painted pixels. Everything the drag
+      // reads — the box it starts from, the pointer's travel, the column it is
+      // clamped to — is brought into the page's own pixels here, so `resizeImage`
+      // answers a number that is the document's `width` and not a screen
+      // measurement.
+      const scale = pageScale(picture)
+      const column = columnWidth(view) || box.width / scale
+      const start = { width: box.width / scale, height: box.height / scale }
       const origin = { x: event.clientX, y: event.clientY }
       // The width the drag has reached; the preview writes it to the `<img>` and
       // the commit writes it to the document, so what the reader lets go of is
       // exactly what is stored.
-      let size = { width: Math.round(box.width), height: Math.round(box.height) }
+      let size = { width: Math.round(start.width), height: Math.round(start.height) }
 
       chip.hidden = false
       chip.textContent = `${scaledPercent(size.width, column)}%`
@@ -189,8 +211,8 @@ export function imageNodeView(options: ImageNodeViewOptions) {
         size = resizeImage({
           start,
           corner,
-          dx: moveEvent.clientX - origin.x,
-          dy: moveEvent.clientY - origin.y,
+          dx: (moveEvent.clientX - origin.x) / scale,
+          dy: (moveEvent.clientY - origin.y) / scale,
           columnWidth: column
         })
         // The width alone is the preview: the picture's own ratio, kept by the

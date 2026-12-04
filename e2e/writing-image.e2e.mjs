@@ -475,3 +475,148 @@ test('截图：选中态与拖动中，浅色深色各一张', { timeout: 150_00
     throw error
   }
 })
+
+// --- the page's zoom --------------------------------------------------------
+//
+// `⌘+` / `⌘-` scale the page, and the group's numbers must survive it: a stored
+// width is a document unit, not a screen pixel. The bug these scenarios pin down
+// was a gesture that mixed the two — at 67% a +40px drag stored a width 118
+// smaller, and at 150% the same drag stored nothing, because the picture was
+// already clamped to a column it had silently exceeded.
+//
+// The zoom is applied here, directly, in the shape the reader's keys give it: a
+// `transform: scale()` on the sheet, whose box — and therefore whose layout — is
+// left as it is. The keys themselves are not pressed, because a paste currently
+// scrolls the page to its end (see `bringPictureIntoView`), and `data-zoom` is
+// not written: nothing under test reads it, the scale is measured from the box
+// the page paints.
+
+const ZOOMS = [0.67, 1, 1.5]
+
+/** Scales the sheet the way the reader's zoom does, and checks what it paints. */
+async function zoomPage(page, factor) {
+  await page.evaluate((value) => {
+    const sheet = document.querySelector('.we-sheet')
+    sheet.style.transformOrigin = '0 0'
+    sheet.style.transform = value === 1 ? '' : `scale(${value})`
+  }, factor)
+  await settle(page)
+  const painted = await page.evaluate(() => {
+    const sheet = document.querySelector('.we-sheet')
+    return sheet ? sheet.getBoundingClientRect().width / sheet.offsetWidth : 1
+  })
+  assert.ok(Math.abs(painted - factor) <= 0.01, `缩放 ${factor} 画出来是 ${painted}`)
+}
+
+/**
+ * Brings the picture back into the viewport.
+ *
+ * Pasted into the first paragraph, the picture lands above the viewport: the
+ * page scrolls to its own end (`scrollTop` 0 → its maximum), which a reader would
+ * notice and this gesture is not about. A reader scrolls back to the words they
+ * just placed; so does this.
+ */
+async function bringPictureIntoView(page) {
+  await page.locator('[data-landmark="we-image"] img').scrollIntoViewIfNeeded({ timeout: 5000 })
+  await settle(page)
+}
+
+/** The picture as the document has it and as the screen draws it. */
+async function pictureWidths(page) {
+  const [figure] = await figures(page)
+  const drawn = await page.evaluate(() => {
+    const picture = document.querySelector('[data-landmark="we-image"] img')
+    return picture ? picture.getBoundingClientRect().width : 0
+  })
+  return { stored: Number(figure.content[0].attrs.width), drawn }
+}
+
+test(
+  '图片：67% / 100% / 150% 缩放下拖角，存下的是文档单位，屏幕上是手指走的距离',
+  { timeout: 150_000 },
+  async (t) => {
+    const { app, page } = await boot(t, 'writing-image-zoom', { seed: seedText })
+    try {
+      await openManuscript(page)
+
+      // 1:1 first — the paste's own condition is the file drawn at its own width.
+      const first = await boxOf(page, '.we-prose > p')
+      await page.mouse.click(first.left + 6, first.top + 8)
+      await page.keyboard.press('End')
+      await pastePicture(page)
+      await bringPictureIntoView(page)
+
+      const centre = middle(await boxOf(page, '[data-landmark="we-image"] img'))
+      await page.mouse.click(centre.x, centre.y)
+      await settle(page)
+      // Narrower than a third of the column at every zoom below: the column
+      // shrinks with the page, and a picture held at `max-width` cannot be
+      // widened at all, so a wide one would hide the bug behind the clamp.
+      const corner = middle(await boxOf(page, '[data-landmark="we-image-handle"][data-corner="se"]'))
+      await page.mouse.move(corner.x, corner.y)
+      await page.mouse.down()
+      await page.mouse.move(corner.x - 280, corner.y, { steps: 10 })
+      await page.mouse.up()
+      await settle(page)
+      const small = await pictureWidths(page)
+      assert.ok(small.stored < NATURAL.width / 2, `起点的宽度没有缩小：${small.stored}`)
+
+      for (const zoom of ZOOMS) {
+        await zoomPage(page, zoom)
+        await bringPictureIntoView(page)
+
+        // The picture is pressed again after the scale changed, as a reader would
+        // after pressing ⌘+: it is also what re-places the strip.
+        const at = await boxOf(page, '[data-landmark="we-image"] img')
+        await page.mouse.click(at.left + at.width / 2, at.top + at.height * 0.7)
+        await settle(page)
+        assert.equal((await selectionState(page)).strip, true, `${zoom}：选中图片后没有浮条`)
+
+        // The strip straddles the picture's top edge, centred on it — at every
+        // zoom, because a fixed surface on the body is placed in screen pixels;
+        // inside the zoomed page it would be drawn at the zoom's factor of its
+        // own placement, off the picture and the wrong size.
+        const strip = await boxOf(page, '.we-image-bar')
+        const picture = await boxOf(page, '[data-landmark="we-image"] img')
+        assert.ok(
+          Math.abs(strip.left + strip.width / 2 - (picture.left + picture.width / 2)) <= 2,
+          `${zoom}：浮条没有对准图片（浮条中心 ${strip.left + strip.width / 2}，图片中心 ${picture.left + picture.width / 2}）`
+        )
+        assert.ok(
+          Math.abs(strip.top + strip.height / 2 - picture.top) <= 2,
+          `${zoom}：浮条的腰不在图片上沿（${strip.top + strip.height / 2} vs ${picture.top}）`
+        )
+
+        // The corner dragged 40 screen pixels to the right.
+        const before = await pictureWidths(page)
+        const handle = middle(
+          await boxOf(page, '[data-landmark="we-image-handle"][data-corner="se"]')
+        )
+        await page.mouse.move(handle.x, handle.y)
+        await page.mouse.down()
+        await page.mouse.move(handle.x + 40, handle.y, { steps: 8 })
+        await page.mouse.up()
+        await settle(page)
+        const after = await pictureWidths(page)
+
+        const expected = 40 / zoom
+        assert.ok(
+          Math.abs(after.stored - before.stored - expected) <= expected * 0.03,
+          `${zoom}：存下的宽度应变化 ${expected.toFixed(1)}，实际 ${after.stored - before.stored}`
+        )
+        assert.ok(
+          Math.abs(after.drawn - before.drawn - 40) <= 3,
+          `${zoom}：屏幕上的宽度应变化 40，实际 ${(after.drawn - before.drawn).toFixed(1)}`
+        )
+
+        // One press, one undo: the next factor starts from the same picture.
+        await page.keyboard.press('Meta+z')
+        await settle(page)
+        assert.equal((await pictureWidths(page)).stored, before.stored, `${zoom}：撤销没有回到原点`)
+      }
+    } catch (error) {
+      console.log(await app.screenshot('writing-image-zoom-fail'))
+      throw error
+    }
+  }
+)

@@ -18,11 +18,18 @@ export const MIN_COLUMN_SHARE = 0.1
 export type Corner = 'nw' | 'ne' | 'sw' | 'se'
 
 export interface ResizeDrag {
-  /** The picture's size on screen when the drag began, in CSS pixels. */
+  /**
+   * The picture's size when the drag began, in the page's own CSS pixels.
+   *
+   * Not screen pixels: a zoomed page draws the same width larger, and mixing
+   * the two is what produced a drag that stored the wrong width (see
+   * `zoomFactor`). Everything in one `ResizeDrag` is in the same space — the one
+   * the document's `width` is written in.
+   */
   start: Size
   /** The corner the reader is holding. */
   corner: Corner
-  /** Pointer movement since the press, in CSS pixels. */
+  /** Pointer movement since the press, in the page's own CSS pixels. */
   dx: number
   dy: number
   /** The width of the text column: the largest a picture may become. */
@@ -64,6 +71,28 @@ export function resizeImage(drag: ResizeDrag): Size {
 export function scaledPercent(width: number, columnWidth: number): number {
   if (columnWidth <= 0) return 0
   return Math.max(1, Math.round((width / columnWidth) * 100))
+}
+
+/**
+ * The factor between layout pixels and the pixels on screen: a zoom on the page.
+ *
+ * The page's zoom (`⌘+` / `⌘-`) scales everything drawn, but not the
+ * numbers the document is written in: a stored `width`, an element's own
+ * `clientWidth` and the column stay in the page's CSS pixels, while
+ * `getBoundingClientRect()` and a pointer's `clientX` answer in screen pixels.
+ * The two spaces cannot be mixed — that is what made a +40px drag at 67% store
+ * a width 118 smaller, and the same drag at 150% store nothing at all, because
+ * the picture was already clamped to the column.
+ *
+ * Measured from the DOM, never from the zoom's own setting: a `100px` box drawn
+ * at 150px is a factor of 1.5, whether the page got there through the `zoom`
+ * property or through a `transform`. 1 when nothing is scaled, so every caller
+ * can divide by it unconditionally.
+ */
+export function zoomFactor(rectWidth: number, layoutWidth: number): number {
+  if (!(rectWidth > 0) || !(layoutWidth > 0)) return 1
+  const factor = rectWidth / layoutWidth
+  return Number.isFinite(factor) && factor > 0 ? factor : 1
 }
 
 /**
