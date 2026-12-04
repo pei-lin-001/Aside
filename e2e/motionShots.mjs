@@ -117,7 +117,8 @@ async function shoot(reducedMotion, suffix) {
 await mkdir(SHOTS, { recursive: true })
 const all = [...(await shoot(false, 'motion')), ...(await shoot(true, 'reduce'))]
 // A stable copy beside the run folder, so the paths in the report outlive the
-// next e2e run (which wipes /tmp/aside-e2e).
+// folder the app ran in: `pruneStale` takes those away by age (three hours),
+// and `shots` is the one folder it never removes wholesale.
 const keep = join(SHOTS, 'foundation')
 await mkdir(keep, { recursive: true })
 for (const path of all) await copyFile(path, join(keep, path.split('/').pop())).catch(() => undefined)

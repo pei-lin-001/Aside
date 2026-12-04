@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SESSION_SCHEMA } from '../src/shared/sessionSchema.ts'
@@ -55,10 +55,123 @@ export async function writePdf(dir, name, text) {
   return path
 }
 
-/** A fresh root for one app run, under /tmp/aside-e2e so a failed run leaves its files. */
+/** One sweep per process: the first `tempRoot` is where a run begins. */
+let pruned = false
+
+/** How long one run's folder may sit before a later run takes it away. */
+export const PRUNE_MAX_AGE_MS = 3 * 3600_000
+/** How long an `out-e2e-*` build may sit before a later run takes it away. */
+export const PRUNE_OUT_MAX_AGE_MS = 24 * 3600_000
+/** Screenshots are the one thing kept around for a person; a day is enough. */
+const SHOTS_MAX_AGE_MS = 24 * 3600_000
+
+/**
+ * A fresh root for one app run, under /tmp/aside-e2e so a failed run leaves its files.
+ *
+ * The first one in a process is also where the folder gets swept (see
+ * `pruneStale`): every way in — one e2e file, a shard, `e2e:serial`, a dbg
+ * session's `launchApp` — comes through here, so a run cleans up after the runs
+ * before it without anybody remembering to.
+ */
 export async function tempRoot(label = 'run') {
+  if (!pruned) {
+    pruned = true
+    // Never fails a scenario. A folder that cannot be removed is one another
+    // worker is using; `pruneStale` skips, and the run goes on.
+    await pruneStale().catch(() => undefined)
+  }
   await mkdir(E2E_DIR, { recursive: true })
   return mkdtemp(join(E2E_DIR, `${label}-`))
+}
+
+/** A path's mtime, or null when it is not there any more. */
+async function mtimeOf(path) {
+  try {
+    return (await stat(path)).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+/** Removes one path, recording it; never throws. */
+async function removeQuietly(path, removed) {
+  try {
+    await rm(path, { recursive: true, force: true })
+    removed.push(path)
+  } catch {
+    // Busy, already gone, a folder the owner is still writing in: skipping is
+    // the rule because this runs before a scenario and may not fail it.
+  }
+}
+
+/**
+ * Takes away what earlier runs left behind, by age.
+ *
+ * Two numbers grew without bound on this machine: `/tmp/aside-e2e` (a folder per
+ * launch, 33GB and 34k folders on 2026-12-04) and the repository's own
+ * `out-e2e-*` builds (18 × 31MB). Every one of them was created and nobody was
+ * ever going to delete it afterwards.
+ *
+ * Age, not completion: a scenario may restart the app and come back to the
+ * folder its first launch made (it is the userData it seeded), so removing a run's
+ * folder when its file finishes would break those. Age also keeps this from ever
+ * touching what another worker is running right now — a folder in use has just
+ * been written to — and it does not depend on any test passing.
+ *
+ * `shots` is skipped: screenshots are evidence a person reads afterwards, and
+ * only what is a day old inside it goes.
+ *
+ * `now` is a parameter so the rule can be tested without waiting.
+ */
+export async function pruneStale({
+  dir = E2E_DIR,
+  repoRoot = join(import.meta.dirname, '..'),
+  maxAgeMs = PRUNE_MAX_AGE_MS,
+  outMaxAgeMs = PRUNE_OUT_MAX_AGE_MS,
+  now = Date.now()
+} = {}) {
+  const removed = []
+  const olderThan = (mtime, age) => typeof mtime === 'number' && now - mtime > age
+
+  // Run folders. A missing `dir` is a first run, not an error.
+  let names = []
+  try {
+    names = await readdir(dir)
+  } catch {
+    names = []
+  }
+  for (const name of names) {
+    if (name === 'shots') continue
+    const path = join(dir, name)
+    if (olderThan(await mtimeOf(path), maxAgeMs)) await removeQuietly(path, removed)
+  }
+
+  // The screenshots folder itself stays; a day-old entry inside it does not.
+  let shots = []
+  try {
+    shots = await readdir(join(dir, 'shots'))
+  } catch {
+    shots = []
+  }
+  for (const name of shots) {
+    const path = join(dir, 'shots', name)
+    if (olderThan(await mtimeOf(path), SHOTS_MAX_AGE_MS)) await removeQuietly(path, removed)
+  }
+
+  // Builds beside the repository. Only the names this project builds to.
+  let entries = []
+  try {
+    entries = await readdir(repoRoot, { withFileTypes: true })
+  } catch {
+    entries = []
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^out-e2e(-.*)?$/.test(entry.name)) continue
+    const path = join(repoRoot, entry.name)
+    if (olderThan(await mtimeOf(path), outMaxAgeMs)) await removeQuietly(path, removed)
+  }
+
+  return { removed }
 }
 
 /**
