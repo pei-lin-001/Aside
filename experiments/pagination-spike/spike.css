@@ -1,0 +1,19 @@
+/* The spike's own additions: the page seam a break widget paints, and the pane
+   wide enough for a whole page so the layout matches the paper. */
+
+#app {
+  /* 21cm of paper: the same text column the exporter prints, so the break
+     positions here can be compared with the PDF's. */
+  width: min(840px, 100vw);
+}
+
+.pg-break {
+  display: block;
+  /* The page's printed margin, on both sides, so the gap runs the paper's full
+     width instead of stopping at the text column. */
+  margin-left: calc(-1 * var(--sheet-pad));
+  margin-right: calc(-1 * var(--sheet-pad));
+  width: auto;
+  pointer-events: none;
+  user-select: none;
+}
