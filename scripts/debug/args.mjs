@@ -21,7 +21,13 @@ const VALUE_FLAGS = new Set([
   'baseline',
   'since',
   'timeout',
-  'n'
+  'n',
+  // `dbg note` / `dbg usage`: the fault a sentence names, the command it is
+  // about, and which worker is asking. Values, not booleans — `--kind wrong`
+  // with `wrong` read as a positional would log a note about nothing.
+  'kind',
+  'cmd',
+  'who'
 ])
 
 /**

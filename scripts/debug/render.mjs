@@ -136,6 +136,68 @@ function snapshotMarkdown(snapshot) {
   return `${head}\n\n${landmarks}`
 }
 
+/**
+ * `dbg usage`: what the tool was asked to do, how it went, and what people said
+ * about it.
+ *
+ * Four tables rather than one, because the questions are different: a command's
+ * p95 is about the tool, a worker's failure count is about the situation that
+ * worker was in, and a note is the only place 「不顺手」 is written down at all.
+ * Empty sections say 「还没有」 instead of printing zero rows, so a quiet week and
+ * a broken reader do not look the same.
+ */
+export function usageMarkdown(data) {
+  const totals = data?.totals ?? { calls: 0, failed: 0, overBudget: 0, notes: 0 }
+  const lines = []
+  if (data?.since || data?.who) {
+    const scope = [
+      data.since ? `${data.since} 之后` : '',
+      data.who ? `只有 ${data.who}` : ''
+    ].filter(Boolean)
+    lines.push(`范围：${scope.join(' · ')}`, '')
+  }
+  lines.push(
+    `${totals.calls} 次调用，失败 ${totals.failed} 次，超预算 ${totals.overBudget} 次；备注 ${totals.notes} 条。`,
+    ''
+  )
+  if (!totals.calls) lines.push('还没有调用记录。')
+  else
+    lines.push(
+      table(
+        ['命令', '次数', '失败', '超预算', 'p50 ms', 'p95 ms'],
+        (data.byCmd ?? []).map((row) => [row.cmd, row.count, row.failed, row.overBudget, row.p50, row.p95])
+      )
+    )
+  if (data?.byWho?.length)
+    lines.push(
+      '',
+      '### 按人',
+      '',
+      table(['谁', '次数', '失败'], data.byWho.map((row) => [row.who, row.count, row.failed]))
+    )
+  lines.push('', `### 失败（最近 ${data?.failures?.length ?? 0} 条）`, '')
+  lines.push(
+    data?.failures?.length
+      ? table(
+          ['ts', '谁', '命令', '参数', '错误'],
+          data.failures.map((row) => [row.ts, row.who, row.cmd, row.args.join(' '), row.error ?? ''])
+        )
+      : '没有失败。'
+  )
+  for (const group of data?.notes ?? []) {
+    lines.push('', `### 备注 · ${group.kind}（${group.count}）`, '')
+    lines.push(
+      group.items.length
+        ? table(
+            ['ts', '谁', '备注', '命令'],
+            group.items.map((item) => [item.ts, item.who, item.note, item.cmd ?? ''])
+          )
+        : '没有。'
+    )
+  }
+  return lines.join('\n')
+}
+
 /** One line about a cell's data, for a table a person can scan. */
 function summarize(data) {
   if (!data) return ''
@@ -164,6 +226,7 @@ export function renderMarkdown({ command, data, auditEntries = null }) {
     const entries = auditEntries ?? [{ cell: '—', ok: true, data }]
     return auditMarkdown(entries)
   }
+  if (command === 'usage' && data?.totals) return usageMarkdown(data)
   if (data && Array.isArray(data.cells)) return matrixMarkdown(data)
   if (command === 'snapshot' && data?.landmarks) return snapshotMarkdown(data)
   if (command === 'events' && Array.isArray(data))

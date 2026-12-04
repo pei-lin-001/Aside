@@ -15,6 +15,13 @@
  *   pnpm dbg events [--since <ms>]
  *   pnpm dbg tour [--audit] [--baseline <dir>] [--out <dir>]
  *   pnpm dbg repeat <e2e 文件> -n N
+ *   pnpm dbg note <一句话> [--kind clumsy|wrong|missing] [--cmd <子命令>]
+ *   pnpm dbg usage [--since <ISO 或 2h/1d>] [--who <名字>] [--md]
+ *
+ * Every call leaves one line in `.test-runs/dbg-calls.jsonl` — who, what, how
+ * long, whether it failed or ran over budget — and `note` adds the sentence the
+ * numbers cannot carry. `usage` reads them back, because a tool that is asked to
+ * judge itself has to keep books (docs/testing.md §1.7).
  *
  * Every command prints JSON; `--md` prints the same answer as a table. The
  * command's own `ms` is in the reply, and `overBudget` marks the ones whose
@@ -45,6 +52,7 @@ import { renderMarkdown } from './render.mjs'
 import { ensureBuild, liveSessions, resolveSession, startSession, stopSession } from './session.mjs'
 import { runRepeat } from './repeat.mjs'
 import { runTour } from './tour.mjs'
+import { NOTE_KINDS, callerName, logCall, logNote, parseSince, readCalls, summarize } from './usage.mjs'
 
 const USAGE = `pnpm dbg <命令>
 
@@ -58,6 +66,8 @@ const USAGE = `pnpm dbg <命令>
   events [--since <ms>]
   tour [--audit] [--baseline <目录>] [--out <目录>]
   repeat <e2e 文件> -n N
+  note <一句话> [--kind clumsy|wrong|missing] [--cmd <子命令>]
+  usage [--since <ISO 或 2h/1d>] [--who <名字>] [--md]
 
 地方：conversation:<标题或 id>、library、paper:<标题>、manuscripts、
       manuscript:<标题或文件夹>、file:<路径>、notes:session|all、settings:<页签>
@@ -378,6 +388,22 @@ async function dispatch(argv) {
       const since = flags.since === undefined ? undefined : Number(flags.since)
       return runOne(meta, { cmd: 'events', ...(Number.isFinite(since) ? { since } : {}) })
     }
+    case 'note': {
+      // A sentence about the tool, not about the app: nothing is connected and no
+      // session is read, so it works in the middle of a failure too.
+      const note = positionals.join(' ').trim()
+      if (!note) throw new Error('note 需要一句话')
+      const kind = flags.kind === undefined ? 'clumsy' : String(flags.kind)
+      if (!NOTE_KINDS.includes(kind)) throw new Error(`--kind 只能是 ${NOTE_KINDS.join(' / ')}，收到 ${kind}`)
+      const about = flags.cmd === undefined ? undefined : String(flags.cmd)
+      logNote({ who: callerName(), note, kind, ...(about ? { cmd: about } : {}) })
+      return { data: '{"ok":true}', ms: 0, text: true }
+    }
+    case 'usage': {
+      const since = parseSince(flags.since)
+      const who = flags.who === undefined ? null : String(flags.who)
+      return { data: summarize(readCalls(), { since, who }), ms: 0 }
+    }
     case 'tour':
       return runTour(flags)
     case 'repeat':
@@ -394,9 +420,15 @@ function withCell(path, entry) {
   return dot < 0 ? `${path}${suffix}` : `${path.slice(0, dot)}${suffix}${path.slice(dot)}`
 }
 
+const argv = process.argv.slice(2)
 const started = Date.now()
+// What the log will say about this call; whichever branch ends it fills this in.
+const outcome = { ok: true, overBudget: false, error: undefined }
 try {
-  const result = await dispatch(process.argv.slice(2))
+  const result = await dispatch(argv)
+  outcome.ok = result.ok !== false
+  outcome.overBudget = result.overBudget === true
+  outcome.error = result.error
   if (result.text) {
     console.log(result.data)
   } else if (process.argv.includes('--md')) {
@@ -427,8 +459,26 @@ try {
   }
   if (result.ok === false || result.overBudget) process.exitCode = 1
 } catch (error) {
+  outcome.ok = false
+  outcome.error = error?.message ?? String(error)
   console.log(
-    JSON.stringify({ ok: false, error: error?.message ?? String(error), ms: Date.now() - started }, null, 2)
+    JSON.stringify({ ok: false, error: outcome.error, ms: Date.now() - started }, null, 2)
   )
   process.exitCode = 1
 }
+
+// The books are kept last and never in the answer's way: a failed write returns
+// false instead of throwing, so a full disk costs one line of history and not
+// this command's output or exit code.
+logCall({
+  who: callerName(),
+  // A bare `pnpm dbg` or a flag-first line printed the usage, so that is what it
+  // is called in the log; a flag is not a command.
+  cmd: argv[0] && !argv[0].startsWith('-') ? argv[0] : 'help',
+  args: argv.slice(1),
+  ok: outcome.ok,
+  exit: process.exitCode ?? 0,
+  ms: Date.now() - started,
+  overBudget: outcome.overBudget,
+  error: outcome.error
+})

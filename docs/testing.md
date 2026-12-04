@@ -106,6 +106,15 @@
 - **不能用来做**：拿它当正确性测试。慢但对的版本不算失败，快但错的版本必须失败。
 - **[现状]** 没有性能预算。已知的慢路径记在 [tradeoffs.md](tradeoffs.md)，升级时机也记在那里。
 
+### 1.7 调试工具的记账
+
+**[现状]** `pnpm dbg` 每次调用都往 `.test-runs/dbg-calls.jsonl` 写一行；`pnpm dbg note` 写一句话。
+
+| 用法 | 说明 |
+|---|---|
+| `pnpm -s dbg note "一句话" [--kind clumsy\|wrong\|missing] [--cmd <子命令>]` | 不连 app；记下不顺手 / 结果不对 / 想要但没有 |
+| `pnpm -s dbg usage [--since 2h] [--who <名字>] [--md]` | 按命令（次数、失败、超预算、p50 / p95）、按人、最近 30 条失败、按 kind 分组的备注 |
+
 ---
 
 ## 二、规则：先有场景
