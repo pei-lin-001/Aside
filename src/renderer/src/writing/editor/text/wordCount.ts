@@ -5,7 +5,8 @@
  * right-aligned with the sheet, so it never covers a line of prose. The number
  * is quiet — `--ink-3`, the smallest type rank — and reads `3,402 字`, or
  * `128 / 3,402 字` while text is selected, which is the pair Word and Pages
- * show.
+ * show. A selection that holds no words (a picture) falls back to the total:
+ * there is nothing to put in front of the slash (see `countLabel`).
  *
  * **Typing never pays for the count.** A keystroke only marks the number stale;
  * the walk over the whole document runs 300 ms after the hand stops, on a
@@ -20,7 +21,7 @@ import type { EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 
 import type { ExtensionContext } from '../extensions.ts'
-import { countRange, countWords } from './count.ts'
+import { countLabel, countRange, countWords } from './count.ts'
 
 /**
  * How long the hand has to be still before the whole document is counted.
@@ -31,11 +32,6 @@ import { countRange, countWords } from './count.ts'
  * number has settled before the eye gets there.
  */
 export const WORD_COUNT_DELAY_MS = 300
-
-/** Thousands, so a five-digit count is one glance instead of five digits. */
-function format(number: number): string {
-  return String(number).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-}
 
 export interface WordCount {
   element: HTMLElement
@@ -58,9 +54,7 @@ export function createWordCount(ctx: ExtensionContext): WordCount {
   function render(): void {
     if (!view) return
     const { from, to, empty } = view.state.selection
-    const text = empty
-      ? `${format(total)} 字`
-      : `${format(countRange(view.state.doc, from, to))} / ${format(total)} 字`
+    const text = countLabel(total, empty ? null : countRange(view.state.doc, from, to))
     if (element.textContent !== text) element.textContent = text
   }
 

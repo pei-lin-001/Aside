@@ -18,7 +18,12 @@ import { history, undo } from 'prosemirror-history'
 import { EditorState } from 'prosemirror-state'
 
 import { manuscriptSchema as schema } from '../src/shared/writing/schema/schema.ts'
-import { countRange, countText, countWords } from '../src/renderer/src/writing/editor/text/count.ts'
+import {
+  countLabel,
+  countRange,
+  countText,
+  countWords
+} from '../src/renderer/src/writing/editor/text/count.ts'
 import {
   findMatches,
   indexAtOrAfter,
@@ -191,6 +196,14 @@ test('字数：选区只数被选中的部分', () => {
   assert.equal(countRange(doc, start, start + 8), 2 + 1, 'two 汉字 and one Latin word')
   assert.equal(countRange(doc, start + 2, start + 9), 1)
   assert.equal(countRange(doc, start, start), 0)
+})
+
+test('字数：状态条的文字——没有可数选区的读总数', () => {
+  assert.equal(countLabel(3402), '3,402 字', 'a caret lost the total')
+  assert.equal(countLabel(3402, null), '3,402 字')
+  assert.equal(countLabel(3402, 128), '128 / 3,402 字')
+  // A picture is selected: nothing countable inside, so no fraction to read.
+  assert.equal(countLabel(3402, 0), '3,402 字', 'a selection of an image still read 0 / 3,402')
 })
 
 test('字数：全篇与纯函数一致（标题、正文、脚注一起数）', () => {

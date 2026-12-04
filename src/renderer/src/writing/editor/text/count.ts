@@ -70,3 +70,24 @@ export function countRange(doc: PMNode, from: number, to: number): number {
 export function countWords(doc: PMNode): number {
   return countRange(doc, 0, doc.content.size)
 }
+
+/** Thousands, so a five-digit count is one glance instead of five digits. */
+function format(number: number): string {
+  return String(number).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+}
+
+/**
+ * The label the status line shows: `N 字`, or `M / N 字` while a selection holds
+ * words.
+ *
+ * A selection with nothing countable — a picture, or a node selection around one
+ * — reads as the whole document. `0 / N` is a fraction the reader cannot act
+ * on: the number they came for is the total, and a zero in front of it only
+ * makes them check what they selected.
+ *
+ * `selected` is `null` for a caret; a count of `0` from a real selection means
+ * the same thing here.
+ */
+export function countLabel(total: number, selected: number | null = null): string {
+  return selected ? `${format(selected)} / ${format(total)} 字` : `${format(total)} 字`
+}
