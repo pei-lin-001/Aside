@@ -31,7 +31,16 @@ import type { Lang } from '../../../../shared/writing/schema/numbering.ts'
 import type { ExportInput } from '../types.ts'
 import { TEXT_WIDTH_CM, resolveLayout, type Layout, TYPST_FONTS, TYPST_MONO } from '../layout.ts'
 import { bibtex } from '../text/bibtex.ts'
-import { buildPlan, type Block, type Cell, type MarkSet, type Plan, type Run } from '../plan.ts'
+import {
+  buildPlan,
+  type Block,
+  type Cell,
+  type MarkSet,
+  type Plan,
+  type PlanAlign,
+  type PlanBlockAlign,
+  type Run
+} from '../plan.ts'
 import { translateMath } from './latexMath.ts'
 
 // ---------------------------------------------------------------------------
@@ -320,7 +329,7 @@ class TypstWriter {
   private block(block: Block): string {
     switch (block.kind) {
       case 'title':
-        return `#align(center)[#text(size: ${this.layout.titleSizePt}pt, weight: "bold")[${this.runs(block.runs)}]]`
+        return `#align(${block.align ?? 'center'})[#text(size: ${this.layout.titleSizePt}pt, weight: "bold")[${this.runs(block.runs)}]]`
       case 'heading': {
         const level = Math.min(Math.max(block.level, 1), 3)
         const marks = block.id ? ` <${label(block.id)}>` : ''
@@ -333,9 +342,10 @@ class TypstWriter {
         if (!block.numbered) {
           const restore = this.counterAfter(block)
           const head = `#heading(numbering: none, level: ${level})[${this.runs(block.runs)}]${marks}`
-          return restore ? `${head}\n${restore}` : head
+          const laid = this.alignText(block.align, restore ? `${head}\n${restore}` : head)
+          return laid
         }
-        return `${'='.repeat(level)} ${this.runs(block.runs)}${marks}`
+        return this.alignText(block.align, `${'='.repeat(level)} ${this.runs(block.runs)}${marks}`)
       }
       case 'toc':
         // Front matter starts a page of its own, as Word's TOC field does; the
@@ -345,6 +355,11 @@ class TypstWriter {
         return '#pagebreak(weak: true)\n#outline(depth: 3)'
       case 'paragraph':
         return this.paragraph(block)
+      case 'page_break':
+        // A hard break of its own; unlike the TOC's `weak` break it leaves a
+        // blank page if the author puts one at a page boundary, which is what
+        // "start a new page here" means.
+        return '#pagebreak()'
       case 'code':
         // A fenced block keeps the text literal, so a `#` or `$` in code cannot
         // become Typst markup.
@@ -362,8 +377,21 @@ class TypstWriter {
     }
   }
 
+  /**
+   * The author's alignment as a scoped set rule.
+   *
+   * `#set` inside a content block is scoped to that block, so an explicit left
+   * alignment on one paragraph does not leak to the next. A single newline
+   * after the rule is markup whitespace, not a paragraph break.
+   */
+  private alignText(align: PlanAlign | null, inner: string, defaultAlign: PlanAlign | null = null): string {
+    const chosen = align ?? defaultAlign
+    if (!chosen || chosen === 'justify') return inner
+    return `#align(${chosen})[${inner}]`
+  }
+
   private paragraph(block: Extract<Block, { kind: 'paragraph' }>): string {
-    if (block.style === 'quote') return `#quote[${this.runs(block.runs)}]`
+    if (block.style === 'quote') return this.alignText(block.align, `#quote[${this.runs(block.runs)}]`)
     if (block.style === 'list' && block.list) {
       const marker = block.list.ordered ? '+' : '-'
       const indent = '  '.repeat(block.list.level)
@@ -373,9 +401,16 @@ class TypstWriter {
         block.list.ordered && block.list.index === 1 && block.list.start !== 1
           ? `#set enum(start: ${block.list.start})\n${indent}`
           : ''
-      return `${start}${indent}${marker} ${this.runs(block.runs)}`
+      return this.alignText(block.align, `${start}${indent}${marker} ${this.runs(block.runs)}`)
     }
-    return this.runs(block.runs)
+    let body = this.runs(block.runs)
+    if (block.indentFirst !== null) {
+      // The length form indents the first line only; the layout's own rule
+      // applies the document default (2 characters) to the whole body.
+      body = `#set par(first-line-indent: ${block.indentFirst ? '2em' : '0em'})\n${body}`
+    }
+    if (block.indentLeft > 0) body = `#pad(left: ${block.indentLeft * 2}em)[${body}]`
+    return this.alignText(block.align, body)
   }
 
   /**
@@ -391,8 +426,15 @@ class TypstWriter {
     // same `$ … $` so it keeps the counter, the number and the label a
     // cross-reference points at. (A block with a label is not referenceable:
     // "cannot reference block".)
-    if (math.failed) return `$ #text(${literal(block.latex)}) $${suffix}`
-    return `$ ${math.source} $${suffix}`
+    const equation = math.failed
+      ? `$ #text(${literal(block.latex)}) $${suffix}`
+      : `$ ${math.source} $${suffix}`
+    return this.alignObject(block.align, equation)
+  }
+
+  /** Wraps a block object in its alignment; centred is Typst's own default. */
+  private alignObject(align: PlanBlockAlign, inner: string): string {
+    return align === 'center' ? inner : `#align(${align})[${inner}]`
   }
 
   private figure(block: Extract<Block, { kind: 'figure' }>): string {
@@ -406,7 +448,8 @@ class TypstWriter {
     const body = path
       ? `image(${literal(path)}, width: ${width})`
       : `block(fill: luma(244), inset: 1.2em, radius: 2pt)[${escapeText(image?.alt || '')}]`
-    return `#figure(\n  ${body},\n  caption: [${this.runs(block.caption)}],\n)${block.id ? ` <${label(block.id)}>` : ''}`
+    const figure = `#figure(\n  ${body},\n  caption: [${this.runs(block.caption)}],\n)${block.id ? ` <${label(block.id)}>` : ''}`
+    return this.alignObject(block.align, figure)
   }
 
   private table(block: Extract<Block, { kind: 'table' }>): string {
@@ -424,7 +467,8 @@ class TypstWriter {
       lines.push(`    table.header(\n      ${cells},\n    ),`)
     }
     for (const row of bodyRows) lines.push(`    ${row.map((cell) => this.cell(cell)).join(', ')},`)
-    return `#figure(\n  kind: table,\n  table(\n    columns: ${track},\n${lines.join('\n')}\n  ),\n  caption: [${this.runs(block.caption)}],\n)${block.id ? ` <${label(block.id)}>` : ''}`
+    const figure = `#figure(\n  kind: table,\n  table(\n    columns: ${track},\n${lines.join('\n')}\n  ),\n  caption: [${this.runs(block.caption)}],\n)${block.id ? ` <${label(block.id)}>` : ''}`
+    return this.alignObject(block.align, figure)
   }
 
   private cell(cell: Cell): string {
@@ -433,7 +477,10 @@ class TypstWriter {
     if (cell.rowspan > 1) parts.push(`rowspan: ${cell.rowspan}`)
     // Word's header cells are not shaded — they carry a bottom rule, which the
     // `sanxian` stroke already draws — so no fill here either.
-    const content = this.blocks(cell.blocks)
+    // A page break inside a table cell is valid in Word but not in Typst
+    // ("cannot be used inside a table"); a cell's own breaks are dropped with
+    // the pagination the manuscript does not have anyway.
+    const content = this.blocks(cell.blocks.filter((block) => block.kind !== 'page_break'))
     return parts.length ? `table.cell(${parts.join(', ')})[${content}]` : `[${content}]`
   }
 

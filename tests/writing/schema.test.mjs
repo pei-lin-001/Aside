@@ -29,6 +29,7 @@ test('every node and mark in the contract exists with the documented name', () =
     'list_item',
     'code_block',
     'math_display',
+    'page_break',
     'figure',
     'image',
     'figure_caption',

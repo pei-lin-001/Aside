@@ -135,7 +135,16 @@ class MarkdownWriter {
         // conversion, not of the file, so the list is written out.
         return block.entries.map((entry) => `${'  '.repeat(entry.level - 1)}- [${escapeMd(entry.text)}](#${mdId(entry.id)})`).join('\n')
       case 'paragraph':
+        // Markdown has no alignment or indent of its own. Pandoc's `custom-style`
+        // would carry them into Word only and print as literal text everywhere
+        // else, so they are left to the reader's stylesheet.
         return block.style === 'quote' ? `> ${this.runs(block.runs)}` : this.runs(block.runs)
+      case 'page_break':
+        // A comment is the only page break plain Markdown keeps: Pandoc drops
+        // HTML comments from every output, while `\newpage` would print as text
+        // in Word and `---` would draw a rule. The blank line around it is the
+        // break, as close as the format gets.
+        return '<!-- page break -->'
       case 'code':
         return ['```' + block.lang, block.text, '```'].join('\n')
       case 'equation':

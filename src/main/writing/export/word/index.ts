@@ -55,7 +55,19 @@ import {
 } from 'docx'
 import { anchorName } from '../../../../shared/writing/citations/index.ts'
 import { equationNumber } from '../../../../shared/writing/schema/numbering.ts'
-import { buildPlan, runsText, type Block, type Cell, type MarkSet, type Plan, type Run, type Suggestion, type TocEntry } from '../plan.ts'
+import {
+  buildPlan,
+  runsText,
+  type Block,
+  type Cell,
+  type MarkSet,
+  type Plan,
+  type PlanAlign,
+  type PlanBlockAlign,
+  type Run,
+  type Suggestion,
+  type TocEntry
+} from '../plan.ts'
 import type { ExportInput, ExportOutput, Exporter } from '../types.ts'
 import { fitImage, loadImage } from './assets.ts'
 import { latexToOmml } from './omml.ts'
@@ -210,6 +222,37 @@ const HEADER_CELL_BORDERS: ITableCellBorders = {
 /** Hanging-indent tab stop of the bibliography: matches its 0.74 cm indent. */
 const BIBLIOGRAPHY_TAB = Math.round(0.74 * TWIP_PER_CM)
 
+/**
+ * The author's alignment, or `undefined` for "the style decides".
+ *
+ * A null paragraph alignment is not left-aligned: the body style justifies
+ * Chinese text, and `AlignmentType.LEFT` would ragged-right it instead. Only an
+ * explicit choice becomes a `w:jc`.
+ */
+const WORD_ALIGN: Record<PlanAlign, (typeof AlignmentType)[keyof typeof AlignmentType]> = {
+  left: AlignmentType.LEFT,
+  center: AlignmentType.CENTER,
+  right: AlignmentType.RIGHT,
+  justify: AlignmentType.JUSTIFIED
+}
+
+function alignmentOf(align: PlanAlign | null) {
+  return align ? WORD_ALIGN[align] : undefined
+}
+
+function objectAlignment(align: PlanBlockAlign) {
+  return WORD_ALIGN[align]
+}
+
+/** The paragraph indents an author set, in Word's hundredths of a character. */
+function indentOf(block: { indentFirst: boolean | null; indentLeft: number }): { firstLineChars?: number; firstLine?: number; left?: number } | undefined {
+  const first = block.indentFirst === true ? { firstLineChars: 200 } : block.indentFirst === false ? { firstLine: 0 } : {}
+  // docx has no `w:leftChars`; `w:left` is in twips. One unit is two hanzi of
+  // 12 pt, which is 24 pt = 480 twips — the same width `leftChars="200"` names.
+  const left = block.indentLeft > 0 ? { left: block.indentLeft * 480 } : {}
+  return block.indentFirst === null && !block.indentLeft ? undefined : { ...first, ...left }
+}
+
 // ---------------------------------------------------------------------------
 // Numbering
 // ---------------------------------------------------------------------------
@@ -334,7 +377,11 @@ class WordWriter {
   private block(block: Block): BlockChild[] {
     switch (block.kind) {
       case 'title':
-        return [new Paragraph({ style: 'Title', children: this.runs(block.runs) })]
+        return [new Paragraph({ style: 'Title', alignment: alignmentOf(block.align), children: this.runs(block.runs) })]
+      case 'page_break':
+        // The break is a paragraph of its own with one page break run: the next
+        // block starts the new page, and the paragraph itself adds no line.
+        return [new Paragraph({ children: [new PageBreak()] })]
       case 'heading':
         return [this.heading(block)]
       case 'paragraph':
@@ -377,7 +424,7 @@ class WordWriter {
         children.unshift(new Bookmark({ id: anchorName(block.id), children: [] }))
       }
     }
-    return new Paragraph({ style: `Heading${level}`, children })
+    return new Paragraph({ style: `Heading${level}`, alignment: alignmentOf(block.align), children })
   }
 
   private paragraph(block: ParagraphBlock): Paragraph {
@@ -391,7 +438,11 @@ class WordWriter {
         children: this.runs(block.runs)
       })
     }
-    return new Paragraph({ children: this.runs(block.runs) })
+    return new Paragraph({
+      alignment: alignmentOf(block.align),
+      indent: indentOf(block),
+      children: this.runs(block.runs)
+    })
   }
 
   private definitionFor(list: NonNullable<ParagraphBlock['list']>): string {
@@ -437,7 +488,7 @@ class WordWriter {
         })
         out.push(
           new Paragraph({
-            alignment: AlignmentType.CENTER,
+            alignment: objectAlignment(block.align),
             // The picture and its caption are one object; don't split them.
             keepNext: true,
             children: [
@@ -454,7 +505,7 @@ class WordWriter {
         this.missingImages.push(image.src)
         out.push(
           new Paragraph({
-            alignment: AlignmentType.CENTER,
+            alignment: objectAlignment(block.align),
             children: [new TextRun({ text: image.alt || image.src, italics: true })]
           })
         )
@@ -507,6 +558,7 @@ class WordWriter {
       }),
       new Table({
         rows,
+        alignment: objectAlignment(block.align),
         width: { size: TEXT_WIDTH, type: WidthType.DXA },
         columnWidths: widths,
         layout: TableLayoutType.FIXED,

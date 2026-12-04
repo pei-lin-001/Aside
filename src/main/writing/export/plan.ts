@@ -96,8 +96,47 @@ export interface Cell {
   blocks: Block[]
 }
 
+/** Text alignment, as the source file's attributes spell it. */
+export type PlanAlign = 'justify' | 'left' | 'center' | 'right'
+/** The alignment an object block can carry; `justify` is meaningless for one. */
+export type PlanBlockAlign = 'center' | 'left' | 'right'
+
+/**
+ * What an author chose for one block, or the layout's defaults.
+ *
+ * `align: null` on a paragraph is "follow the export layout" (justified Chinese
+ * body), `indentFirst: null` is the layout's 2-character first line, and
+ * `indentLeft` counts units of two hanzi. Objects are centred when they say
+ * nothing.
+ */
+export interface BlockLayout {
+  align: PlanAlign | null
+  indentFirst: boolean | null
+  indentLeft: number
+}
+
+const LAYOUT_DEFAULT: BlockLayout = { align: null, indentFirst: null, indentLeft: 0 }
+
+/** Reads the schema's layout attributes, clamping what a hand-edited file can hold. */
+function readLayout(node: PMNode): BlockLayout {
+  const align = node.attrs.align
+  const indentFirst = node.attrs.indentFirst
+  return {
+    align:
+      align === 'justify' || align === 'left' || align === 'center' || align === 'right' ? align : null,
+    indentFirst: indentFirst === true ? true : indentFirst === false ? false : null,
+    indentLeft: Math.min(4, Math.max(0, Math.round(Number(node.attrs.indentLeft) || 0)))
+  }
+}
+
+function readBlockAlign(node: PMNode): PlanBlockAlign {
+  const align = node.attrs.align
+  return align === 'left' || align === 'right' ? align : 'center'
+}
+
 export type Block =
-  | { kind: 'title'; runs: Run[] }
+  | { kind: 'title'; runs: Run[]; align: PlanAlign | null }
+  | { kind: 'page_break' }
   | {
       kind: 'heading'
       level: number
@@ -107,6 +146,7 @@ export type Block =
       /** False when the author switched 编号 off for this heading. */
       numbered: boolean
       runs: Run[]
+      align: PlanAlign | null
     }
   | {
       kind: 'toc'
@@ -118,6 +158,9 @@ export type Block =
       runs: Run[]
       /** `quote` and `code` are the two paragraph styles the plan allows. */
       style: 'body' | 'quote' | 'list'
+      align: PlanAlign | null
+      indentFirst: boolean | null
+      indentLeft: number
       list?: {
         ordered: boolean
         level: number
@@ -129,7 +172,7 @@ export type Block =
       }
     }
   | { kind: 'code'; text: string; lang: string }
-  | { kind: 'figure'; id: string; number: string; label: string; image: ImageRef | null; caption: Run[] }
+  | { kind: 'figure'; id: string; number: string; label: string; image: ImageRef | null; caption: Run[]; align: PlanBlockAlign }
   | {
       kind: 'table'
       id: string
@@ -139,8 +182,9 @@ export type Block =
       grid: number[]
       rows: Cell[][]
       headerRows: number
+      align: PlanBlockAlign
     }
-  | { kind: 'equation'; id: string; number: string; latex: string }
+  | { kind: 'equation'; id: string; number: string; latex: string; align: PlanBlockAlign }
   | { kind: 'bibliography'; entries: Array<{ id: string; label: string; text: string }> }
 
 export interface Plan {
@@ -232,7 +276,7 @@ class PlanBuilder {
   block(node: PMNode, tocEntries: TocEntry[] = []): Block[] {
     switch (node.type.name) {
       case 'title':
-        return [{ kind: 'title', runs: this.inline(node) }]
+        return [{ kind: 'title', runs: this.inline(node), align: readLayout(node).align }]
       case 'toc':
         return [{ kind: 'toc', entries: tocEntries }]
       case 'heading': {
@@ -244,15 +288,22 @@ class PlanBuilder {
             id: String(node.attrs.id ?? ''),
             number: object?.number ?? '',
             numbered: node.attrs.numbered !== false,
-            runs: this.inline(node)
+            runs: this.inline(node),
+            align: readLayout(node).align
           }
         ]
       }
-      case 'paragraph':
-        return [{ kind: 'paragraph', runs: this.inline(node), style: 'body' }]
+      case 'paragraph': {
+        const layout = readLayout(node)
+        return [{ kind: 'paragraph', runs: this.inline(node), style: 'body', ...layout }]
+      }
+      case 'page_break':
+        return [{ kind: 'page_break' }]
       case 'blockquote': {
         const out: Block[] = []
-        node.forEach((child) => out.push({ kind: 'paragraph', runs: this.inline(child), style: 'quote' }))
+        node.forEach((child) =>
+          out.push({ kind: 'paragraph', runs: this.inline(child), style: 'quote', ...LAYOUT_DEFAULT })
+        )
         return out
       }
       case 'bullet_list':
@@ -282,7 +333,8 @@ class PlanBuilder {
             number: object?.number ?? '?',
             label: kindLabel('figure', this.init.lang),
             image,
-            caption
+            caption,
+            align: readBlockAlign(node)
           }
         ]
       }
@@ -294,7 +346,12 @@ class PlanBuilder {
         node.forEach((child) => {
           if (child.type.name === 'table_caption') caption = this.inline(child)
           if (child.type.name === 'table') {
-            grid = (child.attrs.grid as number[] | null) ?? deriveGrid(child)
+            // A stored grid wins (the table worker writes one when a column is
+            // dragged); otherwise the cells' own widths, then an even split.
+            grid =
+              (child.attrs.grid as number[] | null) ??
+              gridFromColwidths(child) ??
+              deriveGrid(child)
             rows = []
             child.forEach((row) => {
               const cells: Cell[] = []
@@ -325,7 +382,8 @@ class PlanBuilder {
             caption,
             grid,
             rows,
-            headerRows
+            headerRows,
+            align: readBlockAlign(node)
           }
         ]
       }
@@ -336,12 +394,15 @@ class PlanBuilder {
             kind: 'equation',
             id: String(node.attrs.id ?? ''),
             number: object?.number ?? '?',
-            latex: String(node.attrs.latex ?? '')
+            latex: String(node.attrs.latex ?? ''),
+            align: readBlockAlign(node)
           }
         ]
       }
       default:
-        return node.isTextblock ? [{ kind: 'paragraph', runs: this.inline(node), style: 'body' }] : []
+        return node.isTextblock
+          ? [{ kind: 'paragraph', runs: this.inline(node), style: 'body', ...readLayout(node) }]
+          : []
     }
   }
 
@@ -372,7 +433,12 @@ class PlanBuilder {
             kind: 'paragraph',
             runs: this.inline(child),
             style: 'list',
-            list: { ordered, level, index, start, listId }
+            list: { ordered, level, index, start, listId },
+            // A list item's indents are the list's own; the block's attributes
+            // would fight the numbering. Alignment still follows the author.
+            align: readLayout(child).align,
+            indentFirst: null,
+            indentLeft: 0
           })
           first = false
           return
@@ -571,22 +637,67 @@ function isSuperscriptStyle(marker: string): boolean {
 }
 
 function deriveGrid(table: PMNode): number[] {
-  const occupied: boolean[] = []
+  // `rowsLeft[c]` is how many rows below the current one column `c` is still
+  // occupied by a cell whose rowspan started above. It is rebuilt per row: a
+  // column released at the end of one row must be free again at the next, or a
+  // 5-row, 4-column table ends up with 16 grid columns and four cells per row —
+  // which is the shape Word repairs or drops on open (audit item 18).
+  let rowsLeft: number[] = []
   let columns = 0
-  table.forEach((row, _offset, rowIndex) => {
+  table.forEach((row) => {
     let column = 0
+    const next: number[] = []
     row.forEach((cell) => {
       const colspan = Math.max(1, Number(cell.attrs.colspan) || 1)
       const rowspan = Math.max(1, Number(cell.attrs.rowspan) || 1)
-      while (occupied[column]) column += 1
-      for (let dr = 0; dr < rowspan; dr += 1) {
-        if (rowIndex + dr > 0) occupied[column] = true
+      while ((rowsLeft[column] ?? 0) > 0) {
+        next[column] = rowsLeft[column] - 1
+        column += 1
+      }
+      for (let span = 0; span < colspan; span += 1) {
+        next[column + span] = Math.max(next[column + span] ?? 0, rowspan - 1)
+        rowsLeft[column + span] = 0
       }
       column += colspan
       columns = Math.max(columns, column)
     })
+    // Columns a cell above still covers, past the last cell of this row.
+    for (let c = 0; c < rowsLeft.length; c += 1)
+      if ((rowsLeft[c] ?? 0) > 0 && next[c] === undefined) next[c] = rowsLeft[c] - 1
+    rowsLeft = next
   })
-  return Array.from({ length: columns }, () => Math.floor(9350 / columns))
+  return Array.from({ length: columns }, () => Math.floor(9350 / Math.max(1, columns)))
+}
+
+/**
+ * The column widths the table worker stored on its cells, in CSS pixels.
+ *
+ * prosemirror-tables writes a dragged width as `colwidth` on every cell of that
+ * column (a merged cell holds one entry per column it spans). The first row
+ * describes every column, so it is the one read; a table where any cell in it
+ * lacks a width has no usable grid and the caller falls back to an even split.
+ */
+function gridFromColwidths(table: PMNode): number[] | null {
+  const widths: number[] = []
+  let first = true
+  let complete = true
+  table.forEach((row) => {
+    if (!first) return
+    first = false
+    row.forEach((cell) => {
+      const list = cell.attrs.colwidth
+      if (!Array.isArray(list) || !list.length) {
+        complete = false
+        return
+      }
+      for (const value of list) {
+        const width = Number(value)
+        if (!Number.isFinite(width) || width <= 0) complete = false
+        else widths.push(width)
+      }
+    })
+  })
+  return complete && widths.length ? widths : null
 }
 
 // ---------------------------------------------------------------------------
@@ -631,7 +742,8 @@ function insertBibliography(
     // one the author writes for themselves: numbering it would print 6 参考文献
     // in a document whose author switched numbering off by hand.
     numbered: false,
-    runs: [{ kind: 'text', text: lang === 'en' ? 'References' : '参考文献', marks: {} }]
+    runs: [{ kind: 'text', text: lang === 'en' ? 'References' : '参考文献', marks: {} }],
+    align: null
   }
   return [...blocks, heading, marker]
 }

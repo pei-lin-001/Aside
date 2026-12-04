@@ -4,8 +4,13 @@
  *
  * Rules that the rest of the spike depends on:
  *
- * 1. The document stores *what a thing is*, never *what it looks like*.
- *    No font, size, colour, indent or line-break attributes exist.
+ * 1. The document stores *what a thing is*, never *what it looks like*. There
+ *    is no font, size, colour or line-height attribute. The one exception is
+ *    paragraph layout — alignment, first-line and left indent — and the
+ *    alignment of a picture, table or display equation. Those are the reader's
+ *    decisions a style cannot infer; they carry no font or colour, and each
+ *    one defaults to the export layout, so an untouched document still reads
+ *    as "Chinese body copy, justified, 2-character first-line indent".
  * 2. Numbers are never stored. Figure, table, equation, heading and footnote
  *    numbers are derived from document order by `numbering.ts`. That is what
  *    makes "the number follows insertions and deletions" true everywhere:
@@ -21,10 +26,120 @@
  * This module must stay free of Electron, DOM and Node APIs: the renderer,
  * the main process and the tests all import it.
  */
-import { Schema, type DOMOutputSpec, type Node as PMNode, type NodeSpec, type MarkSpec } from 'prosemirror-model'
+import {
+  Schema,
+  type DOMOutputSpec,
+  type Node as PMNode,
+  type NodeSpec,
+  type MarkSpec
+} from 'prosemirror-model'
 
 /** Opaque id for anything a `cross_ref` can point at. */
 export type ObjectId = string
+
+/** Text alignment of a paragraph, heading or title. null follows the layout. */
+export type ParaAlign = 'justify' | 'left' | 'center' | 'right'
+
+/** Alignment of a block object (figure, table, display equation). */
+export type BlockAlign = 'center' | 'left' | 'right'
+
+const PARA_ALIGNS = new Set<string>(['justify', 'left', 'center', 'right'])
+const BLOCK_ALIGNS = new Set<string>(['center', 'left', 'right'])
+
+const paraAlignOf = (value: unknown): ParaAlign | null =>
+  typeof value === 'string' && PARA_ALIGNS.has(value) ? (value as ParaAlign) : null
+
+const blockAlignOf = (value: unknown): BlockAlign =>
+  typeof value === 'string' && BLOCK_ALIGNS.has(value) ? (value as BlockAlign) : 'center'
+
+/**
+ * The inline style a paragraph-like block carries. Nothing is written when the
+ * attribute is null, so a document that never used these commands parses back
+ * to exactly the same JSON it was loaded from.
+ *
+ * `padding-left: N*2em` rather than a pixel value: "one indent step is two
+ * hanzi" is the only unit the interface offers, and em keeps it true at any
+ * reader font size.
+ */
+function textBlockStyle(attrs: Record<string, unknown>): Record<string, string> {
+  const style: Record<string, string> = {}
+  const align = paraAlignOf(attrs.align)
+  if (align) style['text-align'] = align
+  if (attrs.indentFirst === true) style['text-indent'] = '2em'
+  else if (attrs.indentFirst === false) style['text-indent'] = '0'
+  const left = Math.min(4, Math.max(0, Math.round(Number(attrs.indentLeft) || 0)))
+  if (left > 0) style['padding-left'] = `${left * 2}em`
+  return style
+}
+
+/** The inline style a block object carries: only its alignment. */
+function blockStyle(attrs: Record<string, unknown>): Record<string, string> {
+  return { 'text-align': blockAlignOf(attrs.align) }
+}
+
+/** The style attribute a toDOM spec should carry, or nothing when it is empty. */
+function styleAttr(style: Record<string, string>): Record<string, string> {
+  const text = Object.entries(style)
+    .map(([property, value]) => `${property}: ${value}`)
+    .join('; ')
+  return text ? { style: text } : {}
+}
+
+/** The raw `style` text of a pasted element, for reading back what it says. */
+function styleText(dom: HTMLElement): string {
+  return (dom.getAttribute('style') ?? '').toLowerCase()
+}
+
+/** Alignment and indents read back from an element's inline style. */
+function readTextBlockAttrs(dom: HTMLElement): {
+  align: ParaAlign | null
+  indentFirst: boolean | null
+  indentLeft: number
+} {
+  const style = styleText(dom)
+  const align = /text-align\s*:\s*(justify|left|center|right)/.exec(style)?.[1] as ParaAlign | undefined
+  let indentFirst: boolean | null = null
+  const indent = /text-indent\s*:\s*([\d.]+)(em|px)?/.exec(style)
+  if (indent) {
+    const value = Number(indent[1])
+    const em = indent[2] === 'px' ? value / 16 : value
+    indentFirst = em > 0.25
+  }
+  let indentLeft = 0
+  const left = /padding-left\s*:\s*([\d.]+)(em|px)/.exec(style)
+  if (left) {
+    const value = Number(left[1])
+    const em = left[2] === 'px' ? value / 16 : value
+    indentLeft = Math.min(4, Math.max(0, Math.round(em / 2)))
+  }
+  return { align: align ?? null, indentFirst, indentLeft }
+}
+
+/** Alignment read back from a block object's inline style. */
+function readBlockAttrs(dom: HTMLElement): { align: BlockAlign } {
+  const style = styleText(dom)
+  const align = /text-align\s*:\s*(left|center|right)/.exec(style)?.[1] as BlockAlign | undefined
+  return { align: align ?? 'center' }
+}
+
+/**
+ * Whether a pasted element is a page break: the marker this schema writes, a
+ * `page-break-before/after: always` style, or the `<br>` a word processor uses
+ * for the same thing. A styled element with content is not one — the words win.
+ */
+function isPageBreak(dom: HTMLElement): boolean {
+  if (dom.hasAttribute('data-page-break')) return true
+  if ((dom.textContent ?? '').trim()) return false
+  return /page-break-(before|after)\s*:\s*always/.test(styleText(dom))
+}
+
+const textBlockAttrs = {
+  align: { default: null },
+  indentFirst: { default: null },
+  indentLeft: { default: 0 }
+}
+
+const blockAttrs = { align: { default: 'center' } }
 
 export function newId(prefix = 'o'): ObjectId {
   const rand = globalThis.crypto?.randomUUID?.().replace(/-/g, '').slice(0, 10) ?? Math.random().toString(36).slice(2, 12)
@@ -56,8 +171,18 @@ const nodes: Record<string, NodeSpec> = {
     content: 'inline*',
     group: 'block',
     defining: true,
-    parseDOM: [{ tag: 'h1.manuscript-title' }],
-    toDOM: (): DOMOutputSpec => ['h1', { class: 'manuscript-title' }, 0]
+    attrs: { align: { default: null } },
+    parseDOM: [
+      {
+        tag: 'h1.manuscript-title',
+        getAttrs: (dom) => ({ align: readTextBlockAttrs(dom as HTMLElement).align })
+      }
+    ],
+    toDOM: (node): DOMOutputSpec => [
+      'h1',
+      { class: 'manuscript-title', ...styleAttr(textBlockStyle(node.attrs)) },
+      0
+    ]
   },
 
   /**
@@ -71,23 +196,41 @@ const nodes: Record<string, NodeSpec> = {
    * written before this attribute existed leaves it at the default, true.
    */
   heading: {
-    attrs: { level: { default: 2 }, id: { default: null }, numbered: { default: true } },
+    attrs: {
+      level: { default: 2 },
+      id: { default: null },
+      numbered: { default: true },
+      align: { default: null }
+    },
     content: 'inline*',
     group: 'block',
     defining: true,
-    parseDOM: [1, 2, 3].map((level) => ({ tag: `h${level + 1}`, attrs: { level } })),
+    parseDOM: [1, 2, 3].map((level) => ({
+      tag: `h${level + 1}`,
+      getAttrs: (dom) => ({ level, align: readTextBlockAttrs(dom as HTMLElement).align })
+    })),
     toDOM: (node): DOMOutputSpec => [
       `h${node.attrs.level + 1}`,
-      { 'data-level': node.attrs.level, 'data-numbered': node.attrs.numbered === false ? 'false' : 'true' },
+      {
+        'data-level': node.attrs.level,
+        'data-numbered': node.attrs.numbered === false ? 'false' : 'true',
+        ...styleAttr(textBlockStyle(node.attrs))
+      },
       0
     ]
   },
 
+  /**
+   * A body paragraph. Alignment and indents are the three decisions a style
+   * cannot make for the reader; null means "follow the export layout" (Chinese
+   * body copy is justified with a 2-character first-line indent).
+   */
   paragraph: {
     content: 'inline*',
     group: 'block',
-    parseDOM: [{ tag: 'p' }],
-    toDOM: (): DOMOutputSpec => ['p', 0]
+    attrs: textBlockAttrs,
+    parseDOM: [{ tag: 'p', getAttrs: (dom) => readTextBlockAttrs(dom as HTMLElement) }],
+    toDOM: (node): DOMOutputSpec => ['p', styleAttr(textBlockStyle(node.attrs)), 0]
   },
 
   blockquote: {
@@ -165,10 +308,43 @@ const nodes: Record<string, NodeSpec> = {
     draggable: true,
     selectable: true,
     group: 'block',
-    attrs: { id: { default: null }, latex: { default: '' } },
-    parseDOM: [{ tag: 'div[data-math-display]', getAttrs: (dom) => ({ latex: (dom as HTMLElement).getAttribute('data-latex') ?? '' }) }],
-    toDOM: (node): DOMOutputSpec => ['div', { 'data-math-display': '', 'data-latex': node.attrs.latex }, 0],
+    attrs: { id: { default: null }, latex: { default: '' }, ...blockAttrs },
+    parseDOM: [
+      {
+        tag: 'div[data-math-display]',
+        getAttrs: (dom) => ({ latex: (dom as HTMLElement).getAttribute('data-latex') ?? '', ...readBlockAttrs(dom as HTMLElement) })
+      }
+    ],
+    toDOM: (node): DOMOutputSpec => [
+      'div',
+      { 'data-math-display': '', 'data-latex': node.attrs.latex, ...styleAttr(blockStyle(node.attrs)) },
+      0
+    ],
     leafText: (node) => `$${node.attrs.latex}$`
+  },
+
+  /**
+   * A page break: an atom with no content, so the document never stores page
+   * geometry — only "a new page starts here". The editor draws a rule, Word
+   * writes `<w:br w:type="page"/>`, Typst `pagebreak()`, LaTeX `\newpage`.
+   * Markdown has no page-break syntax, so it exports as a blank line.
+   */
+  page_break: {
+    inline: false,
+    atom: true,
+    selectable: true,
+    group: 'block',
+    parseDOM: [
+      { tag: 'div[data-page-break]' },
+      // A word processor pastes `page-break-before: always` on a div, a br or
+      // (rarely) a paragraph. The selector is only a cheap first pass: the
+      // attribute check rejects anything that is not exactly `always`, and
+      // anything that carries words, which belong to the text and not to a
+      // break.
+      { tag: '[style*="page-break"]', getAttrs: (dom) => (isPageBreak(dom as HTMLElement) ? null : false) }
+    ],
+    toDOM: (): DOMOutputSpec => ['div', { class: 'page-break', 'data-page-break': '' }],
+    leafText: () => ''
   },
 
   /**
@@ -184,9 +360,11 @@ const nodes: Record<string, NodeSpec> = {
     group: 'block',
     defining: true,
     isolating: true,
-    attrs: { id: { default: null } },
-    parseDOM: [{ tag: 'figure' }],
-    toDOM: (): DOMOutputSpec => ['figure', 0]
+    attrs: { id: { default: null }, ...blockAttrs },
+    parseDOM: [
+      { tag: 'figure', getAttrs: (dom) => readBlockAttrs(dom as HTMLElement) }
+    ],
+    toDOM: (node): DOMOutputSpec => ['figure', styleAttr(blockStyle(node.attrs)), 0]
   },
 
   image: {
@@ -239,12 +417,15 @@ const nodes: Record<string, NodeSpec> = {
     group: 'block',
     defining: true,
     isolating: true,
-    attrs: { id: { default: null } },
-    parseDOM: [{ tag: 'figure[data-table-block]' }, { tag: 'div[data-table-block]' }],
+    attrs: { id: { default: null }, ...blockAttrs },
+    parseDOM: [
+      { tag: 'figure[data-table-block]', getAttrs: (dom) => readBlockAttrs(dom as HTMLElement) },
+      { tag: 'div[data-table-block]', getAttrs: (dom) => readBlockAttrs(dom as HTMLElement) }
+    ],
     // A `<caption>` is only valid *inside* `<table>`, and this node holds the
     // caption and the table as siblings, so the pair is rendered like a figure:
     // a `<figure>` with a `<figcaption>` above the table.
-    toDOM: (): DOMOutputSpec => ['figure', { 'data-table-block': '' }, 0]
+    toDOM: (node): DOMOutputSpec => ['figure', { 'data-table-block': '', ...styleAttr(blockStyle(node.attrs)) }, 0]
   },
 
   table_caption: {

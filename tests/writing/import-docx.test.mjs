@@ -56,7 +56,12 @@ function blockTypes(json) {
   // A `toc` has no Word counterpart to read back: the field's result text is
   // dropped on purpose (see the TOC test below), so a roundtrip cannot restore
   // the node. `bibliography` is derived on export and likewise never written.
-  return (json.content ?? []).map((node) => node.type).filter((type) => type !== 'bibliography' && type !== 'toc')
+  // A `page_break` is pagination, not content: the export writes one after the
+  // table of contents, and preserving it is what the import is for, so it is
+  // left out of the sequence comparison rather than expected on both sides.
+  return (json.content ?? [])
+    .map((node) => node.type)
+    .filter((type) => type !== 'bibliography' && type !== 'toc' && type !== 'page_break')
 }
 
 function headings(json) {

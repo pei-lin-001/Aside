@@ -82,6 +82,18 @@ interface ListInfo {
   order: number
 }
 
+/**
+ * Direct paragraph layout: only what `w:jc` / `w:ind` say about *this*
+ * paragraph. A style's alignment (the centred title, the justified body) is
+ * the export layout's, and importing it would freeze a layout decision into
+ * the manuscript as if the author had made it.
+ */
+interface RawLayout {
+  align?: 'justify' | 'left' | 'center' | 'right'
+  indentFirst?: boolean
+  indentLeft?: number
+}
+
 interface RawParagraph {
   type: 'paragraph'
   style: ParagraphStyle
@@ -89,6 +101,7 @@ interface RawParagraph {
   /** Text only, for captions and heading-number stripping. */
   text: string
   list: ListInfo | null
+  layout?: RawLayout
   /** A paragraph consumed as another block's caption. */
   consumed?: boolean
 }
@@ -116,7 +129,11 @@ interface RawMath {
   latex: string
 }
 
-type RawBlock = RawParagraph | RawFigure | RawTable | RawMath
+interface RawPageBreak {
+  type: 'pageBreak'
+}
+
+type RawBlock = RawParagraph | RawFigure | RawTable | RawMath | RawPageBreak
 
 // ---------------------------------------------------------------------------
 // Warnings
@@ -380,6 +397,7 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
   const styleInfo = resolveStyle(state.styles, styleId)
   const numPr = readNumPr(pPr, styleInfo.numId)
   const list = numPr ? listInfo(numPr, state) : null
+  const layout = readLayout(pPr)
 
   const textboxes: El[] = []
 
@@ -405,6 +423,7 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
   // become its own figure block in between.
   const pieces = readInline(p, state, [], textboxes)
   const out: RawBlock[] = splitPieces(pieces, style, list)
+  for (const entry of out) if (entry.type === 'paragraph') entry.layout = layout
   for (const box of textboxes) out.push(...readBlocks(box, state))
 
   // A paragraph that existed only to carry a field (a table-of-contents entry,
@@ -416,7 +435,10 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
   // manuscript has no pagination, so an empty line where the break was is worse
   // than nothing — it follows a dropped TOC as a stray blank paragraph.
   const blank = out.length === 0 || (out.length === 1 && out[0].type === 'paragraph' && out[0].inline.length === 0)
-  if (blank && onlyPageBreak(p)) return []
+  // A page break the author inserted is a block of its own; a column break has
+  // no meaning in a manuscript and is dropped with the pagination it belonged to.
+  if (blank && onlyBreak(p, ['page'])) return [{ type: 'pageBreak' }]
+  if (blank && onlyBreak(p, ['column'])) return []
   return out.length ? out : [paragraphEntry([], style, list, '')]
 }
 
@@ -425,12 +447,12 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
  * picture, no note. Such a paragraph is the break standing in for pagination,
  * which the manuscript does not keep.
  */
-function onlyPageBreak(p: El): boolean {
+function onlyBreak(p: El, types: string[]): boolean {
   let breaks = 0
   let others = false
   const walk = (node: El): void => {
     for (const child of elementChildren(node)) {
-      if (child.localName === 'br' && ['page', 'column'].includes(wAttr(child, 'type') ?? '')) breaks += 1
+      if (child.localName === 'br' && types.includes(wAttr(child, 'type') ?? '')) breaks += 1
       else if (child.localName === 'r' || child.localName === 'pPr' || child.localName === 'hyperlink' || child.localName === 'smartTag') walk(child)
       else if (child.localName === 'rPr' || child.localName === 'tabs') continue
       else others = true
@@ -465,6 +487,35 @@ function listInfo(numPr: { numId: string; ilvl: number }, state: ImportState): L
     }
   }
   return { kind, level: numPr.ilvl, numId: numPr.numId, order }
+}
+
+/** `w:jc` and `w:ind` of the paragraph itself, in the schema's units. */
+function readLayout(pPr: El | null): RawLayout {
+  const out: RawLayout = {}
+  const jc = wVal(kid(pPr, NS.w, 'jc'))
+  if (jc === 'center') out.align = 'center'
+  else if (jc === 'left' || jc === 'start') out.align = 'left'
+  else if (jc === 'right' || jc === 'end') out.align = 'right'
+  else if (jc === 'both' || jc === 'distribute') out.align = 'justify'
+  const ind = kid(pPr, NS.w, 'ind')
+  if (ind) {
+    const firstChars = Number(wAttr(ind, 'firstLineChars') ?? '')
+    const firstTwips = Number(wAttr(ind, 'firstLine') ?? '')
+    if (Number.isFinite(firstChars) && wAttr(ind, 'firstLineChars') !== null)
+      out.indentFirst = firstChars > 0
+    else if (Number.isFinite(firstTwips) && wAttr(ind, 'firstLine') !== null) out.indentFirst = firstTwips > 0
+    const leftChars = Number(wAttr(ind, 'leftChars') ?? '')
+    const leftTwips = Number(wAttr(ind, 'left') ?? '')
+    // Two hanzi of 12 pt are 24 pt = 480 twips; `leftChars` counts hundredths
+    // of a character, so 200 is one unit.
+    const units = wAttr(ind, 'leftChars') !== null && Number.isFinite(leftChars)
+      ? leftChars / 200
+      : Number.isFinite(leftTwips)
+        ? leftTwips / 480
+        : 0
+    out.indentLeft = Math.min(4, Math.max(0, Math.round(units)))
+  }
+  return out
 }
 
 function paragraphEntry(
@@ -1076,10 +1127,18 @@ export function buildBlocks(entries: RawBlock[], state: ImportState): BlockJson[
           index += 1
           break
         }
-        blocks.push({ type: 'paragraph', content: entry.inline })
+        blocks.push({
+          type: 'paragraph',
+          ...(entry.layout && Object.keys(entry.layout).length ? { attrs: entry.layout } : {}),
+          content: entry.inline
+        })
         index += 1
         break
       }
+      case 'pageBreak':
+        blocks.push({ type: 'page_break' })
+        index += 1
+        break
       case 'mathDisplay':
         blocks.push({ type: 'math_display', attrs: { id: newId('eq'), latex: entry.latex } })
         index += 1
@@ -1213,7 +1272,12 @@ function headingNode(entry: RawParagraph, state: ImportState): BlockJson {
   if (numbered) counters.splice(0, counters.length, ...next)
   return {
     type: 'heading',
-    attrs: { level: Math.min(level, 3), id: newId('h'), ...(numbered ? {} : { numbered: false }) },
+    attrs: {
+      level: Math.min(level, 3),
+      id: newId('h'),
+      ...(numbered ? {} : { numbered: false }),
+      ...(entry.layout?.align ? { align: entry.layout.align } : {})
+    },
     content: inline
   }
 }

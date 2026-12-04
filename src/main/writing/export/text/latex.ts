@@ -33,7 +33,7 @@ import { readAsset } from '../assets.ts'
 import { fontDirectory } from '../fonts.ts'
 import type { ExportFile, Exporter } from '../types.ts'
 import { BODY_SIZE_PT, resolveLayout, type Layout, LATEX_FONTS } from '../layout.ts'
-import { buildPlan, type Block, type Cell, type MarkSet, type Plan, type Run } from '../plan.ts'
+import { buildPlan, type Block, type Cell, type MarkSet, type Plan, type PlanAlign, type Run } from '../plan.ts'
 import { bibKey } from '../../../../shared/writing/citations/index.ts'
 import { bibtex } from './bibtex.ts'
 
@@ -298,25 +298,32 @@ class LatexWriter {
 
   private block(block: Block): string {
     switch (block.kind) {
-      case 'title':
+      case 'title': {
+        // No alignment is the layout's centred title; an explicit one replaces
+        // the `center` environment with LaTeX's own.
+        const env = block.align === 'left' ? 'flushleft' : block.align === 'right' ? 'flushright' : 'center'
         return [
-          `\\begin{center}`,
+          `\\begin{${env}}`,
           `{\\LARGE\\bfseries ${this.runs(block.runs)}}`,
-          `\\end{center}`
+          `\\end{${env}}`
         ].join('\n')
+      }
       case 'heading': {
         const level = Math.min(Math.max(block.level, 1), 3)
         const command = ['section', 'subsection', 'subsubsection'][level - 1]
         const label = block.id ? `\\label{${texLabel(block.id)}}` : ''
         // The printed number is LaTeX's own counter, so a heading inserted
         // later renumbers everything, exactly as in Word and Typst.
-        if (block.number) return `\\${command}{${this.runs(block.runs)}}${label}`
+        if (block.number) return this.alignBlock(block.align, `\\${command}{${this.runs(block.runs)}}${label}`)
         // \section* prints no number but does not advance the counter either —
         // which is exactly 摘要 / 参考文献 / 致谢. The `addcontentsline` is what
         // still lists it in \tableofcontents, as Word's TOC field and Typst's
         // outline do.
         const entry = `\\addcontentsline{toc}{${command}}{${this.plainRuns(block.runs)}}`
-        return [`\\${command}*{${this.runs(block.runs)}}`, label, entry].filter(Boolean).join('\n')
+        return this.alignBlock(
+          block.align,
+          [`\\${command}*{${this.runs(block.runs)}}`, label, entry].filter(Boolean).join('\n')
+        )
       }
       case 'toc':
         // The list itself; hyperref makes the entries links. The `clearpage`
@@ -325,6 +332,8 @@ class LatexWriter {
         return '\\clearpage\n\\tableofcontents'
       case 'paragraph':
         return this.paragraph(block)
+      case 'page_break':
+        return '\\newpage'
       case 'code':
         return [`\\begin{verbatim}`, block.text, `\\end{verbatim}`].join('\n')
       case 'equation':
@@ -347,10 +356,32 @@ class LatexWriter {
     }
   }
 
+  /**
+   * A heading or title in an explicit alignment. `\section` is typeset by
+   * LaTeX itself, so `\centering` around the call would not move it; a
+   * flush/center environment does.
+   */
+  private alignBlock(align: PlanAlign | null, inner: string): string {
+    if (!align) return inner
+    const env = align === 'center' ? 'center' : align === 'right' ? 'flushright' : align === 'left' ? 'flushleft' : null
+    return env ? [`\\begin{${env}}`, inner, `\\end{${env}}`].join('\n') : inner
+  }
+
   private paragraph(block: Extract<Block, { kind: 'paragraph' }>): string {
     const text = this.runs(block.runs)
     if (block.style === 'quote') return [`\\begin{quote}`, text, `\\end{quote}`].join('\n')
-    return text
+    if (block.style === 'list') return text
+    // Alignment and indents are local to the paragraph: a group keeps
+    // `\\parindent` and `\\leftskip` from leaking into the next one.
+    const settings: string[] = []
+    if (block.align === 'center') settings.push('\\centering')
+    else if (block.align === 'right') settings.push('\\raggedleft')
+    else if (block.align === 'left') settings.push('\\raggedright')
+    if (block.indentLeft > 0) settings.push(`\\setlength{\\leftskip}{${block.indentLeft * 2}em}`)
+    if (block.indentFirst === false) settings.push('\\noindent')
+    else if (block.indentFirst === true) settings.push('\\indent')
+    if (!settings.length) return text
+    return `{${settings.join(' ')} ${text}\\par}`
   }
 
   private figure(block: Extract<Block, { kind: 'figure' }>): string {
@@ -361,7 +392,7 @@ class LatexWriter {
       : [`  \\fbox{${escapeTex('缺图')}}`, `  \\caption{${this.runs(block.caption)}}`]
     return [
       `\\begin{figure}[htbp]`,
-      `  \\centering`,
+      `  ${block.align === 'left' ? '\\raggedright' : block.align === 'right' ? '\\raggedleft' : '\\centering'}`,
       ...body,
       `  \\label{${texLabel(block.id)}}`,
       `\\end{figure}`
@@ -375,7 +406,7 @@ class LatexWriter {
     const spec = Array.from({ length: columns }, () => 'c').join('')
     const lines: string[] = []
     lines.push(`\\begin{table}[htbp]`)
-    lines.push(`  \\centering`)
+    lines.push(`  ${block.align === 'left' ? '\\raggedright' : block.align === 'right' ? '\\raggedleft' : '\\centering'}`)
     lines.push(`  \\caption{${this.runs(block.caption)}}`)
     lines.push(`  \\label{${texLabel(block.id)}}`)
     lines.push(`  \\begin{tabular}{${spec}}`)
