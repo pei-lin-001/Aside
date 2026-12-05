@@ -98,17 +98,19 @@ test('every committed sample validates against its reference list', () => {
   }
 })
 
-test('a citation of an item that is not in references.json is an error, with a path', () => {
+test('a citation of an item that is not in references.json is a warning, with a path', () => {
   const result = validateDoc([para([cite(['missing-key'])])])
-  assert.equal(result.ok, false)
-  assert.match(result.errors[0].message, /missing item "missing-key"/)
-  assert.match(result.errors[0].path, /^doc\.content\[0\]/)
+  // A warning: the marker still prints `[?]`, and refusing the save would lose
+  // every edit made after the item was deleted from the library.
+  assert.equal(result.ok, true)
+  assert.match(result.warnings[0].message, /missing item "missing-key"/)
+  assert.match(result.warnings[0].path, /^doc\.content\[0\]/)
 })
 
-test('a cross reference to a deleted object is an error, not a silent "??"', () => {
+test('a cross reference to a deleted object is a warning, and prints "??"', () => {
   const result = validateDoc([para([xref('gone')])])
-  assert.equal(result.ok, false)
-  assert.match(result.errors[0].message, /missing id "gone"/)
+  assert.equal(result.ok, true)
+  assert.match(result.warnings[0].message, /missing id "gone"/)
 })
 
 test('two objects with the same id are rejected and the first one is reported', () => {
@@ -199,7 +201,7 @@ test('a citation inside a code block is rejected', () => {
 test('every problem carries a JSON path the editor can jump to', () => {
   const doc = node('doc', { lang: 'zh' }, [para([text('a')]), para([text('b'), cite(['nope'])])])
   const result = validate(doc, { referenceIds: new Set(), assetNames: null })
-  assert.equal(result.errors[0].path, 'doc.content[1].content[1]')
+  assert.equal(result.warnings[0].path, 'doc.content[1].content[1]')
 })
 
 test('referenceableObjects is what a cross-reference picker shows', () => {

@@ -8,10 +8,17 @@
  *   <folder>/assets/…         images; `image.src` is `assets/<file>`
  *
  * The validator is deliberately stricter than the schema itself: ProseMirror
- * only checks structure, so an id that no exporter can resolve, a citation of
- * a missing item, or two objects sharing an id would all pass the schema and
- * fail somewhere deep inside an exporter. Those are caught here, once, with a
+ * only checks structure, so a repeated id, an image with no file behind it or a
+ * table that is not caption-then-table would all pass the schema and fail
+ * somewhere deep inside an exporter. Those are errors here, once, with a
  * location the editor can show.
+ *
+ * A *dangling* reference is not one of them: a citation of an item that has
+ * been deleted from the library and a cross reference to a deleted figure are
+ * what a manuscript looks like in the minute before its author fixes them, and
+ * the renderers print `[?]` / `??` for both. They are warnings, because `store`
+ * refuses to save on any error — an error here would mean every edit after that
+ * deletion is lost rather than the paper keeping one visible placeholder.
  */
 import { Node as PMNode, type Schema } from 'prosemirror-model'
 import { manuscriptSchema } from './schema.ts'
@@ -111,7 +118,9 @@ export function validate(doc: PMNode, options: CollectOptions): ValidationResult
               if (typeof id !== 'string') {
                 errors.push({ path: childPath, message: 'citation id is not a string' })
               } else if (!options.referenceIds.has(id)) {
-                errors.push({ path: childPath, message: `citation references missing item "${id}"` })
+                // A warning, not an error: the citation still prints (as `[?]`),
+                // and refusing the save would throw away every later edit.
+                warnings.push({ path: childPath, message: `citation references missing item "${id}"` })
               }
             }
           }
@@ -198,7 +207,9 @@ export function validate(doc: PMNode, options: CollectOptions): ValidationResult
   walkBlock(doc, 'doc')
 
   for (const target of referenced) {
-    if (!ids.has(target)) errors.push({ path: 'doc', message: `cross_ref points at missing id "${target}"` })
+    // Same reason as a missing citation item: the reference prints `??`, which
+    // is the reader's cue to fix it, and the manuscript stays saveable.
+    if (!ids.has(target)) warnings.push({ path: 'doc', message: `cross_ref points at missing id "${target}"` })
   }
 
   return { ok: errors.length === 0, errors, warnings }

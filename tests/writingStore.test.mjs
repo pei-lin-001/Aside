@@ -168,10 +168,11 @@ test('正文不合法：保存被拒，先前的内容还在', async (t) => {
   const created = await createManuscript(root, 'p1')
   await saveManuscript(root, { folder: created.folder, document: document('好的正文'), references: [] })
 
-  const broken = document('引用缺项')
+  const broken = document('图缺文件')
   broken.doc.content.push({
-    type: 'paragraph',
-    content: [{ type: 'citation', attrs: { ids: ['missing-ref'] } }]
+    type: 'figure',
+    attrs: { id: 'f1' },
+    content: [{ type: 'image', attrs: { src: '' } }]
   })
   await assert.rejects(
     saveManuscript(root, { folder: created.folder, document: broken, references: [] }),
@@ -182,7 +183,27 @@ test('正文不合法：保存被拒，先前的内容还在', async (t) => {
   assert.match(JSON.stringify(read.record.document.doc), /好的正文/)
 })
 
-test('读取时引用与图片都校验：缺文献、缺图片都算不合法但文件仍能打开', async (t) => {
+test('悬空引用与悬空文献不拦保存：文稿照存，读回一致', async (t) => {
+  const root = await workspace(t)
+  const created = await createManuscript(root, 'p1')
+  // A figure or a library item deleted after it was referenced: both print a
+  // placeholder (`??` / `[?]`) and both must stay saveable, or every edit after
+  // the deletion is lost.
+  const file = document('见图 ?? 和 [?]')
+  file.doc.content.push({
+    type: 'paragraph',
+    content: [
+      { type: 'cross_ref', attrs: { target: 'gone', form: 'label' } },
+      { type: 'citation', attrs: { ids: ['deleted-item'] } }
+    ]
+  })
+  await saveManuscript(root, { folder: created.folder, document: file, references: [] })
+  const read = await readManuscript(root, created.folder, 'p1')
+  assert.equal(read.status, 'ready')
+  assert.deepEqual(read.record.document.doc, file.doc)
+})
+
+test('读取时图片仍校验：缺图片仍算不合法、文件仍能打开；缺文献只是 warning', async (t) => {
   const root = await workspace(t)
   const created = await createManuscript(root, 'p1')
   const file = document('x')
@@ -202,8 +223,10 @@ test('读取时引用与图片都校验：缺文献、缺图片都算不合法�
 
   const read = await readManuscript(root, created.folder, 'p1')
   assert.equal(read.status, 'invalid')
-  assert.ok(read.problems.some((problem) => /missing item/.test(problem.message)))
   assert.ok(read.problems.some((problem) => /not in assets/.test(problem.message)))
+  // The citation of a deleted item is a warning, not a reason to refuse the
+  // file: it prints `[?]` and the reader fixes it in place.
+  assert.ok(!read.problems.some((problem) => /missing item/.test(problem.message)))
   // The document comes back with the problems, so the editor opens it.
   assert.ok(read.record)
 })
