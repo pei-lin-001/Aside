@@ -340,13 +340,23 @@ export type DbgCommand =
   | { cmd: 'audit'; checks?: CheckId[] }
   | { cmd: 'act'; act: Act; os?: boolean }
   | { cmd: 'shot'; path: string }
-  | { cmd: 'eval'; js: string }
+  | { cmd: 'eval'; js: string; need?: string[]; await?: boolean }
   | { cmd: 'size'; w: number; h: number }
   | { cmd: 'theme'; theme: 'light' | 'dark' }
   | { cmd: 'reload' }
   | { cmd: 'events'; since?: number }
 
-export type DbgReply = { ok: true; data: unknown; ms: number } | { ok: false; error: string; ms: number }
+/** What a reply measured (docs/plan/debug-reform.md, 原则 1): the kind of input, whether the window was visible, whether the build is older than src/, whether the network guard was on. */
+export type DbgProvenance = {
+  input: 'cdp' | 'os' | 'eval' | 'store' | 'none'
+  window: 'visible' | 'hidden' | 'unknown'
+  build: 'fresh' | 'stale'
+  offline: boolean | null
+}
+
+export type DbgReply =
+  | { ok: true; data: unknown; ms: number; via?: DbgProvenance }
+  | { ok: false; error: string; ms: number; via?: DbgProvenance }
 
 // ---------------------------------------------------------------------------
 // Local diagnostics log (userData/diagnostics/*.jsonl): no content, ever

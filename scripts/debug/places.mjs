@@ -38,7 +38,7 @@ function documentTitle(document) {
 /**
  * Everything a place shorthand can name, read from one profile folder.
  *
- * One read per `goto`/`tour` is enough: the seed writes the profile before the
+ * One read per `goto` is enough: the seed writes the profile before the
  * app starts and nothing the debug interface does changes a title.
  */
 export async function readSeedData(userData) {

@@ -4,20 +4,17 @@
  *
  * Why the memory exists: on this app a theme change is a settings write and a
  * page reload, and §四 rule 7 says a reload lands in a plain conversation. So a
- * matrix (`--widths … --themes light,dark`) would answer its second cell from a
- * different place than its first, and the report would look like the interface
- * had lost the place. It did — from the page's point of view the place is gone.
+ * `dbg theme` between two snapshots would answer from a different place than the
+ * first, and the reading would look like the interface had lost the place. It
+ * did — from the page's point of view the place is gone.
  *
  * The rule the session follows, therefore:
  *
  * - the last `goto` (place + state) is remembered;
  * - after any reload (a theme switch, `dbg reload`, an explicit one) the session
  *   re-gotos that place before answering;
- * - `snapshot` / `audit` / `goto`-less matrix cells act on the remembered place,
- *   re-goto'd into every cell that changed the theme, and settled after a resize;
- * - a matrix puts the original size and theme back when it is done (the CLI
- *   does that through `size` and `theme`), so the next command starts where this
- *   one began.
+ * - `snapshot` / `audit` act on the remembered place, re-goto'd after a theme
+ *   reload, and settled after a resize.
  *
  * Nothing here waits a fixed time: the theme is the painted `data-theme` and the
  * size is the page's own `innerWidth`/`innerHeight`.
@@ -181,7 +178,7 @@ export function createSession({ page }) {
   /**
    * `size`: one resize, then the page's own stillness. A resize relayouts every
    * column, so a measurement taken before the frame after it belongs to the old
-   * width — the one thing a matrix must not report.
+   * width — the one thing a geometry reading must not report.
    */
   async function resize(w, h) {
     await setWindowSize(page, w, h)

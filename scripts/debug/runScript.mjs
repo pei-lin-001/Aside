@@ -15,14 +15,16 @@
  *   {"eval": "navigator.clipboard.readText()"}   eval, and the Promise is awaited
  *   {"evalFile": "/tmp/probe.js"}         the same, read from a file
  *
- * The lifecycle commands (`start`, `stop`, `ls`, `run`, `note`, `usage`, `tour`,
- * `repeat`) are refused inside a script: a script *is* the session, and a nested
- * one would have two owners for one stop.
+ * The lifecycle commands (`start`, `stop`, `ls`, `run`, `note`, `usage`) are
+ * refused inside a script: a script *is* the session, and a nested one would have
+ * two owners for one stop.
  *
  * Parsing and the "first failure ends the run" rule are pure and live here, so
  * `tests/dbgRun.test.mjs` can pin them without starting an app. The executor is
  * the CLI's, and a step's own result is whatever the command answered.
  */
+
+import { parseNeed } from './args.mjs'
 
 /** The commands a step may name: everything that acts on one standing session. */
 export const STEP_COMMANDS = [
@@ -65,7 +67,7 @@ function parseStep(entry, index) {
     if (!STEP_COMMANDS.includes(cmd)) {
       const why = ['start', 'stop', 'ls', 'run'].includes(cmd)
         ? '会话的开始和结束由 run 自己负责'
-        : ['note', 'usage', 'tour', 'repeat'].includes(cmd)
+        : ['note', 'usage'].includes(cmd)
           ? '这一步不是对一个会话做功，脚本里放不了'
           : '不是认识的命令'
       throw new Error(`${at}：${why}，可用的是：${STEP_COMMANDS.join('、')}`)
@@ -73,12 +75,19 @@ function parseStep(entry, index) {
     return { kind: 'command', cmd, args }
   }
   if (entry && typeof entry === 'object') {
-    const keys = Object.keys(entry)
-    if (typeof entry.eval === 'string' && entry.eval.trim()) return { kind: 'eval', js: entry.eval }
+    // `need` is the eval's own state assertion (`--need` on the command line):
+    // a step that reads a panel has to say the panel is there first.
+    const need = 'need' in entry ? parseNeed(entry.need) : []
+    const withNeed = need.length ? { need } : {}
+    if (typeof entry.eval === 'string' && entry.eval.trim())
+      return { kind: 'eval', js: entry.eval, ...withNeed }
     if (typeof entry.evalFile === 'string' && entry.evalFile.trim())
-      return { kind: 'evalFile', path: entry.evalFile.trim() }
+      return { kind: 'evalFile', path: entry.evalFile.trim(), ...withNeed }
+    const keys = Object.keys(entry)
     if (keys.length) {
-      throw new Error(`${at}：对象步骤只能是 {"eval": "<js>"} 或 {"evalFile": "<路径>"}，收到 ${keys.join('、')}`)
+      throw new Error(
+        `${at}：对象步骤只能是 {"eval": "<js>"} 或 {"evalFile": "<路径>"}，可以带 "need": ["<选择器>"]，收到 ${keys.join('、')}`
+      )
     }
   }
   throw new Error(`${at}：步骤要是参数数组或 {"eval"/"evalFile"}，收到 ${JSON.stringify(entry)}`)

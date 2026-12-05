@@ -4,7 +4,7 @@
  *
  *   pnpm dbg start [--seed tour] [--w 1280] [--theme light]
  *   pnpm dbg ls | stop [--id <id>]
- *   pnpm dbg goto <place> [--state …] [--snapshot] [--widths …] [--themes …]
+ *   pnpm dbg goto <place> [--state …] [--snapshot]
  *   pnpm dbg snapshot | audit [--checks …]
  *   pnpm dbg act hover:<landmark>[i] | click:<landmark>[i] | rclick:<landmark>[i] | select:… | drag:…:dx,dy | key:<keys> | type:<文字>
  *   pnpm dbg doc [--compact] | geom <landmark[idx]|css>
@@ -15,8 +15,6 @@
  *   pnpm dbg theme light|dark
  *   pnpm dbg reload | restart
  *   pnpm dbg events [--since <ms>]
- *   pnpm dbg tour [--audit] [--baseline <dir>] [--out <dir>]
- *   pnpm dbg repeat <e2e 文件> -n N
  *   pnpm dbg note <一句话> [--kind clumsy|wrong|missing] [--cmd <子命令>]
  *   pnpm dbg usage [--since <ISO 或 2h/1d>] [--who <名字>] [--md]
  *
@@ -35,63 +33,53 @@
  * budget in `src/shared/debug.ts` was exceeded — those exit non-zero, because a
  * check that is too slow gets skipped and a skipped check is no check.
  *
- * The shapes `--md` prints live in `render.mjs`; the cells of a matrix and what
- * they answer live in `matrix.mjs`; both are pure, so a unit test can pin the
- * report a person reads without starting an app.
+ * The shapes `--md` prints live in `render.mjs`; it is pure, so a unit test
+ * can pin the report a person reads without starting an app.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { BUDGET_MS } from '../../src/shared/debug.ts'
 import {
-  cellKey,
-  matrixCells,
   parseAct,
   parseArgs,
   parseGeomTarget,
+  parseNeed,
   parsePlace,
   parseSize,
-  parseThemes,
-  parseUiState,
-  parseWidths
+  parseUiState
 } from './args.mjs'
 import { call } from './client.mjs'
-import { matrixReply, planCell, viewportOfReplies } from './matrix.mjs'
 import { readSeedData, resolvePlace } from './places.mjs'
 import { renderMarkdown } from './render.mjs'
 import { parseRunSteps, runSteps } from './runScript.mjs'
 import { ensureBuild, liveSessions, resolveSession, startSession, stopSession } from './session.mjs'
-import { runRepeat } from './repeat.mjs'
-import { runTour } from './tour.mjs'
 import { NOTE_KINDS, callerName, logCall, logNote, parseSince, readCalls, summarize } from './usage.mjs'
 
 const USAGE = `pnpm dbg <命令>
 
   start [--seed tour|empty|long|many|narrow] [--w 1280] [--theme light|dark]
   ls | stop [--id <id>]
-  goto <地方> [--state …] [--snapshot] [--widths …] [--themes …]
+  goto <地方> [--state …] [--snapshot]
   snapshot | audit [--checks hit,overflow]
   act hover:<landmark>[i] | click:<landmark>[i] | rclick:<landmark>[i]
       | select:<landmark>[i] | drag:<landmark>[i]:dx,dy | key:<keys> | type:<文字>
   doc [--compact] | geom <landmark[idx]|css>
   shot <路径> | eval <js> | eval --file <路径> [--await] | size <宽x高> | theme light|dark
+  eval --need <CSS 选择器> …：先断言每个选择器都有可见元素，没到状态就不执行 js
   run <脚本.json|->
   reload | restart
   events [--since <ms>]
-  tour [--audit] [--baseline <目录>] [--out <目录>]
-  repeat <e2e 文件> -n N
   note <一句话> [--kind clumsy|wrong|missing] [--cmd <子命令>]
   usage [--since <ISO 或 2h/1d>] [--who <名字>] [--md]
 
 地方：conversation:<标题或 id>、library、paper:<标题>、manuscripts、
       manuscript:<标题或文件夹>、file:<路径>、notes:session|all、settings:<页签>
-矩阵：--widths 900,1280,1600 --themes light,dark（每个格子一行结果）
 脚本：步骤是子命令的参数数组，如 [["goto","manuscript:开题报告"],["act","type:中文"],
       {"eval":"js"}]；- 从 stdin 读
-输出：默认 JSON，加 --md 输出表格`
-
-/** The commands a cell is measured by; a resize, a theme and a re-goto are setup. */
-const SETUP = new Set(['size', 'theme'])
-const WORKING = new Set(['goto', 'snapshot', 'audit', 'shot', 'eval', 'events'])
+输出：默认 JSON，加 --md 输出表格
+证据级别：eval 是合成输入，不是用户输入。
+act 默认走 CDP 受信输入，但不经过窗口拖拽区；act --os 才是真鼠标。
+输入法、拖拽区、光标绘制只认真输入或人眼。`
 
 /** One command's outcome, as the CLI reports it: data, ms, and the budget verdict. */
 async function runOne(meta, command, { budgetMs = null } = {}) {
@@ -99,112 +87,13 @@ async function runOne(meta, command, { budgetMs = null } = {}) {
   return {
     ok: reply.ok,
     data: reply.data,
+    // Where the answer came from (input / window / build / offline), measured by
+    // the session for every command it runs (scripts/debug/provenance.mjs).
+    via: reply.via,
     error: reply.error,
     ms: reply.ms,
     overBudget: budgetMs !== null && reply.ms > budgetMs
   }
-}
-
-/** The cells a matrix flag set asks for; `null` when no matrix was asked for. */
-function cellsFrom(flags, meta) {
-  const widths = parseWidths(flags.widths)
-  const themes = parseThemes(flags.themes)
-  if (!widths && !themes) return null
-  return matrixCells({
-    widths,
-    themes,
-    defaults: { width: meta.width, height: meta.height, theme: meta.theme }
-  })
-}
-
-/**
- * Run one command set in every cell of a matrix.
- *
- * Ordering is the point: themes outer, widths inner, because a theme change on
- * this app is a settings write and a page reload while a width change is one
- * resize. Each cell's `ms` is the sum of its own measuring commands, not the
- * setup's, so the budget compares like with like — a cell is `goto + settle +
- * snapshot`.
- *
- * A cell's plan (resize, theme, the remembered goto, then the work) comes from
- * `planCell`: without a `goto` of its own a cell returns to the place the
- * session remembers, because the theme reload before it landed in a plain
- * conversation and that is not where the matrix is supposed to measure.
- */
-async function runMatrix(meta, entries, commands, { budgetMs = BUDGET_MS.cell } = {}) {
-  const results = []
-  // The place the matrix's own goto names is the one its cells return to; a
-  // matrix of `snapshot`/`audit` cells uses the place the session already has.
-  const own = commands.find((command) => command.cmd === 'goto')
-  const remembered = own ? { place: own.place, ...(own.state ? { state: own.state } : {}) } : null
-  for (const entry of entries) {
-    const replies = []
-    let ms = 0
-    let ok = true
-    let error
-    for (const command of planCell(entry, commands, remembered)) {
-      const reply = await call(meta, command)
-      replies.push({ command, reply })
-      if (SETUP.has(command.cmd)) continue
-      ms += reply.ms
-      if (!reply.ok) {
-        ok = false
-        error = reply.error
-        break
-      }
-    }
-    const data = replies
-      .filter((item) => WORKING.has(item.command.cmd) && item.reply.ok)
-      .map((item) => item.reply.data)
-    results.push({
-      cell: cellKey(entry),
-      width: entry.width,
-      height: entry.height,
-      theme: entry.theme,
-      viewport: viewportOfReplies(replies, entry),
-      ok,
-      error,
-      data: data.length === 1 ? data[0] : data,
-      ms,
-      overBudget: ms > budgetMs
-    })
-  }
-  return results
-}
-
-/**
- * A matrix puts the session back the way it found it: the size and the theme it
- * started in. The place comes back on its own — the session re-gotos whatever it
- * remembers after the reload a theme change costs (§四 rule 7).
- *
- * Without this the next command would answer from whichever cell ran last,
- * which is the kind of hidden state that makes a standing session untrustworthy.
- */
-async function restoreSession(meta, cells) {
-  if (!cells?.length) return null
-  const back = { width: meta.width, height: meta.height, theme: meta.theme }
-  const changed = cells.some(
-    (entry) => entry.width !== back.width || entry.height !== back.height || entry.theme !== back.theme
-  )
-  if (!changed) return null
-  const commands = []
-  const sized = await call(meta, { cmd: 'size', w: back.width, h: back.height })
-  commands.push({ cmd: 'size', ok: sized.ok, ms: sized.ms, ...(sized.ok ? {} : { error: sized.error }) })
-  const themed = await call(meta, { cmd: 'theme', theme: back.theme })
-  commands.push({ cmd: 'theme', ok: themed.ok, ms: themed.ms, ...(themed.ok ? {} : { error: themed.error }) })
-  return { ...back, commands }
-}
-
-/**
- * A matrix reply, with the session put back where the matrix found it.
- *
- * `auditEntries` is the cells as the report needs them: one entry per cell, so
- * a violation repeated in three of them collapses into one line naming all
- * three (`violationsTable`).
- */
-async function finishMatrix(meta, matrix) {
-  const restored = await restoreSession(meta, matrix)
-  return { ...matrixReply(matrix), auditEntries: matrix, ...(restored ? { restored } : {}) }
 }
 
 /** `dbg start`'s own flags, checked once: the same set `dbg run` needs. */
@@ -272,14 +161,11 @@ async function goto(meta, flags, positionals) {
   const place = resolvePlace(parsePlace(positionals[0]), data)
   const state = flags.state === undefined ? undefined : parseUiState(flags.state)
   const commands = [{ cmd: 'goto', place, ...(state ? { state } : {}) }]
-  // A cell is `goto + settle + snapshot` (the plan's budget is for exactly
-  // that): going somewhere and not saying what the page looks like there is the
+  // Going somewhere and not saying what the page looks like there is the
   // half of S1 that still costs a second script. `--snapshot` is still accepted
   // and now means nothing extra.
   commands.push({ cmd: 'snapshot' })
-  const cells = cellsFrom(flags, meta)
-  if (!cells) return gotoOnce(meta, commands)
-  return finishMatrix(meta, await runMatrix(meta, cells, commands))
+  return gotoOnce(meta, commands)
 }
 
 /**
@@ -302,21 +188,9 @@ async function gotoOnce(meta, commands) {
   }
   const [went, snapshot] = replies
   const data = { ...went.data, snapshot: snapshot.data }
-  return { ok: true, data, ms, overBudget: ms > BUDGET_MS.cell }
-}
-
-/**
- * `snapshot` / `audit` / `events`, with or without a matrix.
- *
- * Without `--widths/--themes` the answer is the command's own (`audit` → the
- * violation list); with them it is `{ cells }` and the report is a table across
- * cells. A cell that measures a place re-gotos the session's remembered one
- * after the theme reload, which is what keeps every cell in the same place.
- */
-async function matrixOrOne(meta, flags, command, budgetMs) {
-  const cells = cellsFrom(flags, meta)
-  if (!cells) return runOne(meta, command, { budgetMs })
-  return finishMatrix(meta, await runMatrix(meta, cells, [command], { budgetMs }))
+  // The `goto` is the command the person typed, so its provenance is the one
+  // that answers for the move (the snapshot's own `via` is a read-only `none`).
+  return { ok: true, data, via: went.via, ms, overBudget: ms > BUDGET_MS.cell }
 }
 
 /**
@@ -328,11 +202,11 @@ async function matrixOrOne(meta, flags, command, budgetMs) {
 const HANDLERS = {
   reload: (meta) => runOne(meta, { cmd: 'reload' }, { budgetMs: BUDGET_MS.reload }),
   goto: (meta, flags, positionals) => goto(meta, flags, positionals),
-  snapshot: (meta, flags) => matrixOrOne(meta, flags, { cmd: 'snapshot' }, BUDGET_MS.cell),
+  snapshot: (meta) => runOne(meta, { cmd: 'snapshot' }, { budgetMs: BUDGET_MS.cell }),
   audit: (meta, flags) => {
     const checks =
       typeof flags.checks === 'string' ? flags.checks.split(',').map((item) => item.trim()) : undefined
-    return matrixOrOne(meta, flags, { cmd: 'audit', ...(checks ? { checks } : {}) }, BUDGET_MS.audit)
+    return runOne(meta, { cmd: 'audit', ...(checks ? { checks } : {}) }, { budgetMs: BUDGET_MS.audit })
   },
   act: (meta, flags, positionals) => {
     const act = parseAct(positionals[0])
@@ -351,18 +225,19 @@ const HANDLERS = {
   shot: (meta, flags, positionals) => {
     const target = positionals[0]
     if (!target) throw new Error('shot 需要一个路径')
-    const path = resolve(process.cwd(), target)
-    const cells = cellsFrom(flags, meta)
-    if (!cells) return runOne(meta, { cmd: 'shot', path })
-    // One file per cell: the path the caller gave, suffixed with the cell.
-    const commands = (entry) => [{ cmd: 'shot', path: withCell(path, entry) }]
-    return runMatrix(meta, cells, commands).then((matrix) => finishMatrix(meta, matrix))
+    return runOne(meta, { cmd: 'shot', path: resolve(process.cwd(), target) })
   },
   eval: (meta, flags, positionals) => {
     const file = typeof flags.file === 'string' ? flags.file : undefined
     const source = file ? readFileSync(resolve(process.cwd(), file), 'utf8') : positionals.join(' ')
     if (!source.trim()) throw new Error('eval 需要一段 JS，或 --file <路径>')
-    return runOne(meta, { cmd: 'eval', js: source, ...(flags.await === true ? { await: true } : {}) })
+    const need = parseNeed(flags.need)
+    return runOne(meta, {
+      cmd: 'eval',
+      js: source,
+      ...(need.length ? { need } : {}),
+      ...(flags.await === true ? { await: true } : {})
+    })
   },
   size: (meta, flags, positionals) => {
     const { w, h } = parseSize(positionals[0])
@@ -395,7 +270,12 @@ async function executeStep(meta, step) {
   if (step.kind === 'eval' || step.kind === 'evalFile') {
     const source =
       step.kind === 'eval' ? step.js : readFileSync(resolve(process.cwd(), step.path), 'utf8')
-    return runOne(meta, { cmd: 'eval', js: source, await: true })
+    return runOne(meta, {
+      cmd: 'eval',
+      js: source,
+      await: true,
+      ...(step.need?.length ? { need: step.need } : {})
+    })
   }
   const { positionals, flags } = parseArgs(step.args)
   // A script's eval waits for its Promise, in both spellings: a step whose answer
@@ -526,10 +406,6 @@ async function dispatch(argv) {
       const who = flags.who === undefined ? null : String(flags.who)
       return { data: summarize(readCalls(), { since, who }), ms: 0 }
     }
-    case 'tour':
-      return runTour(flags)
-    case 'repeat':
-      return runRepeat(positionals[0], flags)
     case 'run':
       return runScript(flags, positionals)
     default: {
@@ -540,13 +416,6 @@ async function dispatch(argv) {
       return handler(await resolveSession(flags.id), flags, positionals)
     }
   }
-}
-
-/** `shot.png` → `shot-900x800-light.png`: one file per cell of a matrix. */
-function withCell(path, entry) {
-  const dot = path.lastIndexOf('.')
-  const suffix = `-${entry.width}x${entry.height}-${entry.theme}`
-  return dot < 0 ? `${path}${suffix}` : `${path.slice(0, dot)}${suffix}${path.slice(dot)}`
 }
 
 const argv = process.argv.slice(2)
@@ -562,12 +431,7 @@ try {
     console.log(result.data)
   } else if (process.argv.includes('--md')) {
     console.log(
-      renderMarkdown({
-        command: process.argv[2],
-        data: result.data,
-        auditEntries: result.auditEntries ?? null,
-        restored: result.restored ?? null
-      })
+      renderMarkdown({ command: process.argv[2], via: result.via, data: result.data })
     )
     console.log(`\n用时 ${result.ms}ms${result.overBudget ? '（超预算）' : ''}`)
   } else {
@@ -576,12 +440,14 @@ try {
         {
           ok: result.ok !== false,
           data: result.data,
+          // Where the answer came from. Absent for the commands that run before
+          // there is a session to measure (`start`, `ls`, `usage`, …).
+          ...(result.via ? { via: result.via } : {}),
           ms: result.ms,
           // What a command knows that is not the answer itself: `run`'s session and
           // the stop that ended it. Nothing else sets it, so no other command's
           // printed shape changes.
           ...(result.extra ?? {}),
-          ...(result.restored ? { restored: result.restored } : {}),
           ...(result.overBudget ? { overBudget: true } : {}),
           ...(result.error ? { error: result.error } : {})
         },

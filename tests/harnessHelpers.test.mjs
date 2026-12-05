@@ -37,8 +37,7 @@ import {
   resolveSelection,
   summaryText
 } from '../scripts/debug/shard.mjs'
-import { geometryTable, planCell, viewportOfReplies, violationsTable } from '../scripts/debug/matrix.mjs'
-import { renderMarkdown } from '../scripts/debug/render.mjs'
+import { renderMarkdown, violationsTable } from '../scripts/debug/render.mjs'
 import { BUDGET_MS } from '../src/shared/debug.ts'
 
 // ---------------------------------------------------------------------------
@@ -649,167 +648,34 @@ describe('shard balancer', () => {
 })
 
 // ---------------------------------------------------------------------------
-// The dbg matrix and its report (`scripts/debug/matrix.mjs`, `render.mjs`)
+// The `--md` report (`scripts/debug/render.mjs`)
 //
-// Part of the same promise as the helpers: a matrix that loses the place, or a
-// `--md` that prints 「2 项」 instead of the violations, is a report nobody can
-// act on. The pure half is here; the live half is the acceptance sequence in
-// the delivery report.
+// A `--md` that prints 「2 项」 instead of the violations is a report nobody can
+// act on. The pure half is here; the live half is the acceptance sequence in the
+// delivery report.
 // ---------------------------------------------------------------------------
 
-describe('dbg matrix', () => {
-  test('planCell：每格先改尺寸、再改主题；没有自己的 goto 就回到记住的地方', () => {
-    const cell = { width: 900, height: 800, theme: 'dark' }
-    // A theme change is a reload, and a reload lands in a plain conversation
-    // (§四 rule 7): without this goto the second cell of a matrix would measure
-    // the wrong place — the exact bug this task fixes.
-    assert.deepEqual(planCell(cell, [{ cmd: 'audit' }], { place: { kind: 'manuscript', projectId: 'p', folder: 'f' } }), [
-      { cmd: 'size', w: 900, h: 800 },
-      { cmd: 'theme', theme: 'dark' },
-      { cmd: 'goto', place: { kind: 'manuscript', projectId: 'p', folder: 'f' } },
-      { cmd: 'audit' }
-    ])
-    // The goto's own state travels with it: `--state overlay:exportMenu` has to
-    // survive the reload too, or a matrix of one overlay measures a closed one.
-    assert.deepEqual(
-      planCell(cell, [{ cmd: 'audit' }], { place: { kind: 'manuscript', projectId: 'p', folder: 'f' }, state: { kind: 'overlay', overlay: 'exportMenu' } })[2],
-      { cmd: 'goto', place: { kind: 'manuscript', projectId: 'p', folder: 'f' }, state: { kind: 'overlay', overlay: 'exportMenu' } }
-    )
-    // A cell that gotos itself must not do it twice.
-    assert.deepEqual(planCell(cell, [{ cmd: 'goto', place: { kind: 'library' } }, { cmd: 'snapshot' }], { place: { kind: 'manuscript' } }), [
-      { cmd: 'size', w: 900, h: 800 },
-      { cmd: 'theme', theme: 'dark' },
-      { cmd: 'goto', place: { kind: 'library' } },
-      { cmd: 'snapshot' }
-    ])
-    // Nothing remembered (a fresh session): no goto to invent.
-    assert.deepEqual(planCell(cell, [{ cmd: 'snapshot' }], null), [
-      { cmd: 'size', w: 900, h: 800 },
-      { cmd: 'theme', theme: 'dark' },
-      { cmd: 'snapshot' }
-    ])
-  })
-
-  test('viewportOfReplies：报的是桥量到的大小和主题，不是这一格要的', () => {
-    const entry = { width: 900, height: 800, theme: 'light' }
-    const fromSnapshot = viewportOfReplies(
-      [
-        { command: { cmd: 'size' }, reply: { ok: true } },
-        { command: { cmd: 'snapshot' }, reply: { ok: true, data: { viewport: { w: 896, h: 800, theme: 'dark' } } } }
-      ],
-      entry
-    )
-    assert.deepEqual(fromSnapshot, { w: 896, h: 800, theme: 'dark' }, '量到什么就报什么')
-    // Nothing measured (the cell failed early): say what the cell was set to,
-    // rather than nothing at all.
-    assert.deepEqual(viewportOfReplies([{ command: { cmd: 'audit' }, reply: { ok: false } }], entry), {
-      w: 900,
-      h: 800,
-      theme: 'light'
-    })
-  })
-
-  const snap = (place, boxes) => ({
-    place,
-    landmarks: Object.entries(boxes).map(([key, rect]) => {
-      const match = /^(.*?)(?:\[(\d+)\])?$/.exec(key)
-      return { id: match[1], index: Number(match[2] ?? 0), border: { x: 0, y: 0, w: 0, h: 0, ...rect } }
-    })
-  })
-
-  test('geometryTable：一行一个地标，一列一格；缺的那格是 —', () => {
-    const cells = [
-      { cell: '900x800/light', ok: true, data: snap('manuscript', { sheet: { x: 284, w: 552 }, 'rail-row': { x: 23, w: 188 }, 'rail-row[1]': { x: 23, w: 188 }, 'note-button': { x: 826, y: 758 } }) },
-      { cell: '1600x800/light', ok: true, data: snap('manuscript', { sheet: { x: 274, w: 1272 } }) }
-    ]
-    const geometry = geometryTable(cells)
-    assert.deepEqual(geometry.columns, ['900x800/light', '1600x800/light'])
-    const rows = Object.fromEntries(geometry.rows.map((row) => [row.landmark, row]))
-    assert.equal(rows.sheet.values[0], '284 / 552')
-    assert.equal(rows.sheet.values[1], '274 / 1272')
-    // The declared row order is part of the report: the paper first, the rail
-    // after, so a person reads the page's own columns before its navigation.
-    const order = geometry.rows.map((row) => row.landmark)
-    assert.ok(order.indexOf('sheet') < order.indexOf('rail-row'), `行的顺序不对：${order.join('、')}`)
-    assert.deepEqual(
-      order.filter((key) => key.startsWith('rail-row')),
-      ['rail-row', 'rail-row[1]'],
-      '索引按数字排'
-    )
-    // `y` where the design cares about it, and only there.
-    assert.deepEqual(rows['note-button'].axes, ['x', 'y'])
-    assert.equal(rows['note-button'].values[1], '—', '第二格没有这个地标，就是 —')
-    assert.deepEqual(rows.sheet.axes, ['x', 'w'])
-    // A landmark the declared list does not name is still shown, last.
-    const extra = geometryTable([
-      { cell: 'a', ok: true, data: snap('notes', { 'something-new': { x: 1, w: 2 } }) }
-    ])
-    assert.equal(extra.rows.at(-1).landmark, 'something-new')
-    // No snapshot at all (a shot matrix): no geometry table.
-    assert.equal(geometryTable([{ cell: 'a', ok: true, data: [{ path: 'x.png' }] }]), null)
-  })
-
-  test('violationsTable：同一处违例在几格里一模一样就并成一行，列出各自的格', () => {
+describe('dbg report', () => {
+  test('violationsTable：同一处违例量到两次就并成一行', () => {
     const same = { check: 'name', place: 'manuscript', target: 'rail-row', measured: 'title=x', expected: 'data-name' }
     const other = { ...same, target: 'page-title', measured: 'title=y' }
     const entries = [
-      { cell: '900x800/light', ok: true, data: [same] },
-      { cell: '1600x800/light', ok: true, data: [same, other] },
-      { cell: '900x800/light/failed', ok: false, error: 'boom', data: null }
+      { cell: '—', ok: true, data: [same] },
+      { cell: '—', ok: true, data: [same, other] },
+      { cell: '—', ok: false, error: 'boom', data: null }
     ]
     const grouped = violationsTable(entries)
     assert.equal(grouped.length, 2)
-    assert.deepEqual(grouped[0].cells, ['900x800/light', '1600x800/light'])
-    assert.deepEqual(grouped[1].cells, ['1600x800/light'])
-    assert.equal(grouped[0].place, 'manuscript', '地方跟着违例走，不跟着格')
+    assert.deepEqual(grouped[0].cells, ['—'])
+    assert.equal(grouped[0].place, 'manuscript', '地方跟着违例走')
   })
 
-  test('--md：goto/snapshot 的矩阵是几何表，audit 的矩阵是违例表', () => {
-    const cells = [
-      { cell: '900x800/light', ok: true, data: snap('manuscript', { sheet: { x: 284, w: 552 } }), ms: 365 },
-      { cell: '1600x800/light', ok: true, data: snap('manuscript', { sheet: { x: 274, w: 1272 } }), ms: 357 }
-    ]
-    const geometry = renderMarkdown({ command: 'goto', data: { cells } })
-    assert.match(geometry, /\| 地标 \| 900x800\/light \| 1600x800\/light \|/)
-    assert.match(geometry, /\| sheet（x \/ w） \| 284 \/ 552 \| 274 \/ 1272 \|/)
-    // A shot matrix has no geometry: the summary table, not an empty grid.
-    const shot = renderMarkdown({
-      command: 'shot',
-      data: { cells: [{ cell: '900x800/light', ok: true, data: { path: 'a.png' }, ms: 20 }] }
-    })
-    assert.match(shot, /\| 格 \| 状态 \| 用时 ms \| 摘要 \|/)
-    assert.match(shot, /a\.png/)
-    // The audit matrix: every violation with its cells; the single one has no
-    // 格 column, because a single audit is about one page.
+  test('--md：audit 是违例表，没有格这一列', () => {
     const violation = { check: 'overflow', place: 'manuscript', target: 'sheet', measured: '357 > 328', expected: '==' }
-    const matrix = renderMarkdown({
-      command: 'audit',
-      data: { cells: [{ cell: '900x800/light', ok: true, data: [violation], ms: 10 }] },
-      auditEntries: [{ cell: '900x800/light', ok: true, data: [violation] }]
-    })
-    assert.match(matrix, /\| 检查 \| 地方 \| 目标 \| 格 \| 实测 \| 期望 \|/)
-    assert.match(matrix, /900x800\/light/)
-    const single = renderMarkdown({
-      command: 'audit',
-      data: [violation],
-      auditEntries: [{ cell: '—', ok: true, data: [violation] }]
-    })
+    const single = renderMarkdown({ command: 'audit', data: [violation] })
     assert.match(single, /\| 检查 \| 地方 \| 目标 \| 实测 \| 期望 \|/)
     assert.match(single, /manuscript/)
     assert.doesNotMatch(single, /—/)
-    assert.equal(renderMarkdown({ command: 'audit', data: [], auditEntries: [{ cell: '—', ok: true, data: [] }] }), '没有违例。')
-  })
-
-  test('--md：失败的格子和「矩阵跑完已放回」都写在表下面', () => {
-    const text = renderMarkdown({
-      command: 'goto',
-      data: {
-        cells: [{ cell: '900x800/light', ok: false, error: 'bridge missing', ms: 1 }],
-        restored: { width: 1280, height: 800, theme: 'light' }
-      }
-    })
-    assert.match(text, /### 失败的格子/)
-    assert.match(text, /bridge missing/)
-    assert.match(text, /已把会话放回 1280x800 light/)
+    assert.equal(renderMarkdown({ command: 'audit', data: [] }), '没有违例。')
   })
 })

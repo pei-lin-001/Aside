@@ -33,7 +33,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = join(HERE, '..', '..')
+export const ROOT = join(HERE, '..', '..')
 export const DBG_DIR = process.env.ASIDE_DBG_DIR || '/tmp/aside-dbg'
 
 /** The build the session runs: the e2e build, in this worker's own folder. */
@@ -204,12 +204,19 @@ export async function resolveSession(id, { reachableOnly = true } = {}) {
   return candidates[0]
 }
 
-/** The newest mtime under a folder, skipping the build output and dependencies. */
-function newestSource(dir, seen = { at: 0, path: '' }) {
+/**
+ * The newest mtime under a folder, skipping the build output and dependencies.
+ *
+ * `accept` narrows what counts as a source file; the provenance line asks only
+ * about `src/**` extensions, while `ensureBuild` counts everything under `src/`.
+ * Exported so both read the same tree the same way.
+ */
+export function newestSource(dir, accept = null, seen = { at: 0, path: '' }) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name)
-    if (entry.isDirectory()) newestSource(path, seen)
+    if (entry.isDirectory()) newestSource(path, accept, seen)
     else {
+      if (accept && !accept(path)) continue
       const { mtimeMs } = statSync(path)
       if (mtimeMs > seen.at) {
         seen.at = mtimeMs

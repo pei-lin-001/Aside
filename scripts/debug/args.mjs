@@ -1,6 +1,6 @@
 /**
- * `pnpm dbg` argument parsing: flags, place shorthands, act shorthands, the
- * matrix cells and the budgets' arithmetic.
+ * `pnpm dbg` argument parsing: flags, place shorthands, act shorthands and
+ * sizes.
  *
  * Pure on purpose — no socket, no Electron, no filesystem — so that the shapes
  * the CLI promises can be checked in `tests/dbgCli.test.mjs` without launching
@@ -13,15 +13,10 @@ const VALUE_FLAGS = new Set([
   'seed',
   'w',
   'theme',
-  'widths',
-  'themes',
   'state',
   'shot',
-  'out',
-  'baseline',
   'since',
   'timeout',
-  'n',
   // `dbg note` / `dbg usage`: the fault a sentence names, the command it is
   // about, and which worker is asking. Values, not booleans — `--kind wrong`
   // with `wrong` read as a positional would log a note about nothing.
@@ -30,7 +25,9 @@ const VALUE_FLAGS = new Set([
   'who',
   // `dbg eval --file <path>`: the script a step of `dbg run` would otherwise
   // have to pass through two layers of quoting.
-  'file'
+  'file',
+  // `dbg eval --need <selector>`: the state the eval insists on seeing first.
+  'need'
 ])
 
 /**
@@ -254,6 +251,32 @@ export function parseUiState(shorthand) {
   throw new Error(`不认识的 --state 类型 ${kind}`)
 }
 
+/**
+ * `--need <selector>` / a step's `need`: the selectors an `eval` insists on
+ * seeing before it runs. Repeated flags are one list, because one eval may need
+ * a row, a panel and a chip at once; an empty selector is an error rather than a
+ * check that always passes.
+ */
+export function parseNeed(value) {
+  if (value === undefined) return []
+  const list = Array.isArray(value) ? value : [value]
+  return list.map((item) => {
+    const selector = typeof item === 'string' ? item.trim() : ''
+    if (!selector) throw new Error(`--need 需要一个 CSS 选择器，收到 ${JSON.stringify(item)}`)
+    return selector
+  })
+}
+
+/**
+ * The `--need` selectors the page did not satisfy: nothing matched, or nothing
+ * matched had a non-zero box (a `display: none` row is not the state a probe
+ * meant to check). Kept on this side of the socket so a unit test can pin the
+ * verdict without a window.
+ */
+export function needMissing(readings) {
+  return readings.filter((reading) => !reading.visible).map((reading) => reading.selector)
+}
+
 /** `900x800` → `{ w: 900, h: 800 }`. */
 export function parseSize(spec) {
   const match = /^(\d+)\s*[x×]\s*(\d+)$/.exec(String(spec ?? '').trim())
@@ -264,57 +287,3 @@ export function parseSize(spec) {
   return { w, h }
 }
 
-/** `900,1280` → `[900, 1280]`; `light,dark` → `['light', 'dark']`. */
-export function parseList(value, name) {
-  if (value === undefined) return null
-  const items = String(value)
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean)
-  if (!items.length) throw new Error(`--${name} 是空的`)
-  return items
-}
-
-/** The numbers a `--widths` flag names, checked against nothing but each other. */
-export function parseWidths(value) {
-  const list = parseList(value, 'widths')
-  if (!list) return null
-  return list.map((item) => {
-    const width = Number(item)
-    if (!Number.isInteger(width) || width < 200) throw new Error(`--widths 里不是宽度：${item}`)
-    return width
-  })
-}
-
-/** The themes a `--themes` flag names. */
-export function parseThemes(value) {
-  const list = parseList(value, 'themes')
-  if (!list) return null
-  for (const theme of list) if (theme !== 'light' && theme !== 'dark') throw new Error(`--themes 里不是主题：${theme}`)
-  return list
-}
-
-/**
- * The cells a matrix flag set asks for: themes outer, widths inner, so a run
- * changes the theme as few times as possible (on this app a theme change is a
- * settings write and a reload, a width change is one resize).
- *
- * `defaults` is the session's own width and theme, used for whichever axis was
- * not given: `--widths 900,1600` alone still runs both themes of the session.
- */
-export function matrixCells({ widths, themes, defaults }) {
-  const list = widths ?? [
-    defaults?.width ?? 1280
-  ]
-  const themeList = themes ?? [defaults?.theme ?? 'light']
-  const cells = []
-  for (const theme of themeList) {
-    for (const width of list) cells.push({ width, height: defaults?.height ?? 800, theme })
-  }
-  return cells
-}
-
-/** `1280x800/light` — one cell's key in a matrix reply and in the tour report. */
-export function cellKey({ width, height, theme }) {
-  return `${width}x${height}/${theme}`
-}

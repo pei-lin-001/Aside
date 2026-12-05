@@ -16,11 +16,12 @@
  *   before it answers (see `page.mjs`).
  *
  * `goto`, `snapshot` and `audit` answer with the viewport they were measured at,
- * so a matrix cell says which width and theme its numbers belong to.
+ * so a reading says which width and theme its numbers belong to.
  */
 
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { needMissing } from './args.mjs'
 import { compactManuscript } from './doc.mjs'
 import { describeAct } from './harnessHelpers.mjs'
 import { osAct, osDrag } from './osClick.mjs'
@@ -201,6 +202,28 @@ export function createCommands({ page, app, root, ensureBuild, exec }) {
     },
 
     async eval(command) {
+      // `--need` is the assertion that the probe reached the state it means to
+      // measure: `grip:null` after a click that never opened the right column
+      // reads exactly like `grip:null` because nothing is wrong. Checked in the
+      // page first, and a selector with no visible element is a failure, not an
+      // answer.
+      const need = command.need ?? []
+      if (need.length) {
+        const readings = await page.evaluate(
+          (selectors) =>
+            selectors.map((selector) => {
+              const nodes = [...document.querySelectorAll(selector)]
+              const visible = nodes.some((node) => {
+                const box = node.getBoundingClientRect()
+                return box.width > 0 && box.height > 0
+              })
+              return { selector, matched: nodes.length, visible }
+            }),
+          need
+        )
+        const missing = needMissing(readings)
+        if (missing.length) throw new Error(`状态没到：${missing[0]} 没有可见元素`)
+      }
       // The expression runs in the page and its value comes back as JSON: a
       // function or undefined is reported as a string rather than as a silent
       // null, which is what a person debugging needs to see.

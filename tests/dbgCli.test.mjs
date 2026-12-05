@@ -4,16 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  cellKey,
-  matrixCells,
   parseAct,
   parseArgs,
   parseLandmark,
   parsePlace,
   parseSize,
-  parseThemes,
-  parseUiState,
-  parseWidths
+  parseUiState
 } from '../scripts/debug/args.mjs'
 import { resolvePlace } from '../scripts/debug/places.mjs'
 
@@ -21,32 +17,27 @@ import { resolvePlace } from '../scripts/debug/places.mjs'
  * `pnpm dbg`'s command line, as data.
  *
  * These shapes are the CLI's promise to a person typing: a place shorthand
- * either names something in the seed or says what it could have named, a matrix
- * flag set becomes cells in a fixed order, and a bad flag is an error before any
- * session is touched. The socket and the app are not involved here.
+ * either names something in the seed or says what it could have named, and a bad
+ * flag is an error before any session is touched. The socket and the app are not
+ * involved here.
  */
 
 test('parseArgs：位置参数、取值、布尔与 --k=v', () => {
   const { positionals, flags } = parseArgs([
     'goto',
     'paper:Spectral Unmixing',
-    '--widths',
-    '900,1280',
-    '--themes=light,dark',
     '--md',
     '--state',
     'hover:library-row[2]'
   ])
   assert.deepEqual(positionals, ['goto', 'paper:Spectral Unmixing'])
-  assert.equal(flags.widths, '900,1280')
-  assert.equal(flags.themes, 'light,dark')
   assert.equal(flags.md, true)
   assert.equal(flags.state, 'hover:library-row[2]')
 })
 
 test('parseArgs：取值型 flag 缺值时报错，而不是把下一个 flag 当成值', () => {
   assert.throws(() => parseArgs(['start', '--seed']), /--seed 缺少值/)
-  assert.throws(() => parseArgs(['snapshot', '--widths', '--md']), /--widths 缺少值/)
+  assert.throws(() => parseArgs(['snapshot', '--state', '--md']), /--state 缺少值/)
 })
 
 test('parsePlace：八种地方', () => {
@@ -105,27 +96,11 @@ test('parseUiState：静止 / 悬停 / 浮层 / 选字', () => {
   assert.throws(() => parseUiState('popover:exportMenu'), /不认识的 --state 类型/)
 })
 
-test('parseSize / parseWidths / parseThemes', () => {
+test('parseSize：宽x高', () => {
   assert.deepEqual(parseSize('900x800'), { w: 900, h: 800 })
   assert.deepEqual(parseSize('1600 × 1000'), { w: 1600, h: 1000 })
   assert.throws(() => parseSize('900'), /<宽>x<高>/)
   assert.throws(() => parseSize('10x10'), /尺寸太小/)
-  assert.deepEqual(parseWidths('900,1280,1600'), [900, 1280, 1600])
-  assert.throws(() => parseWidths('900,wide'), /不是宽度/)
-  assert.deepEqual(parseThemes('light,dark'), ['light', 'dark'])
-  assert.throws(() => parseThemes('light,sepia'), /不是主题/)
-})
-
-test('matrixCells：主题在外、宽度在内，缺的一轴用会话自己的', () => {
-  const cells = matrixCells({ widths: [900, 1600], themes: ['light', 'dark'], defaults: { width: 1280, height: 800, theme: 'light' } })
-  assert.deepEqual(
-    cells.map(cellKey),
-    ['900x800/light', '1600x800/light', '900x800/dark', '1600x800/dark']
-  )
-  const onlyWidths = matrixCells({ widths: [900], defaults: { width: 1280, height: 900, theme: 'dark' } })
-  assert.deepEqual(onlyWidths.map(cellKey), ['900x900/dark'])
-  const onlyThemes = matrixCells({ themes: ['light', 'dark'], defaults: { width: 1280, height: 800, theme: 'light' } })
-  assert.deepEqual(onlyThemes.map(cellKey), ['1280x800/light', '1280x800/dark'])
 })
 
 // --- place shorthands against a seed's own data ---------------------------

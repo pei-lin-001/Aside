@@ -256,9 +256,9 @@ await waitUntil(() => app.mainLines.some((line) => line.includes('[e2e] network 
 ## 调试会话（`pnpm dbg`）
 
 一个常驻的应用实例、一个本地 socket，命令一条条发过去：`goto`、`snapshot`、`audit`、`act`、
-`shot`、`eval`、`size`、`theme`、`reload`、`events`，`--widths` / `--themes` 一次跑完一个矩阵。
-`pnpm dbg tour --audit --baseline <目录>` 是一轮界面验收，`pnpm dbg repeat <e2e 文件> -n 10`
-是查一个偶发失败。命令、协议与预算见 `docs/plan/debug-harness.md` 与 `src/shared/debug.ts`。
+`shot`、`eval`、`size`、`theme`、`reload`、`events`。命令、协议与预算见
+`docs/plan/debug-harness.md` 与 `src/shared/debug.ts`；`dbg tour` 与 `dbg repeat` 已删除，
+原因见 `docs/plan/debug-reform.md`。
 
 ## 怎么写一个新场景
 

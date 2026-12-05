@@ -17,6 +17,7 @@ import { VIEWPORT_HEIGHT } from '../../src/shared/debug.ts'
 import { parseArgs } from './args.mjs'
 import { createCommands } from './commands.mjs'
 import { paintedTheme } from './page.mjs'
+import { provenance } from './provenance.mjs'
 import { IDLE_MS, ensureBuild, metaPath, removeSessionFiles, socketPath, writeMeta } from './session.mjs'
 
 const { flags } = parseArgs(process.argv.slice(2))
@@ -165,10 +166,22 @@ boot()
 async function handle(socket, run, line) {
   const started = Date.now()
   let reply
+  let command = null
   try {
-    reply = { ok: true, data: await run(JSON.parse(line || '{}')), ms: Date.now() - started }
+    command = JSON.parse(line || '{}')
   } catch (error) {
-    reply = { ok: false, error: error?.message ?? String(error), ms: Date.now() - started }
+    reply = { ok: false, error: `命令不是 JSON：${error.message}`, ms: Date.now() - started }
+  }
+  if (!reply) {
+    // Where the answer came from, measured for every command (the plan's
+    // principle 1). It never decides whether the command runs or what it
+    // answers: a provenance line that failed is `null` there, not an error here.
+    const via = await provenance({ app }, command).catch(() => null)
+    try {
+      reply = { ok: true, data: await run(command), via, ms: Date.now() - started }
+    } catch (error) {
+      reply = { ok: false, error: error?.message ?? String(error), via, ms: Date.now() - started }
+    }
   }
   meta.lastUsedAt = Date.now()
   try {

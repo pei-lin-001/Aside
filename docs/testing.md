@@ -110,6 +110,8 @@
 
 **[现状]** `pnpm dbg` 每次调用都往 `.test-runs/dbg-calls.jsonl` 写一行；`pnpm dbg note` 写一句话。
 
+每条会话命令的结果带 `via`（输入种类、窗口可见与否、构建新旧、离线与否），说明它量的是什么；`eval --need <选择器>` 在页面没有该可见元素时直接报「状态没到」而不执行脚本。设计与校准见 `docs/plan/debug-reform.md`、`docs/plan/debug-calibration.md`。
+
 | 用法 | 说明 |
 |---|---|
 | `pnpm -s dbg note "一句话" [--kind clumsy\|wrong\|missing] [--cmd <子命令>]` | 不连 app；记下不顺手 / 结果不对 / 想要但没有 |

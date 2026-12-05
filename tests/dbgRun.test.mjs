@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { normalizeKeys, parseAct, parseGeomTarget } from '../scripts/debug/args.mjs'
+import { needMissing, normalizeKeys, parseAct, parseArgs, parseGeomTarget, parseNeed } from '../scripts/debug/args.mjs'
 import { compactManuscript } from '../scripts/debug/doc.mjs'
 import { STEP_COMMANDS, parseRunSteps, runSteps } from '../scripts/debug/runScript.mjs'
 
@@ -41,6 +41,52 @@ test('parseRunSteps：eval 与 evalFile 两种对象步骤', () => {
   ])
 })
 
+test('parseRunSteps：eval 步骤可以带 need，先断言状态到了', () => {
+  const steps = parseRunSteps(
+    JSON.stringify([
+      { eval: 'document.title', need: ['[data-landmark=right-pane]'] },
+      { evalFile: '/tmp/probe.js', need: ['[data-landmark=we-page]', '[data-landmark=page-head]'] }
+    ])
+  )
+  assert.deepEqual(steps, [
+    { kind: 'eval', js: 'document.title', need: ['[data-landmark=right-pane]'] },
+    {
+      kind: 'evalFile',
+      path: '/tmp/probe.js',
+      need: ['[data-landmark=we-page]', '[data-landmark=page-head]']
+    }
+  ])
+  // The same assertion on the command line, as an array step: one flag, one list.
+  assert.deepEqual(parseRunSteps(JSON.stringify([['eval', '--need', '[data-landmark]', '1+1']])), [
+    { kind: 'command', cmd: 'eval', args: ['--need', '[data-landmark]', '1+1'] }
+  ])
+})
+
+test('parseNeed：可重复，空选择器是错误而不是永远通过的断言', () => {
+  assert.deepEqual(parseNeed(undefined), [])
+  assert.deepEqual(parseNeed('[data-landmark=right-pane]'), ['[data-landmark=right-pane]'])
+  const { flags } = parseArgs(['eval', '--need', 'a', '--need', 'b', '1+1'])
+  assert.deepEqual(parseNeed(flags.need), ['a', 'b'])
+  assert.deepEqual(parseNeed([' a ', 'b']), ['a', 'b'])
+  assert.throws(() => parseNeed('  '), /--need 需要一个 CSS 选择器/)
+  assert.throws(() => parseNeed(['a', 3]), /--need 需要一个 CSS 选择器/)
+  // A script's `need` is the same list: not an array of one is still an error.
+  assert.throws(() => parseRunSteps('[{"eval":"1","need":[""]}]'), /--need 需要一个 CSS 选择器/)
+})
+
+test('needMissing：没匹配到、匹配到但不可见，都算状态没到', () => {
+  // The verdict the CLI acts on: nothing visible means the eval is not run.
+  assert.deepEqual(
+    needMissing([
+      { selector: '[data-landmark=right-pane]', matched: 0, visible: false },
+      { selector: '[data-landmark=we-page]', matched: 1, visible: true }
+    ]),
+    ['[data-landmark=right-pane]']
+  )
+  assert.deepEqual(needMissing([{ selector: 'a', matched: 2, visible: true }]), [])
+  assert.deepEqual(needMissing([]), [])
+})
+
 test('parseRunSteps：空脚本是一个空运行，不是错误', () => {
   assert.deepEqual(parseRunSteps('[]'), [])
 })
@@ -57,7 +103,7 @@ test('parseRunSteps：不是 JSON、不是数组、空步骤都说出原因', ()
 })
 
 test('parseRunSteps：脚本自己不能开始或结束会话', () => {
-  for (const cmd of ['start', 'stop', 'ls', 'run', 'note', 'usage', 'tour', 'repeat']) {
+  for (const cmd of ['start', 'stop', 'ls', 'run', 'note', 'usage']) {
     assert.throws(
       () => parseRunSteps(JSON.stringify([[cmd]])),
       /会话的开始和结束由 run 自己负责|这一步不是对一个会话做功|不是认识的命令/

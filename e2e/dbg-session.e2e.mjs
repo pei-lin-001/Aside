@@ -135,43 +135,34 @@ test('调试会话：一条命令查一次，stop 之后 socket 不留', { timeo
   assert.equal(dbg(['eval', '1 + 1', '--id', id]).data, 2, 'reload 之后命令还要能跑')
   assert.ok(dbg(['ls']).data.some((session) => session.id === id), 'reload 不该换会话')
 
-  // The bridge, when it is there: one command, three widths, three snapshots.
+  // The bridge, when it is there: one `goto` answers where and what it looks like.
   const bridge = dbg(['eval', 'typeof window.__asideDebug', '--id', id])
   if (bridge.data === 'object') {
-    const matrix = dbg(['goto', 'library', '--widths', '900,1280,1600', '--snapshot', '--id', id])
-    assert.equal(matrix.ok, true, matrix.stdout)
-    const cells = matrix.data.cells
-    assert.deepEqual(
-      cells.map((cell) => cell.cell),
-      ['900x800/light', '1280x800/light', '1600x800/light']
+    // One `goto` answers where it went and what the page looks like there.
+    const went = dbg(['goto', 'library', '--id', id])
+    assert.equal(went.ok, true, went.stdout)
+    assert.deepEqual(went.data.place, { kind: 'library' }, '没到论文库')
+    assert.equal(went.data.snapshot.place, 'library', '快照不是论文库的')
+    assert.ok(went.ms <= BUDGET.cell, `goto + settle + snapshot 用了 ${went.ms}ms，预算 ${BUDGET.cell}ms`)
+    assert.notEqual(went.overBudget, true)
+    assert.ok(went.data.snapshot.landmarks.length > 0, '快照里没有地标')
+    // The library's own landmarks are there, so the snapshot is of the place
+    // and not of whatever was on screen before the goto.
+    assert.ok(
+      went.data.snapshot.landmarks.some((box) => box.id === 'library-row' || box.id === 'sheet'),
+      '快照里没有论文库的地标'
     )
-    for (const cell of cells) {
-      assert.equal(cell.ok, true, `${cell.cell} 失败：${cell.error}`)
-      assert.ok(cell.ms <= BUDGET.cell, `${cell.cell} 用了 ${cell.ms}ms，预算 ${BUDGET.cell}ms`)
-      assert.equal(cell.overBudget, false)
-      const snapshot = cell.data[1]
-      assert.equal(snapshot.place, 'library', `${cell.cell} 没到论文库`)
-      assert.equal(snapshot.viewport.w, cell.width)
-      assert.ok(snapshot.landmarks.length > 0, `${cell.cell} 没有地标`)
-      // The library's own landmarks are there, so the snapshot is of the place
-      // and not of whatever was on screen before the goto.
-      assert.ok(
-        snapshot.landmarks.some((box) => box.id === 'library-row' || box.id === 'sheet'),
-        `${cell.cell} 的快照里没有论文库的地标`
-      )
-      // The cell says which viewport it was measured at, so a reader can see the
-      // resize really happened instead of trusting the cell's own name.
-      assert.deepEqual(
-        cell.viewport,
-        { w: cell.width, h: cell.height, theme: cell.theme },
-        `${cell.cell} 报的视口不是它自己的`
-      )
-    }
-    // A matrix leaves the session as it found it: the original size and theme.
-    const back = dbg(['eval', 'window.innerWidth + "x" + window.innerHeight + " " + document.documentElement.dataset.theme', '--id', id])
-    assert.equal(back.data, '1280x800 light', `矩阵跑完之后会话没有复原：${back.data}`)
-    assert.equal(matrix.restored.width, 1280)
-    assert.equal(matrix.restored.theme, 'light')
+    // The answer says which viewport it was measured at, so a reader can see the
+    // reading belongs to a real window instead of trusting the command.
+    assert.deepEqual(
+      {
+        w: went.data.snapshot.viewport.w,
+        h: went.data.snapshot.viewport.h,
+        theme: went.data.snapshot.viewport.theme
+      },
+      { w: 900, h: 800, theme: 'light' },
+      `goto 报的视口不是这个会话的：${JSON.stringify(went.data.snapshot.viewport)}`
+    )
 
     // `act` sends real input at a coordinate the bridge hit-checked, and it is
     // the one command whose plumbing nothing else in this suite touches:
@@ -240,18 +231,21 @@ test('调试会话：一条命令查一次，stop 之后 socket 不留', { timeo
     )
 
     // A theme flip is a reload, and a reload lands in a plain conversation
-    // (§四 rule 7). The session remembers the last goto, so the next audit is
+    // (§四 rule 7). The session remembers the last goto, so the next snapshot is
     // still about the library — the bug this task fixed.
-    const themed = dbg(['goto', 'library', '--themes', 'dark,light', '--id', id])
+    const themed = dbg(['theme', 'dark', '--id', id])
     assert.equal(themed.ok, true, themed.stdout)
-    for (const cell of themed.data.cells) assert.equal(cell.data[1].place, 'library', `${cell.cell} 丢了地方`)
+    const afterTheme = dbg(['snapshot', '--id', id])
+    assert.equal(afterTheme.ok, true, afterTheme.stdout)
+    assert.equal(afterTheme.data.place, 'library', '换了主题之后丢了地方')
     // `--md` prints a table, not JSON: the exit code is its verdict.
-    const audit = dbg(['audit', '--widths', '900,1600', '--md', '--id', id])
+    const audit = dbg(['audit', '--md', '--id', id])
     assert.equal(audit.status, 0, audit.stdout)
-    assert.match(audit.stdout, /\| library \|/, '违例表说的地方是论文库')
-    assert.match(audit.stdout, /\| 检查 \| 地方 \| 目标 \| 格 \| 实测 \| 期望 \|/, '矩阵的 audit --md 是违例表')
-    assert.match(audit.stdout, /900x800\/light/, '表里有 900 宽的那一格')
-    assert.match(audit.stdout, /1600x800\/light/, '表里有 1600 宽的那一格')
+    assert.match(
+      audit.stdout,
+      /没有违例。|\| 检查 \| 地方 \| 目标 \| 实测 \| 期望 \|/,
+      'audit --md 是违例表'
+    )
   }
 
   // stop takes the socket with it.

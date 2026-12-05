@@ -1,23 +1,15 @@
 /**
  * `--md`: the same answer as JSON, laid out for a person.
  *
- * Only the shapes a session actually produces are rendered (matrix cells,
- * audit violations, snapshots, everything else as key/value); a shape this does
- * not know falls back to a JSON code block, which is honest about not having
- * been designed for yet.
+ * Only the shapes a session actually produces are rendered (audit violations,
+ * snapshots, everything else as key/value); a shape this does not know falls
+ * back to a JSON code block, which is honest about not having been designed for
+ * yet.
  *
- * Two of the shapes exist because the JSON was there and useless:
- *
- * - a goto/snapshot matrix prints one landmark geometry table, a row per
- *   `landmark[index]` and a column per cell, instead of a line per cell saying
- *   「741 项」. `—` in a cell means the place has no such landmark at that width,
- *   which is a finding rather than missing data.
- * - an audit, single or matrix, prints every violation with its check, target,
- *   measured and expected, and identical violations across cells share one line
- *   that lists the cells (`violationsTable`). A table of 「2 项」 per cell is how
- *   a report stops being read.
+ * An audit prints every violation with its check, target, measured and
+ * expected, and identical violations collapse into one line (`violationsTable`).
+ * A table of 「2 项」 per page is how a report stops being read.
  */
-import { failedCells, geometryTable, violationsTable } from './matrix.mjs'
 
 const cell = (value) => {
   if (value === null || value === undefined) return ''
@@ -33,73 +25,56 @@ function table(headers, rows) {
   return lines.join('\n')
 }
 
-const verdict = (entry) =>
-  entry.ok === false ? `失败：${entry.error}` : entry.overBudget ? '超预算' : '好'
-
-/** The header of a geometry row: the landmark, then what each cell's number is. */
-function axisHeader(axes) {
-  return axes.length === 1 ? axes[0] : axes.join(' / ')
-}
-
 /**
- * The geometry of a goto/snapshot matrix: one row per landmark (and index), one
- * column per cell, plus the failed cells and the restored session if there was
- * one. Falls back to the summary table when no cell carries a snapshot (a
- * matrix of `shot` or `eval` has no geometry to show).
- */
-function matrixMarkdown(data) {
-  const cells = data.cells ?? []
-  const geometry = geometryTable(cells)
-  const lines = []
-  if (geometry) lines.push(geometryMarkdown(geometry))
-  else {
-    lines.push(
-      table(
-        ['格', '状态', '用时 ms', '摘要'],
-        cells.map((entry) => [entry.cell, verdict(entry), entry.ms, entry.ok === false ? '' : summarize(entry.data)])
-      )
-    )
-  }
-  const failed = failedCells(cells)
-  if (failed.length) {
-    lines.push('', '### 失败的格子', '', table(['格', '错误'], failed.map((entry) => [entry.cell, entry.error])))
-  }
-  if (data.restored) {
-    lines.push(
-      '',
-      `矩阵跑完已把会话放回 ${data.restored.width}x${data.restored.height} ${data.restored.theme}（原来的大小与主题）。`
-    )
-  }
-  return lines.join('\n')
-}
-
-/** One table: 地标 × 格. The axis of each row is in its own header line. */
-export function geometryMarkdown(geometry) {
-  const headers = ['地标', ...geometry.columns]
-  const rows = geometry.rows.map((row) => [`${row.landmark}（${axisHeader(row.axes)}）`, ...row.values])
-  return table(headers, rows)
-}
-
-/**
- * An audit, single or matrix: every violation, with cells grouped when the same
- * violation was measured identically in several of them.
+ * Every violation of an audit, with identical ones collapsed into one line.
  *
- * A single audit has no cells to name, so its table has no 格 column at all — a
- * column of `—` reads as 「measured nowhere」, and the answer to a single audit is
- * about one page.
+ * Identity is check + target + measured + expected: the same problem measured the
+ * same way twice is one problem, and a table that repeats it is how a report
+ * stops being read.
+ */
+export function violationsTable(entries) {
+  const groups = new Map()
+  const order = []
+  for (const entry of entries) {
+    if (!entry || entry.ok === false) continue
+    const data = entry.data
+    const violations = Array.isArray(data) ? data.filter((item) => item && typeof item.check === 'string') : []
+    for (const violation of violations) {
+      const key = JSON.stringify([violation.check, violation.target, violation.measured, violation.expected])
+      let group = groups.get(key)
+      if (!group) {
+        group = {
+          check: violation.check,
+          place: violation.place,
+          target: violation.target,
+          measured: violation.measured,
+          expected: violation.expected,
+          cells: []
+        }
+        groups.set(key, group)
+        order.push(key)
+      }
+      const cell = entry.cell ?? '—'
+      if (!group.cells.includes(cell)) group.cells.push(cell)
+    }
+  }
+  return order.map((key) => groups.get(key))
+}
+
+/**
+ * An audit: every violation with its check, target, measured and expected. The
+ * answer is about one page, so there is no 格 column — a column of `—` reads as
+ * 「measured nowhere」.
  */
 export function auditMarkdown(entries) {
   const violations = violationsTable(entries)
   if (!violations.length) return '没有违例。'
-  const matrix = entries.length > 1 || entries.some((entry) => entry.cell && entry.cell !== '—')
-  const headers = ['检查', '地方', '目标', ...(matrix ? ['格'] : []), '实测', '期望']
   return table(
-    headers,
+    ['检查', '地方', '目标', '实测', '期望'],
     violations.map((violation) => [
       violation.check,
       violation.place,
       violation.target,
-      ...(matrix ? [violation.cells.join('、')] : []),
       violation.measured,
       violation.expected
     ])
@@ -198,50 +173,34 @@ export function usageMarkdown(data) {
   return lines.join('\n')
 }
 
-/** One line about a cell's data, for a table a person can scan. */
-function summarize(data) {
-  if (!data) return ''
-  if (Array.isArray(data)) {
-    const violations = data.filter((entry) => entry && entry.check)
-    if (violations.length)
-      return `${violations.length} 处违例：${[...new Set(violations.map((violation) => violation.check))].join('、')}`
-    return `${data.length} 项`
-  }
-  if (data.place && data.place.kind) return data.place.kind
-  if (data.viewport && data.place) return `${data.place} ${data.viewport.w}x${data.viewport.h} ${data.viewport.theme}`
-  if (typeof data.path === 'string') return data.path
-  if (typeof data === 'object') return Object.keys(data).slice(0, 4).join('、')
-  return String(data)
+/**
+ * The line every `--md` answer starts with: what the numbers below are made of.
+ *
+ * A reading that does not say it came from a hidden window or from a synthesized
+ * `eval` is how a substitute passed for the app (docs/plan/debug-reform.md,
+ * principle 1). It sits above the table, not inside it: a markdown table with a
+ * sentence between its header and its rows renders as a broken table.
+ */
+export function provenanceLine(via) {
+  if (!via) return null
+  const offline = via.offline === null || via.offline === undefined ? '未知' : via.offline ? '是' : '否'
+  return `出处：输入 ${via.input} · 窗口 ${via.window} · 构建 ${via.build} · 离线 ${offline}`
 }
 
-/**
- * The markdown for one command.
- *
- * `auditEntries` is what the CLI knows and the data does not: a matrix's cells
- * are in the data, but a single audit's violations are the data itself, and the
- * grouping needs the cell they came from either way.
- */
-export function renderMarkdown({ command, data, auditEntries = null }) {
-  if (command === 'audit' || (Array.isArray(data) && data.some((item) => item && typeof item.check === 'string'))) {
-    const entries = auditEntries ?? [{ cell: '—', ok: true, data }]
-    return auditMarkdown(entries)
-  }
+/** The markdown for one command, under its provenance line. */
+export function renderMarkdown({ command, via, data }) {
+  const line = provenanceLine(via)
+  const body = renderBody(command, data)
+  return line ? `${line}\n\n${body}` : body
+}
+
+function renderBody(command, data) {
+  if (command === 'audit' || (Array.isArray(data) && data.some((item) => item && typeof item.check === 'string')))
+    return auditMarkdown([{ cell: '—', ok: true, data }])
   if (command === 'usage' && data?.totals) return usageMarkdown(data)
-  if (data && Array.isArray(data.cells)) return matrixMarkdown(data)
   if (command === 'snapshot' && data?.landmarks) return snapshotMarkdown(data)
   if (command === 'events' && Array.isArray(data))
     return data.length ? table(['t', 'kind', '内容'], data.map(eventRow)) : '没有事件。'
-  if (command === 'repeat' && Array.isArray(data?.results))
-    return table(
-      ['第几次', '结果', '用时 ms', '第一个错误', '现场'],
-      data.results.map((run) => [
-        run.run,
-        run.ok ? '过' : '失败',
-        run.ms,
-        run.firstError ?? '',
-        (run.bundles ?? []).join(' ')
-      ])
-    )
   if (data !== null && typeof data === 'object' && !Array.isArray(data))
     return table(['项', '值'], Object.entries(data).map(([key, value]) => [key, value]))
   // A list of flat records (`ls`): the union of their keys is the columns.

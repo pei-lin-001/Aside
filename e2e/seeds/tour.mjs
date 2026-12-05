@@ -1,11 +1,11 @@
 /**
- * The library, the manuscripts, the notes and the conversations the tour
- * (`e2e/uiTour.mjs`) photographs.
+ * The library, the manuscripts, the notes and the conversations the e2e
+ * scenarios drive (`launchApp({ seed: 'tour' })`, `pnpm dbg start --seed tour`).
  *
  * Everything here is written the way the app writes it on disk — a paper's
  * `meta.json` beside its `source.pdf`, a manuscript folder, a note file, a
- * session file — so the tour drives the real surfaces instead of a story told
- * by the window. The one thing a seed cannot write is an API key; the tour
+ * session file — so a scenario drives the real surfaces instead of a story told
+ * by the window. The one thing a seed cannot write is an API key; a scenario
  * stores one through `window.api.setKey` before it opens the settings page.
  *
  * Not a test: the numbers and sentences exist to fill the page the way a real
@@ -1039,9 +1039,8 @@ function projectSession(now) {
  *
  * Two rounds, the way the reader works on a review: the order of the sections,
  * then where the two lines of work belong. Its stamp is older than the blank
- * conversation on purpose — the tour samples the four most recent ordinary
- * conversations (`scripts/debug/tour.mjs` → `tourPlaces`), and this one is here
- * to open a folder, not to take a place in that sample away.
+ * conversation on purpose: this one is here to open a folder, not to be the
+ * newest conversation the rail lists.
  */
 function reviewSession(now) {
   const at = now - 3 * DAY
