@@ -724,3 +724,76 @@ test('表格：拖过列宽之后，屏幕上的比例就是 Word 里的比例�
     throw error
   }
 })
+
+test('表格：右键删列删到最后一列，整块（含表题）消失，⌘Z 一次回来；删除表格同样整块消失', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'writing-table-block')
+  try {
+    await openManuscript(page)
+
+    /** The real right-click on a cell, then one row of the menu it opened. */
+    const menuOnCell = async (label) => {
+      const at = await point(page, 'table[data-landmark="we-table"] th, table[data-landmark="we-table"] td')
+      await page.mouse.click(at.x, at.y, { button: 'right' })
+      await page.waitForSelector('[role="menuitem"]', { timeout: 5000 })
+      await pressMenuItem(page, label)
+      await settle(page)
+    }
+    const blocks = () =>
+      page.evaluate(() => {
+        const doc = window.__asideWritingEditor.getManuscript().doc
+        const kinds = []
+        let caption = ''
+        doc.descendants((node) => {
+          if (['table_block', 'table_caption', 'table'].includes(node.type.name)) kinds.push(node.type.name)
+          if (node.type.name === 'table_caption') caption = node.textContent
+          return true
+        })
+        return { kinds, caption, rendered: document.querySelectorAll('.we-prose table').length }
+      })
+
+    // --- a 2 × 2 table, placed after the paragraph -------------------------
+    await assertUnderPicker(page, await openPicker(page))
+    const pick = await point(page, '.we-table-picker-cell[data-row="2"][data-col="2"]')
+    await page.mouse.click(pick.x, pick.y)
+    await page.waitForSelector('.we-table-picker', { state: 'hidden', timeout: 3000 })
+    await waitTables(page, 1)
+    assert.deepEqual((await blocks()).kinds, ['table_block', 'table_caption', 'table'], 'a block with its caption and table')
+
+    // --- 删除列 twice: the first takes a column, the second the whole block --
+    await menuOnCell('删除列')
+    let now = await blocks()
+    assert.deepEqual(now.kinds, ['table_block', 'table_caption', 'table'], 'one column left, still a table')
+    assert.equal((await waitTables(page, 1))[0][0].length, 1, 'one column')
+
+    await menuOnCell('删除列')
+    now = await blocks()
+    assert.deepEqual(now.kinds, [], 'the last column took the block, caption included')
+    assert.equal(now.rendered, 0, 'nothing of the table is on the page')
+
+    // Saved: what is written is the document without the block.
+    await page.waitForFunction(
+      () => /已保存/.test(document.querySelector('.manuscript-save')?.getAttribute('aria-label') ?? ''),
+      undefined,
+      { timeout: 10000 }
+    )
+    await settle(page)
+    assert.deepEqual((await blocks()).kinds, [], 'the document that was saved has no table_block')
+
+    // --- one ⌘Z brings the whole block back, caption and table --------------
+    await page.keyboard.press('Meta+z')
+    await settle(page)
+    const back = await blocks()
+    assert.deepEqual(back.kinds, ['table_block', 'table_caption', 'table'], 'the block came back in one step, caption included')
+    assert.equal(back.rendered, 1, 'and it is drawn again')
+
+    // --- 删除表格 removes the block in one press ---------------------------
+    await menuOnCell('删除表格')
+    const gone = await blocks()
+    assert.deepEqual(gone.kinds, [], '删除表格 removes the block, not just its cells')
+    assert.equal(gone.rendered, 0)
+  } catch (error) {
+    console.log(await app.screenshot('writing-table-block-fail'))
+    console.log(app.consoleLines.join('\n'))
+    throw error
+  }
+})

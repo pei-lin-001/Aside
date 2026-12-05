@@ -35,6 +35,7 @@ import {
   toggleList,
   toggleMark
 } from '../../src/renderer/src/writing/editor/commands.ts'
+import { closeHistory, history, undo } from 'prosemirror-history'
 import { manuscriptInputRules, manuscriptKeymap } from '../../src/renderer/src/writing/editor/keymap.ts'
 import { recordingKey, recordingPlugin } from '../../src/renderer/src/writing/editor/recording.ts'
 import { compositionKey, compositionPlugin } from '../../src/renderer/src/writing/editor/composition.ts'
@@ -261,6 +262,104 @@ test('table commands add and remove rows and columns', () => {
   assert.equal(table(state).child(0).childCount, 2)
 })
 
+/** A state in a table of `rows` × `columns`, with history so undo can be checked. */
+function tableState(rows, columns) {
+  const base = EditorState.create({ doc: docOf([para('正文')]), plugins: [history()] })
+  return enterTable(apply(at(base, 2), insertTable(base, rows, columns)))
+}
+
+/** Whether a table is anywhere in the document (the asserting `table()` helper throws). */
+function hasTable(state) {
+  let found = false
+  state.doc.descendants((item) => {
+    if (item.type.name === 'table') found = true
+    return !found
+  })
+  return found
+}
+
+test('删除最后一列 / 最后一行删掉整个 table_block（连同表题）', () => {
+  let state = tableState(1, 1)
+  const oneColumn = apply(state, tableCommands.deleteColumn(state))
+  assert.equal(hasTable(oneColumn), false, 'the only column took the table with it')
+  oneColumn.doc.check()
+  assert.equal(oneColumn.doc.content.content.some((n) => n.type.name === 'table_block'), false, 'no caption left behind')
+
+  state = tableState(1, 1)
+  const oneRow = apply(state, tableCommands.deleteRow(state))
+  assert.equal(hasTable(oneRow), false, 'the only row took the table with it')
+  oneRow.doc.check()
+})
+
+test('插表之后马上删列：一次撤销只撤销删除，表还在', () => {
+  // The toolbar closes the history group around each of its presses
+  // (`index.ts` → `runTable`), so the insertion and the deletion are two steps.
+  const base = EditorState.create({ doc: docOf([para('正文')]), plugins: [history()] })
+  let state = apply(at(base, 2), closeHistory(insertTable(base, 2, 2)))
+  state = enterTable(state)
+  const deleted = closeHistory(tableCommands.deleteColumn(state))
+  const after = apply(state, deleted)
+  assert.equal(table(after).child(0).childCount, 1, 'one column left')
+  let restored = null
+  undo(after, (tr) => {
+    restored = apply(after, tr)
+  })
+  assert.ok(restored)
+  assert.equal(table(restored).child(0).childCount, 2, 'the column came back')
+  assert.equal(table(restored).childCount, 2, 'and the table the insertion made')
+})
+
+test('「删除表格」删的是整块，不是清空单元格', () => {
+  const state = tableState(2, 2)
+  const after = apply(state, tableCommands.deleteTable(state))
+  assert.equal(hasTable(after), false)
+  assert.equal(after.doc.content.content.some((n) => n.type.name === 'table_block'), false)
+  after.doc.check()
+})
+
+test('2×2 连删两次列：第一次删一列，第二次整块消失', () => {
+  let state = tableState(2, 2)
+  state = apply(state, tableCommands.deleteColumn(state))
+  assert.equal(hasTable(state), true, 'one column left')
+  assert.equal(table(state).child(0).childCount, 1)
+  state = apply(state, tableCommands.deleteColumn(state))
+  assert.equal(hasTable(state), false)
+  state.doc.check()
+})
+
+test('不是「全部行 / 列」时不误删表：合并单元格、还有别的列', () => {
+  let state = tableState(2, 2)
+  const { from, to } = cells(state, 0, 0, 0, 1)
+  state = state.apply(state.tr.setSelection(tableSelectionModule.CellSelection.create(state.doc, from, to)))
+  state = apply(state, tableCommands.merge(state))
+  state = enterTable(state)
+  state = apply(state, tableCommands.deleteRow(state))
+  assert.equal(hasTable(state), true, 'a merged row is still a row delete, not the table')
+  assert.equal(table(state).childCount, 1)
+
+  let wide = tableState(1, 3)
+  wide = apply(wide, tableCommands.deleteColumn(wide))
+  assert.equal(hasTable(wide), true)
+  assert.equal(table(wide).child(0).childCount, 2)
+})
+
+test('删掉整块后一次撤销把它带回来，光标留在原地附近', () => {
+  const state = tableState(1, 1)
+  // The menu closes the history group first (`closeHistory`), so the deletion is
+  // its own step and one ⌘Z is one deletion.
+  const after = apply(state, closeHistory(tableCommands.deleteColumn(state)))
+  assert.equal(hasTable(after), false)
+  assert.ok(after.selection.from > 0)
+  let restored = null
+  const undoWorked = undo(after, (tr) => {
+    restored = apply(after, tr)
+  })
+
+  assert.ok(restored, 'undo produced a transaction')
+  assert.equal(hasTable(restored), true, 'one ⌘Z brings the whole block back')
+  assert.equal(restored.doc.content.content.some((n) => n.type.name === 'table_block'), true)
+})
+
 test('merging two cells spans the grid, and splitting restores it', () => {
   let state = apply(at(stateOf([para('正文')]), 2), insertTable(EditorState.create({ doc: docOf([para('正文')]) }), 2, 2))
   const { from, to } = cells(state, 0, 0, 0, 1)
@@ -303,6 +402,7 @@ function table(state) {
 
 /** `prosemirror-tables` is the editor's dependency; loaded once for the tests. */
 const tableSelectionModule = await import('prosemirror-tables')
+
 
 // ---------------------------------------------------------------------------
 // Numbering

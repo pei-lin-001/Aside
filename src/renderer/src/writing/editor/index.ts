@@ -696,7 +696,12 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       'cell-split': tableCommands.split,
       delete: tableCommands.deleteTable
     }
-    apply(commands[action](view.state))
+    // One toolbar press, one undo: a table inserted and then edited by the
+    // toolbar's own 加一列 / 删一列 within `history`'s group delay would otherwise
+    // undo as one step, taking the insertion with the edit. The right-click menu
+    // closes the group the same way (`table/menus.ts`).
+    const transaction = commands[action](view.state)
+    apply(transaction ? closeHistory(transaction) : null)
     view.focus()
   }
 

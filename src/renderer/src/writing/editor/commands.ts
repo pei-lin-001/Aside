@@ -27,7 +27,18 @@ import { Mark, Node as PMNode, type Schema } from 'prosemirror-model'
 import { EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
 import { liftTarget } from 'prosemirror-transform'
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list'
-import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable, mergeCells, splitCell } from 'prosemirror-tables'
+import {
+  TableMap,
+  addColumnAfter,
+  addRowAfter,
+  deleteColumn,
+  deleteRow,
+  deleteTable,
+  findTable,
+  mergeCells,
+  selectedRect,
+  splitCell
+} from 'prosemirror-tables'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
 import { startsWithManualNumber } from '../../../../shared/writing/schema/manualNumber.ts'
 import { isolatedStep } from './history.ts'
@@ -742,12 +753,84 @@ export function manualNumberingPlugin(): Plugin {
 // Table commands
 // ---------------------------------------------------------------------------
 
+/**
+ * Whether the selection covers every row (or every column) of its table.
+ *
+ * `prosemirror-tables` refuses to delete the last row or column — it will not
+ * leave an empty table — so the reader who keeps pressing 删除列 reaches a
+ * one-column table and nothing happens. The reader's intent there is Word's:
+ * deleting the last row or column deletes the table. This is the fact that
+ * decides it, read from the table's own map rather than from "the command
+ * returned false": a false can also mean a merged cell or a selection outside
+ * the table, and deleting the whole table for one of those would be worse than
+ * doing nothing.
+ */
+function coversWholeTable(state: EditorState, axis: 'row' | 'column'): boolean {
+  const found = findTable(state.selection.$from)
+  if (!found) return false
+  const map = TableMap.get(found.node)
+  const rect = selectedRect(state)
+  return axis === 'column' ? rect.left === 0 && rect.right === map.width : rect.top === 0 && rect.bottom === map.height
+}
+
+/**
+ * Deletes the whole `table_block`: the caption, the table, the block.
+ *
+ * `prosemirror-tables`' own `deleteTable` deletes the table *node* and lets the
+ * change fit, which in this schema (`table_block: 'table_caption table'`) fits a
+ * new empty table back in — 删除表格 cleared the cells and left the block. The
+ * reader asked for the table to be gone, caption and all, so the block goes; the
+ * document is then repaired with one empty paragraph when nothing is left, and
+ * the caret lands on the nearest text where the block was.
+ */
+export function deleteTableBlock(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+  const $from = state.selection.$from
+  const found = findTable($from)
+  if (!found) return false
+  let blockDepth = -1
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    if ($from.node(depth) !== found.node) continue
+    if ($from.node(depth - 1).type.name === 'table_block') blockDepth = depth - 1
+    break
+  }
+  // A table that is not inside a `table_block` is not this command's to delete.
+  if (blockDepth < 0) return false
+  if (!dispatch) return true
+  const start = $from.before(blockDepth)
+  const end = start + $from.node(blockDepth).nodeSize
+  const tr = state.tr.delete(start, end)
+  if (tr.doc.childCount === 0) tr.insert(0, state.schema.nodes.paragraph.create())
+  const landing = Math.max(1, Math.min(start, tr.doc.content.size - 1))
+  tr.setSelection(TextSelection.near(tr.doc.resolve(landing), -1))
+  dispatch(tr.scrollIntoView())
+  return true
+}
+
+/** 删除表格: the whole block, caption included. */
+export function deleteTableCommand(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+  return deleteTableBlock(state, dispatch) || deleteTable(state, dispatch)
+}
+
+/** 删除列: the column, or the table when it is the last one. */
+export function deleteColumnOrTable(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+  if (deleteColumn(state, dispatch)) return true
+  if (!coversWholeTable(state, 'column')) return false
+  return deleteTableCommand(state, dispatch)
+}
+
+/** 删除行: the row, or the table when it is the last one. */
+export function deleteRowOrTable(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+  if (deleteRow(state, dispatch)) return true
+  if (!coversWholeTable(state, 'row')) return false
+  return deleteTableCommand(state, dispatch)
+}
+
 export const tableCommands = {
   addRow: (state: EditorState) => runTableCommand(state, addRowAfter),
   addColumn: (state: EditorState) => runTableCommand(state, addColumnAfter),
-  deleteRow: (state: EditorState) => runTableCommand(state, deleteRow),
-  deleteColumn: (state: EditorState) => runTableCommand(state, deleteColumn),
-  deleteTable: (state: EditorState) => runTableCommand(state, deleteTable),
+  deleteRow: (state: EditorState) => runTableCommand(state, deleteRowOrTable),
+  deleteColumn: (state: EditorState) => runTableCommand(state, deleteColumnOrTable),
+  deleteTable: (state: EditorState) => runTableCommand(state, deleteTableCommand),
   merge: (state: EditorState) => runTableCommand(state, mergeCells),
   split: (state: EditorState) => runTableCommand(state, splitCell)
 }
