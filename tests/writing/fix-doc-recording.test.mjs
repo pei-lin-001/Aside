@@ -23,7 +23,7 @@ import {
 } from '../../src/renderer/src/writing/editor/commands.ts'
 import { suggestionHistoryPlugin } from '../../src/renderer/src/writing/editor/history.ts'
 import { compositionPlugin } from '../../src/renderer/src/writing/editor/composition.ts'
-import { recordingKey, recordingPlugin } from '../../src/renderer/src/writing/editor/recording.ts'
+import { recordingKey, recordingPlugin, suggestTransaction } from '../../src/renderer/src/writing/editor/recording.ts'
 import { redo, undo } from '../../src/renderer/src/writing/editor/keymap.ts'
 
 const SUGGESTION = { author: '模型', time: '2026-12-01T09:00:00Z' }
@@ -134,14 +134,18 @@ test('形状四：选区跨过格式标记，被划的字带着原格式回来',
   assert.deepEqual(struckBold, ['半', '加粗(b)', '后'], '被划的字保留了原来的加粗')
 })
 
-test('形状五：纯删除（没有插入）不会造出空建议', () => {
+test('形状五：纯删除（没有插入）→ 划线留在页上，一条建议', () => {
   let state = recording(editorState([para(text('一二三四'))]))
-  // A deletion from anywhere but the keymap (a menu command, a programmatic
-  // edit) cannot be put back as a suggestion — Backspace is the keymap's job
-  // (`extendDeletion`). It must not leave an empty mark or a crash behind.
-  state = transact(state, state.tr.delete(2, 4))
-  assert.deepEqual(pendingSuggestions(state.doc), [])
-  assert.equal(state.doc.textContent, '一四')
+  // A deletion from anywhere but the keymap — a menu command, ⌘X, a programmatic
+  // edit — goes through `suggestTransaction` at dispatch (see
+  // `tests/writing/fixTrackDeletions.test.mjs`). The words stay on the page,
+  // struck through, and it is one suggestion with nothing inserted.
+  state = transact(state, suggestTransaction(state, state.tr.delete(2, 4), SUGGESTION))
+  assert.equal(state.doc.textContent, '一二三四', 'nothing left the page')
+  const found = pendingSuggestions(state.doc)
+  assert.equal(found.length, 1, 'one decision, not an empty mark or a crash')
+  assert.equal(found[0].deleted, '二三')
+  assert.equal(found[0].inserted, '')
 })
 
 test('形状六：一次动作里替换加相邻插入，两条都成对且位置正确', () => {

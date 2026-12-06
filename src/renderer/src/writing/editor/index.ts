@@ -92,7 +92,7 @@ import {
   numberingPlugin,
   tocNodeView
 } from './decorations.ts'
-import { recordingKey, recordingPlugin } from './recording.ts'
+import { recordingKey, recordingPlugin, suggestTransaction } from './recording.ts'
 import { beginComposition, compositionPlugin, finishComposition as finishCompositionTransaction } from './composition.ts'
 import { createFormatBar, type BarAction, type TableAction } from './formatBar.ts'
 import { createReviewList } from './review.ts'
@@ -250,13 +250,19 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     editable: () => options.editable !== false,
     dispatchTransaction(transaction: Transaction) {
       if (destroyed) return
-      view.updateState(view.state.apply(transaction))
-      if (transaction.docChanged) options.onChange({ doc: view.state.doc, references })
+      // Recording rewrites deletions *before* they run: the words stay on the
+      // page, struck through, so ⌘X, a dragged selection and a selection that
+      // crosses a paragraph boundary are recorded like Backspace is. A
+      // transaction that deletes nothing comes back unchanged.
+      const record = recordingKey.getState(view.state)
+      const next = record?.on ? suggestTransaction(view.state, transaction, record.suggestion) : transaction
+      view.updateState(view.state.apply(next))
+      if (next.docChanged) options.onChange({ doc: view.state.doc, references })
       // Only what a keystroke can change is rebuilt for one: the bibliography
       // and the review list are documents of their own, and re-creating them on
       // every caret move is the largest avoidable cost of typing in a long
       // manuscript.
-      refresh(transaction.docChanged)
+      refresh(next.docChanged)
     },
     attributes: { class: 'we-prose', spellcheck: 'false', role: 'textbox', 'aria-multiline': 'true' },
     // ⌘↓ is the document's end, and the end is a place like any other: it goes
