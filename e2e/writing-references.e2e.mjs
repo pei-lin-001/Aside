@@ -694,6 +694,98 @@ test('900 宽：两个浮层都在窗口里，不被裁', { timeout: 90_000 }, a
 })
 
 
+/**
+ * A sheet is anchored to a box in the page, and the page under it keeps moving:
+ * resizing the window makes the paper's fit-width zoom re-lay the page out and
+ * re-anchor the scroller, a few frames *after* the resize landed. A sheet opened
+ * before that reflow was placed against a box that was about to move, and the
+ * re-anchoring scroll closed it in the same frame it opened. It follows its
+ * anchor now, so nothing the page does behind it takes the sheet away.
+ */
+test('900 宽：浮层开着时把窗口改窄，浮层跟着锚点、仍在窗口里', { timeout: 90_000 }, async (t) => {
+  const { app, page } = await boot(t, 'refs-narrow-follow', [PAPER_BARE])
+  try {
+    await openManuscript(page, '开题报告')
+    await citePaper(page, 'A Bare Fixture')
+    await page.waitForSelector('.we-bib-item', { timeout: 10000 })
+
+    /** The anchor holds still: the re-layout a resize starts has finished. */
+    const holdsStill = async (selector) => {
+      const box = () => page.locator(selector).first().boundingBox()
+      await waitUntil(
+        async () => {
+          const first = await box()
+          await page.evaluate(
+            () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+          )
+          const second = await box()
+          return Boolean(
+            first &&
+              second &&
+              Math.round(first.x) === Math.round(second.x) &&
+              Math.round(first.y) === Math.round(second.y)
+          )
+        },
+        { timeoutMs: 5000, what: `${selector} 的盒子稳定下来` }
+      )
+    }
+
+    /** The sheet is open, inside 900×900, and lines up with its anchor. */
+    const follows = async (sheet, anchor, what) => {
+      const pair = await page.evaluate(
+        ([sheet, anchor]) => {
+          const panel = document.querySelector(sheet)
+          const target = document.querySelector(anchor)
+          if (!panel || !target) return null
+          const box = panel.getBoundingClientRect()
+          const at = target.getBoundingClientRect()
+          return {
+            sheet: { x: box.x, y: box.y, right: box.right, bottom: box.bottom },
+            anchor: { x: at.x, y: at.y, right: at.right, bottom: at.bottom }
+          }
+        },
+        [sheet, anchor]
+      )
+      assert.ok(pair, `${what}没有开着`)
+      const { sheet: box, anchor: at } = pair
+      assert.ok(box.x >= 0 && box.right <= 900, `${what}横向出界：${JSON.stringify(box)}`)
+      assert.ok(box.y >= 0 && box.bottom <= 900, `${what}纵向出界：${JSON.stringify(box)}`)
+      assert.ok(Math.abs(box.x - at.x) <= 1, `${what}没有对着锚点：${JSON.stringify(pair)}`)
+      const gap = Math.min(Math.abs(box.y - at.bottom), Math.abs(box.bottom - at.y))
+      assert.ok(gap <= 12, `${what}没有贴着锚点：${JSON.stringify(pair)}`)
+    }
+
+    // 文献浮层：1280 打开，窗口改到 900 之后仍然开着、跟着条目
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 1280, undefined, { timeout: 10000 })
+    await holdsStill('.we-bib-item')
+    await page.locator('.we-bib-item').first().click({ timeout: 5000 })
+    await page.waitForSelector('.reference-edit', { timeout: 5000 })
+    await page.setViewportSize({ width: 900, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 900, undefined, { timeout: 10000 })
+    await holdsStill('.we-bib-item')
+    await settle(page)
+    await follows('.reference-edit', '.we-bib-item', '文献浮层')
+    await page.keyboard.press('Escape')
+    await page.locator('.reference-edit').waitFor({ state: 'detached', timeout: 5000 })
+
+    // 引用页码浮层：同样 1280 打开、改到 900 之后仍然开着、跟着引用标
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 1280, undefined, { timeout: 10000 })
+    await holdsStill('.citation-run')
+    await page.locator('.citation-run').first().click({ timeout: 5000 })
+    await page.waitForSelector('.citation-sheet', { timeout: 5000 })
+    await page.setViewportSize({ width: 900, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 900, undefined, { timeout: 10000 })
+    await holdsStill('.citation-run')
+    await settle(page)
+    await follows('.citation-sheet', '.citation-run', '引用页码浮层')
+  } catch (error) {
+    console.log(await app.screenshot('refs-narrow-follow-fail'))
+    throw error
+  }
+})
+
 const SHOTS = process.env.ASIDE_REFERENCE_SHOTS === '1'
 
 test('参考文献截图（浅 / 深、1280 / 900）', { timeout: 180_000, skip: !SHOTS }, async (t) => {

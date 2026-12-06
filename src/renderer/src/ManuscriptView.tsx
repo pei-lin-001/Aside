@@ -45,6 +45,8 @@ import { ReferenceSheet } from './writing/references/ReferenceSheet'
 import { CitationSheet } from './writing/references/CitationSheet'
 import { incompleteEntries } from './writing/references/referenceFields'
 import { ReferenceFillGuard, referenceRequestId } from './writing/references/referenceFill'
+import { rectOf } from './writing/references/placement'
+import type { Rect } from './writing/editor/floating'
 import { ManuscriptActions } from './writing/ManuscriptActions'
 import { signatureOf, type ManuscriptLive } from './writing/manuscriptAsk'
 import { resolveAnchor } from '../../shared/writing/anchor'
@@ -624,14 +626,37 @@ export function ManuscriptView({
     )
   }
 
+  /**
+   * The two boxes the sheets point at, read live.
+   *
+   * Both anchors live in the page, and the page under a sheet is not still: it
+   * scrolls, and the paper's fit-width zoom re-lays it out and re-anchors the
+   * scroller when the window or a column changes width — a few frames after the
+   * resize, so the box the press landed on can be stale before the sheet has
+   * painted. The sheets ask again through these, once a frame
+   * (`references/placement.ts`). `null` means the anchor is gone and there is
+   * nothing left for the sheet to point at.
+   */
+  const entryAnchor = (id: string) => (): DOMRect | null =>
+    entryElement(id)?.getBoundingClientRect() ?? null
+
+  const citationAnchor =
+    (pos: number) =>
+    (): Rect | null => {
+      const current = editor.current
+      const box = current && typeof current.boxOf === 'function' ? current.boxOf(pos, pos + 1) : null
+      return box ? rectOf(box) : null
+    }
+
   const openEntry = (id: string, fallback: DOMRect): void => {
     const element = entryElement(id)
-    element?.scrollIntoView({ block: 'center' })
+    // A jump, not a glide: with the page's `scroll-behavior: smooth` this was an
+    // animation that was still running when the sheet opened a frame later, so
+    // the sheet pointed at where the row used to be.
+    element?.scrollIntoView({ block: 'center', behavior: 'instant' })
     // The box is read after the scroll, so the sheet opens where the entry now
     // is rather than where it was when the press landed.
-    requestAnimationFrame(() => {
-      setRefSheet({ id, anchor: element?.getBoundingClientRect() ?? fallback })
-    })
+    setRefSheet({ id, anchor: element?.getBoundingClientRect() ?? fallback })
   }
 
   const saveReference = (next: Reference): void => {
@@ -648,6 +673,23 @@ export function ManuscriptView({
       current.setCitationLocator(citeSheet.info.pos, locator)
     setCiteSheet(null)
   }
+
+  // A locator belongs to one citation node, named by its position. An undo, a
+  // suggested edit landing or a deletion elsewhere moves that position to
+  // whatever took its place, and saving would then write a page onto the wrong
+  // thing: the sheet goes as soon as the node at it is no longer the citation
+  // it opened for.
+  useEffect(() => {
+    if (!citeSheet) return
+    const doc = editor.current?.getManuscript().doc
+    if (!doc) return
+    const node = typeof doc.nodeAt === 'function' ? doc.nodeAt(citeSheet.info.pos) : null
+    const sameNode =
+      node?.type.name === 'citation' &&
+      (node.attrs.ids ?? []).join('\u0000') === citeSheet.info.ids.join('\u0000') &&
+      (node.attrs.locator ?? null) === citeSheet.info.locator
+    if (!sameNode) setCiteSheet(null)
+  }, [citeSheet, revision])
 
   const sheetManuscript = editor.current?.getManuscript() ?? null
   const referenceSheetReference =
@@ -978,6 +1020,7 @@ export function ManuscriptView({
         open={Boolean(referenceSheetReference)}
         reference={referenceSheetReference}
         anchor={refSheet?.anchor ?? null}
+        anchorOf={refSheet ? entryAnchor(refSheet.id) : undefined}
         onClose={() => setRefSheet(null)}
         onSave={saveReference}
         onDirty={markReferenceEdited}
@@ -988,6 +1031,7 @@ export function ManuscriptView({
         reference={citationView?.reference ?? null}
         locator={citeSheet?.info.locator ?? null}
         anchor={citeSheet?.anchor ?? null}
+        anchorOf={citeSheet ? citationAnchor(citeSheet.info.pos) : undefined}
         onClose={() => setCiteSheet(null)}
         onSave={saveLocator}
         onEdit={editCitationReference}

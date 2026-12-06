@@ -7,12 +7,13 @@
  * one ordinary editor transaction, so ⌘Z undoes it like any other edit — which
  * is why this sheet does not keep a copy of the document.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Reference } from '../../../../shared/writing/schema/json.ts'
 import { formatReference } from '../../../../shared/writing/citations/index.ts'
-import { computePlacement } from '../editor/floating.ts'
 import { Presence } from '../../Presence'
 import { useDismiss } from '../../dismiss'
+import type { Rect } from '../editor/floating.ts'
+import { centreOfWindow, useSheetAnchor, type SheetPlacement } from './placement'
 
 export interface CitationSheetProps {
   open: boolean
@@ -20,6 +21,11 @@ export interface CitationSheetProps {
   reference: Reference | null
   locator: string | null
   anchor: DOMRect | null
+  /**
+   * The marker's box, read live: the sheet stays on the citation it belongs to
+   * while the page scrolls or re-lays itself out. `null` closes it.
+   */
+  anchorOf?: () => Rect | null
   onClose: () => void
   onSave: (locator: string | null) => void
   /** The citation's first item: the sheet scrolls to its entry and opens it. */
@@ -32,6 +38,7 @@ export function CitationSheet({
   reference,
   locator,
   anchor,
+  anchorOf,
   onClose,
   onSave,
   onEdit
@@ -39,9 +46,6 @@ export function CitationSheet({
   const panel = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [value, setValue] = useState(locator ?? '')
-  const [place, setPlace] = useState<{ top: number; left: number; originX: string; originY: string } | null>(
-    null
-  )
 
   useEffect(() => {
     if (!open) return
@@ -50,34 +54,19 @@ export function CitationSheet({
     return () => cancelAnimationFrame(handle)
   }, [open, locator])
 
-  useLayoutEffect(() => {
-    if (!open) return
-    const node = panel.current
-    if (!node) return
-    const rect = anchor ?? {
-      top: window.innerHeight / 2,
-      bottom: window.innerHeight / 2,
-      left: window.innerWidth / 2,
-      right: window.innerWidth / 2,
-      width: 0,
-      height: 0
-    }
-    const width = node.offsetWidth || 260
-    const height = node.offsetHeight || 96
-    const placement = computePlacement(rect, { width, height }, {
-      bounds: { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth },
-      prefer: 'below',
-      align: 'start',
-      gap: 6,
-      margin: 10
-    })
-    setPlace({
-      top: placement.top,
-      left: placement.left,
-      originX: `${Math.round(Math.min(Math.max(rect.left - placement.left, 0), width))}px`,
-      originY: `${Math.round(Math.min(Math.max(rect.top - placement.top, 0), height))}px`
-    })
-  }, [open, anchor])
+  // Placed before the first paint and then kept on the marker (see
+  // `./placement.ts`): the sheet closes when the citation is no longer there.
+  const place: SheetPlacement | null = useSheetAnchor({
+    open,
+    panel,
+    anchor,
+    anchorOf,
+    onLost: onClose,
+    size: { width: 260, height: 96 },
+    gap: 6,
+    margin: 10,
+    fallback: centreOfWindow(1 / 2)
+  })
 
   useDismiss({
     open,
@@ -85,7 +74,6 @@ export function CitationSheet({
       if (!next) onClose()
     },
     panel,
-    closeOnScrollOutside: true,
     focusOnOpen: input
   })
 

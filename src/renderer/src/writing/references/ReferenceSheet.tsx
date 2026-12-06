@@ -16,7 +16,6 @@ import type { Reference } from '../../../../shared/writing/schema/json.ts'
 import { formatReference } from '../../../../shared/writing/citations/index.ts'
 import { mergeReference } from '../../../../shared/writing/citations/fromCsl.ts'
 import { describeError } from '../../../../shared/errors.ts'
-import { computePlacement } from '../editor/floating.ts'
 import { Presence } from '../../Presence'
 import { Select } from '../../Select'
 import { Spinner } from '../../Spinner'
@@ -34,12 +33,18 @@ import {
   withVenue,
   type ReferenceDraft
 } from './referenceFields'
+import { centreOfWindow, useSheetAnchor, type SheetPlacement } from './placement'
 
 export interface ReferenceSheetProps {
   open: boolean
   reference: Reference | null
   /** The entry's box on screen, so the sheet grows out of it. */
   anchor: DOMRect | null
+  /**
+   * The same box, read live: the sheet stays on the row it edits while the page
+   * scrolls or re-lays itself out. `null` closes it — the entry is gone.
+   */
+  anchorOf?: () => DOMRect | null
   onClose: () => void
   onSave: (reference: Reference) => void
   /** The reader changed this entry by hand; background autofill must stand down. */
@@ -58,6 +63,7 @@ export function ReferenceSheet({
   open,
   reference,
   anchor,
+  anchorOf,
   onClose,
   onSave,
   onDirty
@@ -72,13 +78,6 @@ export function ReferenceSheet({
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState('')
   const [wash, setWash] = useState<string[]>([])
-  const [place, setPlace] = useState<{
-    top: number
-    left: number
-    maxHeight: number
-    originX: string
-    originY: string
-  } | null>(null)
   const opening = useRef<string | null>(null)
   const dirty = useRef(false)
   const pending = useRef<string | null>(null)
@@ -147,40 +146,23 @@ export function ReferenceSheet({
     }
   }, [wash])
 
-  // The sheet is measured and placed after it is in the DOM and before paint:
-  // an estimate would put a tall sheet on the wrong side of the entry.
-  useLayoutEffect(() => {
-    if (!open) return
-    const node = panel.current
-    if (!node) return
-    const rect = anchor ?? {
-      top: window.innerHeight / 3,
-      bottom: window.innerHeight / 3,
-      left: window.innerWidth / 2,
-      right: window.innerWidth / 2,
-      width: 0,
-      height: 0
-    }
-    const width = node.offsetWidth || Math.min(420, window.innerWidth - 24)
-    const height = node.offsetHeight || 320
-    const placement = computePlacement(rect, { width, height }, {
-      bounds: { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth },
-      prefer: 'below',
-      align: 'start',
-      gap: 8,
-      margin: 12,
-      maxHeight: Math.max(160, window.innerHeight - 24)
-    })
-    const originX = clamp(rect.left - placement.left, 0, width)
-    const originY = clamp(rect.top - placement.top, 0, Math.max(height, 1))
-    setPlace({
-      top: placement.top,
-      left: placement.left,
-      maxHeight: placement.maxHeight,
-      originX: `${Math.round(originX)}px`,
-      originY: `${Math.round(originY)}px`
-    })
-  }, [open, anchor, candidates.length, error, draft.type])
+  // The sheet is measured and placed after it is in the DOM and before paint —
+  // an estimate would put a tall sheet on the wrong side of the entry — and then
+  // follows the entry, which moves whenever the page scrolls or re-paginates.
+  const place: SheetPlacement | null = useSheetAnchor({
+    open,
+    panel,
+    anchor,
+    anchorOf,
+    onLost: close,
+    size: { width: Math.min(420, window.innerWidth - 24), height: 320 },
+    gap: 8,
+    margin: 12,
+    cap: () => Math.max(160, window.innerHeight - 24),
+    fallback: centreOfWindow(1 / 3),
+    // The type's own venue field and the candidate list change the height.
+    remeasure: `${candidates.length}|${error}|${draft.type}`
+  })
 
   useDismiss({
     open,
@@ -189,9 +171,6 @@ export function ReferenceSheet({
     },
     panel,
     kind: 'modal',
-    // The entry this sheet points at scrolls away with the page; a fixed box
-    // would then sit beside nothing.
-    closeOnScrollOutside: true,
     focusOnOpen: doiInput
   })
 
@@ -497,6 +476,3 @@ export function ReferenceSheet({
   )
 }
 
-function clamp(value: number, low: number, high: number): number {
-  return Math.min(Math.max(value, low), high)
-}
