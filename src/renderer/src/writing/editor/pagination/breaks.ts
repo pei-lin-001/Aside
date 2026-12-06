@@ -137,7 +137,7 @@ export function computeBreaks(blocks: readonly BlockBox[], contentHeight: number
       if (block.keepWithNext && index + 1 < blocks.length) {
         const next = blocks[index + 1]
         if (!startsOnPage(next, limit) && block.top > pageTop + EPS) {
-          index = moveBack(blocks, index, pageTop, out)
+          index = moveBack(blocks, index, pageTop, contentHeight, out)
           pageTop = blocks[index].top
           continue
         }
@@ -173,7 +173,7 @@ export function computeBreaks(blocks: readonly BlockBox[], contentHeight: number
       }
     }
     if (block.top > pageTop + EPS) {
-      index = moveBack(blocks, index, pageTop, out)
+      index = moveBack(blocks, index, pageTop, contentHeight, out)
       pageTop = blocks[index].top
       continue
     }
@@ -263,6 +263,27 @@ function borderOf(block: BlockBox): number {
   return block.boxTop ?? block.top
 }
 
+/** How far down a block may reach and still have started on the page. */
+function startBottomOf(block: BlockBox): number {
+  if (block.lines.length) return block.lines[0].bottom
+  if (block.rows?.length) return block.rows[0].bottom
+  return borderOf(block)
+}
+
+/** Where a block stops reaching: its last line, or its own bottom. */
+function endOf(block: BlockBox): number {
+  if (block.lines.length) return block.lines[block.lines.length - 1].bottom
+  if (block.rows?.length) return block.rows[block.rows.length - 1].bottom
+  return borderOf(block) + block.height
+}
+
+/** The block a run of keep-with-next blocks is kept with, or -1 at the end. */
+function anchorOf(blocks: readonly BlockBox[], index: number): number {
+  let at = index
+  while (at < blocks.length && blocks[at].keepWithNext) at += 1
+  return at < blocks.length ? at : -1
+}
+
 /** Whether the block can put anything at all on a page that ends at `limit`. */
 function startsOnPage(block: BlockBox, limit: number): boolean {
   if (block.lines.length) return block.lines[0].bottom <= limit + EPS
@@ -276,15 +297,27 @@ function startsOnPage(block: BlockBox, limit: number): boolean {
  * the next page, and records the break at the earliest one that moves.
  *
  * Returns the index the caller continues from.
+ *
+ * A run longer than a page is *not* pulled back: no page can hold it, so the
+ * pull would only push the run one heading at a time down the document, leaving
+ * one heading alone at the foot of every page with the rest of each page empty.
+ * Word drops the keep in that case and so do we — the block that did not fit is
+ * the one that moves, and everything that fits stays.
  */
 function moveBack(
   blocks: readonly BlockBox[],
   index: number,
   pageTop: number,
+  contentHeight: number,
   out: PageBreak[]
 ): number {
   let at = index
   while (at > 0 && blocks[at - 1].keepWithNext && blocks[at - 1].top > pageTop + EPS) at -= 1
+  if (at < index) {
+    const anchor = anchorOf(blocks, index)
+    const anchorBottom = anchor < 0 ? endOf(blocks[blocks.length - 1]) : startBottomOf(blocks[anchor])
+    if (anchorBottom - blocks[at].top > contentHeight + EPS) at = index
+  }
   out.push({ block: at, after: false, line: -1, top: borderOf(blocks[at]) })
   return at
 }
