@@ -34,6 +34,7 @@ import {
   type ManuscriptFile,
   type Reference
 } from '../../../shared/writing/schema/json.ts'
+import { countDocumentWords } from '../../../shared/writing/wordCount.ts'
 
 export type SnapshotReason =
   | 'auto'
@@ -56,7 +57,7 @@ export interface SnapshotMeta {
   /** ISO timestamp. */
   at: string
   reason: SnapshotReason
-  /** Body words: Chinese by character, Western text by word. */
+  /** 字数 by the app's one rule: see `shared/writing/wordCount.ts`. */
   words: number
 }
 
@@ -296,7 +297,7 @@ async function takeSnapshotNow(
 
   const dir = historyDir(draftDir)
   await mkdir(dir, { recursive: true })
-  const words = countWords(document.doc)
+  const words = countDocumentWords(document.doc)
 
   let at = new Date()
   let id = snapshotId(at, reason)
@@ -421,7 +422,7 @@ async function scanSnapshots(draftDir: string, withHash: boolean): Promise<ScanE
         id,
         at: checked.at,
         reason: checked.reason,
-        words: countWords(checked.manuscript.doc),
+        words: countDocumentWords(checked.manuscript.doc),
         path,
         hash: withHash ? contentHash(checked.manuscript, checked.references) : ''
       })
@@ -516,60 +517,6 @@ function canonicalJson(value: unknown): string {
     .filter((key) => record[key] !== undefined)
     .sort()
   return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(',')}}`
-}
-
-const TEXT_BLOCKS = new Set(['paragraph', 'heading', 'title', 'figure_caption', 'table_caption', 'code_block'])
-
-/**
- * Chinese by character, Western text by word. Punctuation and whitespace do
- * not count. The state is kept across a text block's inline nodes, so a word
- * split by a bold mark is still one word; a new block resets it.
- */
-function countWords(doc: unknown): number {
-  let words = 0
-
-  const countText = (node: { type?: string; text?: string; content?: unknown[] }): void => {
-    let inWord = false
-    const visit = (current: unknown): void => {
-      if (!current || typeof current !== 'object') return
-      const item = current as { type?: string; text?: string; content?: unknown[] }
-      if (item.type === 'text' && typeof item.text === 'string') {
-        for (const char of item.text) {
-          if (isCJK(char)) {
-            words += 1
-            inWord = false
-          } else if (/[\p{L}\p{M}\p{N}]/u.test(char)) {
-            if (!inWord) {
-              words += 1
-              inWord = true
-            }
-          } else {
-            inWord = false
-          }
-        }
-        return
-      }
-      if (Array.isArray(item.content)) for (const child of item.content) visit(child)
-    }
-    visit(node)
-  }
-
-  const visit = (node: unknown): void => {
-    if (!node || typeof node !== 'object') return
-    const item = node as { type?: string; content?: unknown[] }
-    if (item.type && TEXT_BLOCKS.has(item.type)) {
-      countText(item as { type?: string; text?: string; content?: unknown[] })
-      return
-    }
-    if (Array.isArray(item.content)) for (const child of item.content) visit(child)
-  }
-
-  visit(doc)
-  return words
-}
-
-function isCJK(char: string): boolean {
-  return /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(char)
 }
 
 function isoWeekKey(date: Date): string {

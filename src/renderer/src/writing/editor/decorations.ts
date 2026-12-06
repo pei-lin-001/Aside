@@ -29,7 +29,7 @@ import {
 } from '../../../../shared/writing/citations/index.ts'
 import katex from 'katex'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
-import { headingsWithoutIds } from './headingIds.ts'
+import { headingsWithoutIds, objectsWithoutIds } from './headingIds.ts'
 
 // ---------------------------------------------------------------------------
 // Cached numbering
@@ -514,13 +514,13 @@ export function footnoteNodeView() {
 }
 
 // ---------------------------------------------------------------------------
-// Footnote ids
+// Object ids
 // ---------------------------------------------------------------------------
 
 export const footnoteIdsKey = new PluginKey('footnoteIds')
 
 /**
- * Gives every footnote an id of its own, the moment it has none or repeats one.
+ * Gives every object an id of its own, the moment it has none or repeats one.
  *
  * A note copied out of this editor and pasted back arrives with no id (the id
  * is not written to the DOM, so the clipboard cannot carry it), and a note that
@@ -529,6 +529,17 @@ export const footnoteIdsKey = new PluginKey('footnoteIds')
  * AI context and the history diff name a note by, and two of them sharing one
  * is a document `validate` reports. Repairing it here keeps one rule in one
  * place instead of asking every paste path to remember.
+ *
+ * Figures, tables and display equations are the same problem with a sharper
+ * edge: their id is what prints their number and what a `cross_ref` points at,
+ * and `validate` refuses to save a manuscript where one of them has none. They
+ * are repaired here rather than in a plugin of their own because the rule is the
+ * same one — an object arriving from elsewhere needs a name that is not already
+ * taken — and a document is a single pass over its objects.
+ *
+ * The transaction is not part of the undo history: the author did not make this
+ * edit, and ⌘Z on a paste should take the pasted thing away, not rename it
+ * first.
  */
 export function footnoteIdsPlugin(): Plugin {
   return new Plugin({
@@ -558,9 +569,12 @@ export function footnoteIdsPlugin(): Plugin {
         claimed.add(id)
         return false
       })
+      repairs.push(...objectsWithoutIds(newState.doc, (prefix) => newId(prefix)))
       if (!repairs.length) return null
       const tr = newState.tr
-      for (const { pos, id } of repairs.reverse()) {
+      // The positions come from walks of the new document, so no mapping is
+      // needed; applying from the end keeps them valid.
+      for (const { pos, id } of repairs.sort((a, b) => b.pos - a.pos)) {
         tr.setNodeMarkup(pos, undefined, { ...newState.doc.nodeAt(pos)?.attrs, id })
       }
       tr.setMeta('addToHistory', false)

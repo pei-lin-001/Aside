@@ -1,0 +1,456 @@
+/**
+ * Where an inserted object goes, and the ids that make it addressable.
+ *
+ * Pins `docs/plan/writing-audit-objects.md` 7 / 10 / 12 and
+ * `docs/plan/writing-audit-table.md` 7 / 8 / 12:
+ *
+ * - A figure or a display equation belongs to the cell or list item the caret is
+ *   in, after its paragraph (Word's rule); it used to be dropped after the whole
+ *   table or list, where the author was not looking.
+ * - A table belongs to the list item the caret is in, but never inside another
+ *   table. With a selection it replaces it: the paragraph is split at the
+ *   selection's start and the words after it stay below the table.
+ * - A figure, table or display equation with no id (or a shared one) gets an id
+ *   of its own, out of the undo history, and one that is already unique keeps
+ *   its name so a `cross_ref` stays valid.
+ *
+ * State level only: real schema, real commands, real numbering, no DOM.
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { history } from 'prosemirror-history'
+import { EditorState, TextSelection } from 'prosemirror-state'
+
+import { manuscriptSchema as schema } from '../../src/shared/writing/schema/schema.ts'
+import { validate } from '../../src/shared/writing/schema/json.ts'
+import { numberDocument } from '../../src/shared/writing/schema/numbering.ts'
+import { insertDisplayMath, insertFigure } from '../../src/renderer/src/writing/editor/commands.ts'
+import { objectsWithoutIds } from '../../src/renderer/src/writing/editor/headingIds.ts'
+import { footnoteIdsPlugin } from '../../src/renderer/src/writing/editor/decorations.ts'
+import { insertTableBlock } from '../../src/renderer/src/writing/editor/table/edits.ts'
+
+const node = (type, attrs = null, content = undefined) => schema.nodes[type].create(attrs, content)
+const text = (value) => schema.text(value)
+const para = (value) =>
+  node('paragraph', null, typeof value === 'string' ? (value ? [text(value)] : []) : (value ?? []))
+const docOf = (children) => node('doc', { lang: 'zh', headingNumbering: true }, children)
+const stateOfDoc = (doc, plugins = []) => EditorState.create({ doc, plugins })
+const at = (state, pos) => state.apply(state.tr.setSelection(TextSelection.create(state.doc, pos)))
+const apply = (state, tr) => state.applyTransaction(tr).state
+const type = (state, value) => apply(state, state.tr.insertText(value))
+
+// --- fixtures --------------------------------------------------------------
+
+const cell = (value) => node('table_cell', null, [para(value)])
+const row = (...cells) => node('table_row', null, cells)
+/** A one-cell grid with a caption — enough to be a real `table_block`. */
+const tableBlock = (id, value = '') =>
+  node('table_block', { id }, [node('table_caption'), node('table', null, [row(cell(value))])])
+const figure = (id) =>
+  node('figure', { id }, [
+    node('image', { src: 'assets/a.png', alt: '', width: 10, height: 10 }),
+    node('figure_caption', null, [text('题注')])
+  ])
+const item = (...blocks) => node('list_item', null, blocks)
+const bullets = (...items) => node('bullet_list', null, items)
+const figureAttrs = (src) => ({ src, alt: '', width: 10, height: 10 })
+
+/** A paragraph, a table holding 甲 | 乙, and a paragraph after it. */
+const cellFixture = () =>
+  docOf([
+    para('正文'),
+    node('table_block', { id: 't1' }, [
+      node('table_caption'),
+      node('table', null, [row(cell('甲'), cell('乙'))])
+    ]),
+    para('之后')
+  ])
+
+/** A paragraph, a bullet holding one item, and a paragraph after it. */
+const itemFixture = () => docOf([para('正文'), bullets(item(para('项目'))), para('之后')])
+
+// --- readers ---------------------------------------------------------------
+
+/** The position of the first node `match` accepts. */
+function findPos(doc, match) {
+  let found = -1
+  doc.descendants((child, pos) => {
+    if (found < 0 && match(child)) found = pos
+    return found < 0
+  })
+  assert.ok(found >= 0, 'the fixture holds that node')
+  return found
+}
+
+/** The caret at the start of the paragraph whose text is `value`. */
+function caretIn(state, value) {
+  const pos = findPos(state.doc, (child) => child.type.name === 'paragraph' && child.textContent === value)
+  return at(state, pos + 1)
+}
+
+/** True when the caret sits somewhere inside a node of that type. */
+function inside(state, name) {
+  const { $from } = state.selection
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    if ($from.node(depth).type.name === name) return true
+  }
+  return false
+}
+
+/** The types of a node's children, in document order. */
+function childTypes(parent) {
+  const out = []
+  for (let index = 0; index < parent.childCount; index += 1) out.push(parent.child(index).type.name)
+  return out
+}
+
+/** How many nodes of a type the document holds, at any depth. */
+function count(doc, name) {
+  let total = 0
+  doc.descendants((child) => {
+    if (child.type.name === name) total += 1
+    return true
+  })
+  return total
+}
+
+/** The text in the first cell of every `table_block`, in document order. */
+function firstCellTexts(doc) {
+  const out = []
+  doc.descendants((child) => {
+    if (child.type.name !== 'table_block') return true
+    // table_block → table → first row → first cell → its paragraph
+    out.push(child.child(1).child(0).child(0).child(0).textContent)
+    return true
+  })
+  return out
+}
+
+const OBJECTS = new Set(['figure', 'table_block', 'math_display'])
+
+/** The id of every figure, table and display equation, in document order. */
+function objectIds(doc) {
+  const ids = []
+  doc.descendants((child) => {
+    if (OBJECTS.has(child.type.name)) ids.push(child.attrs.id)
+    return true
+  })
+  return ids
+}
+
+function errorsOf(doc) {
+  return validate(doc, { referenceIds: new Set(), assetNames: null }).errors
+}
+
+// ---------------------------------------------------------------------------
+// objects#7 — a figure or a display equation goes into the cell / list item
+// ---------------------------------------------------------------------------
+
+test('objects#7 单元格里插图：图进这个单元格、在光标段落之后，光标留在原处', () => {
+  const state = caretIn(stateOfDoc(cellFixture()), '甲')
+  assert.equal(inside(state, 'table_cell'), true, 'precondition: the caret is in a cell')
+
+  const next = apply(state, insertFigure(state, figureAttrs('assets/b.png')))
+  next.doc.check()
+
+  assert.deepEqual(childTypes(next.doc), ['paragraph', 'table_block', 'paragraph'], 'nothing new at the top level')
+  const rowNode = next.doc.child(1).child(1).child(0)
+  const firstCell = rowNode.child(0)
+  assert.deepEqual(childTypes(firstCell), ['paragraph', 'figure'], 'the figure belongs to that cell')
+  assert.equal(firstCell.child(0).textContent, '甲')
+  assert.equal(firstCell.child(1).child(1).type.name, 'figure_caption', 'the caption comes with it')
+  assert.deepEqual(childTypes(rowNode.child(1)), ['paragraph'], 'the other cell is untouched')
+
+  assert.deepEqual(errorsOf(next.doc), [], 'the document still validates')
+  assert.equal(next.selection.$from.parent.textContent, '甲', 'the caret stays with the words it was in')
+  assert.equal(inside(next, 'table_cell'), true, 'and stays inside the cell')
+})
+
+test('objects#7 单元格里插独立公式：公式进这个单元格、在光标段落之后', () => {
+  const state = caretIn(stateOfDoc(cellFixture()), '乙')
+  const next = apply(state, insertDisplayMath(state, 'x^2'))
+  next.doc.check()
+
+  assert.deepEqual(childTypes(next.doc), ['paragraph', 'table_block', 'paragraph'])
+  const secondCell = next.doc.child(1).child(1).child(0).child(1)
+  assert.deepEqual(childTypes(secondCell), ['paragraph', 'math_display'])
+  assert.equal(secondCell.child(1).attrs.latex, 'x^2')
+  assert.equal(inside(next, 'table_cell'), true, 'the caret stays in the cell')
+})
+
+test('objects#7 列表项里插独立公式：公式进这个列表项、在光标段落之后', () => {
+  const state = caretIn(stateOfDoc(itemFixture()), '项目')
+  const next = apply(state, insertDisplayMath(state, 'y = 1'))
+  next.doc.check()
+
+  assert.deepEqual(childTypes(next.doc), ['paragraph', 'bullet_list', 'paragraph'], 'nothing new at the top level')
+  const itemNode = next.doc.child(1).child(0)
+  assert.deepEqual(childTypes(itemNode), ['paragraph', 'math_display'], 'the equation belongs to the item')
+  assert.equal(itemNode.child(0).textContent, '项目')
+})
+
+test('objects#7 列表项里插图：图进这个列表项，光标留在原段落', () => {
+  const state = caretIn(stateOfDoc(itemFixture()), '项目')
+  const next = apply(state, insertFigure(state, figureAttrs('assets/b.png')))
+  next.doc.check()
+
+  const itemNode = next.doc.child(1).child(0)
+  assert.deepEqual(childTypes(itemNode), ['paragraph', 'figure'])
+  assert.equal(next.selection.$from.parent.textContent, '项目')
+})
+
+test('objects#7 三层列表：对象进最里面那个列表项', () => {
+  const doc = docOf([para('正文'), bullets(item(para('外'), bullets(item(para('内')))))])
+  const state = caretIn(stateOfDoc(doc), '内')
+  const next = apply(state, insertFigure(state, figureAttrs('assets/c.png')))
+  next.doc.check()
+
+  const outerItem = next.doc.child(1).child(0)
+  assert.deepEqual(childTypes(outerItem), ['paragraph', 'bullet_list'], 'the outer item is untouched')
+  const innerItem = outerItem.child(1).child(0)
+  assert.deepEqual(childTypes(innerItem), ['paragraph', 'figure'], 'the figure is in the item the caret was in')
+})
+
+test('objects#7 回归：光标在顶层正文段落时，图 / 公式仍然插在段落之后', () => {
+  const figureState = at(stateOfDoc(docOf([para('正文'), para('之后')])), 2)
+  const withFigure = apply(figureState, insertFigure(figureState, figureAttrs('assets/a.png')))
+  assert.deepEqual(childTypes(withFigure.doc), ['paragraph', 'figure', 'paragraph'])
+  assert.equal(withFigure.doc.child(0).textContent, '正文')
+
+  const mathState = at(stateOfDoc(docOf([para('正文'), para('之后')])), 2)
+  const withMath = apply(mathState, insertDisplayMath(mathState, 'z'))
+  assert.deepEqual(childTypes(withMath.doc), ['paragraph', 'math_display', 'paragraph'])
+})
+
+test('objects#7 块引用只收段落：对象越过它，落到它后面', () => {
+  const doc = docOf([para('正文'), node('blockquote', null, [para('引文')]), para('之后')])
+  const state = caretIn(stateOfDoc(doc), '引文')
+  const next = apply(state, insertFigure(state, figureAttrs('assets/a.png')))
+  next.doc.check()
+
+  assert.deepEqual(childTypes(next.doc), ['paragraph', 'blockquote', 'figure', 'paragraph'])
+  assert.deepEqual(childTypes(next.doc.child(1)), ['paragraph'], 'the quote still holds only paragraphs')
+})
+
+// ---------------------------------------------------------------------------
+// table#8 — a table goes into the list item (table#7's cell case unchanged)
+// ---------------------------------------------------------------------------
+
+test('table#8 列表项里插表：表进这个列表项，光标在新表 A1', () => {
+  const state = caretIn(stateOfDoc(itemFixture()), '项目')
+  const tr = insertTableBlock(state, tableBlock('t2'))
+  assert.ok(tr, 'the command produced a transaction')
+  const next = apply(state, tr)
+  next.doc.check()
+
+  assert.deepEqual(childTypes(next.doc), ['paragraph', 'bullet_list', 'paragraph'], 'nothing new at the top level')
+  const itemNode = next.doc.child(1).child(0)
+  assert.deepEqual(childTypes(itemNode), ['paragraph', 'table_block'], 'the table belongs to the item')
+  assert.equal(itemNode.child(0).textContent, '项目', 'the item keeps its words above the table')
+
+  const typed = type(next, 'x')
+  assert.deepEqual(firstCellTexts(typed.doc), ['x'], 'the next words land in A1')
+  assert.equal(count(typed.doc, 'table_block'), 1, 'one table, and it is the new one')
+  assert.equal(inside(typed, 'list_item'), true, 'still inside the item')
+})
+
+test('table#7 单元格里插表：维持现状，表在外层表之后，光标在新表 A1', () => {
+  const state = caretIn(stateOfDoc(cellFixture()), '乙')
+  const next = apply(state, insertTableBlock(state, tableBlock('t2')))
+  next.doc.check()
+
+  assert.deepEqual(childTypes(next.doc), ['paragraph', 'table_block', 'table_block', 'paragraph'])
+  assert.equal(count(next.doc, 'table_block'), 2, 'the new table is a sibling, not a nested one')
+  assert.deepEqual(childTypes(next.doc.child(1).child(1).child(0).child(1)), ['paragraph'], 'the cell is untouched')
+
+  const typed = type(next, 'x')
+  assert.deepEqual(firstCellTexts(typed.doc), ['甲', 'x'], 'the words land in A1 of the new table')
+})
+
+test('table#7 单元格里有选区时插表：选区删掉，表仍在外层表之后', () => {
+  let state = caretIn(stateOfDoc(cellFixture()), '乙')
+  // table_cell content starts one past its opening token, so 乙 is +2..+3.
+  const cellPos = findPos(state.doc, (child) => child.type.name === 'table_cell' && child.textContent === '乙')
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, cellPos + 2, cellPos + 3)))
+  assert.equal(state.selection.empty, false, 'precondition: something is selected')
+
+  const next = apply(state, insertTableBlock(state, tableBlock('t2')))
+  next.doc.check()
+  assert.equal(count(next.doc, 'table_block'), 2, 'still no nested table')
+  assert.equal(next.doc.child(1).child(1).child(0).child(1).child(0).textContent, '', 'the selected word is gone')
+  assert.deepEqual(firstCellTexts(next.doc), ['甲', ''], 'the new table is the second one')
+})
+
+// ---------------------------------------------------------------------------
+// table#12 — a selection is replaced: the table sits between the two halves
+// ---------------------------------------------------------------------------
+
+test('table#12 段中选区插表：选区删掉、段落拆开、表在两截之间，光标在新表 A1', () => {
+  let state = at(stateOfDoc(docOf([para('前中后')])), 2)
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 2, 3)))
+  assert.equal(state.doc.textContent, '前中后', 'precondition')
+  assert.equal(state.selection.from, 2, 'precondition: 中 is selected')
+
+  const next = apply(state, insertTableBlock(state, tableBlock('t2')))
+  next.doc.check()
+
+  assert.deepEqual(childTypes(next.doc), ['paragraph', 'table_block', 'paragraph'])
+  assert.equal(next.doc.child(0).textContent, '前', 'what was before the selection stays above')
+  assert.equal(next.doc.child(2).textContent, '后', 'and what was after it is below the table')
+
+  const typed = type(next, 'x')
+  assert.deepEqual(firstCellTexts(typed.doc), ['x'], 'the next words land in A1')
+})
+
+test('table#12 选区从段落开头开始：表上方不多出一个空段落', () => {
+  let state = at(stateOfDoc(docOf([para('前中'), para('后段')])), 1)
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1, 3)))
+  assert.equal(state.selection.from, 1, 'precondition: the selection starts the paragraph')
+
+  const next = apply(state, insertTableBlock(state, tableBlock('t2')))
+  next.doc.check()
+
+  assert.deepEqual(childTypes(next.doc), ['table_block', 'paragraph', 'paragraph'])
+  assert.equal(next.doc.child(1).textContent, '', 'the paragraph mark of the replaced text stays below the table')
+  assert.equal(next.doc.child(2).textContent, '后段')
+})
+
+test('table#12 列表项里选区从段落开头开始：列表项的第一个孩子仍是段落', () => {
+  let state = caretIn(stateOfDoc(itemFixture()), '项目')
+  const paraPos = findPos(state.doc, (child) => child.type.name === 'paragraph' && child.textContent === '项目')
+  // 项 is selected, 目 is what is left: the selection starts the paragraph.
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, paraPos + 1, paraPos + 2)))
+
+  const next = apply(state, insertTableBlock(state, tableBlock('t2')))
+  next.doc.check()
+
+  const itemNode = next.doc.child(1).child(0)
+  assert.deepEqual(childTypes(itemNode), ['paragraph', 'table_block', 'paragraph'], 'paragraph block* keeps a paragraph first')
+  assert.equal(itemNode.child(0).textContent, '', 'the emptied paragraph stays above the table')
+  assert.equal(itemNode.child(2).textContent, '目', 'the words after the selection are below it')
+})
+
+test('table#12 跨两个段落的选区：表插在两截之间，剩下的字在表下', () => {
+  let state = at(stateOfDoc(docOf([para('一段'), para('二段')])), 2)
+  // From between 一 and 段 through the paragraph break to before the last 段.
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 2, 6)))
+  assert.equal(state.selection.$from.parent.textContent, '一段', 'precondition: the selection starts in the first paragraph')
+
+  const next = apply(state, insertTableBlock(state, tableBlock('t2')))
+  next.doc.check()
+
+  assert.deepEqual(childTypes(next.doc), ['paragraph', 'table_block', 'paragraph'])
+  assert.equal(next.doc.child(0).textContent, '一')
+  assert.equal(next.doc.child(2).textContent, '段')
+})
+
+test('table#12 回归：没有选区时表仍插在光标段落之后、光标在 A1', () => {
+  const state = at(stateOfDoc(docOf([para('正文'), para('之后')])), 2)
+  const next = apply(state, insertTableBlock(state, tableBlock('t2')))
+  next.doc.check()
+
+  assert.deepEqual(childTypes(next.doc), ['paragraph', 'table_block', 'paragraph'])
+  assert.equal(next.doc.child(0).textContent, '正文')
+  const typed = type(next, 'x')
+  assert.deepEqual(firstCellTexts(typed.doc), ['x'])
+})
+
+// ---------------------------------------------------------------------------
+// objects#10 / #12 — a figure, table or equation gets an id of its own
+// ---------------------------------------------------------------------------
+
+test('objects#10 没有 id 的图 / 表 / 公式补上新 id，编号与引用都能落地', () => {
+  const doc = docOf([
+    figure(null),
+    figure(null),
+    node('math_display', { id: null, latex: 'x' }),
+    tableBlock(null)
+  ])
+  let state = stateOfDoc(doc, [footnoteIdsPlugin()])
+  assert.deepEqual(objectIds(state.doc), [null, null, null, null], 'precondition: none of them has an id')
+
+  state = apply(state, state.tr.insert(state.doc.content.size, para('改了一下')))
+  const ids = objectIds(state.doc)
+  assert.ok(ids.every((id) => typeof id === 'string' && id.length > 0), `an object still has no id: ${JSON.stringify(ids)}`)
+  assert.equal(new Set(ids).size, 4, `ids must be unique: ${JSON.stringify(ids)}`)
+  assert.equal(ids[0].startsWith('f'), true, `a figure gets a figure id: ${ids[0]}`)
+  assert.equal(ids[2].startsWith('e'), true, `an equation gets an equation id: ${ids[2]}`)
+  assert.equal(ids[3].startsWith('t'), true, `a table gets a table id: ${ids[3]}`)
+
+  const numbering = numberDocument(state.doc)
+  assert.equal(numbering.objects.get(ids[0]).number, '1')
+  assert.equal(numbering.objects.get(ids[1]).number, '2')
+  assert.equal(numbering.objects.get(ids[2]).number, '1', 'equations are numbered on their own')
+  assert.equal(numbering.objects.get(ids[3]).number, '1', 'so are tables')
+  assert.deepEqual(errorsOf(state.doc), [], 'the document saves: no "has no id" left')
+})
+
+test('objects#12 重复 id 只换后面的那个，已有且唯一的 id 不动', () => {
+  const doc = docOf([figure('同一'), figure('同一'), figure('独一份'), figure(null)])
+  let state = stateOfDoc(doc, [footnoteIdsPlugin()])
+  assert.deepEqual(objectIds(state.doc), ['同一', '同一', '独一份', null], 'precondition')
+
+  state = apply(state, state.tr.insert(state.doc.content.size, para('改了一下')))
+  const ids = objectIds(state.doc)
+  assert.equal(ids[0], '同一', 'the id a cross_ref points at keeps its name')
+  assert.equal(ids[2], '独一份', 'a unique id is never rewritten')
+  assert.notEqual(ids[1], '同一', 'the second object with that id gets a new one')
+  assert.ok(ids.every((id) => typeof id === 'string' && id.length > 0), `an id is missing: ${JSON.stringify(ids)}`)
+  assert.equal(new Set(ids).size, 4, `ids must be unique: ${JSON.stringify(ids)}`)
+  assert.deepEqual(errorsOf(state.doc), [], 'no "duplicate id" left')
+})
+
+test('objects#12 补 id 的 pass 不碰标题与脚注的 id', () => {
+  const doc = docOf([
+    node('heading', { level: 1, id: 'h1' }, [text('第一章')]),
+    para([text('正文'), node('footnote', { id: 'fn1' }, [para('注')])]),
+    figure(null)
+  ])
+  let state = stateOfDoc(doc, [footnoteIdsPlugin()])
+  state = apply(state, state.tr.insert(state.doc.content.size, para('改了一下')))
+
+  assert.equal(findPos(state.doc, (child) => child.type.name === 'heading' && child.attrs.id === 'h1') >= 0, true)
+  assert.equal(findPos(state.doc, (child) => child.type.name === 'footnote' && child.attrs.id === 'fn1') >= 0, true)
+  const ids = objectIds(state.doc)
+  assert.equal(ids.length, 1)
+  assert.ok(typeof ids[0] === 'string' && ids[0].startsWith('f'), `a figure id was made: ${ids[0]}`)
+  assert.deepEqual(errorsOf(state.doc), [], 'heading, note and figure all still have a place')
+})
+
+test('objects#10 纯函数：缺 id / 撞 id 的节点按文档顺序得到新 id，前缀按类型', () => {
+  const shared = figure('dup')
+  const doc = docOf([figure(null), shared, shared, node('math_display', { id: null, latex: '' })])
+  const figurePositions = []
+  doc.descendants((child, pos) => {
+    if (child.type.name === 'figure') figurePositions.push(pos)
+    return true
+  })
+  let serial = 0
+  const found = objectsWithoutIds(doc, (prefix) => `${prefix}${(serial += 1)}`)
+  assert.deepEqual(found, [
+    { pos: figurePositions[0], id: 'f1' },
+    { pos: figurePositions[2], id: 'f2' },
+    { pos: findPos(doc, (child) => child.type.name === 'math_display'), id: 'e3' }
+  ])
+})
+
+test('objects#10 纯函数：id 都合法时候选列表为空', () => {
+  const doc = docOf([figure('f1'), tableBlock('t1'), node('math_display', { id: 'e1', latex: '' })])
+  assert.deepEqual(objectsWithoutIds(doc, (prefix) => `${prefix}new`), [])
+})
+
+test('objects#10 补 id 的事务不进撤销栈', () => {
+  const state = stateOfDoc(docOf([figure(null), para('正文')]), [history(), footnoteIdsPlugin()])
+  const outcome = state.applyTransaction(state.tr.insert(state.doc.content.size, para('改了一下')))
+  const repairs = outcome.transactions.slice(1)
+  assert.equal(repairs.length, 1, 'the id pass appended one transaction')
+  assert.equal(repairs[0].getMeta('addToHistory'), false, 'and it is outside the undo history')
+  assert.ok(objectIds(outcome.state.doc)[0], 'the figure got its id')
+})
+
+test('objects#10 id 都齐了的时候不产生事务', () => {
+  const state = stateOfDoc(docOf([figure('f1'), tableBlock('t1'), para('正文')]), [footnoteIdsPlugin()])
+  const outcome = state.applyTransaction(state.tr.insert(state.doc.content.size, para('改了一下')))
+  assert.equal(outcome.transactions.length, 1, 'nothing to repair, nothing appended')
+})

@@ -23,8 +23,8 @@
  * merge with the proposal it decides on, or with the typing that follows it.
  * "Accept all" settles the whole batch in one transaction for the same reason.
  */
-import { Mark, Node as PMNode, type ResolvedPos, type Schema } from 'prosemirror-model'
-import { EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
+import { Mark, type MarkType, Node as PMNode, type NodeType, type ResolvedPos, type Schema } from 'prosemirror-model'
+import { EditorState, Plugin, TextSelection, type Selection, type Transaction } from 'prosemirror-state'
 import { liftTarget } from 'prosemirror-transform'
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list'
 import {
@@ -333,20 +333,59 @@ export function suggestReplacement(state: EditorState, request: SuggestionReques
 // Character formatting
 // ---------------------------------------------------------------------------
 
+/**
+ * The mark that occupies the same slot as `name`, if it has one.
+ *
+ * 上标 and 下标 are two ways of writing the same thing — a raised or a lowered
+ * character — so a character can carry one of them, never both. The schema does
+ * not say so (`excludes` would also change what a pasted document parses to),
+ * so the toggle is where the rule lives.
+ */
+const OPPOSITE: Record<string, string | undefined> = { sup: 'sub', sub: 'sup' }
+
+/**
+ * True when every inline node in `from`–`to` carries `type`.
+ *
+ * `rangeHasMark` answers the other question — is the mark *anywhere* in the
+ * range — which is what the toolbar's pressed state wants and the opposite of
+ * what a toggle wants: Word applies a mark to a mixed selection and only takes
+ * it away from one that already has it everywhere.
+ */
+function rangeIsAllMarked(doc: PMNode, from: number, to: number, type: MarkType): boolean {
+  let seen = false
+  let all = true
+  doc.nodesBetween(from, to, (node) => {
+    if (!node.isText && !node.isInline) return true
+    seen = true
+    if (!node.marks.some((mark) => mark.type === type)) all = false
+    return true
+  })
+  return seen && all
+}
+
 export function toggleMark(state: EditorState, name: string): Transaction | null {
   const type = state.schema.marks[name]
   if (!type) return null
+  const oppositeName = OPPOSITE[name]
+  const opposite = oppositeName ? state.schema.marks[oppositeName] : undefined
   const { from, to, empty } = state.selection
   if (empty) {
     // A collapsed cursor stores the stored mark for the *next* character; that
     // is ProseMirror's `storedMarks`, not a mark on nothing.
     const has = state.storedMarks?.some((mark) => mark.type === type)
-    return has
-      ? state.tr.removeStoredMark(type)
-      : state.tr.addStoredMark(type.create())
+    if (has) return state.tr.removeStoredMark(type)
+    let tr = state.tr
+    // The same one-slot rule, for the characters about to be typed.
+    if (opposite) tr = tr.removeStoredMark(opposite)
+    return tr.addStoredMark(type.create())
   }
-  const has = state.doc.rangeHasMark(from, to, type)
-  return has ? state.tr.removeMark(from, to, type) : state.tr.addMark(from, to, type.create())
+  // One unformatted character and the whole selection takes the mark; only a
+  // selection that is already formatted everywhere loses it.
+  if (rangeIsAllMarked(state.doc, from, to, type)) return state.tr.removeMark(from, to, type)
+  let tr = state.tr
+  // Adding 上标 to text that is 下标 moves it out of that slot in one press.
+  if (opposite) tr = tr.removeMark(from, to, opposite)
+  return tr.addMark(from, to, type.create())
 }
 
 export function isMarkActive(state: EditorState, name: string): boolean {
@@ -385,6 +424,13 @@ export function currentBlock(state: EditorState): { node: PMNode; pos: number } 
  * The id is created here, once, and kept across level changes: a cross
  * reference points at the section, not at its depth.
  *
+ * A style applies to the whole selection, not only to the block the caret is
+ * in — Word's rule, and the reason a reader who selects three paragraphs and
+ * picks 标题 1 expects three headings. Only top-level body blocks (paragraphs
+ * and headings) are in scope: the manuscript's title, a list item (whose first
+ * child has to stay a paragraph) and a table answer to their own rules, so a
+ * caret in one of those keeps the single-block behaviour below.
+ *
  * The manuscript's title is one of the styles in the same menu: picking 正文 on
  * it makes it an ordinary paragraph (and the document then has no title, which
  * is a shape old manuscripts have), and picking a heading level makes it that
@@ -395,6 +441,14 @@ export function setHeading(state: EditorState, level: number | 0, options: { id?
   const block = currentBlock(state)
   if (!block) return null
   const { node, pos } = block
+  const { $from, from, to } = state.selection
+  if (
+    $from.depth === 1 &&
+    from !== to &&
+    (node.type.name === 'paragraph' || node.type.name === 'heading')
+  ) {
+    return setHeadingAcrossSelection(state, level, options)
+  }
   const tr = state.tr
   if (node.type.name === 'title') {
     if (level === 0) {
@@ -424,6 +478,54 @@ export function setHeading(state: EditorState, level: number | 0, options: { id?
     })
   }
   return tr
+}
+
+/**
+ * The multi-block half of `setHeading`: every top-level paragraph and heading
+ * the selection touches.
+ *
+ * The caret's own block always counts, even when the selection only reaches
+ * its edge — a selection that starts at the very end of a paragraph is still a
+ * selection the reader made in it.
+ */
+function setHeadingAcrossSelection(
+  state: EditorState,
+  level: number | 0,
+  options: { id?: string }
+): Transaction | null {
+  const { $from, from, to } = state.selection
+  const caretBlock = $from.before(1)
+  const tr = state.tr
+  let changed = false
+  state.doc.forEach((child, offset) => {
+    if (child.type.name !== 'paragraph' && child.type.name !== 'heading') return
+    // `offset` is the position before the block; its content runs from one
+    // past it to one short of its end.
+    const start = offset + 1
+    const end = offset + child.nodeSize - 1
+    if (offset !== caretBlock && !(start < to && end > from)) return
+    if (level === 0) {
+      // 正文 leaves paragraphs alone; only headings have something to lose.
+      if (child.type.name !== 'heading') return
+      tr.setBlockType(offset, offset + child.nodeSize, state.schema.nodes.paragraph)
+      changed = true
+      return
+    }
+    if (child.type.name === 'heading') {
+      tr.setNodeMarkup(offset, child.type, { ...child.attrs, level })
+    } else {
+      // The id is per section: `options.id` belongs to the block the reader
+      // invoked the command from, the rest are new sections of their own.
+      const id = offset === caretBlock && options.id ? options.id : newId('h')
+      tr.setBlockType(offset, offset + child.nodeSize, state.schema.nodes.heading, {
+        level,
+        id,
+        numbered: true
+      })
+    }
+    changed = true
+  })
+  return changed ? tr : null
 }
 
 /** The document's title node, if it has one. */
@@ -490,7 +592,7 @@ export function hasToc(doc: PMNode): boolean {
  */
 export function insertToc(state: EditorState): Transaction | null {
   if (hasToc(state.doc)) return null
-  const at = objectPosition(state)
+  const at = topLevelObjectPosition(state)
   const tr = state.tr.insert(at, state.schema.nodes.toc.create())
   tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(at + 1, tr.doc.content.size))))
   return tr.scrollIntoView()
@@ -546,14 +648,59 @@ export function sinkOrLiftItem(state: EditorState, direction: 'in' | 'out', disp
 // Objects
 // ---------------------------------------------------------------------------
 
+/** The two things a position is read from, so a transaction can be asked too. */
+type PositionSource = { doc: PMNode; selection: Selection }
+
 /**
- * Where a block-sized object goes: after the block the caret is in.
+ * Where a block-sized object goes: after the block the caret is in, inside the
+ * nearest ancestor that can hold one.
  *
  * Inserting *at* the caret would put a figure inside the paragraph the reader
  * typed in, which the schema rejects — and would make the editor throw in the
  * middle of a paste.
+ *
+ * The walk is what makes a cell a place objects can go: `table_cell` and
+ * `list_item` hold `paragraph block*`, so a figure inserted while the caret is
+ * in one belongs to that cell or item, after the paragraph — Word puts it
+ * there, and dropping it after the whole table (what `$from.after(1)` did) put
+ * it where the author was not looking. A blockquote holds paragraphs only, so
+ * the walk keeps climbing past it to the document.
+ *
+ * `outsideTable` is for the table itself: this editor does not nest tables, so
+ * a table inserted from inside one goes after the outermost table instead.
  */
-function objectPosition(state: EditorState): number {
+export function objectPosition(
+  source: PositionSource,
+  type: NodeType,
+  options: { outsideTable?: boolean } = {}
+): number {
+  const { $from } = source.selection
+  let depth = $from.depth
+  if (options.outsideTable) {
+    for (let candidate = depth; candidate > 0; candidate -= 1) {
+      if ($from.node(candidate).type.name !== 'table_block') continue
+      depth = candidate
+      break
+    }
+  }
+  // The nearest ancestor that accepts a block after the block we are in. A
+  // cell or a list item does; a paragraph, a caption or a blockquote does not.
+  for (let candidate = depth; candidate >= 1; candidate -= 1) {
+    const parent = $from.node(candidate - 1)
+    const index = $from.indexAfter(candidate - 1)
+    if (parent.canReplaceWith(index, index, type)) return $from.after(candidate)
+  }
+  return source.doc.content.size
+}
+
+/**
+ * The old, document-level position: after the top-level block the caret is in.
+ *
+ * The table of contents is the one object that stays there. It is a field over
+ * the whole document, and putting one inside a table cell or a list item is
+ * not what Word's 引用 → 目录 does.
+ */
+function topLevelObjectPosition(state: EditorState): number {
   const { $from } = state.selection
   return $from.depth >= 1 ? $from.after(1) : state.doc.content.size
 }
@@ -563,7 +710,7 @@ export function insertFigure(state: EditorState, image: { src: string; alt: stri
     state.schema.nodes.image.create(image),
     state.schema.nodes.figure_caption.create(null)
   ])
-  return state.tr.insert(objectPosition(state), figure).scrollIntoView()
+  return state.tr.insert(objectPosition(state, figure.type), figure).scrollIntoView()
 }
 
 export function insertTable(state: EditorState, rows = 3, columns = 3, id = newId('t')): Transaction {
@@ -582,12 +729,12 @@ export function insertTable(state: EditorState, rows = 3, columns = 3, id = newI
     schema.nodes.table_caption.create(),
     schema.nodes.table.create(null, tableRows)
   ])
-  return state.tr.insert(objectPosition(state), block).scrollIntoView()
+  return state.tr.insert(objectPosition(state, block.type, { outsideTable: true }), block).scrollIntoView()
 }
 
 export function insertDisplayMath(state: EditorState, latex = '', id = newId('e')): Transaction {
   const node = state.schema.nodes.math_display.create({ id, latex })
-  return state.tr.insert(objectPosition(state), node).scrollIntoView()
+  return state.tr.insert(objectPosition(state, node.type), node).scrollIntoView()
 }
 
 export function insertInlineMath(state: EditorState, latex = ''): Transaction {

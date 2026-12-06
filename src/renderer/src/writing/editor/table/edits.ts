@@ -21,6 +21,7 @@ import { closeHistory } from 'prosemirror-history'
 import type { Node as PMNode } from 'prosemirror-model'
 import { TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { addColumnAfter, addRowAfter, findTable, TableMap } from 'prosemirror-tables'
+import { objectPosition } from '../commands.ts'
 
 /** A command's transaction, or null when the command cannot run here. */
 function applyCommand(
@@ -108,19 +109,55 @@ export function caretTablePosition(state: EditorState): number | null {
 }
 
 /**
+ * Where the table goes once the selection is gone.
+ *
+ * Inside a table — or with no selection at all — the object rule decides: a
+ * table is never put inside another table, so from a cell it goes after the
+ * outermost one, and from a list item it goes into that item, after the
+ * paragraph (Word does both).
+ *
+ * A selection is the one case where the table changes the paragraph it was made
+ * in: Word deletes what was selected, splits the paragraph there and puts the
+ * table between the two halves, so the words after the selection read *below*
+ * the table instead of above it. The caller has already deleted the selection,
+ * so the caret is where the selection started.
+ */
+function tablePosition(transaction: Transaction, block: PMNode, replacing: boolean): number {
+  const { $from } = transaction.selection
+  if (!replacing || findTable($from) !== null || !$from.parent.inlineContent) {
+    return objectPosition(transaction, block.type, { outsideTable: true })
+  }
+  const depth = $from.depth
+  const parent = $from.node(depth - 1)
+  const index = $from.index(depth - 1)
+  // Nothing before the caret in this block means nothing to keep above the
+  // table; putting the block in front of the paragraph leaves no empty one
+  // behind. A list item is the exception (`paragraph block*` wants a paragraph
+  // first), where `canReplaceWith` says no and the paragraph is split as usual.
+  if ($from.parentOffset === 0 && parent.canReplaceWith(index, index, block.type)) {
+    return $from.before(depth)
+  }
+  // The split adds the first half's closing token and the second's opening one,
+  // so the first half still ends one position past the split point.
+  transaction.split($from.pos)
+  return $from.pos + 1
+}
+
+/**
  * Inserts a `table_block` after the block the caret is in, with the caret in its
  * first cell.
  *
  * The table goes after the paragraph rather than inside it: a block cannot live
  * mid-sentence, and the audit's complaint was the opposite mistake — the caret
  * being left *after* the table, so the author's next words landed in a new
- * paragraph instead of in A1. A selection is replaced by the table.
+ * paragraph instead of in A1. A selection is replaced by the table, the rest of
+ * its paragraph left below it (`tablePosition`).
  */
 export function insertTableBlock(state: EditorState, block: PMNode): Transaction | null {
   const transaction = state.tr
-  if (!state.selection.empty) transaction.deleteSelection()
-  const { $from } = transaction.selection
-  const at = $from.depth >= 1 ? $from.after(1) : transaction.doc.content.size
+  const replacing = !state.selection.empty
+  if (replacing) transaction.deleteSelection()
+  const at = tablePosition(transaction, block, replacing)
   transaction.insert(at, block).scrollIntoView()
   // table_block, its caption, the table, the first row, the first cell, its
   // paragraph — the next position is where the words start.

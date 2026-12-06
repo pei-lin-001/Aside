@@ -29,7 +29,7 @@ export interface ManuscriptSummary {
   folder: string
   /** The title node's text, or the folder name when it is empty. */
   title: string
-  /** Characters outside whitespace, for the list's 字数 column. */
+  /** 字数 as `shared/writing/wordCount.ts` counts it, for the list's 字数 column. */
   words: number
   /** `document.json`'s modification time. */
   updatedAt: number
@@ -85,21 +85,13 @@ export function titleOf(json: DocumentJson | null | undefined, folder: string): 
   return title || folder
 }
 
-/** Characters outside whitespace: what a Chinese 字数 count means. */
-export function wordCount(json: DocumentJson | null | undefined): number {
-  if (!json) return 0
-  let words = 0
-  const visit = (node: unknown): void => {
-    if (!node || typeof node !== 'object') return
-    const item = node as { type?: string; text?: string; content?: unknown[] }
-    if (item.type === 'text' && typeof item.text === 'string') {
-      words += item.text.replace(/\s+/g, '').length
-    }
-    if (Array.isArray(item.content)) for (const child of item.content) visit(child)
-  }
-  visit(json)
-  return words
-}
+/**
+ * 字数 for a list row: the count `shared/writing/wordCount.ts` defines, so the
+ * list, the history panel and the editor's status line read the same number.
+ * Kept under this name because the list's callers ask for a count of a
+ * manuscript, not of a string.
+ */
+export { countDocumentWords as wordCount } from './wordCount.ts'
 
 /** Which project's manuscripts the list shows. Same shape as the paper filter. */
 export type ManuscriptFilter = { kind: 'all' } | { kind: 'project'; projectId: string }
