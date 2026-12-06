@@ -47,10 +47,12 @@ export interface NumberingOptions {
 /**
  * Walk the document once and derive every number.
  *
- * A single pass, no recursion into footnotes: a figure inside a footnote would
- * otherwise take a number from the main text and shift everything after it,
- * which no citation style expects. Figures in footnotes are not allowed by the
- * editor (the inserter refuses), and this walk ignores them to stay linear.
+ * Figures, tables and equations inside a footnote are outside the walk: a
+ * figure in a note would otherwise take a number from the main text and shift
+ * everything after it, which no citation style expects (and the schema's own
+ * content model does not offer a place for one). A *citation* inside a note is
+ * the opposite case: it is cited where the note's marker sits, so it joins the
+ * numbering and the bibliography there, in document order.
  */
 export function numberDocument(doc: PMNode, options: NumberingOptions = {}): Numbering {
   const headingNumbering = options.headingNumbering ?? true
@@ -67,6 +69,7 @@ export function numberDocument(doc: PMNode, options: NumberingOptions = {}): Num
     // nothing inside them takes a figure/table/equation number (see above).
     if (node.type.name === 'footnote') {
       footnotes.push({ id: node.attrs.id, number: footnotes.length + 1 })
+      collectNoteCitations(node)
       return false
     }
 
@@ -119,20 +122,7 @@ export function numberDocument(doc: PMNode, options: NumberingOptions = {}): Num
         return true
       }
       case 'citation': {
-        const ids = (node.attrs.ids ?? []).filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
-        citations.push({
-          ids,
-          locator: node.attrs.locator ?? null,
-          label: node.attrs.label ?? null,
-          prefix: node.attrs.prefix ?? null,
-          suffix: node.attrs.suffix ?? null
-        })
-        for (const id of ids) {
-          if (!seenCitation.has(id)) {
-            seenCitation.add(id)
-            citationOrder.push(id)
-          }
-        }
+        recordCitation(node)
         return true
       }
       default:
@@ -141,6 +131,47 @@ export function numberDocument(doc: PMNode, options: NumberingOptions = {}): Num
   })
 
   return { objects, footnotes, citationOrder, citations }
+
+  /**
+   * The citations of one note, in the note's own order.
+   *
+   * They are appended where the note's marker sits in the text — the walk meets
+   * the note node at exactly that point — so the bracket numbers and the
+   * bibliography keep the order the reader reads them in.
+   */
+  function collectNoteCitations(note: PMNode): void {
+    note.descendants((child) => {
+      if (child.type.name === 'citation') {
+        recordCitation(child)
+        return false
+      }
+      // A note inside a note is old data the editor no longer writes, but its
+      // text is the author's: it takes the next number and its citations count.
+      if (child.type.name === 'footnote') {
+        footnotes.push({ id: child.attrs.id, number: footnotes.length + 1 })
+        collectNoteCitations(child)
+        return false
+      }
+      return true
+    })
+  }
+
+  function recordCitation(child: PMNode): void {
+    const ids = (child.attrs.ids ?? []).filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+    citations.push({
+      ids,
+      locator: child.attrs.locator ?? null,
+      label: child.attrs.label ?? null,
+      prefix: child.attrs.prefix ?? null,
+      suffix: child.attrs.suffix ?? null
+    })
+    for (const id of ids) {
+      if (!seenCitation.has(id)) {
+        seenCitation.add(id)
+        citationOrder.push(id)
+      }
+    }
+  }
 }
 
 function captionText(node: PMNode): string {

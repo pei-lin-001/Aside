@@ -568,6 +568,15 @@ class TypstWriter {
           )
           break
         case 'crossref': {
+          // A target that no longer exists (a deleted figure, a deleted heading)
+          // is the plan's "??" — Word and LaTeX print the same. `#ref` to a
+          // label that is not in the document aborts the whole compile
+          // ("label does not exist"), which would lose the entire PDF to one
+          // reference, so the placeholder is printed as text instead.
+          if (run.number === '??') {
+            out.push(escapeText('??'))
+            break
+          }
           // `#ref` prints only the number, so the label ("图 3" or "3") is our
           // own text: the four exports must read identically, and the samples
           // already spell "如图" themselves.

@@ -25,6 +25,7 @@ import type { EditorExtension, ExtensionContext } from '../extensions.ts'
 import { setParagraphAlign } from '../layout/commands.ts'
 import { figureAt } from './figure.ts'
 import { imageContextMenu } from './menu.ts'
+import { imageFitPlugin } from './repair.ts'
 import { createOriginalView } from './original.ts'
 import { imageNodeView, syncImageViews, type AlignBridge } from './view.ts'
 import './image.css'
@@ -62,7 +63,7 @@ export function imageExtension(ctx: ExtensionContext): EditorExtension {
 
   return {
     nodeViews: { image: imageNodeView({ ctx, original, align: alignBridge }) },
-    plugins: [imageKeysPlugin(), imageSelectionPlugin()],
+    plugins: [imageKeysPlugin(), imageFitPlugin(), imageSelectionPlugin()],
     contextMenu: imageContextMenu(ctx, original, alignBridge),
     destroy: () => original.destroy()
   }

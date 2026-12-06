@@ -115,6 +115,8 @@ export function buildDecorations(
   const citation = formatCitations(references, numbering)
   const decorations: Decoration[] = []
   const caret = caretFootnote(state)
+  /** Notes are numbered by position, the way every exporter counts them. */
+  let footnoteCount = 0
 
   state.doc.descendants((node, pos) => {
     switch (node.type.name) {
@@ -197,18 +199,25 @@ export function buildDecorations(
         return false
       }
       case 'footnote': {
-        const entry = numbering.footnotes.find((note) => note.id === node.attrs.id)
+        // The number is the note's *place* in the text, not its id: a note
+        // pasted in from an old document can arrive without an id (or with an
+        // id it shares with the note it was copied from), and "the first entry
+        // with this id" would then print the same number twice. Positional
+        // numbering is also what every exporter counts by.
+        footnoteCount += 1
         // The class merges into the node view's own element, so the number is
         // available to CSS as `attr(data-number)` without a per-note DOM write.
         // `is-caret` marks the note the caret is in, which is what draws the
         // faint wash saying "this is the note you are writing".
         decorations.push(
           Decoration.node(pos, pos + node.nodeSize, {
-            'data-number': String(entry?.number ?? '?'),
+            'data-number': String(footnoteCount),
             ...(caret === pos ? { class: 'is-caret' } : {})
           })
         )
-        return false
+        // A citation or an inline formula written inside a note is drawn from
+        // its own decoration, so the walk has to enter the note's body.
+        return true
       }
       default:
         return true
@@ -502,6 +511,62 @@ export function footnoteNodeView() {
       }
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Footnote ids
+// ---------------------------------------------------------------------------
+
+export const footnoteIdsKey = new PluginKey('footnoteIds')
+
+/**
+ * Gives every footnote an id of its own, the moment it has none or repeats one.
+ *
+ * A note copied out of this editor and pasted back arrives with no id (the id
+ * is not written to the DOM, so the clipboard cannot carry it), and a note that
+ * was moved as a doc slice can arrive still wearing the id it had. A footnote's
+ * number is positional, so neither breaks the rendering — but an id is what the
+ * AI context and the history diff name a note by, and two of them sharing one
+ * is a document `validate` reports. Repairing it here keeps one rule in one
+ * place instead of asking every paste path to remember.
+ */
+export function footnoteIdsPlugin(): Plugin {
+  return new Plugin({
+    key: footnoteIdsKey,
+    appendTransaction(transactions, _oldState, newState) {
+      if (!transactions.some((tr) => tr.docChanged)) return null
+      const seen = new Set<string>()
+      // The ids of the notes that keep theirs, so a repair never makes a new
+      // duplicate out of an old one.
+      newState.doc.descendants((node) => {
+        if (node.type.name !== 'footnote') return true
+        const id = typeof node.attrs.id === 'string' ? node.attrs.id : ''
+        if (id) seen.add(id)
+        return false
+      })
+      const repairs: Array<{ pos: number; id: string }> = []
+      const claimed = new Set<string>()
+      newState.doc.descendants((node, pos) => {
+        if (node.type.name !== 'footnote') return true
+        const id = typeof node.attrs.id === 'string' ? node.attrs.id : ''
+        if (!id || claimed.has(id)) {
+          let fresh = newId('fn')
+          while (seen.has(fresh)) fresh = newId('fn')
+          seen.add(fresh)
+          repairs.push({ pos, id: fresh })
+        }
+        claimed.add(id)
+        return false
+      })
+      if (!repairs.length) return null
+      const tr = newState.tr
+      for (const { pos, id } of repairs.reverse()) {
+        tr.setNodeMarkup(pos, undefined, { ...newState.doc.nodeAt(pos)?.attrs, id })
+      }
+      tr.setMeta('addToHistory', false)
+      return tr
+    }
+  })
 }
 
 // ---------------------------------------------------------------------------

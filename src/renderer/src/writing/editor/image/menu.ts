@@ -10,7 +10,7 @@
 import type { EditorView } from 'prosemirror-view'
 
 import type { ContextMenuGroup, EditorExtension, ExtensionContext } from '../extensions.ts'
-import { deleteFigure, pickReplacement, sameFigure } from './actions.ts'
+import { addCaption, deleteFigure, pickReplacement, sameFigure } from './actions.ts'
 import type { ImageAlign } from './bar.ts'
 import { figureAt, figureFromTarget, imageIn, type FigureRange } from './figure.ts'
 import type { OriginalView } from './original.ts'
@@ -33,7 +33,11 @@ export function imageContextMenu(
     const range = figureFromTarget(view, target) ?? figureAt(view.state.doc, pos)
     if (!range) return []
     if (!imageIn(view.state.doc, range.from)) return []
-    return [{ id: 'image', items: rows(ctx, original, align, range) }]
+    // `figure` makes the caption optional and there is no other way to write one
+    // back, so a figure without it offers the row that adds it.
+    const figure = view.state.doc.nodeAt(range.from)
+    const hasCaption = figure?.lastChild?.type.name === 'figure_caption'
+    return [{ id: 'image', items: rows(ctx, original, align, range, !hasCaption) }]
   }
 }
 
@@ -41,7 +45,8 @@ function rows(
   ctx: ExtensionContext,
   original: OriginalView,
   align: AlignBridge | undefined,
-  pressed: FigureRange
+  pressed: FigureRange,
+  captionMissing: boolean
 ) {
   /** The figure as it is when the row runs: the menu may have been open a while. */
   const live = (view: EditorView): FigureRange | null =>
@@ -66,6 +71,17 @@ function rows(
       }
     }
   ]
+
+  if (captionMissing) {
+    items.push({
+      id: 'image-caption',
+      label: '添加题注',
+      run(view: EditorView) {
+        const range = live(view)
+        if (range) addCaption(view, range.from)
+      }
+    })
+  }
 
   // Without a way to write the alignment there is no row for it: a menu row that
   // does nothing is worse than a row that is not there.

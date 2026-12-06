@@ -83,6 +83,7 @@ import { base, manuscriptInputRules, manuscriptKeymap } from './keymap.ts'
 import {
   decorationsKey,
   decorationsPlugin,
+  footnoteIdsPlugin,
   footnoteNodeView,
   imageNodeView,
   headingIdsPlugin,
@@ -227,6 +228,8 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       numberingPlugin(),
       decorationsPlugin(() => references),
       headingIdsPlugin(),
+      // A pasted or moved footnote gets an id of its own.
+      footnoteIdsPlugin(),
       // A heading the author numbered by hand keeps its own number and no other.
       manualNumberingPlugin(),
       trailingParagraphPlugin(schema),

@@ -360,7 +360,7 @@ function blockPosition(tr: Transform, pos: number): number {
  */
 function insertBlockSlice(tr: Transform, pos: number, slice: Slice): number {
   const at = blockPosition(tr, pos)
-  tr.replaceWith(at, at, withIds(slice.content))
+  tr.replaceWith(at, at, withIds(slice.content, idsIn(tr.doc)))
   return at + slice.content.size
 }
 
@@ -368,18 +368,34 @@ function insertBlockSlice(tr: Transform, pos: number, slice: Slice): number {
  * The prefix a fresh id gets, for the objects a manuscript addresses by id.
  *
  * Nothing in the clipboard carries one: an id is a block's identity *here*, so
- * it is not written to the DOM, and a copied figure, table or equation arrives
- * with `id: null`. Left null it would print without a number and could not be
- * cross-referenced (`validate` in `shared/writing/schema/json.ts` rejects it),
- * so the paste gives it a new one — a copy is a new object, and the object it
- * was copied from stays where it is.
+ * it is not written to the DOM, and a copied figure, table, equation or
+ * footnote arrives with `id: null`. Left null it would print without a number
+ * and could not be cross-referenced (`validate` in
+ * `shared/writing/schema/json.ts` rejects it), and two footnotes sharing an id
+ * would both print the first one's number. So the paste gives it a new one — a
+ * copy is a new object, and the object it was copied from stays where it is.
  */
-const ID_PREFIX: Record<string, string> = { figure: 'f', table_block: 't', math_display: 'e' }
+const ID_PREFIX: Record<string, string> = { figure: 'f', table_block: 't', math_display: 'e', footnote: 'fn' }
 
-function withIds(fragment: Fragment): Fragment {
+/** Every id already in `doc`, so a pasted object can never take one of them. */
+function idsIn(doc: PMNode): Set<string> {
+  const ids = new Set<string>()
+  doc.descendants((node) => {
+    if (typeof node.attrs.id === 'string' && node.attrs.id) ids.add(node.attrs.id)
+    return true
+  })
+  return ids
+}
+
+function withIds(fragment: Fragment, taken: Set<string> = new Set()): Fragment {
   const fresh = (node: PMNode): PMNode => {
     const prefix = ID_PREFIX[node.type.name]
-    const attrs = prefix && node.attrs.id == null ? { ...node.attrs, id: newId(prefix) } : node.attrs
+    const id = node.attrs.id
+    // A node with an id of its own (a picture dragged within one document)
+    // keeps it unless the document already holds that id: a copy must never
+    // shadow the object it was copied from.
+    const needs = prefix && (id == null || taken.has(String(id)))
+    const attrs = needs ? { ...node.attrs, id: uniqueId(prefix, taken) } : node.attrs
     let content = node.content
     if (node.childCount) {
       const children: PMNode[] = []
@@ -393,6 +409,14 @@ function withIds(fragment: Fragment): Fragment {
   const out: PMNode[] = []
   fragment.forEach((node) => out.push(fresh(node)))
   return Fragment.fromArray(out)
+}
+
+/** A fresh id that is not one of `taken`, and is remembered as taken. */
+function uniqueId(prefix: string, taken: Set<string>): string {
+  let id = newId(prefix)
+  while (taken.has(id)) id = newId(prefix)
+  taken.add(id)
+  return id
 }
 
 /**

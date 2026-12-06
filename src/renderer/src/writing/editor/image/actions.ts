@@ -1,10 +1,12 @@
 /**
  * What the strip's buttons and the menu's rows *do*, once.
  *
- * The strip, the right-click menu and a double press all reach the same three
- * actions — align, replace, delete — so they are written here and called from
- * there, rather than three presses each having its own copy that can drift.
+ * The strip, the right-click menu and a double press all reach the same
+ * actions — align, replace, delete, and the caption a figure lost — so they are
+ * written here and called from there, rather than three presses each having its
+ * own copy that can drift.
  */
+import { TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 
 import { measureImage } from '../measureImage.ts'
@@ -73,4 +75,32 @@ export function deleteFigure(view: EditorView, range: FigureRange): void {
 /** True when `pos` is still the figure the menu was opened on. */
 export function sameFigure(view: EditorView, range: FigureRange): boolean {
   return view.state.doc.nodeAt(range.from)?.type.name === 'figure'
+}
+
+/**
+ * Gives a figure that lost its caption one back, with the caret in it.
+ *
+ * A caption can be deleted as a block (it is an optional child), and unlike
+ * Word's numbered caption paragraph there is then nowhere left to type it
+ * again. The new caption goes last, where `figure` says it belongs, and the
+ * caret lands inside so the reader's next keystroke is the caption's first
+ * letter. Enter already leaves a caption for the paragraph after the figure.
+ */
+export function insertCaption(state: EditorState, figureFrom: number): Transaction | null {
+  const figure = state.doc.nodeAt(figureFrom)
+  if (!figure || figure.type.name !== 'figure') return null
+  if (figure.lastChild?.type.name === 'figure_caption') return null
+  const caption = state.schema.nodes.figure_caption.create()
+  const at = figureFrom + figure.nodeSize - 1
+  const tr = state.tr.insert(at, caption)
+  tr.setSelection(TextSelection.near(tr.doc.resolve(at + 1)))
+  return tr.scrollIntoView()
+}
+
+/** The menu row's press: the transaction from `insertCaption`, dispatched. */
+export function addCaption(view: EditorView, figureFrom: number): void {
+  const tr = insertCaption(view.state, figureFrom)
+  if (!tr) return
+  view.dispatch(tr)
+  view.focus()
 }
