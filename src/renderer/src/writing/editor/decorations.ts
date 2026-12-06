@@ -30,7 +30,7 @@ import {
 import katex from 'katex'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
 import {
-  headingsWithoutIds,
+  headingIdsToRepair,
   idsToRepair,
   mayBringHeadingIds,
   mayBringObjectIds,
@@ -617,16 +617,24 @@ export function footnoteIdsPlugin(): Plugin<IdRepairState> {
 // Heading ids
 // ---------------------------------------------------------------------------
 
-/**
- * Gives headings typed with `# ` an id as soon as they exist, so they can be
- * cross-referenced immediately.
- */
 export const headingIdKey = new PluginKey<IdRepairState>('headingIds')
 
+/**
+ * Gives a heading an id as soon as it exists, and keeps one id to one heading.
+ *
+ * The first rule is why the plugin exists: a heading typed with `# ` can be
+ * cross-referenced immediately. The second is a guard against the ways a
+ * document gets two of the same name — a pasted section, a drop, a redo — where
+ * `validate` counts the repeat as an error and the manuscript stops saving.
+ *
+ * Order decides which one keeps the name: the first heading in the document does,
+ * because that is the section a `cross_ref` made before the copy appeared points
+ * at.
+ */
 export function headingIdsPlugin(): Plugin<IdRepairState> {
   return idRepairPlugin(
     headingIdKey,
-    (doc) => headingsWithoutIds(doc, () => newId('h')),
+    (doc) => headingIdsToRepair(doc, (prefix) => newId(prefix)),
     mayBringHeadingIds
   )
 }

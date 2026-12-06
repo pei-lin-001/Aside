@@ -27,9 +27,9 @@ import { manuscriptSchema as schema } from '../../src/shared/writing/schema/sche
 import { validate } from '../../src/shared/writing/schema/json.ts'
 import { numberDocument } from '../../src/shared/writing/schema/numbering.ts'
 import { insertDisplayMath, insertFigure } from '../../src/renderer/src/writing/editor/commands.ts'
-import { mayBringHeadingIds, objectsWithoutIds } from '../../src/renderer/src/writing/editor/headingIds.ts'
+import { headingIdsToRepair, mayBringHeadingIds, objectsWithoutIds } from '../../src/renderer/src/writing/editor/headingIds.ts'
 import { footnoteIdsPlugin, headingIdsPlugin } from '../../src/renderer/src/writing/editor/decorations.ts'
-import { manuscriptInputRules } from '../../src/renderer/src/writing/editor/keymap.ts'
+import { manuscriptInputRules, manuscriptKeymap } from '../../src/renderer/src/writing/editor/keymap.ts'
 import { pasteTransaction } from '../../src/renderer/src/writing/editor/text/paste.ts'
 import { insertTableBlock } from '../../src/renderer/src/writing/editor/table/edits.ts'
 
@@ -661,4 +661,185 @@ test('objects#12 脚注和图恰好同名：两种名字各管各的，谁也不
   assert.deepEqual(notes, ['同一'], 'validate does not compare a note id with an object id')
   assert.deepEqual(objectIds(next.doc)[0], '同一', 'and the figure a cross_ref points at keeps its name')
   assert.deepEqual(errorsOf(next.doc), [], 'the document still saves')
+})
+
+// ---------------------------------------------------------------------------
+// headings — one id per heading, and what Enter in a heading really does
+// ---------------------------------------------------------------------------
+
+/**
+ * Presses Enter through the keymap the view binds (`manuscriptKeymap`), not
+ * `tr.split`: what a reader's key press does is the thing under test, and the
+ * two are not the same command chain.
+ */
+function pressEnter(state) {
+  const binding = manuscriptKeymap(schema, {
+    isRecording: () => false,
+    suggestion: () => ({ author: '模型', time: 't' })
+  })
+  let transaction = null
+  const handled = binding.props.handleKeyDown.call(
+    binding,
+    { state, dispatch: (tr) => (transaction = tr), composing: false },
+    { key: 'Enter', preventDefault() {} }
+  )
+  assert.equal(handled, true, 'Enter was not handled')
+  assert.ok(transaction, 'Enter dispatched nothing')
+  return state.applyTransaction(transaction)
+}
+
+/** Every block id in the document, in document order. */
+function blockIds(doc) {
+  const ids = []
+  doc.descendants((child) => {
+    if (typeof child.attrs.id === 'string' && child.attrs.id) ids.push(child.attrs.id)
+    return true
+  })
+  return ids
+}
+
+/** A manuscript body with one section heading in the middle of it. */
+const headingFixture = () =>
+  docOf([para('前文'), node('heading', { level: 1, id: 'h1' }, [text('第一章')]), para('正文')])
+
+test('headings 标题中间按 Enter：前半段保留原 id，后半段是正文段落，文稿仍能保存', () => {
+  const doc = headingFixture()
+  const headingPos = findPos(doc, (child) => child.type.name === 'heading')
+  // 第一章 at offset 2: the caret stands between 二 and 章.
+  const state = at(stateOfDoc(doc, [history(), headingIdsPlugin(), footnoteIdsPlugin()]), headingPos + 3)
+  assert.equal(state.selection.$from.parent.textContent, '第一章', 'precondition: the caret is in the heading')
+
+  const next = pressEnter(state).state
+  next.doc.check()
+
+  assert.deepEqual(
+    childTypes(next.doc),
+    ['paragraph', 'heading', 'paragraph', 'paragraph'],
+    'the heading was split into a heading and a paragraph, not into two headings'
+  )
+  assert.equal(next.doc.child(1).attrs.id, 'h1', 'the first half is the section a cross_ref points at, so it keeps the id')
+  assert.equal(next.doc.child(1).textContent, '第一')
+  assert.equal(next.doc.child(2).type.name, 'paragraph', 'the second half is body text')
+  assert.equal(next.doc.child(2).textContent, '章')
+
+  assert.deepEqual(blockIds(next.doc), ['h1'], 'no two blocks share an id')
+  assert.deepEqual(errorsOf(next.doc), [], 'the manuscript still saves')
+})
+
+test('headings 标题中间按 Enter 后，⌘Z 一次回到拆分之前', () => {
+  const doc = headingFixture()
+  const headingPos = findPos(doc, (child) => child.type.name === 'heading')
+  const state = at(stateOfDoc(doc, [history(), headingIdsPlugin(), footnoteIdsPlugin()]), headingPos + 3)
+  const before = JSON.stringify(state.doc.toJSON())
+
+  const outcome = pressEnter(state)
+  assert.notEqual(JSON.stringify(outcome.state.doc.toJSON()), before, 'precondition: Enter changed the document')
+  assert.equal(outcome.transactions.length, 1, 'the split was one transaction, and nothing had to be repaired')
+
+  let undone = null
+  undo(outcome.state, (tr) => {
+    undone = tr
+  })
+  assert.ok(undone, 'precondition: there is something to undo')
+  const back = apply(outcome.state, undone)
+  assert.equal(JSON.stringify(back.doc.toJSON()), before, '一次 ⌘Z 就回到拆分之前')
+})
+
+test('headings 标题中间按 Enter 时，补 id 的 pass 不多占一步撤销', () => {
+  // The gate opens on a split (its slice holds the heading), so the pass does
+  // look — and must still append nothing, because no id needs repairing.
+  const doc = headingFixture()
+  const headingPos = findPos(doc, (child) => child.type.name === 'heading')
+  const state = at(stateOfDoc(doc, [history(), headingIdsPlugin(), footnoteIdsPlugin()]), headingPos + 3)
+  const outcome = pressEnter(state)
+
+  const split = outcome.transactions[0]
+  assert.equal(mayBringHeadingIds(split), true, 'a split is a step the heading pass looks at')
+  assert.deepEqual(outcome.transactions.length, 1, 'and it finds nothing to repair, so nothing is appended')
+
+  let undone = null
+  undo(outcome.state, (tr) => {
+    undone = tr
+  })
+  assert.ok(undone, 'precondition: there is something to undo')
+  assert.equal(JSON.stringify(apply(outcome.state, undone).doc.toJSON()), JSON.stringify(state.doc.toJSON()))
+})
+
+test('headings 带进来的同 id 标题：先出现的那节保留原名，后出现的换成新 id，文稿仍能保存', () => {
+  const doc = headingFixture()
+  let state = stateOfDoc(doc, [headingIdsPlugin()])
+  // What a paste, a drop or a redo hands the document: a second section wearing
+  // the first one's id. The step's slice holds a heading, which is what the gate
+  // reads, so this is the path a copy actually takes.
+  const copy = node('heading', { level: 2, id: 'h1' }, [text('副本')])
+  const tr = state.tr.insert(state.doc.content.size, copy)
+  assert.equal(mayBringHeadingIds(tr), true, 'the gate lets a heading in')
+  const outcome = state.applyTransaction(tr)
+  state = outcome.state
+
+  const headings = []
+  state.doc.descendants((child) => {
+    if (child.type.name === 'heading') headings.push(child.attrs.id)
+    return true
+  })
+  assert.equal(headings.length, 2, 'precondition: two headings')
+  assert.equal(headings[0], 'h1', 'the section a cross_ref points at keeps its name')
+  assert.notEqual(headings[1], 'h1', `the copy got the same name again: ${JSON.stringify(headings)}`)
+  assert.equal(String(headings[1]).startsWith('h'), true, `a heading id still reads like one: ${headings[1]}`)
+  assert.deepEqual(errorsOf(state.doc), [], 'no "duplicate id" left')
+
+  const repairs = outcome.transactions.slice(1)
+  assert.equal(repairs.length, 1, 'the id pass appended one transaction')
+  assert.equal(repairs[0].getMeta('addToHistory'), false, 'and it is outside the undo history')
+})
+
+test('headings 纯函数：缺 id 或与前面重复的标题按文档顺序得到新 id', () => {
+  const doc = docOf([
+    node('heading', { level: 1, id: 'h1' }, [text('一')]),
+    node('heading', { level: 1, id: 'h1' }, [text('一又一遍')]),
+    node('heading', { level: 2, id: null }, [text('二')]),
+    node('heading', { level: 2, id: 'h9' }, [text('三')])
+  ])
+  const positions = []
+  doc.descendants((child, pos) => {
+    if (child.type.name === 'heading') positions.push(pos)
+    return true
+  })
+  let serial = 0
+  // h1 is taken, so the first repair is offered h2; the missing one after it gets h3.
+  assert.deepEqual(headingIdsToRepair(doc, (prefix) => `${prefix}${(serial += 1)}`), [
+    { pos: positions[1], id: 'h2' },
+    { pos: positions[2], id: 'h3' }
+  ])
+
+  const clean = docOf([node('heading', { level: 1, id: 'h1' }, [text('一')]), node('heading', { level: 2, id: 'h2' }, [text('二')])])
+  assert.deepEqual(headingIdsToRepair(clean, (prefix) => `${prefix}new`), [], 'unique ids are never rewritten')
+})
+
+// ---------------------------------------------------------------------------
+// objects#12 — Enter cannot split an object into two of the same id
+// ---------------------------------------------------------------------------
+
+test('objects#12 图 / 表的题注里按 Enter：不会拆出第二个同 id 的对象', () => {
+  // Both are isolating: Enter in a caption is the caption rule's (leave the
+  // object, start a paragraph after it), so the object is never split. Pinned
+  // anyway — an object that *did* come out twice would be caught by the same
+  // pass, but only if the key path really goes through it.
+  const figures = docOf([para('前文'), figure('f1'), figure('f2'), para('之后')])
+  const figureCaret = findPos(figures, (child) => child.type.name === 'figure_caption') + 1 + 2
+  const figureState = at(stateOfDoc(figures, [history(), footnoteIdsPlugin()]), figureCaret)
+  assert.equal(figureState.selection.$from.parent.type.name, 'figure_caption', 'precondition: the caret is in the caption')
+  const afterFigure = pressEnter(figureState).state
+  afterFigure.doc.check()
+  assert.deepEqual(objectIds(afterFigure.doc), ['f1', 'f2'], 'neither figure was split, and no id was renamed')
+  assert.deepEqual(errorsOf(afterFigure.doc), [], 'the document still saves')
+
+  const tables = docOf([para('前文'), tableBlock('t1', '甲'), tableBlock('t2', '乙'), para('之后')])
+  const tableCaret = findPos(tables, (child) => child.type.name === 'table_caption') + 1
+  const tableState = at(stateOfDoc(tables, [history(), footnoteIdsPlugin()]), tableCaret)
+  assert.equal(tableState.selection.$from.parent.type.name, 'table_caption', 'precondition: the caret is in the caption')
+  const afterTable = pressEnter(tableState).state
+  afterTable.doc.check()
+  assert.deepEqual(objectIds(afterTable.doc), ['t1', 't2'], 'the table was not split, and no id was renamed')
+  assert.deepEqual(errorsOf(afterTable.doc), [], 'the document still saves')
 })

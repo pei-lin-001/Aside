@@ -41,10 +41,21 @@ const ID_TYPES: Record<string, IdType> = {
 /** The objects a `cross_ref` can point at: what `objectsWithoutIds` repairs. */
 const OBJECT_TYPES = new Set(['figure', 'table_block', 'math_display'])
 
-/** The node type `headingsWithoutIds` repairs, and the prefix of its id. */
+/** The node type the heading rule repairs, and the prefix of its id. */
 const HEADING_TYPE = 'heading'
 const HEADING_PREFIX = 'h'
 const HEADING_TYPES: Record<string, IdType> = { [HEADING_TYPE]: { prefix: HEADING_PREFIX, group: 'object' } }
+
+/**
+ * Every node a walk collects a candidate for.
+ *
+ * The two passes stay apart in what they *repair* — a note's name is not an
+ * object's — but they read the same walk, so headings are named here too and the
+ * callers filter. That is also what makes the ids of one set spoken for in the
+ * other: `validate` compares every block id in one namespace, so a figure taking
+ * an id a heading already uses would be a document it refuses to save.
+ */
+const SCANNED_TYPES: Record<string, IdType> = { ...ID_TYPES, ...HEADING_TYPES }
 
 /** One node that has to carry an id of its own, and the id it uses now. */
 interface IdCandidate {
@@ -122,7 +133,7 @@ function scanIds(doc: PMNode): { counts: Map<string, number>; candidates: IdCand
   const visit = (node: PMNode, pos: number): void => {
     const id = typeof node.attrs.id === 'string' ? node.attrs.id : ''
     if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
-    const type = ID_TYPES[node.type.name]
+    const type = SCANNED_TYPES[node.type.name]
     if (type) candidates.push({ pos, name: node.type.name, prefix: type.prefix, group: type.group, id })
     node.forEach((child, offset) => {
       if (!child.isText) visit(child, pos + 1 + offset)
@@ -138,11 +149,12 @@ function scanIds(doc: PMNode): { counts: Map<string, number>; candidates: IdCand
 /**
  * The candidates that need a fresh id, in document order.
  *
- * An object keeps its id when no earlier object claimed it: the first of two
- * sharing one keeps the name, so a `cross_ref` that was made for it still lands
- * on it. Notes and objects are claimed apart — `validate` does not compare their
- * ids, so a name a note and a figure happen to share is not an error, and
- * renaming the figure would break the reference that was made for it.
+ * A named node keeps its id when no earlier one of its set claimed it: the first
+ * of two sharing one keeps the name, so a `cross_ref` that was made for it still
+ * lands on it. Notes and objects are claimed apart — `validate` does not compare
+ * their ids, so a name a note and a figure happen to share is not an error, and
+ * renaming the figure would break the reference that was made for it. A pass that
+ * repairs headings asks its own question: what an earlier *heading* claimed.
  */
 function* unclaimed(candidates: readonly IdCandidate[]): Generator<IdCandidate> {
   const claimed = new Map<IdType['group'], Set<string>>()
@@ -165,7 +177,7 @@ function* unclaimed(candidates: readonly IdCandidate[]): Generator<IdCandidate> 
  *
  * Every id the document already uses is spoken for, so a repair never takes a
  * name a `cross_ref` (or a note) already answers to. `makeId` takes the node's
- * prefix (`f`, `t`, `e`, `fn`), so a repaired object reads like one the editor
+ * prefix (`f`, `t`, `e`, `fn`, `h`), so a repaired node reads like one the editor
  * inserted itself.
  */
 function planIds(
@@ -189,27 +201,26 @@ function planIds(
 // ---------------------------------------------------------------------------
 
 /**
- * Every heading that has no id, in document order.
+ * Every heading whose id is missing or already used by an earlier heading, in
+ * document order, with the id it should get instead.
  *
  * A heading typed with `# ` is a real section and has to be referenceable
  * immediately — waiting for a save would leave a cross reference pointing at
  * nothing while the author is still writing the sentence.
+ *
+ * A *shared* id matters as much as a missing one: `validate` counts two blocks
+ * with one id as an error, so the manuscript would stop saving — and the author
+ * did nothing but press a key. The first heading to use the name keeps it (the
+ * order the reader sees, and what a `cross_ref` made for that section points at);
+ * the ones after it are named again.
  */
-export function headingsWithoutIds(doc: PMNode, makeId: () => string): IdRepair[] {
-  const missing: IdRepair[] = []
-  const visit = (node: PMNode, pos: number): void => {
-    if (node.type.name === HEADING_TYPE) {
-      if (!node.attrs.id) missing.push({ pos, id: makeId() })
-      return
-    }
-    node.forEach((child, offset) => {
-      if (!child.isText) visit(child, pos + 1 + offset)
-    })
-  }
-  doc.forEach((child, offset) => {
-    if (!child.isText) visit(child, offset)
-  })
-  return missing
+export function headingIdsToRepair(doc: PMNode, makeId: (prefix: string) => string): IdRepair[] {
+  const { counts, candidates } = scanIds(doc)
+  return planIds(
+    candidates.filter((candidate) => candidate.name === HEADING_TYPE),
+    counts,
+    makeId
+  )
 }
 
 /**
@@ -222,10 +233,17 @@ export function headingsWithoutIds(doc: PMNode, makeId: () => string): IdRepair[
  * exists. An id an object already has and no other object uses must not be
  * rewritten: a `cross_ref` elsewhere points at it, and a repair that renamed it
  * would leave that reference pointing at nothing.
+ *
+ * Headings are scanned by the same walk and dropped here: a section's name is
+ * the heading rule's business (`headingIdsToRepair`), never this pass's.
  */
 export function idsToRepair(doc: PMNode, makeId: (prefix: string) => string): IdRepair[] {
   const { counts, candidates } = scanIds(doc)
-  return planIds(candidates, counts, makeId)
+  return planIds(
+    candidates.filter((candidate) => candidate.name !== HEADING_TYPE),
+    counts,
+    makeId
+  )
 }
 
 /**
