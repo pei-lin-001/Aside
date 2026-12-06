@@ -23,20 +23,23 @@
  * merge with the proposal it decides on, or with the typing that follows it.
  * "Accept all" settles the whole batch in one transaction for the same reason.
  */
-import { Mark, Node as PMNode, type Schema } from 'prosemirror-model'
+import { Mark, Node as PMNode, type ResolvedPos, type Schema } from 'prosemirror-model'
 import { EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
 import { liftTarget } from 'prosemirror-transform'
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list'
 import {
+  CellSelection,
   TableMap,
   addColumnAfter,
   addRowAfter,
-  deleteColumn,
-  deleteRow,
   deleteTable,
   findTable,
+  isInTable,
   mergeCells,
+  removeColumn,
+  removeRow,
   selectedRect,
+  selectionCell,
   splitCell
 } from 'prosemirror-tables'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
@@ -754,26 +757,6 @@ export function manualNumberingPlugin(): Plugin {
 // ---------------------------------------------------------------------------
 
 /**
- * Whether the selection covers every row (or every column) of its table.
- *
- * `prosemirror-tables` refuses to delete the last row or column — it will not
- * leave an empty table — so the reader who keeps pressing 删除列 reaches a
- * one-column table and nothing happens. The reader's intent there is Word's:
- * deleting the last row or column deletes the table. This is the fact that
- * decides it, read from the table's own map rather than from "the command
- * returned false": a false can also mean a merged cell or a selection outside
- * the table, and deleting the whole table for one of those would be worse than
- * doing nothing.
- */
-function coversWholeTable(state: EditorState, axis: 'row' | 'column'): boolean {
-  const found = findTable(state.selection.$from)
-  if (!found) return false
-  const map = TableMap.get(found.node)
-  const rect = selectedRect(state)
-  return axis === 'column' ? rect.left === 0 && rect.right === map.width : rect.top === 0 && rect.bottom === map.height
-}
-
-/**
  * Deletes the whole `table_block`: the caption, the table, the block.
  *
  * `prosemirror-tables`' own `deleteTable` deletes the table *node* and lets the
@@ -806,6 +789,87 @@ export function deleteTableBlock(state: EditorState, dispatch?: (tr: Transaction
   return true
 }
 
+/**
+ * The rows (or columns) a 删除行 / 删除列 acts on, or null outside a table.
+ *
+ * `prosemirror-tables`' own `deleteRow` / `deleteColumn` delete
+ * `selectedRect(state)`, and for a caret inside a merged cell that rectangle is
+ * the whole merge: a cell spanning two rows made 删除行 delete both rows, a cell
+ * spanning two columns made 删除列 delete both columns — with their neighbours'
+ * words and all (the table audit's findings 4 and 5). Word deletes the line the
+ * reader pointed at and lets the merge shrink: one row for a caret, the bounding
+ * rectangle for a cell selection — which is exactly what is drawn as selected,
+ * so what disappears is what the reader saw highlighted.
+ *
+ * `from` / `to` are in the table's own grid (`to` exclusive), `size` is the
+ * table's height or width, so a range covering all of it is the "delete the
+ * whole table" case the caller already handles.
+ */
+interface TableLines {
+  rect: ReturnType<typeof selectedRect>
+  from: number
+  to: number
+  size: number
+}
+
+/** The index of the row a document position stands in, counted in table rows. */
+function rowAt($pos: ResolvedPos): number | null {
+  for (let depth = $pos.depth; depth > 0; depth -= 1) {
+    if ($pos.node(depth).type.spec.tableRole === 'row') return $pos.index(depth - 1)
+  }
+  return null
+}
+
+function tableLines(state: EditorState, axis: 'row' | 'column'): TableLines | null {
+  if (!isInTable(state)) return null
+  const rect = selectedRect(state)
+  const map = rect.map
+  const size = axis === 'row' ? map.height : map.width
+  if (state.selection instanceof CellSelection) {
+    return axis === 'row'
+      ? { rect, from: rect.top, to: rect.bottom, size }
+      : { rect, from: rect.left, to: rect.right, size }
+  }
+  // A caret points at the line it is drawn on, not at every line its cell
+  // covers: that difference is the whole fix.
+  if (axis === 'row') {
+    const row = rowAt(state.selection.$head)
+    return row === null ? null : { rect, from: row, to: row + 1, size }
+  }
+  // A column is the one the caret's own cell starts in; a merged cell keeps
+  // its words and gives up one column, which is what `removeColumn` does with
+  // the span.
+  const cell = selectionCell(state)
+  const column = map.colCount(cell.pos - rect.tableStart)
+  return { rect, from: column, to: column + 1, size }
+}
+
+/**
+ * Deletes exactly the rows (columns) `tableLines` named, one at a time from the
+ * end so the positions of the earlier ones stay valid.
+ *
+ * The library's per-line primitives already do the merge arithmetic the reader
+ * expects — a span crossing the deleted line loses one row/column, a cell whose
+ * own start line goes is copied into the next one — so only the range is ours.
+ */
+function deleteLines(state: EditorState, dispatch: ((tr: Transaction) => void) | undefined, axis: 'row' | 'column', lines: TableLines): boolean {
+  if (!dispatch) return true
+  const remove = axis === 'row' ? removeRow : removeColumn
+  const transaction = state.tr
+  for (let index = lines.to - 1; ; index -= 1) {
+    remove(transaction, lines.rect, index)
+    if (index === lines.from) break
+    // Every removal moved what is under it, so the next one needs the table as
+    // it now stands (the same loop `deleteRow` / `deleteColumn` run).
+    const table = transaction.doc.nodeAt(lines.rect.tableStart - 1)
+    if (!table) throw new RangeError('No table found')
+    lines.rect.table = table
+    lines.rect.map = TableMap.get(table)
+  }
+  dispatch(transaction.scrollIntoView())
+  return true
+}
+
 /** 删除表格: the whole block, caption included. */
 export function deleteTableCommand(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
   return deleteTableBlock(state, dispatch) || deleteTable(state, dispatch)
@@ -813,16 +877,18 @@ export function deleteTableCommand(state: EditorState, dispatch?: (tr: Transacti
 
 /** 删除列: the column, or the table when it is the last one. */
 export function deleteColumnOrTable(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
-  if (deleteColumn(state, dispatch)) return true
-  if (!coversWholeTable(state, 'column')) return false
-  return deleteTableCommand(state, dispatch)
+  const lines = tableLines(state, 'column')
+  if (!lines) return false
+  if (lines.from === 0 && lines.to >= lines.size) return deleteTableCommand(state, dispatch)
+  return deleteLines(state, dispatch, 'column', lines)
 }
 
 /** 删除行: the row, or the table when it is the last one. */
 export function deleteRowOrTable(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
-  if (deleteRow(state, dispatch)) return true
-  if (!coversWholeTable(state, 'row')) return false
-  return deleteTableCommand(state, dispatch)
+  const lines = tableLines(state, 'row')
+  if (!lines) return false
+  if (lines.from === 0 && lines.to >= lines.size) return deleteTableCommand(state, dispatch)
+  return deleteLines(state, dispatch, 'row', lines)
 }
 
 export const tableCommands = {
