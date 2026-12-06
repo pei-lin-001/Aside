@@ -19,15 +19,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { history } from 'prosemirror-history'
+import { history, redo, undo } from 'prosemirror-history'
 import { EditorState, TextSelection } from 'prosemirror-state'
+import { Fragment, Slice } from 'prosemirror-model'
 
 import { manuscriptSchema as schema } from '../../src/shared/writing/schema/schema.ts'
 import { validate } from '../../src/shared/writing/schema/json.ts'
 import { numberDocument } from '../../src/shared/writing/schema/numbering.ts'
 import { insertDisplayMath, insertFigure } from '../../src/renderer/src/writing/editor/commands.ts'
-import { objectsWithoutIds } from '../../src/renderer/src/writing/editor/headingIds.ts'
-import { footnoteIdsPlugin } from '../../src/renderer/src/writing/editor/decorations.ts'
+import { mayBringHeadingIds, objectsWithoutIds } from '../../src/renderer/src/writing/editor/headingIds.ts'
+import { footnoteIdsPlugin, headingIdsPlugin } from '../../src/renderer/src/writing/editor/decorations.ts'
+import { manuscriptInputRules } from '../../src/renderer/src/writing/editor/keymap.ts'
+import { pasteTransaction } from '../../src/renderer/src/writing/editor/text/paste.ts'
 import { insertTableBlock } from '../../src/renderer/src/writing/editor/table/edits.ts'
 
 const node = (type, attrs = null, content = undefined) => schema.nodes[type].create(attrs, content)
@@ -141,6 +144,59 @@ function objectIds(doc) {
 
 function errorsOf(doc) {
   return validate(doc, { referenceIds: new Set(), assetNames: null }).errors
+}
+
+/**
+ * How many whole-document walks `run` starts.
+ *
+ * A repair pass begins at the document itself — reading every block, whichever
+ * of the two ways it is written — so counting those two entry points is the way
+ * to tell "returned null" from "returned null after reading every block of a
+ * fifty-page manuscript", which is the whole point of the gate.
+ */
+function docWalks(run) {
+  const prototype = Object.getPrototypeOf(stateOfDoc(docOf([para('甲')])).doc)
+  const originals = { forEach: prototype.forEach, descendants: prototype.descendants }
+  let walks = 0
+  for (const name of ['forEach', 'descendants']) {
+    prototype[name] = function (...args) {
+      if (this.type.name === 'doc') walks += 1
+      return originals[name].apply(this, args)
+    }
+  }
+  try {
+    run()
+  } finally {
+    Object.assign(prototype, originals)
+  }
+  return walks
+}
+
+/**
+ * Typing into an empty paragraph through the input rules, the way the view does
+ * it, with the transactions it dispatched.
+ */
+function typeInto(plugins, input) {
+  let state = EditorState.create({ doc: docOf([node('paragraph')]), plugins })
+  state = at(state, 1)
+  const dispatched = []
+  const view = {
+    get state() {
+      return state
+    },
+    dispatch(tr) {
+      dispatched.push(tr)
+      state = state.applyTransaction(tr).state
+    },
+    composing: false,
+    posAtDOM: () => 1
+  }
+  for (const character of input) {
+    const rules = plugins[0]
+    const handled = rules.props.handleTextInput?.call(rules, view, state.selection.from, state.selection.from, character)
+    if (!handled) view.dispatch(state.tr.insertText(character))
+  }
+  return { state, dispatched }
 }
 
 // ---------------------------------------------------------------------------
@@ -453,4 +509,156 @@ test('objects#10 id 都齐了的时候不产生事务', () => {
   const state = stateOfDoc(docOf([figure('f1'), tableBlock('t1'), para('正文')]), [footnoteIdsPlugin()])
   const outcome = state.applyTransaction(state.tr.insert(state.doc.content.size, para('改了一下')))
   assert.equal(outcome.transactions.length, 1, 'nothing to repair, nothing appended')
+})
+
+// ---------------------------------------------------------------------------
+// objects#10 / #12 — a name that is taken is handed out again, once
+// ---------------------------------------------------------------------------
+
+test('objects#12 拖进来 / 撤销重做带进来的一张同 id 的图：换成新 id，原有的不动', () => {
+  const state = stateOfDoc(docOf([figure('同一'), para('正文')]), [footnoteIdsPlugin()])
+  // What a drop, or the redo of a paste, inserts: the source JSON with its id.
+  const tr = state.tr.insert(state.doc.child(0).nodeSize, figure('同一'))
+  assert.equal(tr.steps.length, 1, 'precondition: one replace step')
+  const next = apply(state, tr)
+
+  const ids = objectIds(next.doc)
+  assert.equal(ids.length, 2)
+  assert.equal(ids[0], '同一', 'the figure a cross_ref points at keeps its name')
+  assert.notEqual(ids[1], '同一', `the copy got the same name again: ${JSON.stringify(ids)}`)
+  assert.deepEqual(errorsOf(next.doc), [], 'the document still saves')
+})
+
+test('objects#12 从剪贴板粘贴一张同 id 的图：落进文稿后 id 唯一', () => {
+  const state = caretIn(stateOfDoc(docOf([figure('同一'), para('正文')]), [footnoteIdsPlugin()]), '正文')
+  const tr = pasteTransaction(state, new Slice(Fragment.from(figure('同一')), 0, 0))
+  assert.ok(tr, 'precondition: a block slice goes through the paste path')
+  const next = apply(state, tr)
+
+  const ids = objectIds(next.doc)
+  assert.equal(ids.length, 2)
+  assert.equal(ids[0], '同一')
+  assert.equal(new Set(ids).size, 2, `ids must be unique: ${JSON.stringify(ids)}`)
+  assert.deepEqual(errorsOf(next.doc), [], 'the document still saves')
+})
+
+test('objects#12 撤销再重做：重新带回来的那张图又拿到自己的 id', () => {
+  let state = stateOfDoc(docOf([figure('同一'), para('正文')]), [history(), footnoteIdsPlugin()])
+  state = apply(state, state.tr.insert(state.doc.child(0).nodeSize, figure('同一')))
+  assert.equal(new Set(objectIds(state.doc)).size, 2, 'precondition: the insertion was repaired')
+
+  let undone = null
+  undo(state, (tr) => {
+    undone = tr
+  })
+  assert.ok(undone, 'precondition: there is something to undo')
+  const back = apply(state, undone)
+  assert.deepEqual(objectIds(back.doc), ['同一'], 'undo takes the copy away')
+
+  let redone = null
+  redo(back, (tr) => {
+    redone = tr
+  })
+  assert.ok(redone, 'precondition: there is something to redo')
+  const again = apply(back, redone)
+  const ids = objectIds(again.doc)
+  assert.equal(ids.length, 2, 'redo brings the copy back')
+  assert.equal(ids[0], '同一', 'and the original keeps its name')
+  assert.equal(new Set(ids).size, 2, `ids must be unique after redo: ${JSON.stringify(ids)}`)
+  assert.deepEqual(errorsOf(again.doc), [], 'the document still saves')
+})
+
+// ---------------------------------------------------------------------------
+// The heading id gate: what `# ` produces is a block type change
+// ---------------------------------------------------------------------------
+
+test('headings `# ` 生成的标题当场就有 id', () => {
+  const { state, dispatched } = typeInto([manuscriptInputRules(schema), headingIdsPlugin()], '# ')
+  assert.equal(state.doc.child(0).type.name, 'heading', 'precondition: the rule made a heading')
+  assert.equal(state.doc.child(0).attrs.level, 1)
+
+  // The gate must let this through: `# ` changes a block's type, which is a
+  // `ReplaceAroundStep` around the new heading node, not a replace of a range.
+  const rule = dispatched[dispatched.length - 1]
+  assert.equal(mayBringHeadingIds(rule), true, '`# ` 的步骤里应当带着标题节点')
+
+  const id = state.doc.child(0).attrs.id
+  assert.ok(typeof id === 'string' && id.startsWith('h'), `the heading has no id: ${JSON.stringify(id)}`)
+})
+
+// ---------------------------------------------------------------------------
+// The gate: ordinary typing never reads the document
+// ---------------------------------------------------------------------------
+
+test('普通打字、删字、加粗：两个补 id 的 plugin 都不看文档，也不产生事务', () => {
+  const plugins = [headingIdsPlugin(), footnoteIdsPlugin()]
+  const state = stateOfDoc(
+    docOf([
+      node('heading', { level: 1, id: 'h1' }, [text('第一章')]),
+      figure('f1'),
+      para('正文'),
+      node('math_display', { id: 'e1', latex: 'x' })
+    ]),
+    plugins
+  )
+  assert.deepEqual(objectIds(state.doc), ['f1', 'e1'], 'precondition: every object has its id')
+
+  const edits = {
+    打字: (current) => current.tr.insertText('x', 1),
+    删字: (current) => current.tr.delete(1, 2),
+    加粗: (current) => current.tr.addMark(1, 2, schema.marks.strong.create())
+  }
+  for (const [name, make] of Object.entries(edits)) {
+    let transactions = 0
+    const walks = docWalks(() => {
+      transactions = state.applyTransaction(make(state)).transactions.length
+    })
+    assert.equal(transactions, 1, `${name}：没有补 id 的事务`)
+    assert.equal(walks, 0, `${name} 不该走全文`)
+  }
+
+  // And the plugins say so themselves, on the transaction the view would hand
+  // them: a transaction they see is a transaction they must answer for.
+  const typed = state.tr.insertText('x', 1)
+  const next = state.apply(typed)
+  for (const plugin of plugins) {
+    assert.equal(
+      plugin.spec.appendTransaction.call(plugin, [typed], state, next),
+      null,
+      'nothing to repair, so nothing appended'
+    )
+  }
+
+  // The counter is not blind: a step whose slice holds a figure does walk, once,
+  // and the repair is what follows. A walk written the other way is counted too,
+  // so an implementation that reads the document through `descendants` cannot
+  // slip past this test.
+  assert.equal(docWalks(() => state.doc.descendants(() => true)), 1, 'the counter sees a walk from the root')
+  const base = stateOfDoc(docOf([figure('f1'), para('正文')]), plugins)
+  let appended = 0
+  const walks = docWalks(() => {
+    appended = base.applyTransaction(base.tr.insert(base.doc.child(0).nodeSize, figure('f1'))).transactions.length
+  })
+  assert.equal(walks, 1, '一张图进 slice：走一遍全文就够了')
+  assert.equal(appended, 2, 'and the repair is appended')
+})
+
+test('objects#12 脚注和图恰好同名：两种名字各管各的，谁也不被改写', () => {
+  const doc = docOf([
+    figure('同一'),
+    para([text('正文'), node('footnote', { id: '同一' }, [para('注')])])
+  ])
+  const state = stateOfDoc(doc, [footnoteIdsPlugin()])
+  // A step that makes the pass look, so "untouched" means something.
+  const next = apply(state, state.tr.insert(state.doc.child(0).nodeSize, figure('同一')))
+  assert.equal(objectIds(next.doc)[1] !== '同一', true, 'precondition: the copy was renamed')
+
+  const notes = []
+  next.doc.descendants((child) => {
+    if (child.type.name === 'footnote') notes.push(child.attrs.id)
+    return true
+  })
+  assert.deepEqual(notes, ['同一'], 'validate does not compare a note id with an object id')
+  assert.deepEqual(objectIds(next.doc)[0], '同一', 'and the figure a cross_ref points at keeps its name')
+  assert.deepEqual(errorsOf(next.doc), [], 'the document still saves')
 })

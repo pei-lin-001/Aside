@@ -11,7 +11,7 @@
  * only recomputes when the document changed.
  */
 import type { Node as PMNode } from 'prosemirror-model'
-import { Plugin, PluginKey, type EditorState } from 'prosemirror-state'
+import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView, type NodeView } from 'prosemirror-view'
 import {
   crossRefText,
@@ -29,7 +29,13 @@ import {
 } from '../../../../shared/writing/citations/index.ts'
 import katex from 'katex'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
-import { headingsWithoutIds, objectsWithoutIds } from './headingIds.ts'
+import {
+  headingsWithoutIds,
+  idsToRepair,
+  mayBringHeadingIds,
+  mayBringObjectIds,
+  type IdRepair
+} from './headingIds.ts'
 
 // ---------------------------------------------------------------------------
 // Cached numbering
@@ -517,7 +523,70 @@ export function footnoteNodeView() {
 // Object ids
 // ---------------------------------------------------------------------------
 
-export const footnoteIdsKey = new PluginKey('footnoteIds')
+interface IdRepairState {
+  /** The ids the document at the end of this transaction still needs. */
+  repairs: IdRepair[]
+}
+
+/**
+ * A plugin that hands out ids after the fact, on one rule.
+ *
+ * Both id rules have the same shape — find what needs a name, write it outside
+ * the undo history — and the same reason for keeping the walk out of the typing
+ * path, so the shape is written once here and the two rules differ only in what
+ * they look for and in the steps that can bring such a node in.
+ *
+ * What is expensive is the walk, not the repair: a fifty-page manuscript holds
+ * three thousand blocks, and this runs after every keystroke. So a transaction
+ * is only looked at when its steps could have carried in a node that needs a
+ * name, and a document that arrives with names missing (an old file) is walked
+ * once when it is opened — `init` — rather than on every character typed into
+ * it.
+ */
+function idRepairPlugin(
+  key: PluginKey<IdRepairState>,
+  find: (doc: PMNode) => IdRepair[],
+  mayBring: (tr: Transaction) => boolean
+): Plugin<IdRepairState> {
+  return new Plugin<IdRepairState>({
+    key,
+    state: {
+      init: (_config, state) => ({ repairs: find(state.doc) }),
+      apply(tr, previous, _oldState, newState) {
+        if (!tr.docChanged) return previous
+        // The repair's own transaction: it is what makes the document clean.
+        if (tr.getMeta(key)) return { repairs: [] }
+        // Nothing to finish and nothing brought in: the ids are as they were.
+        if (!previous.repairs.length && !mayBring(tr)) return previous
+        // The positions of an earlier walk are stale after this edit, and a
+        // half-repaired document must not be left that way.
+        return { repairs: find(newState.doc) }
+      }
+    },
+    appendTransaction(transactions, _oldState, newState) {
+      if (transactions.some((tr) => tr.getMeta(key))) return null
+      const repairs = key.getState(newState)?.repairs ?? []
+      if (!repairs.length) return null
+      const tr = newState.tr
+      // The positions come from a walk of the *new* document, so no mapping is
+      // needed; applying from the end keeps them valid.
+      for (const { pos, id } of [...repairs].sort((a, b) => b.pos - a.pos)) {
+        tr.setNodeMarkup(pos, undefined, { ...newState.doc.nodeAt(pos)?.attrs, id })
+      }
+      // The author did not make this edit: ⌘Z on a paste should take the pasted
+      // thing away, not rename it first.
+      tr.setMeta('addToHistory', false)
+      tr.setMeta(key, 'repaired')
+      return tr
+    }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Object ids
+// ---------------------------------------------------------------------------
+
+export const footnoteIdsKey = new PluginKey<IdRepairState>('footnoteIds')
 
 /**
  * Gives every object an id of its own, the moment it has none or repeats one.
@@ -533,54 +602,15 @@ export const footnoteIdsKey = new PluginKey('footnoteIds')
  * Figures, tables and display equations are the same problem with a sharper
  * edge: their id is what prints their number and what a `cross_ref` points at,
  * and `validate` refuses to save a manuscript where one of them has none. They
- * are repaired here rather than in a plugin of their own because the rule is the
- * same one — an object arriving from elsewhere needs a name that is not already
- * taken — and a document is a single pass over its objects.
- *
- * The transaction is not part of the undo history: the author did not make this
- * edit, and ⌘Z on a paste should take the pasted thing away, not rename it
- * first.
+ * are repaired by the same pass because the rule is the same one — an object
+ * arriving from elsewhere needs a name that is not already taken.
  */
-export function footnoteIdsPlugin(): Plugin {
-  return new Plugin({
-    key: footnoteIdsKey,
-    appendTransaction(transactions, _oldState, newState) {
-      if (!transactions.some((tr) => tr.docChanged)) return null
-      const seen = new Set<string>()
-      // The ids of the notes that keep theirs, so a repair never makes a new
-      // duplicate out of an old one.
-      newState.doc.descendants((node) => {
-        if (node.type.name !== 'footnote') return true
-        const id = typeof node.attrs.id === 'string' ? node.attrs.id : ''
-        if (id) seen.add(id)
-        return false
-      })
-      const repairs: Array<{ pos: number; id: string }> = []
-      const claimed = new Set<string>()
-      newState.doc.descendants((node, pos) => {
-        if (node.type.name !== 'footnote') return true
-        const id = typeof node.attrs.id === 'string' ? node.attrs.id : ''
-        if (!id || claimed.has(id)) {
-          let fresh = newId('fn')
-          while (seen.has(fresh)) fresh = newId('fn')
-          seen.add(fresh)
-          repairs.push({ pos, id: fresh })
-        }
-        claimed.add(id)
-        return false
-      })
-      repairs.push(...objectsWithoutIds(newState.doc, (prefix) => newId(prefix)))
-      if (!repairs.length) return null
-      const tr = newState.tr
-      // The positions come from walks of the new document, so no mapping is
-      // needed; applying from the end keeps them valid.
-      for (const { pos, id } of repairs.sort((a, b) => b.pos - a.pos)) {
-        tr.setNodeMarkup(pos, undefined, { ...newState.doc.nodeAt(pos)?.attrs, id })
-      }
-      tr.setMeta('addToHistory', false)
-      return tr
-    }
-  })
+export function footnoteIdsPlugin(): Plugin<IdRepairState> {
+  return idRepairPlugin(
+    footnoteIdsKey,
+    (doc) => idsToRepair(doc, (prefix) => newId(prefix)),
+    mayBringObjectIds
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -591,23 +621,12 @@ export function footnoteIdsPlugin(): Plugin {
  * Gives headings typed with `# ` an id as soon as they exist, so they can be
  * cross-referenced immediately.
  */
-export const headingIdKey = new PluginKey('headingIds')
+export const headingIdKey = new PluginKey<IdRepairState>('headingIds')
 
-export function headingIdsPlugin(): Plugin {
-  return new Plugin({
-    key: headingIdKey,
-    appendTransaction(transactions, _oldState, newState) {
-      if (!transactions.some((tr) => tr.docChanged)) return null
-      const missing = headingsWithoutIds(newState.doc, () => newId('h'))
-      if (!missing.length) return null
-      const tr = newState.tr
-      // The positions come from a walk of the *new* document, so no mapping is
-      // needed; applying from the end keeps them valid.
-      for (const { pos, id } of missing.reverse()) {
-        tr.setNodeMarkup(pos, undefined, { ...newState.doc.nodeAt(pos)?.attrs, id })
-      }
-      tr.setMeta('addToHistory', false)
-      return tr
-    }
-  })
+export function headingIdsPlugin(): Plugin<IdRepairState> {
+  return idRepairPlugin(
+    headingIdKey,
+    (doc) => headingsWithoutIds(doc, () => newId('h')),
+    mayBringHeadingIds
+  )
 }

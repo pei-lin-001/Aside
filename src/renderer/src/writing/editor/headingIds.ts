@@ -6,8 +6,187 @@
  * figure, a table or an equation that arrives from the clipboard, from a drop
  * or from a file written before the editor checked it. Keeping the walks in pure
  * functions matters because the editor's tests drive them without a view.
+ *
+ * Two costs are managed here, because a repair pass runs on every transaction:
+ *
+ * - **Whether to look at all.** Typing, deleting and bolding can neither bring in
+ *   an object nor rename one, so `mayBringObjectIds` / `mayBringHeadingIds` read
+ *   the steps instead of the document, and the plugin walks nothing when they
+ *   say no.
+ * - **How far to look.** Collecting the ids a name must avoid and finding the
+ *   objects that need one happen in a single walk, and the words of a paragraph
+ *   are stepped over: text carries no id.
  */
-import type { Node as PMNode } from 'prosemirror-model'
+import type { Node as PMNode, Slice } from 'prosemirror-model'
+import type { Transaction } from 'prosemirror-state'
+import { AttrStep, ReplaceAroundStep, ReplaceStep, type Step } from 'prosemirror-transform'
+
+/**
+ * The node types a repair pass names: the prefix their id gets, and the set
+ * whose names they are claimed against.
+ */
+interface IdType {
+  prefix: string
+  /** Notes and objects are two sets: see `unclaimed`. */
+  group: 'note' | 'object'
+}
+
+const ID_TYPES: Record<string, IdType> = {
+  footnote: { prefix: 'fn', group: 'note' },
+  figure: { prefix: 'f', group: 'object' },
+  table_block: { prefix: 't', group: 'object' },
+  math_display: { prefix: 'e', group: 'object' }
+}
+
+/** The objects a `cross_ref` can point at: what `objectsWithoutIds` repairs. */
+const OBJECT_TYPES = new Set(['figure', 'table_block', 'math_display'])
+
+/** The node type `headingsWithoutIds` repairs, and the prefix of its id. */
+const HEADING_TYPE = 'heading'
+const HEADING_PREFIX = 'h'
+const HEADING_TYPES: Record<string, IdType> = { [HEADING_TYPE]: { prefix: HEADING_PREFIX, group: 'object' } }
+
+/** One node that has to carry an id of its own, and the id it uses now. */
+interface IdCandidate {
+  pos: number
+  name: string
+  prefix: string
+  group: IdType['group']
+  id: string
+}
+
+/** The id a node should get instead of the one it has (or has not). */
+export interface IdRepair {
+  pos: number
+  id: string
+}
+
+// ---------------------------------------------------------------------------
+// Is it worth walking the document?
+// ---------------------------------------------------------------------------
+
+/**
+ * True when one of the transaction's steps could have carried in an object
+ * without an id, or renamed one.
+ *
+ * A paste, a drop, an undo of either, a block type change (`# ` becomes a
+ * heading through a `ReplaceAroundStep` around the new node) and `setNodeMarkup`
+ * all leave the content they insert in a step's slice; an attribute change that
+ * names its attribute is the other way an id can move. Everything else — typing,
+ * deleting, adding a mark — leaves the ids of the document exactly as they were,
+ * so a walk over every block of a fifty-page manuscript would find nothing.
+ */
+export function mayBringObjectIds(tr: Transaction): boolean {
+  return tr.steps.some((step) => stepCarries(step, ID_TYPES))
+}
+
+/** The same question for the headings `headingIdsPlugin` names. */
+export function mayBringHeadingIds(tr: Transaction): boolean {
+  return tr.steps.some((step) => stepCarries(step, HEADING_TYPES))
+}
+
+function stepCarries(step: Step, types: Record<string, IdType>): boolean {
+  // `setNodeAttribute` is the one step that changes an id without inserting the
+  // node again; `setNodeMarkup` shows up as a replace step, below.
+  if (step instanceof AttrStep) return step.attr === 'id'
+  if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) return false
+  return sliceHolds(step.slice, types)
+}
+
+function sliceHolds(slice: Slice, types: Record<string, IdType>): boolean {
+  let found = false
+  slice.content.descendants((node) => {
+    if (found) return false
+    found = Object.hasOwn(types, node.type.name)
+    return !found
+  })
+  return found
+}
+
+// ---------------------------------------------------------------------------
+// One walk for both questions
+// ---------------------------------------------------------------------------
+
+/**
+ * Every node that carries an id, and every node that should, from one walk.
+ *
+ * The repair needs both facts at once — "is this name already spoken for" and
+ * "who has no name" — and walking a long manuscript twice for them is the cost
+ * the pass is trying to avoid. Text is stepped over: the words of a paragraph
+ * cannot hold an id, so only its inline atoms are looked at, and a note among
+ * them opens up into blocks again.
+ */
+function scanIds(doc: PMNode): { counts: Map<string, number>; candidates: IdCandidate[] } {
+  const counts = new Map<string, number>()
+  const candidates: IdCandidate[] = []
+  const visit = (node: PMNode, pos: number): void => {
+    const id = typeof node.attrs.id === 'string' ? node.attrs.id : ''
+    if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
+    const type = ID_TYPES[node.type.name]
+    if (type) candidates.push({ pos, name: node.type.name, prefix: type.prefix, group: type.group, id })
+    node.forEach((child, offset) => {
+      if (!child.isText) visit(child, pos + 1 + offset)
+    })
+  }
+  // The document's own children start at 0, not one past its opening token.
+  doc.forEach((child, offset) => {
+    if (!child.isText) visit(child, offset)
+  })
+  return { counts, candidates }
+}
+
+/**
+ * The candidates that need a fresh id, in document order.
+ *
+ * An object keeps its id when no earlier object claimed it: the first of two
+ * sharing one keeps the name, so a `cross_ref` that was made for it still lands
+ * on it. Notes and objects are claimed apart — `validate` does not compare their
+ * ids, so a name a note and a figure happen to share is not an error, and
+ * renaming the figure would break the reference that was made for it.
+ */
+function* unclaimed(candidates: readonly IdCandidate[]): Generator<IdCandidate> {
+  const claimed = new Map<IdType['group'], Set<string>>()
+  for (const candidate of candidates) {
+    let names = claimed.get(candidate.group)
+    if (!names) {
+      names = new Set<string>()
+      claimed.set(candidate.group, names)
+    }
+    if (candidate.id && !names.has(candidate.id)) {
+      names.add(candidate.id)
+      continue
+    }
+    yield candidate
+  }
+}
+
+/**
+ * Ids for the given candidates, in document order.
+ *
+ * Every id the document already uses is spoken for, so a repair never takes a
+ * name a `cross_ref` (or a note) already answers to. `makeId` takes the node's
+ * prefix (`f`, `t`, `e`, `fn`), so a repaired object reads like one the editor
+ * inserted itself.
+ */
+function planIds(
+  candidates: readonly IdCandidate[],
+  counts: Map<string, number>,
+  makeId: (prefix: string) => string
+): IdRepair[] {
+  const taken = new Set(counts.keys())
+  const repairs: IdRepair[] = []
+  for (const candidate of unclaimed(candidates)) {
+    let fresh = makeId(candidate.prefix)
+    while (taken.has(fresh)) fresh = makeId(candidate.prefix)
+    taken.add(fresh)
+    repairs.push({ pos: candidate.pos, id: fresh })
+  }
+  return repairs
+}
+
+// ---------------------------------------------------------------------------
+// The two rules
+// ---------------------------------------------------------------------------
 
 /**
  * Every heading that has no id, in document order.
@@ -16,25 +195,26 @@ import type { Node as PMNode } from 'prosemirror-model'
  * immediately — waiting for a save would leave a cross reference pointing at
  * nothing while the author is still writing the sentence.
  */
-export function headingsWithoutIds(doc: PMNode, makeId: () => string): Array<{ pos: number; id: string }> {
-  const missing: Array<{ pos: number; id: string }> = []
-  doc.descendants((node, pos) => {
-    if (node.type.name === 'heading' && !node.attrs.id) missing.push({ pos, id: makeId() })
-    return true
+export function headingsWithoutIds(doc: PMNode, makeId: () => string): IdRepair[] {
+  const missing: IdRepair[] = []
+  const visit = (node: PMNode, pos: number): void => {
+    if (node.type.name === HEADING_TYPE) {
+      if (!node.attrs.id) missing.push({ pos, id: makeId() })
+      return
+    }
+    node.forEach((child, offset) => {
+      if (!child.isText) visit(child, pos + 1 + offset)
+    })
+  }
+  doc.forEach((child, offset) => {
+    if (!child.isText) visit(child, offset)
   })
   return missing
 }
 
-/** The objects a `cross_ref` can point at, and the prefix of the id they get. */
-const OBJECT_ID_PREFIX: Record<string, string> = {
-  figure: 'f',
-  table_block: 't',
-  math_display: 'e'
-}
-
 /**
- * Every figure, table and display equation whose id is missing or shared, in
- * document order, with the id it should get instead.
+ * Every note, figure, table and display equation that needs an id, in document
+ * order, with the id it should get.
  *
  * Two rules, both of them about what the id is for. A figure with no id prints
  * no number while the counter still moves (the next one becomes 图 2) and
@@ -42,38 +222,24 @@ const OBJECT_ID_PREFIX: Record<string, string> = {
  * exists. An id an object already has and no other object uses must not be
  * rewritten: a `cross_ref` elsewhere points at it, and a repair that renamed it
  * would leave that reference pointing at nothing.
- *
- * `makeId` takes the node's prefix (`f`, `t`, `e`), so a repaired object reads
- * like one the editor inserted itself.
  */
-export function objectsWithoutIds(
-  doc: PMNode,
-  makeId: (prefix: string) => string
-): Array<{ pos: number; id: string }> {
-  // Every id the document holds, headings and notes included: a repaired object
-  // must not take a name that is already spoken for.
-  const taken = new Set<string>()
-  doc.descendants((node) => {
-    const id = node.attrs.id
-    if (typeof id === 'string' && id) taken.add(id)
-    return true
-  })
-  /** The ids the objects before this one keep, so a repair never makes a new duplicate. */
-  const claimed = new Set<string>()
-  const found: Array<{ pos: number; id: string }> = []
-  doc.descendants((node, pos) => {
-    const prefix = OBJECT_ID_PREFIX[node.type.name]
-    if (!prefix) return true
-    const id = typeof node.attrs.id === 'string' ? node.attrs.id : ''
-    if (id && !claimed.has(id)) {
-      claimed.add(id)
-      return true
-    }
-    let fresh = makeId(prefix)
-    while (taken.has(fresh)) fresh = makeId(prefix)
-    taken.add(fresh)
-    found.push({ pos, id: fresh })
-    return true
-  })
-  return found
+export function idsToRepair(doc: PMNode, makeId: (prefix: string) => string): IdRepair[] {
+  const { counts, candidates } = scanIds(doc)
+  return planIds(candidates, counts, makeId)
+}
+
+/**
+ * Every figure, table and display equation whose id is missing or shared, in
+ * document order, with the id it should get instead.
+ *
+ * The same rule as `idsToRepair`, for the objects alone: what a `cross_ref`
+ * needs, without the notes `footnoteIdsPlugin` also names.
+ */
+export function objectsWithoutIds(doc: PMNode, makeId: (prefix: string) => string): IdRepair[] {
+  const { counts, candidates } = scanIds(doc)
+  return planIds(
+    candidates.filter((candidate) => OBJECT_TYPES.has(candidate.name)),
+    counts,
+    makeId
+  )
 }
