@@ -82,10 +82,55 @@ test('字数：数字串是一个词', () => {
   assert.equal(countDocumentWords(documentOf('2024 3.14 3,402')), 3)
 })
 
-test('字数：标点与空白不算', () => {
-  assert.equal(countTextWords('，。！？ — 「」 …'), 0)
+test('字数：全角标点算字，半角标点与空白不算', () => {
+  assert.equal(countTextWords('，。！？'), 4, '中文标点每个算 1 字，与 Word 一致')
+  assert.equal(countTextWords(',.?!'), 0, '半角标点不算')
   assert.equal(countTextWords('  \n\t '), 0)
-  assert.equal(countDocumentWords(documentOf('，。！？')), 0)
+  assert.equal(countDocumentWords(documentOf('，。！？')), 4)
+})
+
+test('字数：全角字符每个算 1', () => {
+  assert.equal(countTextWords('正文一句。'), 5)
+  assert.equal(countTextWords('你好，世界。'), 6)
+  assert.equal(countTextWords('Hello, world!'), 2, '半角标点不算字')
+  assert.equal(countTextWords('１２３'), 3, '全角数字各算一个')
+  assert.equal(countTextWords('ＡＢＣ'), 3, '全角字母各算一个')
+  assert.equal(countTextWords('你好\u3000世界'), 4, '全角空格是空白，不算')
+  assert.equal(countDocumentWords(documentOf('你好\u3000世界')), 4)
+})
+
+test('字数：中英共用的标点按旁边的字算', () => {
+  assert.equal(countTextWords('“你好”'), 4)
+  assert.equal(countTextWords('“Hello”'), 1, '引号挨着西文就不算')
+  assert.equal(countTextWords('——研究'), 4, '破折号连在一起，按它所属的中文句子算')
+  assert.equal(countTextWords('中文……中文'), 6, '…… 夹在中文里，两个都算')
+  assert.equal(countTextWords('研究……'), 4)
+  assert.equal(countTextWords("don’t"), 1, '西文单词本来就把 ’ 吞掉了')
+  assert.equal(countTextWords('Wait…'), 1)
+  assert.equal(countTextWords('a — b'), 2)
+})
+
+test('字数：标点被加粗切成单独的文本节点，结果不变', () => {
+  const splitStop = {
+    type: 'doc',
+    attrs: { lang: 'zh', headingNumbering: true },
+    content: [para(str('正文一句'), marked('。', 'strong'))]
+  }
+  assert.equal(countDocumentWords(splitStop), 5)
+
+  const splitQuotes = {
+    type: 'doc',
+    attrs: { lang: 'zh', headingNumbering: true },
+    content: [para(marked('“', 'strong'), str('你好'), marked('”', 'strong'))]
+  }
+  assert.equal(countDocumentWords(splitQuotes), 4, 'a quote in a run of its own still reads the 汉字 beside it')
+
+  const splitEnglish = {
+    type: 'doc',
+    attrs: { lang: 'zh', headingNumbering: true },
+    content: [para(marked('“', 'strong'), str('Hello'), marked('”', 'strong'))]
+  }
+  assert.equal(countDocumentWords(splitEnglish), 1)
 })
 
 test('字数：空文稿是零', () => {
@@ -155,9 +200,9 @@ test('字数：列表、历史面板、编辑器底栏对同一份文稿给出�
   const statusLine = countWords(schema.nodeFromJSON(MIXED_DOC))
 
   // 标题 `开题报告 draft 2` = 4 + 1 + 1；正文 `本文讨论 GPT-4 与 Transformer
-  // 模型，共 3,402 个样本。` = 4 + 1 + 1 + 1 + 2 + 1 + 1 + 1 + 2；末段
-  // `质能方程 [公式] 很重要` = 4 + 1 + 3
-  const expected = 6 + 14 + 8
+  // 模型，共 3,402 个样本。` = 4 + 1 + 1 + 1 + 2 + 1（，）+ 1 + 1 + 3 + 1（。）；
+  // 末段 `质能方程 [公式] 很重要` = 4 + 1 + 3
+  const expected = 6 + 16 + 8
   assert.equal(listed, expected, 'the list')
   assert.equal(snapshot?.words, expected, 'the history panel')
   assert.equal(statusLine, expected, 'the status line')

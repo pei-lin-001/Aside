@@ -293,7 +293,7 @@ test('two concurrent writes of different content both survive and read back', as
   }
 })
 
-test('words counts Chinese by character, Western text by word, and ignores punctuation', async (t) => {
+test('words counts Chinese by character, Western text by word, full-width punctuation as a character (Word 字数)', async (t) => {
   const dir = await workspace(t)
   const chinese = await takeSnapshot(dir, { manuscript: manuscript(['你好世界']), references: [] }, 'manual')
   assert.equal(chinese.words, 4)
@@ -310,7 +310,8 @@ test('words counts Chinese by character, Western text by word, and ignores punct
     { manuscript: manuscript(['你好 world 2026，。']), references: [] },
     'manual'
   )
-  assert.equal(mixed.words, 4)
+  // 你 好 world 2026 ， 。 — Word counts full-width punctuation as 中文字符.
+  assert.equal(mixed.words, 6)
 })
 
 test('a word split by a mark is still one word', async (t) => {

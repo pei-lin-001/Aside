@@ -169,7 +169,8 @@ test('字数：中英混排、数字串、标点', () => {
   assert.equal(countText('GPT-4 与 mc2'), 2 + 1)
   assert.equal(countText('3,402'), 1, 'a thousands-separated number is one word')
   assert.equal(countText('3.14'), 1)
-  assert.equal(countText('，。！？ '), 0, 'punctuation is not a word')
+  assert.equal(countText('，。！？ '), 4, 'full-width punctuation is one word each, as in Word')
+  assert.equal(countText(',.?! '), 0, 'half-width punctuation is not a word')
   assert.equal(countText(''), 0)
 })
 
