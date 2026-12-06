@@ -10,7 +10,7 @@
  * file adds the one thing that is Word's alone — font names — and turns the
  * result into named paragraph styles.
  */
-import { AlignmentType, LineRuleType, type IParagraphStyleOptions } from 'docx'
+import { AlignmentType, LineRuleType, type ICharacterStyleOptions, type IParagraphStyleOptions } from 'docx'
 import type { Lang } from '../../../../shared/writing/schema/numbering.ts'
 import { LAYOUTS, MARGIN_CM, PAGE, type FontRole, type Layout } from '../layout.ts'
 
@@ -170,6 +170,32 @@ function firstLineIndent(opt: WordStyleOptions): { firstLine: number; firstLineC
 }
 
 const NO_INDENT = { firstLine: 0, firstLineChars: 0 }
+
+/**
+ * Character style marking the number the export prints in front of a heading.
+ *
+ * The number is not the heading's text: the plan derives it, and a document
+ * that folded it into the words would print it twice the moment numbering is
+ * switched on. Marking the run instead of leaving it bare is what lets the
+ * importer drop the number again and keep `numbered`, so a roundtrip through
+ * .docx changes neither the words nor the numbering. The style defines no
+ * formatting — it is a marker, not a look.
+ */
+export const HEADING_NUMBER_STYLE = 'AsideHeadingNumber'
+
+/** The marker style of a heading's number run (see `HEADING_NUMBER_STYLE`). */
+export function characterStyles(): ICharacterStyleOptions[] {
+  return [
+    {
+      id: HEADING_NUMBER_STYLE,
+      name: 'Aside Heading Number',
+      // Hidden from the styles gallery: the author never picks this one.
+      uiPriority: 99,
+      semiHidden: true,
+      unhideWhenUsed: true
+    }
+  ]
+}
 
 export function paragraphStyles(opt: WordStyleOptions): IParagraphStyleOptions[] {
   const body = font(opt, 'body')

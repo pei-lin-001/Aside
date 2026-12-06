@@ -73,9 +73,11 @@ import { fitImage, loadImage } from './assets.ts'
 import { latexToOmml } from './omml.ts'
 import {
   A4,
+  HEADING_NUMBER_STYLE,
   MARGIN,
   TEXT_WIDTH,
   TWIP_PER_CM,
+  characterStyles,
   paragraphStyles,
   resolveStyles,
   textHeightPx,
@@ -142,12 +144,15 @@ export async function buildDocx(input: ExportInput, options: WordExportOptions =
   // and failed formulas are discovered, and numbering.xml has to be complete
   // before the Document exists.
   const children = writer.children()
+  // Word "repairs" a document body that holds no paragraph; an empty
+  // manuscript is not a broken file, it is a document with nothing in it yet.
+  if (!children.length) children.push(new Paragraph({}))
 
   const document = new Document({
     creator: options.author ?? '旁问 · Aside',
     title: options.title ?? (plan.title || input.baseName),
     description: 'Exported from 旁问 · Aside',
-    styles: { paragraphStyles: paragraphStyles(styles) },
+    styles: { paragraphStyles: paragraphStyles(styles), characterStyles: characterStyles() },
     numbering: { config: writer.numberingConfig() },
     // Ask Word to refresh fields on open; the cached values are already right,
     // this only helps after the reader edits in Word.
@@ -415,10 +420,15 @@ class WordWriter {
     if (block.id) {
       if (block.number) {
         // The ideographic gap sits outside the bookmark so a REF yields just
-        // the number, without the spacing the heading needs.
+        // the number, without the spacing the heading needs. Both runs carry
+        // the marker style: the number and its gap are not the heading's words,
+        // and the importer drops them again instead of folding them into it.
         children.unshift(
-          new Bookmark({ id: anchorName(block.id), children: [new TextRun({ text: block.number })] }),
-          new TextRun({ text: '　' })
+          new Bookmark({
+            id: anchorName(block.id),
+            children: [new TextRun({ text: block.number, style: HEADING_NUMBER_STYLE })]
+          }),
+          new TextRun({ text: '　', style: HEADING_NUMBER_STYLE })
         )
       } else {
         children.unshift(new Bookmark({ id: anchorName(block.id), children: [] }))
@@ -674,11 +684,9 @@ class WordWriter {
       switch (run.kind) {
         case 'text': {
           if (!run.text) break
-          const options = this.runOptions(run.text, run.marks)
-          const child = run.suggestion
-            ? this.revisionRun(run.suggestion, options)
-            : new TextRun(run.marks.link ? { ...options, style: 'Hyperlink' } : options)
-          out.push(run.marks.link ? new ExternalHyperlink({ link: run.marks.link, children: [child] }) : child)
+          const children = this.textRuns(run.text, run.marks, run.suggestion)
+          if (run.marks.link) out.push(new ExternalHyperlink({ link: run.marks.link, children }))
+          else out.push(...children)
           break
         }
         case 'math': {
@@ -737,6 +745,31 @@ class WordWriter {
         default:
           break
       }
+    }
+    return out
+  }
+
+  /**
+   * One text run's worth of Word runs.
+   *
+   * A literal tab cannot stay inside `w:t`: Word reads it as one more character
+   * of the text, not as a tab stop, so a pasted-in column of text collapses.
+   * Each `\t` becomes a `w:tab`, which is what Word's own writer produces for
+   * the Tab key.
+   */
+  private textRuns(text: string, marks: MarkSet, suggestion?: Suggestion): ParagraphChild[] {
+    const options = this.runOptions(text, marks)
+    // The hyperlink style is the link's look; a revision run keeps its own.
+    const styled: IRunOptions = marks.link && !suggestion ? { ...options, style: 'Hyperlink' } : options
+    const out: ParagraphChild[] = []
+    for (const [index, part] of text.split('\t').entries()) {
+      if (index > 0) {
+        const tabRun: IRunOptions = { children: [new Tab()] }
+        out.push(suggestion ? this.revisionRun(suggestion, tabRun) : tab())
+      }
+      if (!part) continue
+      const piece: IRunOptions = { ...styled, text: part }
+      out.push(suggestion ? this.revisionRun(suggestion, piece) : new TextRun(piece))
     }
     return out
   }

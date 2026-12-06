@@ -198,14 +198,16 @@ test('footnote contents survive the roundtrip', async () => {
   assert.match(nodeText(footnotes[0]), /实验使用 3 万字的文稿/)
 })
 
-test('a table of contents is dropped and reported, its result text does not leak', async () => {
+test('a table of contents becomes the toc node and is reported, its result text does not leak', async () => {
   const { doc, references } = load('zh-proposal')
   // `buildDocx` writes the TOC only when asked, so ask.
   const built = await buildDocx({ doc, references, assetsDir: ASSETS, baseName: 'zh-proposal' }, { toc: true })
   const result = await importDocx(built.data)
-  const text = nodeText(result.manuscript.doc.toJSON())
+  const json = result.manuscript.doc.toJSON()
+  const text = nodeText(json)
   assert.ok(!text.includes('目录'), 'the TOC page is gone')
-  assert.ok(result.warnings.some((warning) => /处目录已丢弃/.test(warning)), result.warnings.join('; '))
+  assert.equal(collect(json, (node) => node.type === 'toc').length, 1, 'exactly one toc node')
+  assert.ok(result.warnings.some((warning) => /Word 目录已换成自动目录/.test(warning)), result.warnings.join('; '))
 })
 
 test('a file that is not a docx is refused with the plain fact', async () => {
@@ -452,9 +454,9 @@ test('tracked changes become suggestions by default', async () => {
   )
 })
 
-test('fields: TOC dropped, PAGEREF kept as text', async () => {
+test('fields: TOC becomes the toc node, PAGEREF kept as text', async () => {
   const result = await importDocx(new Uint8Array(readFileSync(join(SPIKE, 'fields.docx'))))
-  assert.ok(result.warnings.some((warning) => /处目录已丢弃/.test(warning)), result.warnings.join('; '))
+  assert.ok(result.warnings.some((warning) => /Word 目录已换成自动目录/.test(warning)), result.warnings.join('; '))
   assert.ok(result.warnings.some((warning) => /处交叉引用已转为文字/.test(warning)), result.warnings.join('; '))
 })
 

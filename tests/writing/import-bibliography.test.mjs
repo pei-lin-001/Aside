@@ -9,7 +9,6 @@ import { locateBibliography, parseReference, scanCitations } from '../../src/mai
 import { importDocx } from '../../src/main/writing/import/docx/index.ts'
 import { buildDocx } from '../../src/main/writing/export/word/index.ts'
 import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
-import { manuscriptSchema } from '../../src/shared/writing/schema/schema.ts'
 
 const FIXTURES = join(import.meta.dirname, '..', 'fixtures', 'writing')
 const ASSETS = join(FIXTURES, 'assets')
@@ -431,19 +430,10 @@ for (const name of ['zh-proposal', 'en-paper', 'stress']) {
         assetsDir: dir,
         baseName: name
       })
-      // A table of contents is a field, and the importer drops it (`目录` cannot
-      // be read back as a node), so the reference text is the same document
-      // without its list. Everything else — body, numbers, bibliography — has
-      // to match word for word.
-      const source = doc.toJSON()
-      source.content = source.content.filter((node) => node.type !== 'toc')
-      const withoutToc = await buildDocx({
-        doc: manuscriptSchema.nodeFromJSON(source),
-        references,
-        assetsDir: ASSETS,
-        baseName: name
-      })
-      assert.equal(documentText(second.data), documentText(withoutToc.data))
+      // The importer restores a table of contents as the `toc` node, so the
+      // second export is the first one word for word — the list, body,
+      // numbers and bibliography included.
+      assert.equal(documentText(second.data), documentText(first.data))
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

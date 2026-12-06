@@ -10,22 +10,26 @@
  * | Title / Heading 1–3 / outlineLvl          | title / heading(level 1–3)         |
  * | w:p                                       | paragraph                          |
  * | w:numPr + numbering.xml                   | bullet_list / ordered_list         |
- * | w:tbl + gridSpan / vMerge                 | table_block with merges            |
+ * | w:tbl + gridSpan / hMerge / vMerge        | table_block with merges            |
+ * | w:sdt / TOC field (Word's contents list)  | toc (one leaf, entries derived)    |
  * | w:drawing / a:blip                        | figure + image (assets/)           |
  * | m:oMathPara / display equation paragraph  | math_display                       |
  * | m:oMath in a sentence                     | math_inline                        |
  * | w:footnoteReference + footnotes.xml       | footnote                           |
  *
  * Things that cannot be represented are resolved, not thrown on:
- * tracked insertions are accepted, deletions dropped, fields replaced by their
- * shown text (SEQ dropped, REF shown flat), text boxes and content controls
- * read as ordinary paragraphs. Each of those that loses something is counted
- * into `warnings`.
+ * tracked insertions are accepted, deletions dropped, fields replaced by what
+ * they show (SEQ and PAGE dropped, REF shown flat, HYPERLINK kept as a link),
+ * text boxes and content controls read as ordinary paragraphs. Each of those
+ * that loses something is counted into `warnings`.
  */
 import type { Reference } from '../../../../shared/writing/schema/json.ts'
 import { newId } from '../../../../shared/writing/schema/schema.ts'
 import { startsWithManualNumber } from '../../../../shared/writing/schema/manualNumber.ts'
 import { imageKind, imageSize } from '../../export/word/assets.ts'
+// The marker the exporter writes beside a heading's number; the two sides
+// agree on this one string, so it lives with the style that defines it.
+import { HEADING_NUMBER_STYLE } from '../../export/word/styles.ts'
 import {
   NS,
   attr,
@@ -71,7 +75,11 @@ interface ImageJson {
   height: number
 }
 
-type InlinePiece = { kind: 'inline'; node: InlineJson } | { kind: 'image'; image: ImageJson }
+type InlinePiece =
+  | { kind: 'inline'; node: InlineJson }
+  | { kind: 'image'; image: ImageJson }
+  /** A `w:br w:type="page"` between two pieces of the same paragraph. */
+  | { kind: 'pageBreak' }
 
 interface ListInfo {
   kind: 'bullet' | 'ordered'
@@ -104,6 +112,8 @@ interface RawParagraph {
   layout?: RawLayout
   /** A paragraph consumed as another block's caption. */
   consumed?: boolean
+  /** The text came with our own heading-number run, which was not part of it. */
+  numberRun?: boolean
 }
 
 interface Caption {
@@ -133,7 +143,12 @@ interface RawPageBreak {
   type: 'pageBreak'
 }
 
-type RawBlock = RawParagraph | RawFigure | RawTable | RawMath | RawPageBreak
+/** A table of contents, standing where Word's own list stood. */
+interface RawToc {
+  type: 'toc'
+}
+
+type RawBlock = RawParagraph | RawFigure | RawTable | RawMath | RawPageBreak | RawToc
 
 // ---------------------------------------------------------------------------
 // Warnings
@@ -145,7 +160,9 @@ const MESSAGE: Record<string, (count: number) => string> = {
   paragraphRevisions: (count) => `${count} 处段落标记修订已按接受处理`,
   comments: (count) => `${count} 条批注已丢弃`,
   crossrefs: (count) => `${count} 处交叉引用已转为文字`,
-  toc: (count) => `${count} 处目录已丢弃`,
+  toc: (count) => `${count} 处 Word 目录已换成自动目录`,
+  tocFigures: (count) => `${count} 处图表目录已丢弃`,
+  pageNumbers: (count) => `${count} 处页码域已丢弃`,
   headings: (count) => `${count} 个标题级别超过 3 级，已按 3 级处理`,
   math: (count) => `${count} 条公式未能转换，已保留原文字`,
   endnotes: (count) => `${count} 个尾注已丢弃`,
@@ -184,11 +201,56 @@ export class Warnings {
 // State
 // ---------------------------------------------------------------------------
 
+interface FieldFrame {
+  instruction: string
+  phase: 'instruction' | 'result'
+  /** Whether the result text is kept. */
+  keep: boolean
+  /** Target of a `HYPERLINK` field, for the `link` mark on its result. */
+  link: string | null
+}
+
+/**
+ * The target of a `HYPERLINK` field instruction.
+ *
+ * `HYPERLINK "url"` and `HYPERLINK \l "bookmark"` are the two forms Word writes.
+ * An internal bookmark is returned as null, exactly as `w:hyperlink w:anchor`
+ * is read: the manuscript links to addresses, not to its own bookmarks, which
+ * the import has already renamed.
+ */
+function hyperlinkTarget(instruction: string): string | null {
+  if (!/^HYPERLINK\b/i.test(instruction.trim())) return null
+  const tokens = instruction.match(/"[^"]*"|\S+/g) ?? []
+  let target: string | null = null
+  let anchor = false
+  for (let index = 1; index < tokens.length; index += 1) {
+    const token = tokens[index]
+    if (token.startsWith('\\')) {
+      // `\l` takes the bookmark as its argument; `\o`/`\t` take a tip/target
+      // but are not the address.
+      const name = token.slice(1).toLowerCase()
+      const value = tokens[index + 1]
+      const takesArgument = name === 'l' || name === 'o' || name === 't'
+      if (takesArgument && value !== undefined && !value.startsWith('\\')) {
+        if (name === 'l') anchor = true
+        index += 1
+      }
+      continue
+    }
+    // The first bare argument is the address; switches before it are already
+    // skipped, and a tip after it is not one.
+    if (target === null) target = token.replace(/^"/, '').replace(/"$/, '')
+  }
+  return anchor ? null : target
+}
+
 /** Fields can span paragraphs (a TOC does), so their state is document-wide. */
 class FieldState {
-  private readonly stack: Array<{ instruction: string; phase: 'instruction' | 'result'; keep: boolean }> = []
+  private readonly stack: FieldFrame[] = []
   /** Something in the paragraph being read was an instruction or a dropped result. */
   private dropped = false
+  /** A TOC field asked for a `toc` node in place of its result. */
+  private tocWanted = false
 
   private readonly warnings: Warnings
 
@@ -196,13 +258,34 @@ class FieldState {
     this.warnings = warnings
   }
 
+  /**
+   * The target of the innermost `HYPERLINK` field whose result is being read.
+   * The result text is ordinary runs, so the link has to come from the field's
+   * own state — Word does not wrap a field's result in `w:hyperlink`.
+   */
+  get link(): string | null {
+    for (let index = this.stack.length - 1; index >= 0; index -= 1) {
+      const frame = this.stack[index]
+      if (frame.phase === 'result' && frame.link) return frame.link
+    }
+    return null
+  }
+
+  /** Whether a TOC ended in the paragraph just read, once. */
+  takeToc(): boolean {
+    const wanted = this.tocWanted
+    this.tocWanted = false
+    return wanted
+  }
+
   char(type: string | null): void {
-    if (type === 'begin') this.stack.push({ instruction: '', phase: 'instruction', keep: true })
+    if (type === 'begin') this.stack.push({ instruction: '', phase: 'instruction', keep: true, link: null })
     else if (type === 'separate') {
       const frame = this.stack[this.stack.length - 1]
       if (frame) {
         frame.phase = 'result'
         frame.keep = this.decide(frame.instruction)
+        frame.link = hyperlinkTarget(frame.instruction)
       }
     } else if (type === 'end') this.stack.pop()
   }
@@ -241,7 +324,21 @@ class FieldState {
     }
     if (/^TOC\b/.test(code)) {
       this.dropped = true
+      // `\c` (figures) and `\a` (tables) list captions, not headings; a
+      // manuscript's `toc` is the heading list, so that list is only dropped.
+      if (/\\[ca]\b/i.test(instruction)) {
+        this.warnings.count('tocFigures')
+        return false
+      }
       this.warnings.count('toc')
+      this.tocWanted = true
+      return false
+    }
+    if (/^(PAGE|NUMPAGES|SECTIONPAGES)\b/.test(code)) {
+      // The number Word last computed for this page means nothing in a
+      // manuscript that has no pages; the field, not the text, is the source.
+      this.dropped = true
+      this.warnings.count('pageNumbers')
       return false
     }
     if (/^(REF|PAGEREF|NOTEREF)\b/.test(code)) {
@@ -277,6 +374,12 @@ export interface ImportState {
   revisions: 'suggest' | 'accept'
   /** Paragraph-mark revisions, which cannot become inline suggestions. */
   paragraphRevisions: number
+  /** The document already holds the one table of contents it may have. */
+  tocPlaced: boolean
+  /** True while reading a heading, where our own number run is expected. */
+  numberRunEligible: boolean
+  /** The paragraph being read carried that number run. */
+  numberRunSeen: boolean
 }
 
 class AssetStore {
@@ -318,7 +421,10 @@ export function createState(input: {
     references: [],
     referenceByNumber: new Map(),
     revisions: input.revisions ?? 'suggest',
-    paragraphRevisions: 0
+    paragraphRevisions: 0,
+    tocPlaced: false,
+    numberRunEligible: false,
+    numberRunSeen: false
   }
 }
 
@@ -352,6 +458,18 @@ export function readBlocks(container: El, state: ImportState): RawBlock[] {
         out.push(readTable(child, state))
         break
       case 'sdt': {
+        if (isTocContentControl(child)) {
+          // Word's own table of contents: the entries are the headings, which
+          // the manuscript derives itself, so the list becomes a `toc` node
+          // standing where Word put it. The entry text and its page numbers
+          // would only be a frozen, wrong copy of the heading list.
+          state.warnings.count('toc')
+          if (!state.tocPlaced) {
+            state.tocPlaced = true
+            out.push({ type: 'toc' })
+          }
+          break
+        }
         const content = kid(child, NS.w, 'sdtContent')
         if (content) out.push(...readBlocks(content, state))
         break
@@ -385,6 +503,22 @@ function isTocHeading(entry: RawParagraph): boolean {
   return /^(?:toc heading|contents|目录)$/i.test(entry.style.name) || /^(?:目录|contents)$/i.test(entry.text.trim())
 }
 
+const TOC_GALLERY = /^(?:table of contents|目录)$/i
+
+/**
+ * Whether a content control is Word's own table of contents.
+ *
+ * Word 2013+ writes the list as `w:sdt` and names it in the gallery field of
+ * its `w:docPartObj`; every other content control is a box the author filled
+ * in, and its content is ordinary text.
+ */
+function isTocContentControl(sdt: El): boolean {
+  const sdtPr = kid(sdt, NS.w, 'sdtPr')
+  if (!sdtPr) return false
+  const gallery = wVal(descendants(sdtPr, NS.w, 'docPartGallery')[0] ?? null)
+  return gallery !== null && TOC_GALLERY.test(gallery.trim())
+}
+
 function readParagraph(p: El, state: ImportState): RawBlock[] {
   state.fields.beginParagraph()
   const droppingAtStart = state.fields.dropping
@@ -398,6 +532,10 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
   const numPr = readNumPr(pPr, styleInfo.numId)
   const list = numPr ? listInfo(numPr, state) : null
   const layout = readLayout(pPr)
+  // Only a heading may carry our own number run; anywhere else the same style
+  // is some other writer's formatting and its text is the author's own.
+  state.numberRunEligible = style.kind === 'heading'
+  state.numberRunSeen = false
 
   const textboxes: El[] = []
 
@@ -419,11 +557,22 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
     return out
   }
 
-  // A paragraph can hold text before and after a picture; the picture has to
-  // become its own figure block in between.
+  // A paragraph can hold text before and after a picture, and text before and
+  // after a page break; each of those becomes a block of its own in between.
   const pieces = readInline(p, state, [], textboxes)
+  const numberRun = state.numberRunSeen
   const out: RawBlock[] = splitPieces(pieces, style, list)
-  for (const entry of out) if (entry.type === 'paragraph') entry.layout = layout
+  for (const entry of out) {
+    if (entry.type !== 'paragraph') continue
+    entry.layout = layout
+    if (numberRun) entry.numberRun = true
+  }
+  // The list Word held is rebuilt from the headings; only the node is kept, at
+  // the place the field stood.
+  if (state.fields.takeToc() && !state.tocPlaced) {
+    state.tocPlaced = true
+    out.unshift({ type: 'toc' })
+  }
   for (const box of textboxes) out.push(...readBlocks(box, state))
 
   // A paragraph that existed only to carry a field (a table-of-contents entry,
@@ -536,6 +685,13 @@ function splitPieces(pieces: InlinePiece[], style: ParagraphStyle, list: ListInf
     inline = []
   }
   for (const piece of pieces) {
+    if (piece.kind === 'pageBreak') {
+      // Word shows the text on two pages; the paragraph it cut in half becomes
+      // two paragraphs with the break standing between them.
+      flush()
+      out.push({ type: 'pageBreak' })
+      continue
+    }
     if (piece.kind === 'image') {
       flush()
       out.push({ type: 'figure', image: piece.image, caption: null })
@@ -610,12 +766,36 @@ function readTable(table: El, state: ImportState): RawTable {
     const rowIndex = rows.length
     const header = onOff(kid(kid(rowElement, NS.w, 'trPr'), NS.w, 'tblHeader'))
     const cells: CellJson[] = []
+    /** The cell a `w:hMerge` continuation in this row belongs to. */
+    let horizontal: CellJson | null = null
     let column = 0
     for (const cellElement of kids(rowElement, NS.w, 'tc')) {
       const tcPr = kid(cellElement, NS.w, 'tcPr')
       const span = Math.max(1, Number(wVal(kid(tcPr, NS.w, 'gridSpan')) ?? 1))
+      const hMergeElement = kid(tcPr, NS.w, 'hMerge')
+      // Word's older horizontal merge: one `w:tc` per column, all but the first
+      // marked `continue`. It is one cell, so the restart cell widens instead of
+      // a second, empty cell appearing (and the row growing a visible column).
+      const continuesAcross = hMergeElement !== null && (wVal(hMergeElement) ?? 'continue') !== 'restart'
       const vMergeElement = kid(tcPr, NS.w, 'vMerge')
       const vMerge = vMergeElement ? (wVal(vMergeElement) ?? 'continue') : null
+
+      if (continuesAcross) {
+        if (horizontal) {
+          horizontal.attrs.colspan += span
+          if (vMerge === 'restart') {
+            for (let offset = 0; offset < span; offset += 1) {
+              open[column + offset] = { cell: horizontal, lastRow: rowIndex, span }
+            }
+          }
+        } else if (!open[column]) {
+          // A continuation with nothing to continue: keep the grid rectangular
+          // instead of shifting every column after it.
+          cells.push(cellJson(header, span, []))
+        }
+        column += span
+        continue
+      }
 
       if (vMerge === 'continue') {
         const merge = open[column]
@@ -638,6 +818,7 @@ function readTable(table: El, state: ImportState): RawTable {
       const content = buildBlocks(cellEntries, state)
       const cell = cellJson(header, span, asCellContent(content))
       cells.push(cell)
+      if (hMergeElement !== null) horizontal = cell
       if (vMerge === 'restart') {
         for (let offset = 0; offset < span; offset += 1) open[column + offset] = { cell, lastRow: rowIndex, span }
       }
@@ -747,7 +928,8 @@ function walkInline(
       case 'fldSimple': {
         const instruction = wAttr(child, 'instr') ?? ''
         if (!state.fields.keepSimple(instruction)) break
-        walkInline(child, state, marks, textboxes, pieces)
+        const href = hyperlinkTarget(instruction)
+        walkInline(child, state, href ? withMark(marks, { type: 'link', attrs: { href } }) : marks, textboxes, pieces)
         break
       }
       case 'del':
@@ -791,6 +973,12 @@ function walkInline(
       case 't':
         if (!state.fields.dropping) appendText(pieces, child.textContent ?? '', marks)
         break
+      case 'br': {
+        // A break that is not inside a run is legal OOXML, though Word writes
+        // one; a page break cuts the paragraph here just the same.
+        if (wAttr(child, 'type') === 'page' && !state.fields.dropping) pieces.push({ kind: 'pageBreak' })
+        break
+      }
       case 'txbxContent':
         // Handled through the drawing that owns it, so its paragraphs stay
         // outside this one.
@@ -820,7 +1008,19 @@ function readRun(
   textboxes: El[],
   pieces: InlinePiece[]
 ): void {
-  const marks = runMarks(state, kid(run, NS.w, 'rPr'), baseMarks)
+  const rPr = kid(run, NS.w, 'rPr')
+  // Our own export marks the number it prints in front of a heading. That run
+  // is not part of the heading's words, so it leaves nothing behind but the
+  // fact that the heading was numbered.
+  if (isHeadingNumberRun(state, rPr)) {
+    state.numberRunSeen = true
+    return
+  }
+  let marks = runMarks(state, rPr, baseMarks)
+  // A `HYPERLINK` field's result is ordinary runs; the link comes from the
+  // field, since Word does not wrap a field's result in `w:hyperlink`.
+  const href = state.fields.link
+  if (href) marks = withMark(marks, { type: 'link', attrs: { href } })
   for (const child of elementChildren(run)) {
     switch (child.localName) {
       case 't':
@@ -838,9 +1038,16 @@ function readRun(
         if (!state.fields.dropping) appendText(pieces, ' ', marks)
         break
       case 'br': {
-        // A page or column break is layout, not content: no character for it.
+        // A page break in the middle of a paragraph is the author's own
+        // pagination: it cuts the paragraph where Word shows the break. A
+        // column break has no meaning in a manuscript and is dropped with the
+        // pagination it belonged to.
         const kind = wAttr(child, 'type')
-        if (kind === 'page' || kind === 'column') break
+        if (kind === 'page') {
+          if (!state.fields.dropping) pieces.push({ kind: 'pageBreak' })
+          break
+        }
+        if (kind === 'column') break
         if (!state.fields.dropping) appendText(pieces, ' ', marks)
         break
       }
@@ -876,7 +1083,9 @@ function readRun(
         break
       case 'fldSimple': {
         const instruction = wAttr(child, 'instr') ?? ''
-        if (state.fields.keepSimple(instruction)) walkInline(child, state, marks, textboxes, pieces)
+        if (!state.fields.keepSimple(instruction)) break
+        const href = hyperlinkTarget(instruction)
+        walkInline(child, state, href ? withMark(marks, { type: 'link', attrs: { href } }) : marks, textboxes, pieces)
         break
       }
       case 'object':
@@ -892,6 +1101,22 @@ function readRun(
         break
     }
   }
+}
+
+/**
+ * Whether a run is the marker our own export puts around a heading's number.
+ *
+ * The pair is `HEADING_NUMBER_STYLE` in `export/word/styles.ts`: the exporter
+ * writes the style, the importer recognises it, and a document from anywhere
+ * else never carries it — which is why the text of a foreign heading is never
+ * touched to look for a number.
+ */
+function isHeadingNumberRun(state: ImportState, rPr: El | null): boolean {
+  if (!rPr || !state.numberRunEligible) return false
+  const styleId = wVal(kid(rPr, NS.w, 'rStyle'))
+  if (!styleId) return false
+  if (styleId === HEADING_NUMBER_STYLE) return true
+  return /^aside heading number$/i.test(state.styles.get(styleId)?.name ?? '')
 }
 
 function addMath(math: El, pieces: InlinePiece[], state: ImportState, marks: MarkJson[]): void {
@@ -1139,6 +1364,12 @@ export function buildBlocks(entries: RawBlock[], state: ImportState): BlockJson[
         blocks.push({ type: 'page_break' })
         index += 1
         break
+      case 'toc':
+        // A leaf: the entries are derived from the headings, so nothing of
+        // Word's own list has to be carried over.
+        blocks.push({ type: 'toc' })
+        index += 1
+        break
       case 'mathDisplay':
         blocks.push({ type: 'math_display', attrs: { id: newId('eq'), latex: entry.latex } })
         index += 1
@@ -1247,7 +1478,14 @@ function headingNode(entry: RawParagraph, state: ImportState): BlockJson {
   let inline = entry.inline
   let text = entry.text
   let numbered = false
-  if (text.startsWith(expected)) {
+  if (entry.numberRun) {
+    // Our own export writes the number in a marked run beside the heading and
+    // never inside it, so the words are whole and the document stays numbered.
+    // The manual-number guard below must not run here: the author's 「第 13 节」
+    // under an automatic 「1.2」 is not a number typed by hand.
+    numbered = true
+    state.strippedHeading = true
+  } else if (text.startsWith(expected)) {
     const separator = /^[\s　]+/.exec(text.slice(expected.length))
     if (separator) {
       const strip = expected.length + separator[0].length
@@ -1268,7 +1506,7 @@ function headingNode(entry: RawParagraph, state: ImportState): BlockJson {
   // already carried 「1.1 」 in its text twice. Numbering it again prints two
   // numbers in front of one heading, so the document leaves it unnumbered and
   // the author's own number is the only one shown.
-  if (numbered && startsWithManualNumber(text)) numbered = false
+  if (numbered && !entry.numberRun && startsWithManualNumber(text)) numbered = false
   if (numbered) counters.splice(0, counters.length, ...next)
   return {
     type: 'heading',
