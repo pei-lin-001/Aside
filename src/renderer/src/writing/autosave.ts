@@ -24,6 +24,14 @@ export type SaveState =
 export const SAVE_DELAY = 800
 
 export interface AutosaveHooks<T> {
+  /**
+   * Which manuscript this writer belongs to (`manuscript:<project>:<folder>`).
+   *
+   * A failed write is kept under this key so it survives the writer being torn
+   * down on a leave; without a key there is nowhere to keep it, and a test's
+   * writer needs no such place.
+   */
+  key?: string
   /** Writes the manuscript the reader is looking at; resolves when it is on disk. */
   save(payload: T): Promise<void>
   /** The head's state line, and anything else that mirrors it. */
@@ -122,15 +130,21 @@ export class Autosave<T = unknown> {
     this.announce({ state: 'saving' })
     const operation = this.hooks
       .save(payload)
-      .then(() => undefined)
+      .then(() => {
+        // The text is on disk, so any copy kept from an earlier failure is
+        // older than what the file now holds.
+        if (this.hooks.key) retainNothing(this.hooks.key)
+      })
       .catch((error: unknown) => {
         // The manuscript goes back into the queue: a flush on the way out
         // retries it, and the head offers the retry button in the meantime.
         this.pending ??= payload
-        this.announce({
-          state: 'failed',
-          message: error instanceof Error ? error.message : String(error)
-        })
+        const message = error instanceof Error ? error.message : String(error)
+        // And it is kept where the queue cannot be lost: this instance is
+        // disposed when the reader leaves the manuscript, and the words that
+        // never reached the disk must outlive it.
+        if (this.hooks.key) retainWrite(this.hooks.key, payload, this.hooks.save, message)
+        this.announce({ state: 'failed', message })
         throw error
       })
     this.writing = operation
@@ -164,9 +178,89 @@ export function bindAutosave<T>(writer: Autosave<T>): () => void {
   }
 }
 
-/** Writes whatever the editor has queued, if it is still there. */
+// ---------------------------------------------------------------------------
+// Writes that outlived their writer
+// ---------------------------------------------------------------------------
+
+/**
+ * One text that never reached the disk, with the call that would write it.
+ *
+ * `save` is the writer's own closure, so the manuscript's project and folder
+ * travel with the text: retrying from here needs no view, no store and no
+ * selection, which is exactly the state a leave has taken away.
+ */
+export interface RetainedWrite<T> {
+  payload: T
+  save(payload: T): Promise<void>
+  /** Why the last attempt failed, for the head's 保存失败 line. */
+  message: string
+}
+
+/**
+ * Unsaved text by manuscript id, for as long as the window is open.
+ *
+ * Deliberately module state rather than a store field: it holds a promise-backed
+ * write and the text it carries, and it has to be reachable from `flushAutosave`
+ * at a moment when no component and no writer for that manuscript exists any
+ * more.
+ */
+const retained = new Map<string, RetainedWrite<unknown>>()
+
+function retainWrite<T>(
+  key: string,
+  payload: T,
+  save: (payload: T) => Promise<void>,
+  message: string
+): void {
+  // The newest attempt replaces the older one: the reader's later text is the
+  // one worth keeping, and the queue already dropped the older payload.
+  retained.set(key, { payload, save, message } as RetainedWrite<unknown>)
+}
+
+function retainNothing(key: string): void {
+  retained.delete(key)
+}
+
+/**
+ * The text this manuscript holds that is not on disk, if any.
+ *
+ * The view asks on open: the file on disk is older than what the reader typed,
+ * so the page has to be built from this, and the write retried.
+ */
+export function retainedDraft<T>(key: string): RetainedWrite<T> | null {
+  const held = retained.get(key)
+  return held ? (held as RetainedWrite<T>) : null
+}
+
+/**
+ * Writes what a leave kept, once. One manuscript, or all of them when the
+ * window is closing. Answers whether everything landed; a failure leaves the
+ * text where it is, so the next attempt (a retry, the next open, the next quit)
+ * still has it.
+ */
+export async function flushRetained(key?: string): Promise<boolean> {
+  const keys = key === undefined ? [...retained.keys()] : [key]
+  let complete = true
+  for (const name of keys) {
+    const held = retained.get(name)
+    if (!held) continue
+    try {
+      await held.save(held.payload)
+      // Only if nothing newer was kept while this write was in flight.
+      if (retained.get(name) === held) retained.delete(name)
+    } catch (error) {
+      complete = false
+      const message = error instanceof Error ? error.message : String(error)
+      retained.set(name, { ...held, message })
+    }
+  }
+  return complete
+}
+
+/** Writes whatever the editor has queued, and whatever a leave kept. */
 export async function flushAutosave(): Promise<void> {
   await live?.flush()
+  await flushRetained()
 }
 
 /** Whether the screen holds text that is not on disk yet. */

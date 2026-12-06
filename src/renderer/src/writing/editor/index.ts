@@ -35,7 +35,14 @@ import type { Manuscript, Reference } from '../../../../shared/writing/schema/js
 import { kindLabel, numberDocument } from '../../../../shared/writing/schema/numbering.ts'
 import { formatCitations } from '../../../../shared/writing/citations/index.ts'
 
-import type { CitationInfo, CreateWritingEditor, SelectionBox, WritingEditor, WritingEditorOptions } from './api.ts'
+import {
+  readOnlyPlugin,
+  type CitationInfo,
+  type CreateWritingEditor,
+  type SelectionBox,
+  type WritingEditor,
+  type WritingEditorOptions
+} from './api.ts'
 import type { SuggestionStep } from '../../../../shared/writing/rewrite/index.ts'
 import { landSteps } from '../rewriteLanding.ts'
 import './editor.css'
@@ -224,6 +231,8 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
       manualNumberingPlugin(),
       trailingParagraphPlugin(schema),
       recordingPlugin({ on: false, author: '模型', time: new Date().toISOString() }),
+      // A page opened to be read takes no edit, whoever dispatches it.
+      ...(options.editable === false ? [readOnlyPlugin()] : []),
       // Page geometry is drawn over the finished layout, so it is asked last.
       ...extensions.latePlugins
     ]
@@ -235,6 +244,7 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
 
   const view = new EditorView(docHost, {
     state,
+    editable: () => options.editable !== false,
     dispatchTransaction(transaction: Transaction) {
       if (destroyed) return
       view.updateState(view.state.apply(transaction))

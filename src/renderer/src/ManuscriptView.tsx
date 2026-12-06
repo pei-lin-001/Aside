@@ -31,8 +31,9 @@ import { DragStrip } from './DragStrip'
 import { Presence } from './Presence'
 import { Spinner } from './Spinner'
 import { useChat } from './store'
-import { Autosave, bindAutosave, type SaveState } from './writing/autosave'
+import { Autosave, bindAutosave, flushRetained, retainedDraft, type SaveState } from './writing/autosave'
 import { createWritingEditor } from './writing/editor/index'
+import { editableFor } from './writing/editor/api'
 import { manuscriptZoom, type ManuscriptZoomState } from './writing/editor/nav/zoom'
 import { manuscriptOutline, type OutlineState } from './writing/editor/nav/outline'
 import { pendingSuggestions } from './writing/editor/commands'
@@ -321,6 +322,9 @@ export function ManuscriptView({
   useEffect(() => {
     if (status !== 'ready' && status !== 'invalid') return
     const live = new Autosave<Payload>({
+      // A write that fails is kept under the manuscript's id, so leaving the
+      // page cannot lose it (`autosave.ts`).
+      key: manuscriptKey,
       save: async (payload) => {
         await window.api.writing.save({
           projectId: manuscript.projectId,
@@ -333,6 +337,10 @@ export function ManuscriptView({
     })
     writer.current = live
     const release = bindAutosave(live)
+    // The text a leave kept and the write to disk disagree: the head says so
+    // until one of them succeeds again.
+    const held = retainedDraft<Payload>(manuscriptKey)
+    if (held) setSave({ state: 'failed', message: held.message })
     return () => {
       // Leaving writes first: the last keystroke is not lost to a click on
       // another manuscript or a closed view.
@@ -341,16 +349,27 @@ export function ManuscriptView({
       live.dispose()
       if (writer.current === live) writer.current = null
     }
-  }, [open?.key, status, manuscript.folder, manuscript.projectId, setSave])
+  }, [open?.key, status, manuscript.folder, manuscript.projectId, manuscriptKey, setSave])
 
   // The editor itself: one per manuscript, never re-created for a save state.
   useEffect(() => {
     if (!mount || !record || (status !== 'ready' && status !== 'invalid')) return
+    // A text a leave kept is newer than the file on disk, so the page is built
+    // from it and the write is retried: opening the manuscript again is the
+    // moment the reader is looking at it, and the disk should catch up.
+    const held = retainedDraft<Payload>(manuscriptKey)
+    if (held) {
+      void flushRetained(manuscriptKey).then((complete) => {
+        // Only say 已保存 when nothing has been typed since: a queued keystroke
+        // has announced 保存中 already.
+        if (complete && !writer.current?.dirty) setSave({ state: 'idle' })
+      })
+    }
     // history
     // A restore replaces the page the editor is built from; the mount is the
     // same element, so the editor is torn down and made again from the old
     // document — the path a read from disk takes.
-    const opening = restored ?? {
+    const opening = restored ?? held?.payload ?? {
       document: record.document,
       references: record.references
     }
@@ -361,6 +380,9 @@ export function ManuscriptView({
         doc: PMNode.fromJSON(manuscriptSchema, opening.document.doc),
         references: opening.references
       },
+      // A manuscript this build cannot save is opened to be read: showing the
+      // problems is useful, taking keystrokes that cannot be written is not.
+      editable: editableFor(status),
       onChange: (changed) => {
         const document: ManuscriptDocumentFile = {
           schemaVersion: record.document.schemaVersion,

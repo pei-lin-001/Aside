@@ -6,6 +6,8 @@
  * Everything inside the paper sheet — the ProseMirror view, the format bar,
  * math, tables, footnotes, suggestions — belongs to the editor module.
  */
+import { Plugin } from 'prosemirror-state'
+
 import type { Manuscript, Reference } from '../../../../shared/writing/schema/json.ts'
 import type { SuggestionStep } from '../../../../shared/writing/rewrite/index.ts'
 import type { ContextMenuGroup } from './extensions.ts'
@@ -33,6 +35,35 @@ export interface WritingEditorOptions {
    * marker's own box, not the line's, so a card can sit beside the number.
    */
   onOpenCitation?(info: CitationInfo, anchor: DOMRect): void
+  /**
+   * Whether the page takes edits. Default true; a manuscript this build cannot
+   * save (a schema error, a newer version) is opened to be read, so the reader
+   * is never able to type words that cannot be written.
+   */
+  editable?: boolean
+}
+
+/**
+ * Whether a manuscript with this read status may be edited.
+ *
+ * Only `invalid` is read-only: the file is there and readable, the editor can
+ * show what is wrong with it, but `saveManuscript` refuses every write, so a
+ * page that took keystrokes would lose them. Every other status either has a
+ * page that can be saved (`ready`) or is not a page at all.
+ */
+export function editableFor(status: string): boolean {
+  return status !== 'invalid'
+}
+
+/**
+ * Keeps a read-only page read-only: every transaction that would change the
+ * document is dropped, so it is not only the keyboard — a toolbar command, a
+ * menu action or a model endpoint dispatching into the editor is refused too.
+ */
+export function readOnlyPlugin(): Plugin {
+  return new Plugin({
+    filterTransaction: (transaction) => !transaction.docChanged
+  })
 }
 
 /** The citation a press in the text landed on, read from the document. */
