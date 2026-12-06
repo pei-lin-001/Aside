@@ -42,9 +42,13 @@ export function readNumbering(pkg: Package): NumberingTable {
     const levels = new Map<number, ListLevel>()
     for (const lvl of kids(abstract, NS.w, 'lvl')) {
       const ilvl = Number(attr(lvl, NS.w, 'ilvl') ?? 0)
+      const level = Number.isFinite(ilvl) ? ilvl : 0
+      // A `w:lvl` without `w:ilvl` is the level 0 definition; when a real one
+      // is already there the first one wins, as in Word and mammoth.
+      if (levels.has(level)) continue
       const format = wVal(kid(lvl, NS.w, 'numFmt')) ?? 'decimal'
       const start = Number(wVal(kid(lvl, NS.w, 'start')) ?? 1)
-      levels.set(Number.isFinite(ilvl) ? ilvl : 0, { format: format || 'decimal', start: Number.isFinite(start) ? start : 1 })
+      levels.set(level, { format: format || 'decimal', start: Number.isFinite(start) ? start : 1 })
     }
     abstractLevels.set(id, levels)
   }

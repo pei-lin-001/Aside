@@ -46,7 +46,7 @@ import { locateBibliography, parseReference, scanCitations } from './bibliograph
 import { readNumPr, type NumberingTable } from './numbering.ts'
 import { formulaLatex } from './omml.ts'
 import { partXml, readMedia, sha256Hex, type Package, type Relationship } from './package.ts'
-import { classifyParagraph, resolveStyle, type ParagraphStyle, type StyleInfo } from './styles.ts'
+import { classifyParagraph, resolveStyle, type ParagraphStyle, type StyleTables } from './styles.ts'
 import type { ImportedAsset } from './types.ts'
 
 // ---------------------------------------------------------------------------
@@ -167,7 +167,8 @@ const MESSAGE: Record<string, (count: number) => string> = {
   math: (count) => `${count} 条公式未能转换，已保留原文字`,
   endnotes: (count) => `${count} 个尾注已丢弃`,
   bibliography: (count) => `${count} 条参考文献条目已丢弃`,
-  media: (count) => `${count} 张图片未能读取`
+  media: (count) => `${count} 张图片未能读取`,
+  symbols: (count) => `${count} 个符号字符已丢弃`
 }
 
 /** Counts of things the import had to drop or flatten, in the order met. */
@@ -352,7 +353,7 @@ class FieldState {
 
 export interface ImportState {
   pkg: Package
-  styles: Map<string, StyleInfo>
+  styles: StyleTables
   numbering: NumberingTable
   rels: Map<string, Relationship>
   warnings: Warnings
@@ -402,7 +403,7 @@ class AssetStore {
 
 export function createState(input: {
   pkg: Package
-  styles: Map<string, StyleInfo>
+  styles: StyleTables
   numbering: NumberingTable
   rels: Map<string, Relationship>
   footnotes: Map<number, El>
@@ -527,8 +528,8 @@ function readParagraph(p: El, state: ImportState): RawBlock[] {
   const styleId = wVal(kid(pPr, NS.w, 'pStyle'))
   const outlineText = wVal(kid(pPr, NS.w, 'outlineLvl'))
   const directOutline = outlineText === null || outlineText === '' ? null : Number(outlineText)
-  const style = classifyParagraph(state.styles, styleId, directOutline)
-  const styleInfo = resolveStyle(state.styles, styleId)
+  const style = classifyParagraph(state.styles.paragraph, styleId, directOutline)
+  const styleInfo = resolveStyle(state.styles.paragraph, styleId)
   const numPr = readNumPr(pPr, styleInfo.numId)
   const list = numPr ? listInfo(numPr, state) : null
   const layout = readLayout(pPr)
@@ -1057,7 +1058,15 @@ function readRun(
       case 'sym': {
         if (state.fields.dropping) break
         const code = Number.parseInt(wAttr(child, 'char') ?? '', 16)
-        if (Number.isFinite(code)) appendText(pieces, String.fromCodePoint(code), marks)
+        if (!Number.isFinite(code)) break
+        // Wingdings/Symbol write their glyphs as private-use code points that
+        // only exist inside the symbol font. Reading them as text pastes tofu
+        // into the manuscript, so they are dropped and counted instead.
+        if (code >= 0xe000 && code <= 0xf8ff) {
+          state.warnings.count('symbols')
+          break
+        }
+        appendText(pieces, String.fromCodePoint(code), marks)
         break
       }
       case 'footnoteReference': {
@@ -1116,7 +1125,7 @@ function isHeadingNumberRun(state: ImportState, rPr: El | null): boolean {
   const styleId = wVal(kid(rPr, NS.w, 'rStyle'))
   if (!styleId) return false
   if (styleId === HEADING_NUMBER_STYLE) return true
-  return /^aside heading number$/i.test(state.styles.get(styleId)?.name ?? '')
+  return /^aside heading number$/i.test(state.styles.character.get(styleId)?.name ?? '')
 }
 
 function addMath(math: El, pieces: InlinePiece[], state: ImportState, marks: MarkJson[]): void {
@@ -1235,7 +1244,7 @@ function runMarks(state: ImportState, rPr: El | null, base: MarkJson[]): MarkJso
   if (align === 'subscript') marks = withMark(marks, { type: 'sub' })
 
   const styleId = wVal(kid(rPr, NS.w, 'rStyle'))
-  const styleName = styleId ? (state.styles.get(styleId)?.name ?? '') : ''
+  const styleName = styleId ? (state.styles.character.get(styleId)?.name ?? '') : ''
   if (/^(strong|加粗|粗体)$/i.test(styleName) || /^strong$/i.test(styleId ?? '')) {
     marks = withMark(marks, { type: 'strong' })
   }
@@ -1869,7 +1878,11 @@ export function readFootnoteElements(pkg: Package): Map<number, El> {
   if (!root) return map
   for (const note of descendants(root, NS.w, 'footnote')) {
     const id = Number(wAttr(note, 'id') ?? NaN)
-    // -1 and 0 are the separator paragraphs Word requires, not notes.
+    // -1 and 0 are the separator paragraphs Word requires, not notes. A few
+    // writers number them differently and mark them with `w:type` instead, so
+    // the type is the reliable signal: neither separator is author's text.
+    const type = wAttr(note, 'type')
+    if (type === 'separator' || type === 'continuationSeparator' || type === 'continuationNotice') continue
     if (Number.isFinite(id) && id > 0) map.set(id, note)
   }
   return map

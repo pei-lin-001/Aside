@@ -25,6 +25,16 @@ export interface StyleInfo {
 
 export type ParagraphKind = 'title' | 'heading' | 'body' | 'caption' | 'quote' | 'code' | 'equation' | 'bibliography'
 
+/**
+ * `styles.xml` split by `w:type`: the table `w:pStyle` is looked up in, and the
+ * one `w:rStyle` is looked up in. Word keeps them apart, and a document may use
+ * the same id in both.
+ */
+export interface StyleTables {
+  paragraph: Map<string, StyleInfo>
+  character: Map<string, StyleInfo>
+}
+
 export interface ParagraphStyle {
   id: string
   name: string
@@ -45,18 +55,29 @@ function styleIdOf(style: El): string | null {
   return attr(style, NS.w, 'styleId') ?? attr(style, NS.w, 'styleId', '')
 }
 
-export function readStyles(pkg: Package): Map<string, StyleInfo> {
-  const map = new Map<string, StyleInfo>()
+export function readStyles(pkg: Package): StyleTables {
+  const tables: StyleTables = { paragraph: new Map(), character: new Map() }
   const xml = partText(pkg, 'word/styles.xml')
-  if (!xml) return map
+  if (!xml) return tables
   const document = parseXml(xml, 'word/styles.xml')
   for (const style of kids(document.documentElement, NS.w, 'style')) {
     const id = styleIdOf(style)
     if (!id) continue
+    // Paragraph and character styles are two namespaces: Word lets
+    // `Heading1` and `Heading1Char` coexist, and a `w:rStyle` must never be
+    // read as a paragraph style or the other way round. Table and numbering
+    // styles describe neither a paragraph nor a run, so neither table holds
+    // them. A style without `w:type` is a paragraph style, as in Word.
+    const type = attr(style, NS.w, 'type')
+    const table = type === 'character' ? tables.character : type && type !== 'paragraph' ? null : tables.paragraph
+    if (!table) continue
+    // Word keeps the first definition when a document repeats a style id; a
+    // later duplicate is what a repair pass left behind, not a redefinition.
+    if (table.has(id)) continue
     const pPr = kid(style, NS.w, 'pPr')
     const outline = pPr ? wVal(kid(pPr, NS.w, 'outlineLvl')) : null
     const numId = pPr ? wVal(kid(kid(pPr, NS.w, 'numPr'), NS.w, 'numId')) : null
-    map.set(id, {
+    table.set(id, {
       id,
       name: wVal(kid(style, NS.w, 'name')) ?? '',
       outlineLevel: outline === null || outline === '' ? null : Number(outline),
@@ -64,7 +85,7 @@ export function readStyles(pkg: Package): Map<string, StyleInfo> {
       basedOn: wVal(kid(style, NS.w, 'basedOn'))
     })
   }
-  return map
+  return tables
 }
 
 function styleChain(styles: Map<string, StyleInfo>, id: string | null): StyleInfo[] {

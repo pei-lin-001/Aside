@@ -70,6 +70,54 @@ SOFTWARE.
 
 ---
 
+## 测试用例翻译
+
+下列项目的测试用例被翻译成本项目的单元测试：按我们的 schema 和 API 重写，没有复制实现代码。每个测试名带原用例名，文件头注明来源与许可证。
+
+### 3. mwilliamson/mammoth.js
+
+- 仓库：https://github.com/mwilliamson/mammoth.js
+- 许可证：BSD-2-Clause
+- 版权行：`Copyright (c) 2013, Michael Williamson`
+- 原文件：`test/docx/body-reader.tests.js`、`numbering-xml.tests.js`、`styles-reader.tests.js`、`notes-reader.tests.js`
+- 翻译到：`tests/writing/refDocxImport.test.mjs`
+
+许可证全文：
+
+```
+Copyright (c) 2013, Michael Williamson
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### 4. chitwitgit/docx-editor
+
+- 仓库：https://github.com/chitwitgit/docx-editor
+- 许可证：Apache-2.0（http://www.apache.org/licenses/LICENSE-2.0）
+- 原文件：`packages/core/src/docx/paragraphParser.test.ts`；`packages/core/src/layout-engine/` 下的 `paginator.test.ts`、`__tests__/force-page-break-empty.test.ts`、`integration/section-breaks.test.ts`、`integration/table-row-break.test.ts`；`packages/core/src/layout-bridge/__tests__/footnoteLayout.test.ts`
+- 翻译到：`tests/writing/refDocxImport.test.mjs`、`tests/writing/refPagination.test.mjs`
+
+---
+
 ## 一次性汇总的署名段落（可直接粘贴）
 
 App 内置提示词的部分内容逐字引用了下列开源作品：
