@@ -643,7 +643,61 @@ interface Host {
  */
 const SIMILARITY_FLOOR = 0.4
 
+/**
+ * The part of a selection a rewrite may touch.
+ *
+ * The manuscript's title is one node at the top and the document's name. A
+ * rewrite must not replace it with a block of another type, and it must never
+ * make a second one — so a selection that *starts* in the title and runs on into
+ * the body is read as beginning at the first body block: the title stays out of
+ * the rewrite, and the reader can see that it was left out.
+ *
+ * A selection that stays inside the title is not moved: those are the title's own
+ * words, and rewriting them is an inline edit (a suggestion on the text), which
+ * needs no new block at all. A selection wholly in the body is already fine.
+ *
+ * The end of the range never moves; only a start inside the title is pushed
+ * forward, so every word the reader selected in the body is still rewritten.
+ */
+export function rewritableRange(
+  doc: PMNode,
+  range: { from: number; to: number }
+): { from: number; to: number } {
+  const from = Math.min(range.from, range.to)
+  const to = Math.max(range.from, range.to)
+  const first = doc.firstChild
+  if (!first || first.type.name !== 'title') return { from, to }
+  const titleEnd = first.nodeSize
+  // Wholly inside the title, or wholly in the body: nothing moves.
+  if (from >= titleEnd || to <= titleEnd) return { from, to }
+  // It starts in the title and leaves it: begin at the first body block instead.
+  return { from: Math.min(titleEnd + 1, to), to }
+}
+
+/**
+ * A step never inserts a new title.
+ *
+ * `title` is the document's name, and the only place it can stand is the
+ * document's first child; a step that carried one to a block position would be
+ * inserted where ProseMirror cannot fit it. The words and their marks are the
+ * reader's, so they are kept — only the block is body text.
+ */
+function bodyBlock(node: PMNode): PMNode {
+  if (node.type.name !== 'title') return node
+  return node.type.schema.nodes.paragraph.create({ align: node.attrs.align ?? null }, node.content, node.marks)
+}
+
 export function planRewrite(doc: PMNode, range: { from: number; to: number }, replacement: PMNode[]): SuggestionStep[] {
+  // The title is out of every rewrite (see `rewritableRange`), and the steps are
+  // cleaned of titles as well: a plan is what the landing puts into the page, and
+  // a second manuscript title in the middle of it is a document `validate` refuses.
+  return planRanged(doc, rewritableRange(doc, range), replacement).map((step) => ({
+    ...step,
+    insert: step.insert.map(bodyBlock)
+  }))
+}
+
+function planRanged(doc: PMNode, range: { from: number; to: number }, replacement: PMNode[]): SuggestionStep[] {
   const from = Math.min(range.from, range.to)
   const to = Math.max(range.from, range.to)
   if (!replacement.length) return from === to ? [] : [{ from, to, insert: [] }]
@@ -658,7 +712,20 @@ export function planRewrite(doc: PMNode, range: { from: number; to: number }, re
   // Both ends inside one block and the model kept its type: only the selected
   // text changes, so the steps stay inside it and everything around is
   // untouched.
-  if (start && end && sameHost(start, end) && replacement.length === 1 && replacement[0].type === start.node.type) {
+  //
+  // The manuscript title is the exception to "kept its type": a reply is always
+  // written as paragraphs, and the title can only be the document's first child,
+  // so planning a block would either replace the title with a paragraph (the
+  // manuscript loses its name) or put a second title into the body. Its words are
+  // rewritten in place instead — the block stays the title.
+  const inlineRewrite =
+    start &&
+    end &&
+    sameHost(start, end) &&
+    replacement.length === 1 &&
+    (replacement[0].type === start.node.type ||
+      (start.node.type.name === 'title' && replacement[0].isTextblock))
+  if (inlineRewrite) {
     const selected = tokenize(start.node, start.contentStart, from, to)
     const steps = inlineSteps(selected, targetBlock(replacement[0]).tokens, to)
     return steps.sort((a, b) => b.from - a.from || b.to - a.to)

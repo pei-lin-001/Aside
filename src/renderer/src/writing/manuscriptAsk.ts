@@ -23,6 +23,7 @@ import { Node as PMNode } from 'prosemirror-model'
 import { resolveAnchor, type TextAnchor } from '../../../shared/writing/anchor/index.ts'
 import { manuscriptContext } from '../../../shared/writing/context/index.ts'
 import { manuscriptSchema } from '../../../shared/writing/schema/schema.ts'
+import { migrateDocJson } from '../../../shared/writing/schema/json.ts'
 import type { Reference } from '../../../shared/writing/schema/json.ts'
 import type {
   DocRef,
@@ -78,7 +79,7 @@ export function signatureOf(document: ManuscriptDocumentFile): string {
 
 /** The document's own title, or '' when it has none yet. */
 export function titleOfDocument(document: ManuscriptDocumentFile): string {
-  const doc = PMNode.fromJSON(manuscriptSchema, document.doc)
+  const doc = PMNode.fromJSON(manuscriptSchema, migrateDocJson(document.doc))
   let title = ''
   doc.forEach((child) => {
     if (!title && child.type.name === 'title') title = child.textContent.replace(/\s+/g, ' ').trim()
@@ -96,7 +97,7 @@ export function manuscriptForSend(input: ManuscriptSendInput): MessageManuscript
   if (!open || open.doc.kind !== 'manuscript' || !open.manuscript) return undefined
   const folder = open.doc.folder
   const live = open.manuscript
-  const doc = PMNode.fromJSON(manuscriptSchema, live.document.doc)
+  const doc = PMNode.fromJSON(manuscriptSchema, migrateDocJson(live.document.doc))
   const range = quotedRange(doc, input.quotes, folder)
   const previous = lastManuscript(input.session, input.threadId, folder)
   const unchanged = previous?.signature === live.signature

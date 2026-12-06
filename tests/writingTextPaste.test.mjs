@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { Fragment, Slice } from 'prosemirror-model'
+import { history, undo } from 'prosemirror-history'
 import { EditorState, TextSelection } from 'prosemirror-state'
 
 import { manuscriptSchema as schema } from '../src/shared/writing/schema/schema.ts'
@@ -238,6 +239,34 @@ test('粘贴到空行：替换掉这一行，不留空段', () => {
     plain(after).content.map((node) => (node.content ?? []).map((child) => child.text ?? child.type).join('')),
     ['文稿', '甲', '乙']
   )
+})
+
+test('粘贴到文档里唯一的一行空段落：题目加粘进来的两段，一次 ⌘Z 回到粘贴之前', () => {
+  const doc = schema.nodes.doc.create(null, [schema.nodes.title.create(null, schema.text('文稿')), paragraph('')])
+  const before = JSON.stringify(doc.toJSON())
+  const state = EditorState.create({
+    doc,
+    schema,
+    plugins: [history()],
+    selection: TextSelection.create(doc, startOfBlock(doc, 1))
+  })
+  const transaction = pasteTransaction(state, blocks(paragraph('甲'), paragraph('乙')))
+  assert.ok(transaction, 'precondition: a block slice goes through the paste path')
+  const pasted = state.apply(transaction)
+
+  // The empty line the words were pasted into is gone, and the document keeps
+  // its one body block plus what was pasted — no filler paragraph beside them.
+  assert.deepEqual(
+    plain(pasted.doc).content.map((node) => (node.content ?? []).map((child) => child.text ?? child.type).join('')),
+    ['文稿', '甲', '乙']
+  )
+
+  let undone = null
+  undo(pasted, (tr) => {
+    undone = tr
+  })
+  assert.ok(undone, 'precondition: there is something to undo')
+  assert.equal(JSON.stringify(pasted.apply(undone).doc.toJSON()), before, '一次 ⌘Z 回到粘贴之前')
 })
 
 test('粘贴到标题行：段落落在标题下面，标题还在', () => {

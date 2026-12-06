@@ -310,7 +310,12 @@ test('旧文稿没有标题节点：样式菜单里的「文稿标题」把它�
 
     const file = await documentSays(app, '旧文稿', (json) => json.doc.content[0]?.type === 'title')
     assert.equal(file.doc.content[0].content[0].text, '旧稿的题目')
-    assert.equal(file.doc.content.length, 1, '多出来的块：' + JSON.stringify(file.doc.content.slice(1)))
+    // The title turned the only paragraph into the title, so a body block is put
+    // back under it in the same edit — a document is its title plus at least one
+    // block. Nothing else appears: two blocks, the second one empty.
+    assert.equal(file.doc.content.length, 2, '多出来的块：' + JSON.stringify(file.doc.content.slice(1)))
+    assert.equal(file.doc.content[1].type, 'paragraph', '第二块不是正文段')
+    assert.deepEqual(file.doc.content[1].content ?? [], [], '第二块不是空的')
     await page.waitForFunction(
       () => document.querySelector('.manuscript-head-title')?.textContent === '旧稿的题目',
       undefined,

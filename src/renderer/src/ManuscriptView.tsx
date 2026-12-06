@@ -23,6 +23,7 @@ import type {
 } from '../../shared/types'
 import type { ManuscriptRef } from './store/types'
 import type { Reference } from '../../shared/writing/schema/json'
+import { migrateDocJson } from '../../shared/writing/schema/json'
 import { manuscriptSchema } from '../../shared/writing/schema/schema'
 import { sheetStyle } from './writing/pageLayout'
 import { useDismiss } from './dismiss'
@@ -379,7 +380,10 @@ export function ManuscriptView({
     const instance = createWritingEditor({
       mount,
       manuscript: {
-        doc: PMNode.fromJSON(manuscriptSchema, opening.document.doc),
+        // A file written by a build that let a title sit anywhere is repaired
+        // here, before the editor sees it: `record`, `held` and `restored` all
+        // arrive through this one `opening`.
+        doc: PMNode.fromJSON(manuscriptSchema, migrateDocJson(opening.document.doc)),
         references: opening.references
       },
       // A manuscript this build cannot save is opened to be read: showing the

@@ -407,3 +407,28 @@ test('a tab in the text is written as w:tab, never inside w:t', async () => {
     ]
   )
 })
+
+// ---------------------------------------------------------------------------
+// A .docx that holds nothing but its title
+// ---------------------------------------------------------------------------
+
+test('只有标题的 docx：导入成「标题 + 一段空正文」', async () => {
+  // Word saves a document the moment it is named, so a file whose body is one
+  // title paragraph is real. The title is not a block, and a document is its title
+  // plus at least one: the empty line under it is put back on import.
+  const imported = await importBody(paragraph('旧稿的题目', 'Title'))
+  const json = imported.manuscript.doc.toJSON()
+
+  assert.deepEqual(types(json), ['title', 'paragraph'], `块序列是 ${types(json).join(',')}`)
+  assert.equal(textOf(json.content[0]), '旧稿的题目')
+  assert.deepEqual(json.content[1].content ?? [], [], '补的正文段不是空的')
+  assert.doesNotThrow(() => imported.manuscript.doc.check(), '导入的文档装不进 schema')
+})
+
+test('空 docx：导入成一段正文', async () => {
+  const imported = await importBody('<w:p/>')
+  const json = imported.manuscript.doc.toJSON()
+
+  assert.deepEqual(types(json), ['paragraph'], `块序列是 ${types(json).join(',')}`)
+  assert.doesNotThrow(() => imported.manuscript.doc.check(), '导入的文档装不进 schema')
+})

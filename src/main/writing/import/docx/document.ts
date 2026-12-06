@@ -1766,6 +1766,12 @@ export function buildManuscript(body: El, state: ImportState): BuiltDocument {
   }
   const blocks = buildBlocks(entries, state)
   const citations = restoreCitations(blocks, state)
+  // A document needs one block besides its title, and a .docx that holds nothing
+  // but its title is a real file (Word saves one the moment a new document is
+  // named). The title is not a block, so the line under it is put back here —
+  // before either place below spreads the blocks — rather than left for the
+  // schema check in `importDocx` to refuse.
+  if (!blocks.length) blocks.push(emptyParagraph())
   if (state.revisions === 'suggest') {
     const suggestions = countSuggestions([
       ...(title ? [{ type: 'title', content: title }] : []),
@@ -1783,7 +1789,6 @@ export function buildManuscript(body: El, state: ImportState): BuiltDocument {
       state.warnings.note(`${citations.missed} 处引用编号未能对应到参考文献，已保留原文字`)
     }
   }
-  if (!blocks.length) blocks.push(emptyParagraph())
 
   const lang = languageOf([title ?? [], ...blocks])
   const doc: Record<string, unknown> = {

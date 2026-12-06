@@ -551,9 +551,20 @@ export function setTitle(state: EditorState): Transaction | null {
   // there, and a command that acted on a different block than the one the
   // reader is typing in would be a surprise.
   if ($from.depth !== 1 || $from.index(0) !== 0) return null
+  const tr = state.tr
+  // A document needs a block besides its title, and the title is not one. While
+  // `title` was a member of the `block` group, turning the manuscript's only line
+  // into its title was enough; now it would leave `[title]`, which the schema
+  // refuses — and `setBlockType` drops a step that does not fit, so the reader's
+  // click did nothing at all. The empty line under the title is put back in the
+  // same transaction, which is also why one ⌘Z takes the whole change back.
+  if (state.doc.childCount === 1) tr.insert(first.nodeSize, state.schema.nodes.paragraph.create())
   // The first block starts at 0, not at 1: `setBlockType` takes the range
   // around the block, the same way `currentBlock` reports it.
-  return state.tr.setBlockType(0, first.nodeSize, state.schema.nodes.title)
+  tr.setBlockType(0, first.nodeSize, state.schema.nodes.title)
+  // The words did not move, so the caret keeps the offset it had — inside the
+  // title now.
+  return tr.setSelection(TextSelection.create(tr.doc, 1 + $from.parentOffset))
 }
 
 /** The heading at the caret, when the caret is in one. */

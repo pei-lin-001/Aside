@@ -20,7 +20,7 @@
  * refuses to save on any error — an error here would mean every edit after that
  * deletion is lost rather than the paper keeping one visible placeholder.
  */
-import { Node as PMNode, type Schema } from 'prosemirror-model'
+import { Fragment, Node as PMNode, type Schema } from 'prosemirror-model'
 import { manuscriptSchema } from './schema.ts'
 import type { Numbering } from './numbering.ts'
 
@@ -55,6 +55,101 @@ export interface ValidationResult {
   warnings: Problem[]
 }
 
+// ---------------------------------------------------------------------------
+// Reading a document written by an older build
+// ---------------------------------------------------------------------------
+
+/**
+ * A title that is not the document's first child becomes the body paragraph it
+ * was standing in for.
+ *
+ * Nothing is dropped: the words and their marks are kept, and so is the
+ * alignment. An empty title stays an empty paragraph, because the blank line the
+ * author saw is where they meant to type.
+ */
+function titleAsBody(title: PMNode, schema: Schema): PMNode {
+  // Only the alignment is carried over: the indents belong to body copy and the
+  // title never had them. `create` fills every other attribute with its default.
+  return schema.nodes.paragraph.create(
+    { align: title.attrs.align ?? null },
+    title.content,
+    title.marks
+  )
+}
+
+/**
+ * One block, with every title below the document's own first child turned into a
+ * paragraph.
+ *
+ * `keepTitle` is true for exactly one node: the document's first child, when it
+ * is a title. Everything else — a title among the body blocks, a second title
+ * beside the first, a title inside a table cell — is a title the schema no longer
+ * allows there. Blocks are walked through, so a note or a cell carried by an
+ * older file is repaired too.
+ */
+function migrateTitleNodes(block: PMNode, schema: Schema, keepTitle: boolean): PMNode {
+  if (block.type.name === 'title' && !keepTitle) return titleAsBody(block, schema)
+  // An inline node (a note) holds blocks; a textblock holds words. Only the
+  // former can contain a title.
+  if (block.isTextblock || block.isLeaf) return block
+  const children: PMNode[] = []
+  let changed = false
+  block.forEach((child) => {
+    const next = migrateTitleNodes(child, schema, false)
+    if (next !== child) changed = true
+    children.push(next)
+  })
+  return changed ? block.copy(Fragment.fromArray(children)) : block
+}
+
+/**
+ * `doc` with the titles this schema cannot hold written as paragraphs, and a body
+ * block when it has none.
+ *
+ * Kept separate from the JSON below because an undo step, a restore or a draft
+ * held in memory may hand the editor a document node rather than a file.
+ *
+ * A document needs one block besides the title — `doc: 'title? block+'` — and
+ * while `title` counted as a block, "only the title" was a legal document: a
+ * reader could delete the last paragraph of a manuscript that had nothing else,
+ * and those files are on disk. They are repaired here for the same reason the
+ * misplaced titles are: the schema cannot hold them, and an unreadable manuscript
+ * is worse than one blank line the author can type in.
+ */
+export function migrateDocument(doc: PMNode, schema: Schema = doc.type.schema): PMNode {
+  const children: PMNode[] = []
+  let changed = false
+  doc.forEach((child, offset) => {
+    const next = migrateTitleNodes(child, schema, offset === 0)
+    if (next !== child) changed = true
+    children.push(next)
+  })
+  // No body block left: the title is not one, and neither is nothing at all.
+  if (!children.some((child) => child.type.name !== 'title')) {
+    children.push(schema.nodes.paragraph.create())
+    changed = true
+  }
+  return changed ? doc.copy(Fragment.fromArray(children)) : doc
+}
+
+/**
+ * The same repair, on the JSON a manuscript file holds.
+ *
+ * For a while `title` was a member of the `block` group, so ProseMirror picked
+ * it as the default block: Enter at the start of a line and "delete the last
+ * block" both wrote a manuscript title into the middle of the page. Those files
+ * are on readers' disks, and the schema no longer accepts them — `title` is now
+ * named directly by `doc`, and can only be its first child. Reading one has to
+ * keep working, so every title that is not the document's first child is read as
+ * a paragraph: nothing is lost, and the next save writes the repaired document
+ * back.
+ *
+ * The input is not modified; the returned value is new JSON.
+ */
+export function migrateDocJson(doc: unknown, schema: Schema = manuscriptSchema): unknown {
+  return migrateDocument(PMNode.fromJSON(schema, doc), schema).toJSON()
+}
+
 export function parseManuscript(
   file: ManuscriptFile,
   // CSL-JSON on disk is open-ended, so a plain parsed array is accepted and
@@ -65,7 +160,12 @@ export function parseManuscript(
   if (file.schemaVersion !== SCHEMA_VERSION) {
     throw new Error(`unsupported schemaVersion ${String(file.schemaVersion)}; expected ${SCHEMA_VERSION}`)
   }
-  return { doc: PMNode.fromJSON(schema, file.doc), references: references as Reference[] }
+  return {
+    // Migrated here, before anything that reads the document: `validate`, the
+    // exporters and the editor all expect a document this schema can hold.
+    doc: migrateDocument(PMNode.fromJSON(schema, file.doc), schema),
+    references: references as Reference[]
+  }
 }
 
 export function serializeManuscript(manuscript: Manuscript): { document: ManuscriptFile; references: Reference[] } {

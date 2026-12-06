@@ -13,7 +13,7 @@ import { Fragment, Slice } from 'prosemirror-model'
 
 import { formatCitations } from '../../src/shared/writing/citations/index.ts'
 import { CLOSE_MARK, OPEN_MARK } from '../../src/shared/writing/context/index.ts'
-import { parseModelFragment, planRewrite } from '../../src/shared/writing/rewrite/index.ts'
+import { parseModelFragment, planRewrite, rewritableRange } from '../../src/shared/writing/rewrite/index.ts'
 import { parseManuscript } from '../../src/shared/writing/schema/json.ts'
 import { numberDocument } from '../../src/shared/writing/schema/numbering.ts'
 import { manuscriptSchema } from '../../src/shared/writing/schema/schema.ts'
@@ -494,6 +494,14 @@ test('applying a plan equals pasting the answer, for 40 random rewrites', () => 
       from = Math.min(a, b)
       to = Math.max(a, b)
     }
+    // The range a rewrite actually works on: a start inside the title moves to
+    // the first body block, so the title is never rewritten. Both sides below are
+    // given that range, exactly as the page gives it to them.
+    const range = rewritableRange(source, { from, to })
+    if (!usable(source, range.from, range.to)) {
+      skipped += 1
+      continue
+    }
 
     const count = 1 + random(2)
     const markdown = Array.from({ length: count }, () => pick(answers)).join('\n\n')
@@ -502,15 +510,18 @@ test('applying a plan equals pasting the answer, for 40 random rewrites', () => 
 
     let expected
     try {
-      expected = paste(source, from, to, blocks)
+      expected = paste(source, range.from, range.to, blocks)
     } catch {
       skipped += 1
       continue
     }
 
-    const steps = planRewrite(source, { from, to }, blocks)
+    const steps = planRewrite(source, range, blocks)
     const applied = applySteps(steps, source)
-    assert.ok(equals(applied, expected), `case ${i}: ${from}..${to} → ${JSON.stringify(markdown)}`)
+    assert.ok(
+      equals(applied, expected),
+      `case ${i}: ${range.from}..${range.to} → ${JSON.stringify(markdown)}`
+    )
     compared += 1
   }
   assert.ok(compared >= 30, `compared ${compared} rewrites (${skipped} skipped)`)
@@ -518,7 +529,9 @@ test('applying a plan equals pasting the answer, for 40 random rewrites', () => 
 
 test('a plan for a rewrite of the whole manuscript keeps every block in place', () => {
   const { doc, references } = load('zh-proposal')
-  const whole = { from: 0, to: doc.content.size }
+  // The whole page, as a rewrite is allowed to see it: from the first body block
+  // on, because the title is never rewritten.
+  const whole = rewritableRange(doc, { from: 0, to: doc.content.size })
   const written = blocksOf(doc)
     .filter((block) => block.type === 'paragraph')
     .map((block) => block.text)
@@ -526,5 +539,81 @@ test('a plan for a rewrite of the whole manuscript keeps every block in place', 
   const { blocks } = parse(written, { references, doc })
   const steps = planRewrite(doc, whole, blocks)
   assert.ok(steps.length > 0)
-  assert.ok(equals(applySteps(steps, doc), paste(doc, 0, doc.content.size, blocks)))
+  assert.ok(equals(applySteps(steps, doc), paste(doc, whole.from, whole.to, blocks)))
+})
+
+// ---------------------------------------------------------------------------
+// The title takes no part in a rewrite
+// ---------------------------------------------------------------------------
+
+/** Positions of every `title` in the document, in document order. */
+function titlesOf(doc) {
+  const found = []
+  doc.descendants((child, pos) => {
+    if (child.type.name !== 'title') return true
+    found.push(pos)
+    return false
+  })
+  return found
+}
+
+test('rewrite 从标题里开始、跨进正文：标题不参与改写，落地后只有一个 title 且在开头', () => {
+  const { doc, references } = load('zh-proposal')
+  const { blocks } = parse('改写后的这一段文字。', { references, doc })
+  const titleEnd = doc.child(0).nodeSize
+  const title = JSON.stringify(doc.child(0).toJSON())
+
+  // The range a rewrite works on: the start moves to the first body block, the
+  // end stays where the reader put it.
+  assert.deepEqual(
+    rewritableRange(doc, { from: 7, to: 606 }),
+    { from: titleEnd + 1, to: 606 },
+    '起点没有挪到正文第一块'
+  )
+
+  // Planning the reader's own range shrinks it the same way, so every way in
+  // agrees about what is rewritten.
+  const steps = planRewrite(doc, { from: 7, to: 606 }, blocks)
+  assert.ok(steps.length > 0)
+  for (const step of steps) {
+    assert.deepEqual(
+      step.insert.filter((node) => node.type.name === 'title'),
+      [],
+      `a step carries a title: ${step.from}..${step.to}`
+    )
+  }
+
+  const applied = applySteps(steps, doc)
+  assert.deepEqual(titlesOf(applied), [0], 'the only title is not the document’s first node')
+  assert.equal(JSON.stringify(applied.child(0).toJSON()), title, 'the title was rewritten')
+  assert.equal(applied.textContent.includes('改写后的这一段文字'), true, 'the rewrite did not land in the body')
+})
+
+test('rewrite 完全在标题里：走行内 step，标题还是标题', () => {
+  const { doc, references } = load('zh-proposal')
+  const { blocks } = parse('一个新的题目', { references, doc })
+
+  const steps = planRewrite(doc, { from: 2, to: 6 }, blocks)
+  assert.ok(steps.length > 0, 'nothing was planned')
+  for (const step of steps) {
+    assert.equal(
+      step.insert.every((node) => node.isInline),
+      true,
+      `a block in an inline rewrite: ${step.insert.map((node) => node.type.name).join(',')}`
+    )
+  }
+
+  const applied = applySteps(steps, doc)
+  assert.deepEqual(titlesOf(applied), [0], 'a second title appeared, or the title moved')
+  assert.equal(applied.child(0).type.name, 'title', 'the title was replaced by another block')
+  assert.equal(applied.childCount, doc.childCount, 'a block was added or lost')
+  // Every body block is byte-identical: only the title's words changed.
+  for (let index = 1; index < doc.childCount; index += 1) {
+    assert.equal(
+      JSON.stringify(applied.child(index).toJSON()),
+      JSON.stringify(doc.child(index).toJSON()),
+      `block ${index} changed`
+    )
+  }
+  assert.equal(applied.child(0).textContent.includes('一个新的题目'), true, 'the rewritten words did not land in the title')
 })

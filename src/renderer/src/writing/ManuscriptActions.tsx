@@ -19,6 +19,7 @@ import { manuscriptContext } from '../../../shared/writing/context/index'
 import {
   parseModelFragment,
   planRewrite,
+  rewritableRange,
   type SuggestionStep
 } from '../../../shared/writing/rewrite/index'
 import { describeError } from '../../../shared/errors'
@@ -402,11 +403,19 @@ export function ManuscriptActions({
       return
     }
     const requestId = `rewrite:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-    const at = chipAt(editor.boxOf(found.from, found.to), 'above')
+    // The title is not part of a rewrite: a selection that starts inside it is
+    // read as beginning at the first body block, so the model is shown the body
+    // only and the reader sees the title left out of the selection.
+    const range = rewritableRange(held.doc, { from: found.from, to: found.to })
+    const shrunk = range.from !== found.from || range.to !== found.to
+    if (shrunk) editor.seek(range.from, range.to)
+    const at = chipAt(editor.boxOf(range.from, range.to), 'above')
     remember({
       requestId,
-      anchor: chosen.anchor,
-      text: chosen.text,
+      anchor: shrunk ? createAnchor(held.doc, range.from, range.to) : chosen.anchor,
+      // The passage the request is about: the text the reader's chip and a 重试
+      // speak of has to be the text the model was shown.
+      text: shrunk ? held.doc.textBetween(range.from, range.to, '\n') : chosen.text,
       instruction: chosen.instruction,
       phase: 'running',
       message: '改写中',
@@ -418,7 +427,7 @@ export function ManuscriptActions({
     try {
       // The chapter around the passage travels with it: a sentence rewritten
       // without its neighbours cannot know what 「这个方法」 refers to.
-      const context = manuscriptContext(held.doc, held.references, { from: found.from, to: found.to })
+      const context = manuscriptContext(held.doc, held.references, range)
       reply = await window.api.writing.rewrite({
         requestId,
         provider,

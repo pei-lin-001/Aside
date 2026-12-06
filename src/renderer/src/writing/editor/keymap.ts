@@ -401,6 +401,69 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
     return true
   }
 
+  /**
+   * Enter at the very start of a heading or a paragraph opens a line above it;
+   * the block itself does not move.
+   *
+   * The stock split answers this position twice over, and both times by asking
+   * for a *default* block: the empty half left of the caret is retyped to it, and
+   * the half that keeps the words is retyped to what this keymap gave the split
+   * node (`paragraph`). So a paragraph lost its alignment and its indents, and a
+   * heading lost what it was — id, level, `numbered` — and became body text: a
+   * section the numbering stops counting, and one every `cross_ref` to it prints
+   * `??` for.
+   *
+   * Word's rule keeps the words where the author put them: the block stays
+   * exactly as it is (type, attrs, id) and an empty block opens above it, in the
+   * same parent and of the type that parent puts at that position — body text at
+   * the top level and in a cell, a quote or a note. Never a heading (an empty
+   * numbered heading would push every number after it down) and never a title
+   * (the document's name, and only ever its first child). The caret stays at the
+   * block's own start.
+   *
+   * A list item keeps the list's own rule: Enter at the start of its line opens a
+   * sibling item above, which is Word's behaviour too and what `splitListItem`
+   * already does.
+   *
+   * A selection that begins the block deletes first; where the caret lands after
+   * that decides, so a selection whose deletion merged the block elsewhere takes
+   * the ordinary route.
+   */
+  function splitBeforeBlock(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+    // A node selection (a marked figure, a gap beside one) is not a caret in a
+    // line: splitting is not the key's meaning there.
+    if (!(state.selection instanceof TextSelection)) return false
+    const tr = state.selection.empty ? null : state.tr.deleteSelection()
+    const { $from } = (tr ?? state.tr).selection
+    const block = $from.parent
+    if (!block.isTextblock) return false
+    // The title line has its own answer, earlier in this chain; an empty block is
+    // the ordinary "make a new line" case, and `splitBlock` does it right.
+    if (block.type !== schema.nodes.heading && block.type !== schema.nodes.paragraph) return false
+    if ($from.parentOffset !== 0 || block.content.size === 0) return false
+    // A list item's Enter belongs to the list (see above).
+    for (let depth = $from.depth - 1; depth > 0; depth -= 1) {
+      if ($from.node(depth).type === listItem) return false
+    }
+    const parent = $from.depth - 1
+    const holder = $from.node(parent)
+    const index = $from.index(parent)
+    // The block ProseMirror itself would put here: the parent's default textblock
+    // *at this index*, which is what `splitBlock` asks for as well.
+    const type = holder.contentMatchAt($from.indexAfter(parent)).defaultType
+    // A parent that cannot hold that block (a bare picture, a table row) is not
+    // this key's business; the rest of the chain answers for it.
+    if (!type || !type.isTextblock || !holder.canReplaceWith(index, index, type)) return false
+    if (!dispatch) return true
+    const at = $from.before($from.depth)
+    const next = tr ?? state.tr
+    const size = type.create().nodeSize
+    next.insert(at, type.create())
+    next.setSelection(TextSelection.create(next.doc, at + size + 1))
+    dispatch(next.scrollIntoView())
+    return true
+  }
+
   return keymap({
     // --- suggestions take priority over the normal editing keys -----------
     Backspace: (state, dispatch, view) => {
@@ -515,13 +578,17 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
         return true
       },
       splitListItem(listItem),
+      // …and at the start of a heading or paragraph anywhere a paragraph can
+      // stand, a line opens above it with the block untouched (see
+      // `splitBeforeBlock`). List items keep `splitListItem`'s rule.
+      splitBeforeBlock,
       createParagraphNear,
       liftEmptyBlock,
-      // The document's default block is the title — `title` sits in the
-      // `block` group and is the first textblock the content match offers — so
-      // the stock split turns the block after a heading (or after the last
-      // paragraph) into an h1. The manuscript's title is one node at the top;
-      // everything Enter can make below it is body text.
+      // The document's default block is `paragraph` — the `block` group starts
+      // with it, which is what keeps a split from making a heading — but the
+      // block that keeps the words is still retyped to what this keymap names,
+      // and only a heading or a paragraph may become body text. The manuscript's
+      // title is not in the group at all, so it can never be what Enter makes.
       splitBlockAs((block) =>
         block.type.name === 'heading' || block.type.name === 'paragraph'
           ? { type: schema.nodes.paragraph }

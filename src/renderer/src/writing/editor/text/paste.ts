@@ -321,12 +321,17 @@ export function ownCopy(html: string): boolean {
 }
 
 /**
- * The position to put blocks at, given a position inside (or beside) a line.
+ * Where to put blocks given a position inside (or beside) a line: the range to
+ * replace (`at`–`to`, empty for a plain insertion) and nothing else.
  *
  * Three shapes, three answers:
  *
- * - An empty paragraph is replaced, so a paste into a fresh line does not leave
- *   an empty line above the words (this is where every paste starts).
+ * - An empty paragraph is *replaced by* the blocks, so a paste into a fresh line
+ *   does not leave an empty line above the words (this is where every paste
+ *   starts). It has to be one `replaceWith` rather than a delete followed by an
+ *   insert: a document keeps at least one body block, so deleting the line first
+ *   made ProseMirror fill the hole with a fresh empty paragraph, and the words
+ *   landed beside it.
  * - The title line is stepped over: a manuscript has one title, and splitting it
  *   would make two.
  * - The start and the end of a line put the blocks beside it rather than inside
@@ -334,22 +339,24 @@ export function ownCopy(html: string): boolean {
  *   under the words.
  * - Anywhere else the line is split at the caret, which is what Word does.
  */
-function blockPosition(tr: Transform, pos: number): number {
+function blockPosition(tr: Transform, pos: number): { at: number; to: number } {
   const $pos = tr.doc.resolve(pos)
-  if (!$pos.parent.inlineContent) return pos
+  if (!$pos.parent.inlineContent) return { at: pos, to: pos }
   const paragraph = tr.doc.type.schema.nodes.paragraph
   if ($pos.parent.type === paragraph && $pos.parent.content.size === 0) {
-    tr.delete($pos.before(), $pos.after())
-    return $pos.before()
+    return { at: $pos.before(), to: $pos.after() }
   }
-  if ($pos.parent.type.name === 'title') return $pos.after($pos.depth)
-  if ($pos.parentOffset === 0) return $pos.before($pos.depth)
-  if ($pos.parentOffset === $pos.parent.content.size) return $pos.after($pos.depth)
+  if ($pos.parent.type.name === 'title') return { at: $pos.after($pos.depth), to: $pos.after($pos.depth) }
+  if ($pos.parentOffset === 0) return { at: $pos.before($pos.depth), to: $pos.before($pos.depth) }
+  if ($pos.parentOffset === $pos.parent.content.size) {
+    return { at: $pos.after($pos.depth), to: $pos.after($pos.depth) }
+  }
   tr.split(pos)
   // `split` leaves `pos` at the end of the line's first half; the boundary
   // between the halves is the end of that block.
   const $split = tr.doc.resolve(pos)
-  return $split.parent.inlineContent ? $split.after($split.depth) : pos
+  const at = $split.parent.inlineContent ? $split.after($split.depth) : pos
+  return { at, to: at }
 }
 
 /**
@@ -359,8 +366,8 @@ function blockPosition(tr: Transform, pos: number): number {
  * should not disagree about where a paragraph starts.
  */
 function insertBlockSlice(tr: Transform, pos: number, slice: Slice): number {
-  const at = blockPosition(tr, pos)
-  tr.replaceWith(at, at, withIds(slice.content, idsIn(tr.doc)))
+  const { at, to } = blockPosition(tr, pos)
+  tr.replaceWith(at, to, withIds(slice.content, idsIn(tr.doc)))
   return at + slice.content.size
 }
 

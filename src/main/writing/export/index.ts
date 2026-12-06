@@ -13,6 +13,7 @@ import { mkdir, open, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { Node as PMNode } from 'prosemirror-model'
 import { manuscriptSchema } from '../../../shared/writing/schema/schema.ts'
+import { migrateDocJson } from '../../../shared/writing/schema/json.ts'
 import type { Reference } from '../../../shared/writing/schema/json.ts'
 import type { ExportFormat, ExportOutput } from './types.ts'
 import { exportDocx } from './word/index.ts'
@@ -141,8 +142,11 @@ export async function runExport(request: ExportRequest): Promise<ExportResult> {
   const folder = dirname(target)
   const baseName = request.baseName.trim() || baseNameOf(target)
   // The document crosses IPC as JSON; decoding it here is what makes an
-  // export of unsaved text possible without a second save.
-  const doc = request.doc instanceof PMNode ? request.doc : PMNode.fromJSON(manuscriptSchema, request.doc)
+  // export of unsaved text possible without a second save. A file an older build
+  // wrote is repaired on the way in, exactly as `parseManuscript` does it.
+  const doc = request.doc instanceof PMNode
+    ? request.doc
+    : PMNode.fromJSON(manuscriptSchema, migrateDocJson(request.doc))
   const output = await exporterFor(request.format)({
     doc,
     references: request.references,

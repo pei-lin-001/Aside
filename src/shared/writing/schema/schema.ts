@@ -155,6 +155,14 @@ const nodes: Record<string, NodeSpec> = {
    * Root. `lang` picks the default font pair; `headingNumbering` switches the
    * "1.1.1" prefix on headings, which is what Chinese proposals expect and
    * English papers usually turn off.
+   *
+   * The title is named here instead of being a member of the `block` group, and
+   * that is deliberate. ProseMirror answers "which block belongs at this
+   * position?" with the first textblock of the content match (`defaultBlockAt`,
+   * `fillBefore`), and a group the title belongs to is that answer everywhere:
+   * Enter at the start of a line, or deleting the last block, made a second
+   * manuscript title in the middle of the page. For the same reason the `block`
+   * group must *start* with `paragraph` — see it, below.
    */
   doc: {
     content: 'title? block+',
@@ -166,10 +174,13 @@ const nodes: Record<string, NodeSpec> = {
 
   text: { group: 'inline' },
 
-  /** The document title. Not numbered, not a section. */
+  /**
+   * The document title. Not numbered, not a section, and not part of the `block`
+   * group: `doc` names it directly, so the only place it can appear is the
+   * document's first child — which is the only place a manuscript name belongs.
+   */
   title: {
     content: 'inline*',
-    group: 'block',
     defining: true,
     attrs: { align: { default: null } },
     parseDOM: [
@@ -183,6 +194,24 @@ const nodes: Record<string, NodeSpec> = {
       { class: 'manuscript-title', ...styleAttr(textBlockStyle(node.attrs)) },
       0
     ]
+  },
+
+  /**
+   * A body paragraph. Alignment and indents are the three decisions a style
+   * cannot make for the reader; null means "follow the export layout" (Chinese
+   * body copy is justified, 2-character first-line indent).
+   *
+   * Declared before `heading` on purpose: the first textblock of the `block`
+   * group is what ProseMirror makes where a position has no type of its own
+   * (Enter at the start of a line, the line left after the last block is
+   * deleted), and that has to be body text, never a section heading.
+   */
+  paragraph: {
+    content: 'inline*',
+    group: 'block',
+    attrs: textBlockAttrs,
+    parseDOM: [{ tag: 'p', getAttrs: (dom) => readTextBlockAttrs(dom as HTMLElement) }],
+    toDOM: (node): DOMOutputSpec => ['p', styleAttr(textBlockStyle(node.attrs)), 0]
   },
 
   /**
@@ -218,19 +247,6 @@ const nodes: Record<string, NodeSpec> = {
       },
       0
     ]
-  },
-
-  /**
-   * A body paragraph. Alignment and indents are the three decisions a style
-   * cannot make for the reader; null means "follow the export layout" (Chinese
-   * body copy is justified with a 2-character first-line indent).
-   */
-  paragraph: {
-    content: 'inline*',
-    group: 'block',
-    attrs: textBlockAttrs,
-    parseDOM: [{ tag: 'p', getAttrs: (dom) => readTextBlockAttrs(dom as HTMLElement) }],
-    toDOM: (node): DOMOutputSpec => ['p', styleAttr(textBlockStyle(node.attrs)), 0]
   },
 
   blockquote: {

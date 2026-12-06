@@ -181,3 +181,31 @@ test('nothing is pending after accepting everything', () => {
   const accepted = landed.state.apply(resolveSuggestions(landed.state, ids, 'accept'))
   assert.equal(pendingSuggestions(accepted.doc).length, 0)
 })
+
+test('改写跨出标题时，落地后整篇只有第一个节点是 title', () => {
+  const doc = document()
+  const title = doc.child(0)
+  const from = positionIn(doc, 0, 1)
+  const to = positionIn(doc, 3, 4)
+
+  const landed = land(stateAt(doc, from, to), REPLY, from, to)
+  const next = landed.state.doc
+
+  // The title took no part: it is still the manuscript's name, still the first
+  // node, and there is no second one anywhere in the page.
+  const titles = []
+  next.descendants((child, pos) => {
+    if (child.type.name !== 'title') return true
+    titles.push(pos)
+    return false
+  })
+  assert.deepEqual(titles, [0], `the page holds titles at ${JSON.stringify(titles)}`)
+  assert.equal(next.child(0).textContent, title.textContent, 'the title was rewritten')
+  assert.equal(next.child(0).type.name, 'title')
+  assert.equal(next.child(0).toJSON().attrs.align, title.toJSON().attrs.align, 'the title’s alignment changed')
+
+  // And the rewrite itself did land, in the body. Block suggestions keep the old
+  // blocks and put the new ones after them, so the page grows by design.
+  assert.ok(landed.count > 0, 'nothing landed')
+  assert.ok(pendingSuggestions(next).length > 0, 'no suggestion was written')
+})
