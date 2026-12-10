@@ -88,7 +88,9 @@ export function Row({
       // A tracked row leaves on the layout spring so the row collapsing and the
       // rows beside it moving are one gesture, with no gap between the two.
       transition={tracked ? LAYOUT_SPRING : { duration: MOTION.panelOut, ease: EASE_IN }}
-      layout={tracked}
+      // Position only: a row whose width changes (the rail being dragged wider)
+      // must reflow, not be scaled — a size layout animation stretches the text.
+      layout={tracked ? 'position' : false}
       onClick={onClick}
     >
       {children}

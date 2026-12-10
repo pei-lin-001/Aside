@@ -303,3 +303,42 @@ test('截图：200、400 与悬停手柄', async (t) => {
   await page.screenshot({ path: `${SHOTS}/rail-grip-hover.png` })
   console.log(`shots: ${SHOTS}/rail-200.png, rail-400.png, rail-grip-hover.png`)
 })
+
+test('改宽度时左栏里的行只重排，不被缩放拉伸', async (t) => {
+  const { page } = await boot(t, 'rail-resize-stretch')
+  // Any element in the rail drawn with a scale: Motion's size layout animation
+  // does this to a row whose width changed, and the text inside it stretches.
+  const scaled = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.rail *')]
+        .map((node) => getComputedStyle(node).transform)
+        .filter((value) => {
+          if (!value || value === 'none') return false
+          const m = value.match(/matrix\(([^)]+)\)/)
+          if (!m) return true
+          const [a, b, c, d] = m[1].split(',').map(Number)
+          return Math.abs(a - 1) > 0.001 || Math.abs(d - 1) > 0.001 || Math.abs(b) > 0.001 || Math.abs(c) > 0.001
+        })
+    )
+  const seen = []
+  const box = await page.locator('.rail-grip').boundingBox()
+  const y = box.y + Math.min(box.height / 2, 300)
+  await page.mouse.move(box.x + box.width / 2, y)
+  await page.mouse.down()
+  for (const x of [240, 280, 330, 380]) {
+    await page.mouse.move(x, y)
+    for (let i = 0; i < 4; i++) {
+      seen.push(...(await scaled()))
+      await page.waitForTimeout(30)
+    }
+  }
+  await page.mouse.up()
+  // The animated restore changes the width too.
+  await page.mouse.dblclick(box.x + box.width / 2 + 160, y)
+  const started = Date.now()
+  while (Date.now() - started < 600) {
+    seen.push(...(await scaled()))
+    await page.waitForTimeout(20)
+  }
+  assert.deepEqual(seen, [], 'no element in the rail is scaled while its width changes')
+})
