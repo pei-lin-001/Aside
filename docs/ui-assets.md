@@ -68,6 +68,9 @@
 | 图标互换 | `src/renderer/src/SwapIcon.tsx` | 复制→对勾、发送→停止这类原地换字形：两个图标同框，只换不透明度，按钮尺寸和热区不动 |
 | 对话行尾槽 | `styles.css` 的 `.rail-slot` / `.rail-slot-mark` / `.rail-slot-item` | 更多、转圈、图钉同一格：槽宽固定，换的是不透明度（`--motion-instant` / `--ease-out`）。生成结束是转圈与图钉的交叉淡化，悬停进出从当前值反向，行高和标题省略点都不动。项目标题行用同一规则：`.rail-project-slot` 固定放下转圈、「+」和「更多」，项目名不让位 |
 | 选择后的浮层 | `src/renderer/src/PickChip.tsx` | 选区旁的「分支 / 存入笔记 / 引用」：外层定位不动，内层 `pop` 变体从选区长出、缩回选区 |
+| 空对话的句子（`EmptyLine.tsx` + `emptyLines.ts`） | 输入框外框上方 20px、内缩 4px 的一行：每字 70–130ms（`，。？！、` 后多停 200ms），停 3800ms（光标 1.06s steps(1) 闪），回删每字 34ms，空 420ms 后换下一句；随机起句、顺序轮换。纯时间线在 `emptyLines.ts`（`tests/emptyLines.test.mjs`），组件只管一个计时器；`document.hidden` 时停表，卸载/切对话清掉。输入框里打字不暂停也不重置。减少动态效果：整句淡入 400ms、停 5s、淡出 300ms，无光标 |
+| 空对话句子的退场（幽灵） | `styles.css` 的 `.empty-line.is-leaving` | 发出第一条消息时留在原位，160ms 内淡出并上移 8px（`--ease-in`），全程 `pointer-events: none`；calm 下只剩淡出 |
+| 首条问题的飞行（`sendFlight.ts` + `Message.tsx`） | 一次性记录（threadId、textarea 的 rect、时刻，1s 未取即作废），首条用户消息挂载时消费：`.ask-text` 从字的位置飞到自己位置，气泡底色由透明淡入，320ms，`--ease-spring-layout` 的曲线（`linearEasing(SPRING.layout)`）；飞行期间气泡 `pointer-events: none`，不让它吞掉穿过页面的一次按压。calm 下 160ms 淡入 |
 | 动效库 | `motion` 14.14，MIT | 用于退场和布局动画 |
 | 统一性测试 | `tests/motionTokens.test.mjs`、`tests/motion.test.mjs`、`tests/pop.test.mjs` | 写死时长或曲线就失败；例外写在测试里，并注明原因 |
 | 截图工具 | `e2e/motionShots.mjs`、`e2e/motionOverlayShots.mjs`、`e2e/motionAreaShots.mjs` | 分别对应基础层、浮层、左栏/笔记/设置：截入场中途、终态、退场中途，以及开启「减少动态效果」时的同一组帧 |

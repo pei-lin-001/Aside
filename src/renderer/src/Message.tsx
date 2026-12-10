@@ -10,7 +10,8 @@ import { Icon } from './icons/Icon'
 import { InlineText } from './inlineRender'
 import { messagePieces } from './inlineText'
 import { renderMath } from './mathRender'
-import { MOTION, SPRING, linearEasing, prefersReducedMotion } from './motion.ts'
+import { EASE, MOTION, SPRING, linearEasing, prefersReducedMotion } from './motion.ts'
+import { takeSendFlight } from './sendFlight'
 import { PickChip } from './PickChip'
 import { useHeld, useSwap } from './pop'
 import { ErrorBlock } from './ErrorNote'
@@ -861,6 +862,46 @@ export const Message = memo(function Message({
   // The question this answer answered: the label a note keeps for the link.
   const question = useChat((s) => (s.session ? questionBefore(s.session, node.id) : ''))
   const article = useRef<HTMLElement>(null)
+
+  // The first question of an empty conversation is set down, not just printed:
+  // the composer left a record of where its words stood, and this message is
+  // the one that claims it. Every other message — and every question after the
+  // first — finds nothing to claim, which is what keeps the move a one-off.
+  useLayoutEffect(() => {
+    if (!isUser) return
+    const record = takeSendFlight(threadId)
+    const bubble = article.current?.querySelector<HTMLElement>('.ask-text')
+    if (!record || !bubble) return
+    const last = bubble.getBoundingClientRect()
+    const calm = prefersReducedMotion()
+    const frames: Keyframe[] = calm
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : [
+          {
+            transform: `translate(${record.rect.left - last.left}px, ${record.rect.top - last.top}px)`,
+            // The bubble itself is what travels: its tint arrives with it, so
+            // a bare question is not a coloured block sliding across the page.
+            backgroundColor: 'rgba(0, 0, 0, 0)'
+          },
+          { transform: 'none', backgroundColor: getComputedStyle(bubble).backgroundColor }
+        ]
+    const flight = bubble.animate(frames, {
+      duration: calm ? MOTION.content * 1000 : 320,
+      easing: calm
+        ? EASE.out
+        : linearEasing(SPRING.layout.visualDuration, SPRING.layout.bounce)
+    })
+    // On its way the bubble crosses the thread: it must not be the thing a
+    // press or a drag lands on while it is there, or a reader aiming at the
+    // page under it would start selecting the question.
+    bubble.style.pointerEvents = 'none'
+    const release = () => {
+      bubble.style.pointerEvents = ''
+    }
+    // A cancelled flight (the message went away) also gives the pointer back.
+    void flight.finished.then(release, release)
+    // The record is a one-shot; nothing keeps it alive after this message.
+  }, [])
   const [picked, setPicked] = useState<PickedPassage | null>(null)
   // The row leaves through its exit, so the place it was shown at is held for
   // one departure after the selection that put it there is gone.

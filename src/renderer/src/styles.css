@@ -3357,6 +3357,65 @@ button.branch-doc:hover {
 
 
 
+/* The sentence above an empty composer. It hangs from the box's top edge in
+   absolute space, so the box — the thing the reader is aiming at — never moves
+   when the line changes width. Absolute offsets are measured from the box's
+   padding box, which its 1px border shrinks: 3px/20px land where the design
+   says — 4px in from the frame the reader sees, 20px above its top edge. */
+.empty-line {
+  position: absolute;
+  left: 3px;
+  right: 1px;
+  bottom: calc(100% + 20px);
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: var(--read);
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  text-align: left;
+  /* Decoration: never a target, never selected, never a reason to wait. */
+  pointer-events: none;
+  user-select: none;
+  /* The ghost exit. Calm keeps only the opacity half: the global reduced-motion
+     rule narrows transition-property to colours and opacity. */
+  transition: opacity var(--motion-content) var(--ease-in),
+    transform var(--motion-content) var(--ease-in);
+}
+
+.empty-line.is-leaving {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.empty-line-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.02em;
+  margin-left: 3px;
+  vertical-align: -0.14em;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.empty-line-caret.is-blink {
+  animation: empty-line-blink var(--motion-blink) steps(1) infinite;
+}
+
+@keyframes empty-line-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* An empty conversation has no thread to fade out above the composer, so the
+   scroll edge belongs to a conversation that has something in it. */
+.composer-page.is-empty::before {
+  display: none;
+}
+
 .composer-margin {
   position: relative;
   /* Identical to the page composer in every number the eye can compare: the
@@ -3383,6 +3442,9 @@ button.branch-doc:hover {
    and no frame at all. On focus only the shadow deepens — a coloured border
    cut the page, and a ring on top of the border drew a second box. */
 .composer-box {
+  /* The empty conversation's line hangs from this box's own edges, so a quote
+     row or a tray that grows the box carries the line up with it. */
+  position: relative;
   max-width: var(--col);
   margin-inline: auto;
   padding: 11px 13px 9px;

@@ -33,6 +33,8 @@ import {
   writeDraft
 } from './composerDraft'
 import { AnimatePresence } from 'motion/react'
+import { EmptyLine } from './EmptyLine'
+import { beginSendFlight } from './sendFlight'
 import { Icon } from './icons/Icon'
 import { Row } from './Row'
 import { PresenceList } from './PresenceList'
@@ -275,6 +277,13 @@ export function Composer({
     const draftAttachments = attachments
     const draftQuotes = [...quotes]
     const owner = ownerRef.current
+    // The page is about to replace this box with the thread: remember where the
+    // words were, so the question can be seen leaving them for its own bubble.
+    // Only the first question of an empty conversation flies; every later one
+    // is already a page apart from where it was typed.
+    if (empty && draft.trim() && area.current) {
+      beginSendFlight(threadId, area.current.getBoundingClientRect())
+    }
     setText('')
     clearDraft(owner)
     clearQuotes(owner)
@@ -315,6 +324,12 @@ export function Composer({
           onFiles(Array.from(event.dataTransfer.files))
         }}
       >
+        {/* A sentence above the box while there is nothing on the page yet.
+            It is the box's own decoration: the reader's typing neither pauses
+            nor restarts it, and it leaves only when the conversation does.
+            Keyed by the composer: another conversation is another line, with
+            its own random start and no timer left running from this one. */}
+        <EmptyLine key={composerKey} active={empty} />
         {/* A passage added is a row added: it opens its height and pushes the
             words down; removing it gives that height back. */}
         <AnimatePresence initial={false}>
