@@ -188,9 +188,12 @@
   --head-fade: 24px;
   /* The rail's width, so the file popover can sit just beside it. */
   --rail-w: 220px;
-  /* The unfold button in the page corner, and the room the folded head keeps
-     for it when the title would otherwise run under it. */
-  --rail-unfold-left: clamp(20px, 5vw, 52px);
+  /* Where the title band may start drawing: after the traffic lights on macOS
+     (main.tsx sets it from src/shared/windowChrome.ts), the window edge elsewhere. */
+  --lights-end: 0px;
+  /* The unfold button in the band, right after the traffic lights, and the room
+     the folded head keeps for it when the title would otherwise run under it. */
+  --rail-unfold-left: max(clamp(20px, 5vw, 52px), var(--lights-end));
   --rail-unfold-clear: calc(var(--rail-unfold-left) + var(--ctl) + 12px);
 
   /* Type has three roles. --ui is the interface and never changes; --read is the

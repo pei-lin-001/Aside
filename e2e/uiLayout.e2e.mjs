@@ -327,3 +327,143 @@ test('narrow: a branch folds the rail, and only the rail', { timeout: 120_000 },
   await frames(page, 6)
   assert.equal(await page.locator('.shell.rail-folded').count(), 1, '读者收起的左栏不应被自动展开')
 })
+
+/**
+ * The window's own chrome is not in the page, so no screenshot of the page
+ * shows it and no layout rule here measured against it: the unfold button sat
+ * under the zoom button for weeks. The traffic lights are read from the live
+ * window; the row is three 14px buttons 6px apart. And every control the page
+ * shows must be the thing a click at its centre lands on — anything stacked
+ * over another control fails here, whatever the state.
+ */
+const LIGHTS_ROW = { width: 54, height: 16 }
+
+async function lightsRect(app) {
+  const at = await app.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].getWindowButtonPosition?.() ?? null
+  )
+  if (!at || process.platform !== 'darwin') return null
+  return { left: at.x, top: at.y, right: at.x + LIGHTS_ROW.width, bottom: at.y + LIGHTS_ROW.height }
+}
+
+/** Visible controls: what a reader can press, and where a press there lands. */
+const controls = (page) =>
+  page.$$eval(
+    'button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="tab"], [tabindex]:not([tabindex="-1"])',
+    (nodes) =>
+      nodes
+        .map((node) => {
+          const r = node.getBoundingClientRect()
+          if (r.width < 2 || r.height < 2) return null
+          if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return null
+          for (let el = node; el; el = el.parentElement) {
+            const style = getComputedStyle(el)
+            if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return null
+            if (el === node && style.pointerEvents === 'none') return null
+          }
+          // Clipped by a scroller (a list scrolled under a band) is not on screen.
+          const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1)
+          const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)
+          const hit = document.elementFromPoint(x, y)
+          const name =
+            node.getAttribute('aria-label') ||
+            node.textContent?.trim().slice(0, 20) ||
+            node.className?.toString().split(' ')[0] ||
+            node.tagName
+          return {
+            name,
+            box: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+            reachable: !!hit && (node.contains(hit) || hit.contains(node)),
+            under: hit && !node.contains(hit) ? hit.className?.toString().split(' ')[0] || hit.tagName : null,
+            // A control under a band's fade or a scroller edge is covered by
+            // design; only one that is covered by another control is a fault.
+            coveredByControl:
+              !!hit &&
+              !node.contains(hit) &&
+              !hit.contains(node) &&
+              !!hit.closest('button, a[href], input, select, textarea, [role="button"], [role="tab"]')
+          }
+        })
+        .filter(Boolean)
+  )
+
+/**
+ * Waits until nothing on the page moves: the rail's fold is a slide, and a
+ * measurement taken while it runs sees a layout no reader rests on.
+ */
+async function settle(page) {
+  const shot = () =>
+    page.$$eval('.rail, .page, .page-head, button', (nodes) =>
+      nodes
+        .map((node) => {
+          const r = node.getBoundingClientRect()
+          return `${r.left.toFixed(1)},${r.top.toFixed(1)},${r.width.toFixed(1)},${getComputedStyle(node).opacity}`
+        })
+        .join('|')
+    )
+  // Wall-clock samples: an unshown window's frames are not a clock to trust.
+  let last = await shot()
+  for (let i = 0; i < 30; i += 1) {
+    await page.waitForTimeout(120)
+    const now = await shot()
+    if (now === last) return
+    last = now
+  }
+  throw new Error('页面 3.6 秒内一直在动')
+}
+
+async function assertChromeClear(app, where) {
+  const page = app.page
+  await settle(page)
+  const lights = await lightsRect(app)
+  const found = await controls(page)
+  assert.ok(found.length > 0, `${where}：一个控件都没量到`)
+  if (lights) {
+    const under = found.filter((c) => overlaps(c.box, lights))
+    assert.deepEqual(
+      under.map((c) => c.name),
+      [],
+      `${where}：红绿灯下面压着控件`
+    )
+  }
+  const stacked = found.filter((c) => c.coveredByControl)
+  assert.deepEqual(
+    stacked.map((c) => `${c.name} ← ${c.under}`),
+    [],
+    `${where}：控件被另一个控件盖住`
+  )
+}
+
+test('chrome: nothing under the traffic lights, no control covers another', { timeout: 180_000 }, async (t) => {
+  const { app, page } = await boot(t, { label: 'uia-chrome' })
+  // Sessions are switched from the rail, so each one is measured open, then
+  // folded, then the rail comes back for the next.
+  const fold = async (folded) => {
+    const isFolded = (await page.locator('.shell.rail-folded').count()) > 0
+    if (isFolded === folded) return
+    await page.locator(folded ? '.rail-fold' : '.rail-unfold').first().click()
+    await frames(page, 8)
+  }
+  for (const size of [[900, 600], NARROW, WIDE]) {
+    await resize(app, size)
+    for (const [id, label] of [['conv-long', '长对话'], ['conv-empty', '空对话']]) {
+      await fold(false)
+      await switchTo(page, id)
+      await assertChromeClear(app, `${size[0]}×${size[1]} ${label} 左栏展开`)
+      await fold(true)
+      await assertChromeClear(app, `${size[0]}×${size[1]} ${label} 左栏收起`)
+    }
+  }
+  await fold(false)
+
+  // A file in the page: its own band carries the unfold button too.
+  await resize(app, NARROW)
+  await switchTo(page, 'conv-p1a')
+  await page.locator('[data-browser-anchor="p1"]').click()
+  await page.waitForSelector('.browser .doc-row', { timeout: 5000 })
+  await page.locator('.browser .doc-row', { hasText: 'notes.md' }).first().click()
+  await page.waitForSelector('.file-head .file-name', { timeout: 8000 })
+  await assertChromeClear(app, '文件 左栏展开')
+  await fold(true)
+  await assertChromeClear(app, '文件 左栏收起')
+})

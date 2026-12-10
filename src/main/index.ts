@@ -91,6 +91,7 @@ import { createPapers, paperAssetPath, resolveTranslationModel } from './papers/
 import { ImportRejected } from './papers/library'
 import { installCrashLogging, logsDirectory } from './crashLog'
 import { E2E, e2eOpenDialog, e2eSaveDialog, recordE2ECall } from './e2e'
+import { TRAFFIC_LIGHTS } from '../shared/windowChrome'
 
 // Without this, dev runs write to Application Support/Electron while a packaged
 // build would write to .../study-chat, so sessions would seem to vanish.
@@ -592,7 +593,7 @@ function createWindow() {
     ...(E2E ? { show: false, skipTaskbar: true } : {}),
     backgroundColor: LAUNCH_BACKGROUND[theme],
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: { x: 16, y: 18 },
+    trafficLightPosition: { x: TRAFFIC_LIGHTS.x, y: TRAFFIC_LIGHTS.y },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

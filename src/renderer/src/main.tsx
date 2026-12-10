@@ -8,10 +8,16 @@ import { App } from './App'
 import { startDraftPersistence } from './draftPersistence'
 import { installFigureKit } from './figureKit'
 import './styles.css'
+import { TRAFFIC_LIGHTS_END } from '../../shared/windowChrome'
 
 // The window has no native title bar on macOS; CSS needs to know the platform
 // to lay out drag regions.
 document.documentElement.dataset.platform = window.api.platform
+// The title band starts after the traffic lights; the main process places them
+// from the same numbers.
+if (window.api.platform === 'darwin') {
+  document.documentElement.style.setProperty('--lights-end', `${TRAFFIC_LIGHTS_END}px`)
+}
 
 // Figures are declared in markup; this is the one place that makes them move.
 installFigureKit()

@@ -89,6 +89,7 @@
 | 焦点环 `--ring-width` / `--ring-offset` | 2 / 2px；只有 `:focus-visible` 画，组件不写自己的偏移；文本输入保留点击即有的边框与光圈 |
 | 布局 | `--rail-w` 220px；`--band-h` 50px（三栏共用的顶栏，macOS 红绿灯所在的一行）；`--head-fade` 24px（顶栏下、输入框上的同一段渐隐）；`--note-lane`（输入框右侧给笔记笔钮让出的车道）；笔记启动钮 `--note-dock-*` |
 | 圆角（输入框） | 主栏与分支栏同一个 `--r-xl`（22） |
+| 窗口外框 `--lights-end` | macOS 上 78px（`src/shared/windowChrome.ts`：红绿灯 x 16、宽 54，再空 8），主进程放红绿灯用同一组数；顶栏里靠左的控件（左栏收起后的展开钮）从这里开始。`e2e/uiLayout` 的 chrome 用例量红绿灯下面没有控件 |
 
 ## 七、共用组件
 
