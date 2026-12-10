@@ -671,6 +671,7 @@
 }
 
 .rail-fold,
+.rail-search,
 .rail-unfold {
   width: var(--ctl-sm);
   height: var(--ctl-sm);
@@ -683,19 +684,23 @@
     background var(--motion-instant) var(--ease-out);
 }
 .rail-fold svg,
+.rail-search svg,
 .rail-unfold svg {
   display: block;
 }
 .rail-fold:hover,
+.rail-search:hover,
 .rail-unfold:hover {
   background: var(--fill-hover);
   color: var(--ink);
 }
 .rail-fold:active,
+.rail-search:active,
 .rail-unfold:active {
   background: var(--fill-active);
 }
 .rail-fold:focus-visible,
+.rail-search:focus-visible,
 .rail-unfold:focus-visible {
   color: var(--ink);
 }
@@ -4968,6 +4973,7 @@ button.crumb:hover {
 .tool-btn:active:not(:disabled),
 .tree-btn:active:not(:disabled),
 .rail-fold:active:not(:disabled),
+.rail-search:active:not(:disabled),
 .rail-new:active:not(:disabled),
 .rail-section-add:active:not(:disabled),
 .rail-del:active:not(:disabled),

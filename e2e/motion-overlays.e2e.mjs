@@ -554,7 +554,18 @@ test('按下反馈：按钮缩放 0.97，松开回到 1', async (t) => {
   const box = await button.boundingBox()
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.down()
-  await page.waitForTimeout(120)
+  // Under load the box can still be settling (the empty composer's lift) when
+  // the press lands, so wait for the press to show instead of a fixed 120 ms.
+  await page
+    .waitForFunction(
+      () => {
+        const scale = getComputedStyle(document.querySelector('.attach-button')).scale
+        return scale !== 'none' && Math.abs(Number(scale.split(' ')[0]) - 0.97) < 0.02
+      },
+      null,
+      { timeout: 1500 }
+    )
+    .catch(() => {})
   const pressed = await page.$eval('.attach-button', (node) => getComputedStyle(node).scale)
   assert.notEqual(pressed, 'none', '按下时应当有缩放')
   assert.ok(Math.abs(Number(pressed.split(' ')[0]) - 0.97) < 0.02, `按下应当缩到 0.97（读到 ${pressed}）`)

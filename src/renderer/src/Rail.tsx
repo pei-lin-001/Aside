@@ -771,7 +771,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
             <Icon name="panel" />
           </button>
           <button
-            className="rail-fold rail-search"
+            className="rail-search"
             onClick={openSearch}
             aria-label="搜索对话"
             data-name="搜索对话"
