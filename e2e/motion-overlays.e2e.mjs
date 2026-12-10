@@ -354,10 +354,11 @@ test('文件浮层：Esc 关闭有退场，连点五次不留残影', async (t) 
 
 test('确认框：遮罩与卡片一起退场', async (t) => {
   const { page } = await boot(t)
-  // A conversation with something in it asks before it is deleted.
-  await page.locator('.rail-item[data-session-id="conv-m"]').hover()
-  await page.locator('.rail-item[data-session-id="conv-m"] .rail-more').click()
-  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  // Removing a project asks first (deleting a conversation is undone instead).
+  const project = page.locator('.rail-project-row').first()
+  await project.hover()
+  await project.locator('.rail-more').click()
+  await page.getByRole('menuitem', { name: '移除项目' }).click()
   await page.waitForSelector('.confirm', { timeout: 5000 })
   assert.equal(await count(page, '.scrim-confirm'), 1, '遮罩在')
   await escapeAndWatch(page, '.scrim-confirm', '确认框')

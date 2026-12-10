@@ -239,28 +239,26 @@ test('设置面板连按 Tab 15 次焦点不出去，Esc 回到设置按钮', { 
 })
 
 test('确认框连按 Tab 15 次焦点不出去', { timeout: 60_000 }, async (t) => {
+  // Deleting a conversation no longer asks (it can be undone); removing a
+  // project still does, so that is the confirm this scenario opens.
+  const folder = `/tmp/aside-e2e/basics-confirm-${process.pid}`
+  await mkdir(folder, { recursive: true })
+  t.after(() => rm(folder, { recursive: true, force: true }))
   const { app, page } = await boot(t, {
     label: 'focus-confirm',
     seed: async ({ userData }) => {
+      await writeProject(userData, projectRow({ id: 'p1', name: '项目', root: folder }))
       await writeSession(
         userData,
-        makeSession({
-          id: 'c1',
-          title: '要删除的对话',
-          nodes: {
-            u1: { id: 'u1', role: 'user', content: '留下的问题', createdAt: 1 },
-            a1: { id: 'a1', role: 'assistant', content: '留下的回答', createdAt: 2 }
-          },
-          nodeIds: ['u1', 'a1']
-        })
+        makeSession({ id: 'c1', title: '项目里的对话', projectId: 'p1' })
       )
     }
   })
   try {
-    await switchTo(page, 'c1')
-    await railRow(page, 'c1').hover()
-    await railRow(page, 'c1').locator('.rail-more').click()
-    await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+    const project = page.locator('.rail-project-row').first()
+    await project.hover()
+    await project.locator('.rail-more').click()
+    await page.getByRole('menuitem', { name: '移除项目' }).click()
     await page.waitForSelector('.confirm', { timeout: 5000 })
     for (let press = 1; press <= 15; press += 1) {
       await page.keyboard.press('Tab')
@@ -269,7 +267,7 @@ test('确认框连按 Tab 15 次焦点不出去', { timeout: 60_000 }, async (t)
     await page.keyboard.press('Escape')
     await page.waitForSelector('.confirm', { state: 'detached', timeout: 5000 })
     // The question is gone and the keyboard is not trapped inside it. Its
-    // opener is the row menu's 更多 item, which that menu already removed;
+    // opener is the project menu's item, which that menu already removed;
     // useDismiss's usual return has nowhere connected to go here.
     assert.equal(await page.evaluate(() => !document.querySelector('.confirm')), true)
   } catch (error) {
