@@ -205,6 +205,17 @@ export interface MessageNode {
   processMs?: number
   /** Present only on answers whose provider reported output tokens. */
   timing?: AnswerTiming
+  /**
+   * Written while the answer is still arriving, cleared by the final save. A
+   * file loaded with it still set was interrupted by a crash or a hard quit:
+   * `settleInterrupted()` closes it the way the stop button would.
+   */
+  streaming?: true
+  /**
+   * The reader stopped this answer (or it was found interrupted on load). It is
+   * a fact about the answer that survives a reload, unlike the run map.
+   */
+  stopped?: true
   createdAt: number
 }
 
@@ -268,6 +279,21 @@ export interface MessageQuote {
   locator: DocLocator
   text: string
 }
+
+/** A quote still in a composer: the sent shape plus the id the tray removes it by. */
+export interface DraftQuote extends MessageQuote {
+  id: string
+}
+
+/** What one composer holds while nobody is typing in it. */
+export interface StoredDraft {
+  text: string
+  /** Quoted passages travel with the words they were quoted for. */
+  quotes?: DraftQuote[]
+}
+
+/** Every composer's unsent text, keyed by `session:thread`. */
+export type StoredDrafts = Record<string, StoredDraft>
 
 /**
  * A rectangle on a displayed page or image, normalised to 0–1 with the origin
@@ -709,6 +735,10 @@ export interface Api {
   loadSession(id: string): Promise<Session | null>
   saveSession(session: Session): Promise<void>
   deleteSession(id: string): Promise<void>
+  /** Unsent composer text on disk, already pruned of deleted conversations. */
+  listDrafts(): Promise<StoredDrafts>
+  /** Replaces the whole file; fire-and-forget so a closing window can flush. */
+  saveDrafts(drafts: StoredDrafts): void
   /**
    * The notebook's rows, newest writing first: two lines and a stamp each, not
    * the body. Reading it also moves notes left in session files by the first

@@ -58,6 +58,9 @@ const api: Api = {
   loadSession: (id: string) => ipcRenderer.invoke('session:load', id),
   saveSession: (session: Session) => ipcRenderer.invoke('session:save', session),
   deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
+  listDrafts: () => ipcRenderer.invoke('drafts:list'),
+  // A closing window cannot await a handler; the main process queues the write.
+  saveDrafts: (drafts) => ipcRenderer.send('drafts:save', drafts),
   listNotes: () => ipcRenderer.invoke('notes:list'),
   getNote: (id: string) => ipcRenderer.invoke('notes:get', id),
   searchNotes: (query: string) => ipcRenderer.invoke('notes:search', query),

@@ -92,7 +92,11 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
     )
     rememberFork({ ...get(), session: next }, threadId)
     set({ session: next, focusThreadId: threadId })
-    persist(next)
+    // Saved at once, not debounced: the branch is structure the reader just
+    // created, and an unsent draft typed into it is keyed by this thread id. A
+    // quit inside the debounce window would leave the words pointing at a
+    // branch that no file knows, and the next fork would make a different one.
+    void persist(next, true)
   },
 
   recentFork(_parentThreadId, nodeId) {

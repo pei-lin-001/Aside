@@ -729,6 +729,9 @@ export const Message = memo(function Message({
   const quotes = isUser ? quotesOf(node) : []
   const canCopy = !streaming && Boolean(partition.answerText.trim())
   const canRetry = !streaming && !isUser && Boolean(tail) && !forked
+  // A stop, by the button or by a crash, is a fact about the answer itself and
+  // outlives the run that stopped it.
+  const stopped = !isUser && node.stopped === true
   const canFork = !isUser && !streaming
   // A whole answer is worth keeping the moment it has words; a selection of it
   // has its own chip, on the passage itself.
@@ -848,8 +851,9 @@ export const Message = memo(function Message({
         {/* One row for every action on an answer; the fork is an action like
             copy and retry, so it shares their box and still appears when an
             empty answer leaves nothing to copy. */}
-        {(canCopy || canRetry || canFork || canKeep) && (
+        {(canCopy || canRetry || canFork || canKeep || stopped) && (
           <div className="msg-acts">
+            {stopped && <span className="msg-stopped">已停止</span>}
             {canCopy && (
               <button
                 type="button"

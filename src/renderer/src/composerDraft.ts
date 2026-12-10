@@ -15,16 +15,16 @@
  * can arrive while the composer is already mounted — hence the listeners.
  */
 
+import type { DraftQuote, StoredDrafts } from '../../shared/draftFile'
 import type { MessageQuote } from '../../shared/types'
 
-/** A quote in a draft: the sent shape plus an id for removing it again. */
-export interface DraftQuote extends MessageQuote {
-  id: string
-}
+export type { DraftQuote }
 
 const drafts = new Map<string, string>()
 const quotes = new Map<string, DraftQuote[]>()
 const listeners = new Set<() => void>()
+/** Writers of the on-disk copy; the composer itself never sees these. */
+const changedListeners = new Set<() => void>()
 const EMPTY: readonly DraftQuote[] = []
 
 /** One quote id per window is enough: ids only separate quotes in a tray. */
@@ -48,13 +48,58 @@ export function readDraft(key: string): string {
 /** An empty text drops the entry instead of storing a blank. */
 export function writeDraft(key: string, text: string): void {
   if (!key) return
+  const before = drafts.get(key) ?? ''
   if (text) drafts.set(key, text)
   else drafts.delete(key)
+  // Every keystroke is a change, but the write is debounced; a no-op (the same
+  // text arriving twice) does not need to wake the adapter.
+  if (before !== text) publishChanged()
 }
 
 /** The draft was sent or cleared; the next mount starts empty. */
 export function clearDraft(key: string): void {
-  drafts.delete(key)
+  if (!drafts.delete(key)) return
+  publishChanged()
+}
+
+/**
+ * Replaces the in-memory drafts with what was on disk, once, before the first
+ * composer mounts. Nothing is published: the composers read their initial value
+ * from these maps in the same tick.
+ */
+export function loadDrafts(stored: StoredDrafts): void {
+  drafts.clear()
+  quotes.clear()
+  for (const [key, entry] of Object.entries(stored)) {
+    if (!key) continue
+    if (entry.text) drafts.set(key, entry.text)
+    if (entry.quotes?.length) quotes.set(key, [...entry.quotes])
+  }
+}
+
+/** Everything worth writing to disk, for the debounced save. */
+export function snapshotDrafts(): StoredDrafts {
+  const out: StoredDrafts = {}
+  const keys = new Set([...drafts.keys(), ...quotes.keys()])
+  for (const key of keys) {
+    const text = drafts.get(key) ?? ''
+    const list = quotes.get(key) ?? []
+    if (!text && !list.length) continue
+    out[key] = { text, ...(list.length ? { quotes: [...list] } : {}) }
+  }
+  return out
+}
+
+/** A composer's words or passages changed; the adapter debounces the write. */
+export function subscribeDrafts(listener: () => void): () => void {
+  changedListeners.add(listener)
+  return () => {
+    changedListeners.delete(listener)
+  }
+}
+
+function publishChanged(): void {
+  for (const listener of changedListeners) listener()
 }
 
 /** Whether this conversation's composer holds an unsent sentence. */
@@ -76,6 +121,7 @@ function publish(key: string, next: DraftQuote[]): void {
   if (next.length) quotes.set(key, next)
   else quotes.delete(key)
   for (const listener of listeners) listener()
+  publishChanged()
 }
 
 export function addQuote(key: string, quote: Omit<DraftQuote, 'id'>): void {
