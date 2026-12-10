@@ -277,6 +277,12 @@ export interface Project {
   name: string
   /** Absolute, symlink-resolved path. Nothing outside it is reachable. */
   root: string
+  /**
+   * The reader's own rules for this project, sent after the project sandbox in
+   * the system prompt. Absent or blank means none. Capped at
+   * `PROJECT_INSTRUCTIONS_MAX` when saved.
+   */
+  instructions?: string
   createdAt: number
 }
 
@@ -747,6 +753,8 @@ export interface ChatRequest {
   think?: string
   /** Absolute project root; when set, the model gets the filesystem tools. */
   root?: string
+  /** The project's own instructions, sent right after the project block. */
+  instructions?: string
   /** The reader's replacements for the built-in prompts; blank means built-in. */
   prompts?: PromptOverrides
   /**
@@ -855,6 +863,8 @@ export interface Api {
   /** Opens the native folder picker; null when the reader cancels. */
   openProject(): Promise<Project | null>
   removeProject(id: string): Promise<void>
+  /** Saves one project's instructions; blank removes the field. */
+  saveProjectInstructions(id: string, instructions: string): Promise<Project[]>
   /** One project file as text, PDF or image; refuses oversized and out-of-project paths. */
   readDoc(request: { projectId: string; path: string }): Promise<DocFile>
   /** Releases the open token for a file; the next read issues a new one. */

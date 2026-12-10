@@ -311,6 +311,13 @@ function projectSection(root: string) {
   return PROJECT_SECTION.replace('<root>', root)
 }
 
+/**
+ * The most characters one project's instructions may hold. Global slots are
+ * bounded only by what a reader types; this one travels in every request of
+ * every conversation in the project, so it gets a ceiling of its own.
+ */
+export const PROJECT_INSTRUCTIONS_MAX = 8000
+
 /** What each slot says when the reader has not replaced it. */
 export const DEFAULT_PROMPTS = {
   main: MAIN_PROMPT,
@@ -414,16 +421,23 @@ export function captureNote(): string {
  * history as a cache hit.
  *
  * `style` is not a slot: an override saved by an earlier release is ignored
- * here, so 文风 is the same block for every reader.
+ * here, so 文风 is the same block for every reader. A project's instructions
+ * are the one block that differs between conversations (not threads): they
+ * follow the sandbox rules they refine.
  */
 export function systemPromptFor(input: {
   root?: string
   prompts?: PromptOverrides
+  instructions?: string
 }): string {
   const parts = [slot(input.prompts?.main, MAIN_PROMPT), STYLE_RULES]
   // Where to work in the material follows what to say; the figure contract
   // stays last because it is the most task-specific block.
   if (input.root) parts.push(projectSection(input.root))
+  // Injected the way a global slot is: the reader's text is the whole block,
+  // with no label of ours added in front of it.
+  const instructions = input.instructions?.trim()
+  if (instructions) parts.push(instructions)
   parts.push(slot(input.prompts?.figure, FIGURE_RULES))
   return parts.join('\n\n')
 }

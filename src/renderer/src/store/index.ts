@@ -33,6 +33,7 @@ const initialState = {
   liveSessions: {},
   settingsOpen: false,
   settingsTarget: null,
+  settingsProject: null,
   notice: null,
   modelMeta: {},
   modelMetaError: {},

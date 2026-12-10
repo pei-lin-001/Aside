@@ -85,7 +85,8 @@ export async function runTurn(
     role: 'system',
     content: systemPromptFor({
       root,
-      prompts: req.prompts
+      prompts: req.prompts,
+      ...(req.instructions ? { instructions: req.instructions } : {})
     })
   }
   const history: ChatMessage[] = [system, ...req.messages]

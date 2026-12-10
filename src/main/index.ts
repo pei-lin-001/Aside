@@ -50,7 +50,7 @@ import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './m
 import { streamChat } from './providers'
 import { existingInside } from './tools'
 import { LAUNCH_BACKGROUND, normalizeTheme } from '../shared/theme'
-import { TITLE_PROMPT } from '../shared/prompts'
+import { TITLE_PROMPT, PROJECT_INSTRUCTIONS_MAX } from '../shared/prompts'
 import { storedSession } from '../shared/sessionSchema'
 import { BACKUP_VERSION, mergeById, parseBackup } from '../shared/backupMerge'
 import { markdownFileName, sessionMarkdown } from '../shared/sessionMarkdown'
@@ -1000,6 +1000,25 @@ app.whenReady().then(async () => {
           ]
     )
     return projects.find((project) => project.root === root) ?? null
+  })
+
+  ipcMain.handle('project:instructions', async (_e, id: string, text: string) => {
+    // One ceiling for both sides: the textarea caps what a reader can type, and
+    // this keeps a crafted renderer request from writing a longer block that
+    // every request of the project would then carry.
+    const raw = String(text ?? '')
+    const instructions = raw.slice(0, PROJECT_INSTRUCTIONS_MAX)
+    return updateProjects((projects) =>
+      projects.map((project) => {
+        if (project.id !== id) return project
+        const next = { ...project }
+        // Whitespace is what an emptied box holds for a moment while the reader
+        // types; it counts as none, and the prompt trims it as well.
+        if (instructions.trim()) next.instructions = instructions
+        else delete next.instructions
+        return next
+      })
+    )
   })
 
   ipcMain.handle('project:remove', async (_e, id: string) => {

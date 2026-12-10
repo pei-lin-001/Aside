@@ -15,6 +15,7 @@ const Sheet = lazy(() =>
 export function Settings() {
   const open = useChat((s) => s.settingsOpen)
   const target = useChat((s) => s.settingsTarget)
+  const project = useChat((s) => s.settingsProject)
   const [page, setPage] = useState<SettingsPageId>('presets')
   /**
    * The sheet is unmounted until it is first opened, then stays mounted for the
@@ -35,6 +36,11 @@ export function Settings() {
   useEffect(() => {
     if (open && target) setPage('providers')
   }, [open, target])
+
+  // The rail's 项目指令 lands on the page and on one editor inside it.
+  useEffect(() => {
+    if (open && project) setPage('instruction')
+  }, [open, project])
 
   // Fetch the sheet while the page is idle, so the first open has nothing to
   // wait for. The timeout keeps a busy page from postponing the download for

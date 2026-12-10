@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import {
   DEFAULT_PROMPTS,
   hasNewerBuiltin,
   settledOverrides,
+  PROJECT_INSTRUCTIONS_MAX,
   type PromptOverrides
 } from '../../../shared/prompts'
 import { Icon } from '../icons/Icon'
@@ -28,12 +29,16 @@ function GrowBox({
   value,
   label,
   onChange,
-  onBlur
+  onBlur,
+  id,
+  maxLength
 }: {
   value: string
   label: string
   onChange: (value: string) => void
-  onBlur: (value: string) => void
+  onBlur?: (value: string) => void
+  id?: string
+  maxLength?: number
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
@@ -50,8 +55,10 @@ function GrowBox({
       aria-label={label}
       spellCheck={false}
       value={value}
+      id={id}
+      maxLength={maxLength}
       onChange={(event) => onChange(event.target.value)}
-      onBlur={(event) => onBlur(event.target.value)}
+      onBlur={(event) => onBlur?.(event.target.value)}
     />
   )
 }
@@ -120,6 +127,68 @@ export function InstructionPage() {
               onBlur={(value) => {
                 if (!value.trim()) clear(key)
               }}
+            />
+          </section>
+        )
+      })}
+      <ProjectPrompts />
+    </>
+  )
+}
+
+/**
+ * One editor per project. The text is saved on every change, the way a global
+ * slot is; clearing it removes the field, so the next request carries no project
+ * block at all. Its editor is the same box and head as the slots above.
+ */
+function ProjectPrompts() {
+  const projects = useChat((s) => s.projects)
+  const target = useChat((s) => s.settingsProject)
+  const save = useChat((s) => s.saveProjectInstructions)
+
+  // Deep link from the rail: land on this project's box, scrolled into view.
+  // Focus waits one frame: the menu that opened the sheet returns focus to its
+  // trigger as it unmounts, and that must not take the caret back from the box.
+  useEffect(() => {
+    if (!target) return
+    const frame = requestAnimationFrame(() => {
+      const box = document.getElementById(`project-prompt-${target}`)
+      box?.scrollIntoView({ block: 'center' })
+      box?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [target])
+
+  if (!projects.length) return null
+  return (
+    <>
+      {projects.map((project) => {
+        const text = project.instructions ?? ''
+        const set = Boolean(text.trim())
+        return (
+          <section className="sheet-section prompt-slot" key={project.id}>
+            <div className="slot-head">
+              <h3>项目 · {project.name}</h3>
+              <span className={`slot-tag${set ? ' is-modified' : ''}`}>
+                {set ? '已设置' : '未设置'}
+              </span>
+              <span className="slot-count">约 {fmtExact(estimateTokens(text))} token</span>
+              <button
+                type="button"
+                className="btn btn-quiet"
+                disabled={!set}
+                onClick={() => void save(project.id, '')}
+              >
+                <Icon name="restore" size="sm" />
+                清除
+              </button>
+            </div>
+            <GrowBox
+              id={`project-prompt-${project.id}`}
+              label={`${project.name}的项目指令`}
+              value={text}
+              maxLength={PROJECT_INSTRUCTIONS_MAX}
+              onChange={(value) => void save(project.id, value)}
             />
           </section>
         )

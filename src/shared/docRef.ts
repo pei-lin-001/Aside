@@ -1,4 +1,4 @@
-import type { DocRef, Session } from './types'
+import type { DocRef, Project, Session } from './types'
 
 const filled = (value: unknown): value is string => typeof value === 'string' && value !== ''
 
@@ -95,5 +95,24 @@ export function canOpenProjectFile(
 ): boolean {
   if (!session || !filled(projectId)) return false
   return sessionProjectId(session) === projectId
+}
+
+/**
+ * The two things a conversation's project contributes to its prompt: where the
+ * tools may work, and the reader's own rules for that folder. Read from the
+ * project list by id, so a conversation moved to another project speaks with the
+ * new project's instructions on its very next request.
+ */
+export function projectScope(
+  projects: readonly Project[],
+  session: Pick<Session, 'projectId' | 'doc'>
+): { root?: string; instructions?: string } {
+  const id = sessionProjectId(session)
+  const project = id ? projects.find((item) => item.id === id) : undefined
+  const instructions = project?.instructions?.trim()
+  return {
+    ...(project?.root ? { root: project.root } : {}),
+    ...(instructions ? { instructions } : {})
+  }
 }
 

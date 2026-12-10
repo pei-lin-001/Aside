@@ -910,7 +910,8 @@
   opacity: 0;
 }
 
-.rail-project-row:hover .rail-project-new {
+.rail-project-row:hover .rail-project-new,
+.rail-project-row:hover .rail-more {
   opacity: 1;
 }
 
@@ -1557,6 +1558,24 @@
 
 .thread-in > .msg:first-child {
   margin-top: 0;
+}
+
+/* What the context window dropped, where the request resumes: a quiet label on
+   a dashed rule, the same language as the inherit bar. */
+.thread-trim {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.thread-trim::before,
+.thread-trim::after {
+  content: '';
+  flex: 1;
+  border-top: 1px dashed var(--rule-2);
 }
 
 .msg {
@@ -5915,15 +5934,6 @@ button.crumb:hover {
   .prose svg[data-figure] animateTransform {
     display: none;
   }
-}
-
-/* Two actions on a project row: open a chat here, or forget the project. */
-.rail-project-del {
-  margin-right: 0;
-}
-.rail-project-row:hover .rail-project-del,
-.rail-project-del:focus-visible {
-  opacity: 1;
 }
 
 /* --- confirm ---------------------------------------------------------------

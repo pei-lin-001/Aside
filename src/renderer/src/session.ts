@@ -418,10 +418,15 @@ function keptEntries(
   notes?: ThreadNotes
 ): Entry[] {
   const all = walk(session, threadId, true, excludeNodeId, notes)
+  return all.slice(trimIndex(all, limitTokens, reserveTokens))
+}
+
+/** Where the cut lands in a walked history; 0 means nothing is dropped. */
+function trimIndex(all: Entry[], limitTokens: number, reserveTokens: number): number {
   // The prompt is charged to the same budget as the messages: trimming that
   // ignores it overshoots the window by whatever the prompt costs.
   const budget = limitTokens > 0 ? Math.max(1, limitTokens - reserveTokens) : 0
-  if (budget <= 0) return all
+  if (budget <= 0) return 0
 
   const costs = all.map(entryCost)
   let cut = 0
@@ -437,7 +442,33 @@ function keptEntries(
       cut = next
     }
   }
-  return all.slice(cut)
+  return cut
+}
+
+/** What the next send would drop, for the view: the count and where it resumes. */
+export interface TrimCut {
+  /** Messages at the front of the walked history that will not be sent. */
+  droppedCount: number
+  /** The first message the next request still carries. */
+  firstKeptNodeId: string
+}
+
+/**
+ * The cut the next request would make, with no request sent. It is the same
+ * walk and the same index `keptEntries` uses, so the divider in the thread and
+ * the bytes on the wire cannot disagree; null means the whole history is sent.
+ */
+export function trimCut(
+  session: Session,
+  threadId: string,
+  limitTokens: number,
+  excludeNodeId?: string,
+  reserveTokens = 0,
+  notes?: ThreadNotes
+): TrimCut | null {
+  const all = walk(session, threadId, true, excludeNodeId, notes)
+  const cut = trimIndex(all, limitTokens, reserveTokens)
+  return cut > 0 ? { droppedCount: cut, firstKeptNodeId: all[cut].node.id } : null
 }
 
 /**
@@ -449,10 +480,12 @@ function keptEntries(
 export function promptReserve(input: {
   root?: string
   prompts?: PromptOverrides
+  instructions?: string
 }): number {
   const system = systemPromptFor({
     root: input.root,
-    prompts: input.prompts
+    prompts: input.prompts,
+    ...(input.instructions ? { instructions: input.instructions } : {})
   })
   // `TOOL_SCHEMA_TOKENS` is measured from the same schemas the agent sends.
   return estimateTokens(system) + (input.root ? TOOL_SCHEMA_TOKENS : 0)

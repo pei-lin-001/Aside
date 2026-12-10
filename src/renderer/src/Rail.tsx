@@ -360,6 +360,43 @@ function RowMenu({
   )
 }
 
+/** A project group's menu: its own instructions, and forgetting the folder. */
+function ProjectMenu({
+  anchor,
+  trigger,
+  onInstructions,
+  onRemove,
+  onClose
+}: {
+  anchor: MenuAnchor
+  trigger: { current: HTMLElement | null }
+  onInstructions: () => void
+  onRemove: () => void
+  onClose: () => void
+}) {
+  return (
+    <MenuPanel
+      label="项目操作"
+      anchor={anchor}
+      trigger={trigger}
+      onClose={onClose}
+    >
+      <button type="button" role="menuitem" className="rail-menu-item" onClick={onInstructions}>
+        项目指令
+      </button>
+      <div className="rail-menu-sep" role="separator" />
+      <button
+        type="button"
+        role="menuitem"
+        className="rail-menu-item is-danger"
+        onClick={onRemove}
+      >
+        移除项目
+      </button>
+    </MenuPanel>
+  )
+}
+
 /**
  * Whether deleting this conversation would lose anything: its messages and
  * asides are in its file, notes name it, and a composer may still hold an
@@ -412,10 +449,15 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const moveSession = useChat((s) => s.moveSession)
   const addProject = useChat((s) => s.addProject)
   const removeProject = useChat((s) => s.removeProject)
+  const openProjectInstructions = useChat((s) => s.openProjectInstructions)
   const notify = useChat((s) => s.notify)
   const notifyError = useChat((s) => s.notifyError)
   const setSettingsOpen = useChat((s) => s.setSettingsOpen)
   const [menuFor, setMenuFor] = useState<{ id: string; anchor: MenuAnchor } | null>(null)
+  const [projectMenuFor, setProjectMenuFor] = useState<{
+    id: string
+    anchor: MenuAnchor
+  } | null>(null)
   // The menu gives Escape back to the control that opened it, exactly like the
   // branch tree; a right-click returns to the row's open button.
   const menuTrigger = useRef<HTMLElement | null>(null)
@@ -802,7 +844,23 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                   // A project is a group with rows inside it; adding or removing
                   // one moves the groups below, so it is laid out like a row.
                   <Row key={project.id} layout className="rail-project">
-                    <div className="rail-project-row">
+                    <div
+                      className="rail-project-row"
+                      onContextMenu={(event) => {
+                        event.preventDefault()
+                        menuTrigger.current =
+                          event.currentTarget.querySelector<HTMLElement>('.rail-more')
+                        setProjectMenuFor({
+                          id: project.id,
+                          anchor: {
+                            placement: 'below',
+                            x: event.clientX,
+                            y: event.clientY,
+                            alignRight: false
+                          }
+                        })
+                      }}
+                    >
                       {currentProject === project.id ? (
                         <button
                           className="rail-project-open"
@@ -841,12 +899,30 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                         <Icon name="plus" size="sm" />
                       </button>
                       <button
-                        className="rail-del rail-project-del"
-                        aria-label={`移除项目「${project.name}」`}
-                        data-name="移除项目"
-                        onClick={() => void remove(project)}
+                        className="rail-del rail-more"
+                        aria-label="更多"
+                        aria-haspopup="menu"
+                        aria-expanded={projectMenuFor?.id === project.id}
+                        data-name="更多"
+                        onClick={(event) => {
+                          if (projectMenuFor?.id === project.id) {
+                            setProjectMenuFor(null)
+                            return
+                          }
+                          menuTrigger.current = event.currentTarget
+                          const rect = event.currentTarget.getBoundingClientRect()
+                          setProjectMenuFor({
+                            id: project.id,
+                            anchor: {
+                              placement: 'below',
+                              x: rect.right,
+                              y: rect.bottom + 4,
+                              alignRight: true
+                            }
+                          })
+                        }}
                       >
-                        <Icon name="trash" size="sm" />
+                        <Icon name="more" size="sm" />
                       </button>
                       {/* The current project's name opens its files; another
                           project's name folds the group like this chevron. */}
@@ -860,6 +936,21 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                       >
                         <Icon name="chevron" size="sm" className="rail-chevron" />
                       </button>
+                      {projectMenuFor?.id === project.id && (
+                        <ProjectMenu
+                          anchor={projectMenuFor.anchor}
+                          trigger={menuTrigger}
+                          onInstructions={() => {
+                            setProjectMenuFor(null)
+                            openProjectInstructions(project.id)
+                          }}
+                          onRemove={() => {
+                            setProjectMenuFor(null)
+                            void remove(project)
+                          }}
+                          onClose={() => setProjectMenuFor(null)}
+                        />
+                      )}
                     </div>
                     <div className={`disclose${open ? ' is-open' : ''}`}>
                       <div>

@@ -93,6 +93,56 @@ const still = (measured) =>
 const count = (page, selector) => page.locator(selector).count()
 
 /**
+ * The shapes a surface takes while it enters, read from where the entrance
+ * starts instead of after `click()` resolves.
+ *
+ * The pop entrance is 220 ms; a loaded machine can take that long between the
+ * click and the next evaluation, and a single read then sees the settled
+ * surface and calls a working entrance still. The observer reads the node the
+ * moment it is inserted, and every frame after that records it again; the test
+ * asserts over the frames it actually got.
+ */
+async function entranceShapes(page, selector, trigger) {
+  const watching = page.evaluate(
+    (query) =>
+      new Promise((resolve) => {
+        const read = () => {
+          const node = document.querySelector(query)
+          if (!node) return null
+          const style = getComputedStyle(node)
+          return {
+            opacity: Number(style.opacity),
+            transform: style.transform === 'none' ? 'none' : style.transform,
+            scale: style.scale === 'none' ? 'none' : style.scale,
+            translate: style.translate === 'none' ? 'none' : style.translate
+          }
+        }
+        const seen = []
+        const record = () => {
+          const shape = read()
+          if (shape) seen.push(shape)
+        }
+        const observer = new MutationObserver(record)
+        observer.observe(document.body, { childList: true, subtree: true })
+        const deadline = performance.now() + 3000
+        const tick = () => {
+          record()
+          if (seen.length >= 6 || performance.now() > deadline) {
+            observer.disconnect()
+            resolve(seen)
+            return
+          }
+          requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      }),
+    selector
+  )
+  await trigger()
+  return watching
+}
+
+/**
  * ⌘P / Ctrl+P. The shortcut is read from the event's own modifier, and the
  * harness runs on macOS, where the browser's own Ctrl is not the app's key.
  */
@@ -117,7 +167,7 @@ async function escapeAndWatch(page, selector, label) {
     const out = []
     const t0 = performance.now()
     const container = document.querySelector(query)
-    const watch = () => {
+    const record = () => {
       // Both boxes are read: a surface that contains a panel is drawn by its
       // outer layer (a scrim, a placed anchor) and the inner box is what sits
       // on it, so whichever one carries the fade, the frame is truthful.
@@ -128,22 +178,30 @@ async function escapeAndWatch(page, selector, label) {
           ? Math.min(...nodes.map((node) => Number(getComputedStyle(node).opacity)))
           : null
       })
-      if (nodes.length && performance.now() - t0 < 400) requestAnimationFrame(watch)
+      return nodes.length
     }
+    // One reading before and one right after the press: both are guaranteed
+    // even when the machine drops every frame of the departure. The rest of
+    // the window is the departure itself — sampling stops when the node
+    // leaves, not after a fixed 400 ms that one slow frame can outlast.
+    record()
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    requestAnimationFrame(watch)
-    // Let the loop above run to its end before this promise resolves.
-    await new Promise((done) => setTimeout(done, 420))
+    record()
+    await new Promise((done) => {
+      const watch = () => {
+        const alive = record()
+        if (alive && performance.now() - t0 < 2000) requestAnimationFrame(watch)
+        else done()
+      }
+      requestAnimationFrame(watch)
+    })
     return { readings: out, was: Boolean(container) }
   }, selector)
 
   assert.ok(readings.was, `${label}：关闭前应当在屏幕上`)
   const seen = readings.readings.filter((r) => r.opacity !== null)
   const faded = seen.filter((r) => r.opacity < 1 && r.opacity > 0)
-  assert.ok(
-    seen.length >= 3,
-    `${label}：退场途中元素应当还在（读到 ${seen.length} 帧）`
-  )
+  assert.ok(seen.length >= 2, `${label}：退场途中元素应当还在（读到 ${seen.length} 帧）`)
   assert.ok(
     faded.length > 0,
     `${label}：退场途中应当有不透明度在 0–1 之间的帧，读到 ${seen.map((r) => r.opacity).join(', ')}`
@@ -172,12 +230,16 @@ async function flap(page, selector, toggle, label) {
 
 test('模型下拉：Esc 关闭有退场，连点五次不留残影', async (t) => {
   const { page } = await boot(t)
-  await page.locator(MODEL).click()
+  const entering = await entranceShapes(page, MODEL_POP, () => page.locator(MODEL).click())
   await page.waitForSelector(MODEL_POP, { timeout: 5000 })
   // The entrance is a scale from the button: something is moving, not just
-  // appearing.
-  const entering = await page.$eval(MODEL_POP, shape)
-  assert.equal(still(entering), false, '入场时应当在缩放或位移')
+  // appearing. It is read from the frames the entrance really produced, not
+  // from one read after the click that a loaded machine can deliver late.
+  assert.ok(entering.length > 0, '入场时读到了浮层')
+  assert.ok(
+    entering.some((frame) => !still(frame)),
+    `入场时应当在缩放或位移（${JSON.stringify(entering[0])}）`
+  )
   await page.waitForTimeout(500)
   const settled = await page.$eval(MODEL_POP, shape)
   assert.equal(settled.opacity, 1, '入场终态完全不透明')

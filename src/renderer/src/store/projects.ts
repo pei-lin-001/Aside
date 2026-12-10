@@ -27,6 +27,31 @@ export const projectsSlice: SliceCreator<ProjectsSlice> = (set, get) => ({
     await get().newSession(project.id)
   },
 
+  async saveProjectInstructions(id, instructions) {
+    // The box is controlled by this value, so what the reader typed is what is
+    // stored — trimming here would eat the space they just typed. A box that is
+    // only whitespace counts as empty: the prompt ignores it either way.
+    const blank = !instructions.trim()
+    // The prompt is read from the store on the very next send, so the local
+    // list is updated first; the write returns the stored shape (a blank box
+    // drops the field) and replaces it.
+    set((state) => ({
+      projects: state.projects.map((project) => {
+        if (project.id !== id) return project
+        const next = { ...project }
+        if (blank) delete next.instructions
+        else next.instructions = instructions
+        return next
+      })
+    }))
+    try {
+      const projects = await window.api.saveProjectInstructions(id, instructions)
+      set({ projects })
+    } catch (error) {
+      reportError(error, { what: '保存项目指令' })
+    }
+  },
+
   async removeProject(id) {
     const state = get()
     const open = state.session

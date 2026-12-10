@@ -4,6 +4,7 @@ import { docKey, docLabel, normalizeDocPath, sessionProjectId } from '../../shar
 import type { MessageNode, Thread } from '../../shared/types'
 import { resolveAnchor } from './anchor'
 import { Conversation } from './Conversation'
+import { useContextTrim } from './contextTrim'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
 import { InlineText } from './inlineRender'
@@ -116,6 +117,12 @@ export function Margin() {
     )
   )
   const quote = useChat((s) => (asideId ? s.session?.threads[asideId]?.quote : undefined))
+  // The branch's own rows; a cut that falls before them belongs to the bar
+  // above, and saying it here is the only place the reader can see it.
+  const ownNodeIds = useChat((s) =>
+    asideId ? s.session?.threads[asideId]?.nodeIds : undefined
+  )
+  const trim = useContextTrim(asideId ?? '')
   // Only branches that are part of the conversation are counted: a branch whose
   // input box was opened and never used exists for that box alone.
   const branches = useChat((s) => {
@@ -135,6 +142,12 @@ export function Margin() {
   const inherited = useChat(
     useShallow((s) => (s.session && asideId ? inheritedNodes(s.session, asideId) : NO_NODES))
   )
+  // A cut that falls before the branch's own rows belongs to the inherited
+  // prefix; the bar is the only place above those rows that the reader can see.
+  const trimmedInherited =
+    trim && ownNodeIds && !ownNodeIds.includes(trim.firstKeptNodeId)
+      ? Math.min(trim.droppedCount, inherited.length)
+      : 0
   // A width remembered from a wider window must not squeeze the main column.
   // The reserve follows the view: opening a file takes room back from the
   // conversation column instead of from the sheet.
@@ -420,7 +433,9 @@ export function Margin() {
                     aria-expanded={openInherited}
                   >
                     <Icon name="inherit" size="sm" />
-                    <span className="inherit-label">继承 {inherited.length} 条</span>
+                    <span className="inherit-label">继承 {inherited.length} 条
+                      {trimmedInherited > 0 && ` · ${trimmedInherited} 条未带入`}
+                    </span>
                     <Icon name="chevron" size="sm" className="inherit-chevron" />
                   </button>
                   {/* Kept mounted so the bar's own height can close again: the

@@ -108,6 +108,8 @@ interface Store {
   settingsOpen: boolean
   /** Provider the settings sheet was asked to open, from the composer's 设置档位. */
   settingsTarget: string | null
+  /** Project whose 项目指令 editor the rail asked the sheet to open. */
+  settingsProject: string | null
   notice: Notice | null
   /** `${providerId}:${model}` → what that model says it supports (null = nothing). */
   modelMeta: Record<string, ModelMeta | null>
@@ -128,6 +130,8 @@ interface Store {
   newSession(projectId?: string): Promise<void>
   addProject(): Promise<void>
   removeProject(id: string): Promise<void>
+  /** Saves one project's instructions; blank removes them from the project. */
+  saveProjectInstructions(id: string, instructions: string): Promise<void>
   approveTool(callId: string, allow: boolean): void
   /** Resolves false when the file could not be opened; `quiet` skips the notice. */
   openSession(id: string, options?: { quiet?: boolean }): Promise<boolean>
@@ -260,6 +264,8 @@ interface Store {
   setSettingsOpen(open: boolean): void
   /** Opens settings on one provider's thinking row. */
   openProviderSettings(providerId: string): void
+  /** Opens 设置 → 指令 scrolled to one project's editor. */
+  openProjectInstructions(projectId: string): void
   /** One quiet state (已保存, 已清除) or a short translated error. */
   notify(text: string, options?: { kind?: NoticeKind; detail?: string; action?: ErrorAction }): void
   /** Translates whatever failed and shows it as an error notice. */
@@ -342,7 +348,7 @@ export type BrowseSlice = Pick<
 
 export type SettingsSlice = Pick<
   Store,
-  'updateSettings' | 'setSettingsOpen' | 'openProviderSettings'
+  'updateSettings' | 'setSettingsOpen' | 'openProviderSettings' | 'openProjectInstructions'
 >
 
 export type ModelsSlice = Pick<
@@ -355,4 +361,7 @@ export type ModelsSlice = Pick<
   | 'invalidateProvider'
 >
 
-export type ProjectsSlice = Pick<Store, 'addProject' | 'removeProject'>
+export type ProjectsSlice = Pick<
+  Store,
+  'addProject' | 'removeProject' | 'saveProjectInstructions'
+>

@@ -36,10 +36,13 @@ node e2e/smoke.mjs  # 只启动一次、打印窗口状态；排查"起不来"�
 - 原生对话框和 Finder 在 e2e 里不出现：`ASIDE_E2E_OPEN_PATH` / `ASIDE_E2E_SAVE_PATH`
   分别顶替打开、保存对话框（没设就当取消），`打开日志文件夹` 只往 userData 的
   `e2e-calls.log` 记一行。
-- 启动时 `reapLeftovers()` 会清掉上一次崩溃残留的进程。判据是纯函数
-  `leftoverTargets()`（`tests/e2eReap.test.mjs` 里测过）：进程是 Electron（或它的
-  Helper），且命令行带 `/tmp/aside-e2e` 下的 profile。用户正在用的应用和 `pnpm dev`
-  的实例两者都没有，所以永远不会被选中；也绝不用 `Electron`、`node` 这种宽泛的名字。
+- 启动时 `reapLeftovers()` 会清掉上一次崩溃残留的进程，但只清**自己这份构建**留下的：
+  判据是纯函数 `leftoverTargets()`（`tests/e2eReap.test.mjs` 里测过），进程必须同时是
+  Electron（或它的 Helper）、命令行带本次 `ASIDE_E2E_OUT` 指向的构建目录的完整路径
+  （`<root>/<ASIDE_E2E_OUT>/main`，主进程的脚本路径和渲染进程的 `--app-path` 都带着它）、
+  且 profile 在 `/tmp/aside-e2e` 下。别的 worker 用 `out-e2e-<别的名字>` 起的应用不会被
+  选中，前缀相同的目录也不会（按完整路径比较，不是按模式）。用户正在用的应用和 `pnpm dev`
+  的实例三条都不满足，所以永远不会被选中；也绝不用 `Electron`、`node` 这种宽泛的名字。
 - 每个场景在 `finally`/`t.after` 里关闭应用和假服务器；启动中途失败也会关掉已经起的那一半。
 
 ### 假模型

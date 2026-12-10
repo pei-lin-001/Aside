@@ -40,7 +40,7 @@
 | 假模型 | `e2e/fakeModel.mjs` 起的本地 SSE 服务，可脚本化文本、慢流、错误、工具调用；所有请求连同 body 留着，用来断言 wire |
 | 播种 | `e2e/fixtures.mjs` 直接写应用读的文件；key 走 `ASIDE_E2E_KEY`，假服务器不校验凭据 |
 | 失败要能自解释 | 断言写清「应该是什么」，`catch` 里截屏到 `/tmp/aside-e2e/shots/` |
-| 不留下进程 | 借 `reapLeftovers()` 清上一次崩溃残留，判据是纯函数（`tests/e2eReap.test.mjs`）；每个场景在 `finally` / `t.after` 里关掉应用与假服务器，启动中途失败也关掉已经起的那一半 |
+| 不留下进程 | 借 `reapLeftovers()` 清上一次崩溃残留，但只清本进程 `ASIDE_E2E_OUT` 指向的那份构建（完整路径匹配，别的 worker 的 `out-e2e-<名字>` 不碰），判据是纯函数（`tests/e2eReap.test.mjs`）；每个场景在 `finally` / `t.after` 里关掉应用与假服务器，启动中途失败也关掉已经起的那一半 |
 
 - **不能用来做**：真模型的行为、真实网络、窗口可见时的绘制与遮挡、菜单栏与系统对话框、Dock 图标。
 - **不能用来做**：替代单元测试。一个能用纯函数回答的问题不该起一个 Electron。

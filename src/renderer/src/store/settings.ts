@@ -69,7 +69,8 @@ export const settingsSlice: SliceCreator<SettingsSlice> = (set, get) => ({
 
   setSettingsOpen(open) {
     // Re-read the cloud on every open, rather than trusting a stale cache.
-    if (!open) return set({ settingsOpen: false, settingsTarget: null })
+    if (!open)
+      return set({ settingsOpen: false, settingsTarget: null, settingsProject: null })
     const providerIds = (get().settings?.providers ?? []).map((provider) => provider.id)
     for (const id of providerIds) bumpProviderRevision(id)
     pendingCatalogs.clear()
@@ -91,5 +92,12 @@ export const settingsSlice: SliceCreator<SettingsSlice> = (set, get) => ({
     // declaration the probe could not learn.
     get().setSettingsOpen(true)
     set({ settingsTarget: providerId })
+  },
+
+  openProjectInstructions(projectId) {
+    // Same refresh as any other open; the target says which editor to land on,
+    // and Settings routes the page from it.
+    get().setSettingsOpen(true)
+    set({ settingsProject: projectId })
   }
 })

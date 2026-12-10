@@ -4,7 +4,7 @@ import {
   snapshotAnswer,
   switchVersion as switchAnswerVersion
 } from '../../../shared/answerVersions'
-import { sessionProjectId } from '../../../shared/docRef'
+import { projectScope, sessionProjectId } from '../../../shared/docRef'
 import type { Notice } from '../../../shared/notice'
 import type {
   AttachmentRef,
@@ -213,11 +213,7 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
     }
     const requestId = uid()
     // The project the tools run in lives in the session itself; a file is no
-    // longer what decides it.
-    const projectId = sessionProjectId(session)
-    const root = projectId
-      ? start.projects.find((project) => project.id === projectId)?.root
-      : undefined
+    // longer what decides it. Its instructions are read with it after the probe.
     const run: StreamRun = { requestId, sessionId, threadId, nodeId }
     set({ ...addRun(get(), run), notice: null })
     const meta = await get().ensureModelMeta(preset.providerId, preset.model)
@@ -234,9 +230,12 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
     const selectedThinking = resolveThinking(target, liveSettings, threadId)
     const think = meta?.values?.includes(selectedThinking) ? selectedThinking : ''
     const prompts = liveSettings.preferences?.prompt
+    // The live project list: an instruction saved while the probe ran is the
+    // one this turn sends.
+    const liveScope = projectScope(live.projects, target)
     const built = requestPlan({
       ...(prompts ? { prompts } : {}),
-      ...(root ? { root } : {})
+      ...liveScope
     })
     // The mode the turn runs under. It travels with the request and never with
     // the tool list or the prompt, so switching it cannot cost a cache hit.
@@ -269,7 +268,7 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
         temperature: preset.temperature,
         permission,
         ...(think ? { think } : {}),
-        ...(root ? { root } : {}),
+        ...liveScope,
         ...(contextLimit ? { contextLimit } : {}),
         ...(prompts ? { prompts } : {}),
         // A branch says what it is, and a file aside carries its text, inside
@@ -646,9 +645,7 @@ function requestAttachments(input: {
   excludeNodeId?: string
 }): AttachmentRef[] {
   const projectId = sessionProjectId(input.session)
-  const root = projectId
-    ? input.projects.find((project) => project.id === projectId)?.root
-    : undefined
+  const scope = projectId ? projectScope(input.projects, input.session) : {}
   const prompts = input.settings.preferences?.prompt
   const limit = tree.effectiveContextLimit(
     input.preset.contextLimit,
@@ -657,7 +654,7 @@ function requestAttachments(input: {
   )
   const built = requestPlan({
     ...(prompts ? { prompts } : {}),
-    ...(root ? { root } : {})
+    ...scope
   })
   const refs: AttachmentRef[] = []
   for (const message of tree.contextMessages(

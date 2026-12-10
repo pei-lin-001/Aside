@@ -132,7 +132,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 超出预算时从最旧的消息开始整条丢弃，最新一条永远保留，不做摘要。裁剪点不是每轮往前挪一条：那样每轮前缀都变，供应商的缓存永远命中不了。`keptEntries()` 按整段历史重放，越界后把裁剪点向前推到剩余预算的 60%（`TRIM_TARGET`），于是裁剪点大约每增长 40% 移动一次，两次移动之间前缀完全一致；裁剪点落在一条用户消息上，请求仍以用户消息开头。
 
-`contextMessages()` 和 `contextSize()` 用同一套计算；页眉的「已用 / 上限」也用它。`promptReserve()` 先扣掉系统提示词的成本，有项目根时再扣工具 schema（`TOOL_SCHEMA_TOKENS = 520`，实测 JSON 大小）；文件旁问首问里那段摘录按 `entryCost()` 计价，所以上下文圆环和裁剪把它算进去了。没有有效上限时不显示 `used / 0`。
+`trimCut()` 用同一个裁剪点回答「下一轮会丢掉哪些、从哪条接上」，线程里的分隔条和分支继承条的 `· N 条未带入` 都读它，不另算一套。`contextMessages()` 和 `contextSize()` 用同一套计算；页眉的「已用 / 上限」也用它。`promptReserve()` 先扣掉系统提示词的成本，有项目根时再扣工具 schema（`TOOL_SCHEMA_TOKENS = 520`，实测 JSON 大小）；文件旁问首问里那段摘录按 `entryCost()` 计价，所以上下文圆环和裁剪把它算进去了。没有有效上限时不显示 `used / 0`。
 
 ### 命名
 
@@ -147,9 +147,10 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 1. `MAIN_PROMPT`（任务层：读者是谁、第一段怎么开场、往下按什么顺序讲、长度怎么跟问题走，读者可改写）；
 2. `STYLE_RULES`（文风层：说话的样子。纯内置，不可改写——它只有一份，由提示词实验定稿；除句式规则外不管长度，长度只在任务层规定一次）；
 3. 有项目根时是 `PROJECT_SECTION`（沙箱与工具用法，`<root>` 处注入根目录）；
-4. `FIGURE_RULES`（什么时候画、怎么放、能用什么，读者可改写）。
+4. 项目有 `instructions` 时是那段原文（读者自己写，不加标签；同一个项目里的每场对话、每条线程都带同一段，见「项目指令」）；
+5. `FIGURE_RULES`（什么时候画、怎么放、能用什么，读者可改写）。
 
-`MAIN_PROMPT` 和 `STYLE_RULES` 都是实验定稿的原文，逐字搬进代码。原来的 `PLAIN_RULES` 已拆掉，讲解方法的几条并入了 `MAIN_PROMPT`。主对话和分支共用这两层与图示契约，分开写一定会漂。`systemPromptFor({ root, prompts })` 是唯一拼装点；`promptReserve()` 和主进程的 `runTurn` 用它，渲染层估预算、主进程拼真正发出的 system 消息。
+`MAIN_PROMPT` 和 `STYLE_RULES` 都是实验定稿的原文，逐字搬进代码。原来的 `PLAIN_RULES` 已拆掉，讲解方法的几条并入了 `MAIN_PROMPT`。主对话和分支共用这两层与图示契约，分开写一定会漂。`systemPromptFor({ root, prompts, instructions })` 是唯一拼装点；`promptReserve()` 和主进程的 `runTurn` 用它，渲染层估预算、主进程拼真正发出的 system 消息。`projectScope()`（`src/shared/docRef.ts`）按 `sessionProjectId()` 从项目列表取 `root` 与 `instructions`，请求路径和预算路径都读它，所以移动对话后下一轮自动换项目、换指令。
 
 文风层以前是第四个可改写槽位，现在按提示词实验的定稿改成纯内置：`PromptOverrides` 只剩 `main`/`branch`/`figure`，`systemPromptFor` 不再读 `prompts.style`，旧 profile 里存的 `style` 字段保留在磁盘上但不生效、不显示，下一次保存时被 `settledOverrides()` 丢掉。主对话、分支的覆盖值照旧显示「有新的内置版本」，不会被自动替换。
 
@@ -157,7 +158,7 @@ tests/          Node 内置测试（含 127.0.0.1 模拟服务）
 
 注入点在 `runTurn`：`history = [system, ...req.messages]`，之后每一轮工具调用都往同一个 `history` 里 push，所以 system 始终是第一条，位置稳定。OpenAI 兼容和 Ollama 放在 `messages[0]`；Anthropic 不接受 `role=system` 的消息，由 `anthropicMessages()` 过滤掉，放在顶层 `system`；OpenAI Responses 放在顶层 `instructions`；Gemini 放在 `systemInstruction`。
 
-设置 → 指令里可以改写三段：主对话、分支、图示。改写只替换那一段，项目沙箱与文风层这种共享规矩不开放改写——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩；编辑框显示的是此刻真正发给模型的文本，点「恢复内置」是把这个键删掉。
+设置 → 指令里可以改写三段：主对话、分支、图示；页面末尾还有每个项目一个的「项目指令」框（`projects.json` 的 `instructions`，上限 8000 字，随输入即存）。改写只替换那一段，项目沙箱与文风层这种共享规矩不开放改写——共享的规矩是契约，不是性格。空白覆盖等于内置（`slot()` 里 `trim() || fallback`），所以删光文本框不会删掉规矩；编辑框显示的是此刻真正发给模型的文本，点「恢复内置」是把这个键删掉。
 
 覆盖值不会被新的内置版本悄悄替换。保存时 `settledOverrides()` 给每个覆盖值记下当时内置文本的短哈希（`Preferences.promptBasis`）；页面用 `hasNewerBuiltin()` 比对，覆盖值非空且哈希 ≠ 当前内置的哈希时显示「有新的内置版本」和「改用内置」。没有这个字段的旧 profile 一律显示提示，不改写它的值。
 

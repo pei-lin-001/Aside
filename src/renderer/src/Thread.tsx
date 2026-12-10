@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,6 +9,7 @@ import {
   type ReactNode
 } from 'react'
 import { SKIP_MIN_NODES } from './contentVisibility'
+import { useContextTrim } from './contextTrim'
 import { Message } from './Message'
 import { followAfterScroll, type Follow } from './scrollFollow'
 import {
@@ -61,6 +63,9 @@ export function Thread({
   banner?: ReactNode
 }) {
   const session = useChat((s) => s.session)
+  // What the next send would drop. It is the same walk the request makes, so
+  // the divider cannot promise a start the model does not receive.
+  const cut = useContextTrim(threadId)
   // The same thread id comes back in every conversation, so the session is half
   // the key the scroll position is kept under.
   const sessionId = useChat((s) => s.session?.id)
@@ -245,20 +250,26 @@ export function Thread({
           const node = session.nodes[id]
           if (!node) return null
           return (
-            <Message
-              key={id}
-              node={node}
-              threadId={threadId}
-              streaming={run?.nodeId === id}
-              voice={voice}
-              tail={index === thread.nodeIds.length - 1 && !run}
-              lastQuestion={index === lastQuestion}
-              editLocked={
-                index === lastQuestion && forkedAt.has(thread.nodeIds[index + 1])
-              }
-              busy={Boolean(run)}
-              forked={forkedAt.has(id)}
-            />
+            <Fragment key={id}>
+              {cut?.firstKeptNodeId === id && (
+                <div className="thread-trim">
+                  <span>以上 {cut.droppedCount} 条未带入</span>
+                </div>
+              )}
+              <Message
+                node={node}
+                threadId={threadId}
+                streaming={run?.nodeId === id}
+                voice={voice}
+                tail={index === thread.nodeIds.length - 1 && !run}
+                lastQuestion={index === lastQuestion}
+                editLocked={
+                  index === lastQuestion && forkedAt.has(thread.nodeIds[index + 1])
+                }
+                busy={Boolean(run)}
+                forked={forkedAt.has(id)}
+              />
+            </Fragment>
           )
         })}
       </div>
