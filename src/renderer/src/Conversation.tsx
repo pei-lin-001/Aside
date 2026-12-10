@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { isImageFile, isPdfFile, pickReadError } from '../../shared/attachments'
 import { describeError } from '../../shared/errors'
 import { pendingAttachment, prepareFile, type PendingAttachment } from './attachmentView'
 import { Composer } from './Composer'
@@ -60,12 +61,34 @@ export function Conversation({
   // anywhere over the pane lands in the same tray. Every file is on screen
   // before its bytes are read; the stored ref replaces its placeholder in
   // place, and one bad file removes only its own item.
+  const readKind = (file: File) =>
+    isImageFile({ name: file.name, mime: file.type })
+      ? ('image' as const)
+      : isPdfFile({ name: file.name, mime: file.type })
+        ? ('pdf' as const)
+        : ('text' as const)
+
   const takeFiles = (files: File[]) => {
     setDropping(false)
     if (!files.length) return
+    // A file past its read bound is refused before the tray shows it, and the
+    // rest of the drop still lands: one bad file is not the whole batch.
+    const accepted: File[] = []
+    let refused: string | undefined
+    for (const file of files) {
+      const name = file.name || '附件'
+      const refusal = pickReadError(name, file.size, readKind(file))
+      if (refusal) {
+        refused ??= refusal
+        continue
+      }
+      accepted.push(file)
+    }
+    if (refused) useChat.getState().notify(refused, { kind: 'error' })
+    if (!accepted.length) return
     const owner = draftKey
     const stamp = ++fileTicket
-    const batch = files.map((file, index) => ({
+    const batch = accepted.map((file, index) => ({
       file,
       holder: pendingAttachment(file, `${stamp}:${index}`)
     }))

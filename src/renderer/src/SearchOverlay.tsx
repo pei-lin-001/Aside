@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { relativeStamp } from '../../shared/notes'
 import type { SessionSearchHit } from '../../shared/types'
 import { useDismiss } from './dismiss'
+import { useFocusTrap } from './focusTrap'
 import { Icon } from './icons/Icon'
 import { MOTION } from './motion'
 import { useHeld } from './pop'
@@ -29,6 +30,7 @@ export function SearchOverlay() {
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const dialog = useRef<HTMLDivElement>(null)
+  useFocusTrap(dialog, open)
   // One exit's length of kept rows, so the panel fades over its last answer.
   const show = useHeld(open, MOTION.popOut * 1000)
   // Every query carries a number: an answer for an older one must not land.

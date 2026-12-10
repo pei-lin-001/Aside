@@ -1,5 +1,6 @@
 import { useRef, type ReactNode } from 'react'
 import { useDismiss } from '../dismiss'
+import { useFocusTrap } from '../focusTrap'
 import { pressIsBackdrop } from '../transient'
 import { Icon } from '../icons/Icon'
 import type { IconName } from '../icons/icons'
@@ -62,6 +63,8 @@ export function SettingsSheet({ page, onPage }: Props) {
   const open = useChat((s) => s.settingsOpen)
   const current = PAGES.find((item) => item.id === page) ?? PAGES[0]
   const sheet = useRef<HTMLDivElement>(null)
+  // Tab cycles inside the sheet; Escape and the trigger's focus stay useDismiss's.
+  useFocusTrap(sheet, open)
 
   // The sheet is a modal, not a popover: a press on the paper behind it closes
   // it, and so does Escape — unless a picker inside it is open, because that

@@ -27,6 +27,8 @@ export interface StreamRun {
   started?: boolean
   /** A tool ran since the last prose, so the next prose starts a new paragraph. */
   afterTool?: boolean
+  /** An automatic retry is waiting; the live label reads 重试 1/2. */
+  retry?: { attempt: number; max: number }
 }
 
 export type RunMap = Record<string, StreamRun>
