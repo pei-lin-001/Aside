@@ -219,8 +219,6 @@ let papersPending: PaperEvent[] = []
 let papersTimer: NodeJS.Timeout | null = null
 /** The window the ⌘K menu item talks to; the menu outlives no window but one. */
 let appWindow: BrowserWindow | null = null
-/** The request whose found-in-page answers the bar shows; 0 means none. */
-let findRequestId = 0
 
 function sendPaperEvent(event: PaperEvent): void {
   papersPending.push(event)
@@ -601,18 +599,6 @@ function createWindow() {
     openExternally(url)
   })
 
-  // A scan of an older query can finish after a newer one was started; only the
-  // newest request may move the bar's count.
-  win.webContents.on('found-in-page', (_event, result) => {
-    if (result.requestId !== findRequestId) return
-    win.webContents.send('find:result', {
-      matches: result.matches,
-      active: result.activeMatchOrdinal,
-      final: result.finalUpdate,
-      area: result.selectionArea
-    })
-  })
-
   // Only a local dev server may own the renderer: the preload exposes approve
   // and abort rights, so a remote origin must never be able to claim the window.
   const devURL = process.env.ELECTRON_RENDERER_URL ?? ''
@@ -791,25 +777,6 @@ app.whenReady().then(async () => {
   // queue as every other JSON file the app owns.
   const draftsPath = (): string => join(app.getPath('userData'), 'drafts.json')
   ipcMain.handle('settings:get', () => getSettings())
-  // Page search for the find bar. The window owns the search: the menu, the
-  // bar's buttons and its keys all land here, so there is one set of matches.
-  ipcMain.on('find:start', (event, request: { text?: unknown; forward?: unknown; findNext?: unknown }) => {
-    const text = typeof request?.text === 'string' ? request.text : ''
-    if (!text || event.sender.isDestroyed()) {
-      findRequestId = 0
-      if (!event.sender.isDestroyed()) event.sender.stopFindInPage('clearSelection')
-      return
-    }
-    findRequestId = event.sender.findInPage(text, {
-      forward: request.forward !== false,
-      findNext: request.findNext === true,
-      matchCase: false
-    })
-  })
-  ipcMain.on('find:stop', (event, action: 'clearSelection' | 'keepSelection') => {
-    findRequestId = 0
-    if (!event.sender.isDestroyed()) event.sender.stopFindInPage(action)
-  })
   ipcMain.handle('settings:save', async (_e, settings: Settings) => {
     await saveSettings(settings)
     // Native menus, dialogs and context menus follow the reader's choice too.

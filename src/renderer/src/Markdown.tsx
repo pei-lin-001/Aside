@@ -420,15 +420,18 @@ const MarkdownBody = memo(function MarkdownBody({
 export const MarkdownView = memo(function MarkdownView({
   content,
   live,
-  scope = 'md'
+  scope = 'md',
+  findable = false
 }: {
   content: string
   live?: boolean
   /** Distinguishes this block's figures from every other block's on the page. */
   scope?: string
+  /** Conversation answers are page text for find; notes, quotes and samples are not. */
+  findable?: boolean
 }) {
   return (
-    <div className="prose" onCopy={onCopy}>
+    <div className="prose" data-findable={findable ? '' : undefined} onCopy={onCopy}>
       <LiveContext.Provider value={live === true}>
         <MarkdownBody content={content} scope={scope} figures={live !== true} />
       </LiveContext.Provider>
@@ -478,12 +481,12 @@ export function LiveMarkdown({
   const split = useAnswerSplit(content, streamed.current)
   const settled = live !== true
   if (!streamed.current || (settled && hasDefinitions(content))) {
-    return <MarkdownView content={content} scope={scope} />
+    return <MarkdownView content={content} scope={scope} findable />
   }
   const complete = split.blocks.length
   const pieces = [...split.blocks, split.tail]
   return (
-    <div className="prose" onCopy={onCopy}>
+    <div className="prose" data-findable="" onCopy={onCopy}>
       <LiveContext.Provider value={!settled}>
         {pieces.map((piece, index) => (
           <MarkdownBody

@@ -166,7 +166,7 @@ export const SourceCode = memo(function SourceCode({
   return (
     <div className="doc-scroll" ref={body}>
       {lines.map((line, index) => (
-        <span className="doc-line-row" key={line.start}>
+        <span className="doc-line-row" key={line.start} data-findable="">
           <span className="doc-ln" style={{ width: gutter }} aria-hidden="true">
             {index + 1}
           </span>

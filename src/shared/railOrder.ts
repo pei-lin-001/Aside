@@ -1,3 +1,4 @@
+import { orderSessionRows } from './sessionRows.ts'
 import type { Project, SessionMeta } from './types'
 
 /** Which rail sections and project groups are unfolded. */
@@ -11,8 +12,8 @@ export interface RailFold {
 /**
  * The conversations a reader can see in the rail, in the order they are drawn:
  * the loose list (when its section is open), then each project (when the
- * projects section is open and that project is unfolded), newest first inside
- * every group.
+ * projects section is open and that project is unfolded). Inside every group
+ * pinned rows come first, then the rest newest first.
  *
  * The rail renders from the same lists, so ⌥⌘↑/↓ and the eye agree on what
  * "the conversation above this one" means, folded groups included.
@@ -22,7 +23,10 @@ export function visibleSessionIds(input: {
   projects: Project[]
   fold: RailFold
 }): string[] {
-  const { sessions, projects, fold } = input
+  const { projects, fold } = input
+  // The same order the rail uses: pinned first, then newest. Filtering that
+  // order by group keeps pinned rows at the head of their own group.
+  const sessions = orderSessionRows(input.sessions)
   const known = new Set(projects.map((project) => project.id))
   const ids: string[] = []
   if (fold.chats) {

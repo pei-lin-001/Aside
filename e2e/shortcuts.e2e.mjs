@@ -78,7 +78,7 @@ async function seed({ userData, folder, fake }, activeSessionId, theme) {
   const now = Date.now()
   const minute = 60_000
   const rows = [
-    conversation('L1', '散的第一场', now - minute, ['问题一', '回答一'], undefined),
+    conversation('L1', 'needleword 在左栏', now - minute, ['问题一', '回答一'], undefined),
     conversation('L2', '散的第二场', now - 2 * minute, ['问题二', '回答二'], undefined),
     conversation('L3', '散的第三场', now - 3 * minute, ['问题三', '回答三'], undefined),
     conversation('A1', '甲项目第一场', now - 4 * minute, ['甲一问题', '甲一回答'], 'p1'),
@@ -241,10 +241,10 @@ test('⌘F 在长对话里查找：计数不含自己的输入，⌘G 前进并�
 
   await page.keyboard.press('Meta+f')
   await page.waitForSelector('.find-bar', { timeout: 5000 })
-  assert.equal(
-    await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
-    '查找',
-    '打开后键盘在查找框里'
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute('aria-label') === '查找',
+    undefined,
+    { timeout: 5000 }
   )
 
   await page.keyboard.type('needleword')
@@ -254,6 +254,17 @@ test('⌘F 在长对话里查找：计数不含自己的输入，⌘G 前进并�
     { timeout: 10000 }
   )
   await page.screenshot({ path: join(SHOTS, 'find-light.png') })
+
+  // The same word is in a rail title; only the message bodies are searchable.
+  assert.ok(
+    (await page.locator('.rail-title', { hasText: 'needleword' }).count()) >= 1,
+    '左栏里有同名词'
+  )
+  const highlights = await page.evaluate(() => ({
+    all: CSS.highlights.get('find')?.size ?? 0,
+    current: CSS.highlights.get('find-current')?.size ?? 0
+  }))
+  assert.deepEqual(highlights, { all: 2, current: 1 }, '两处命中，当前一处')
 
   const before = await page.evaluate(
     () => document.querySelector('.pane-scroll.page-scroll')?.scrollTop ?? 0
@@ -272,6 +283,11 @@ test('⌘F 在长对话里查找：计数不含自己的输入，⌘G 前进并�
 
   await page.keyboard.press('Escape')
   await gone(page, '.find-bar', 5000)
+  assert.equal(
+    await page.evaluate(() => CSS.highlights.get('find') ?? null),
+    null,
+    'Esc 把全部高亮也清掉'
+  )
 
   // The menu's 查找… takes the same road. A fresh search, not the old one: the
   // count starts at the first match again.
@@ -282,6 +298,43 @@ test('⌘F 在长对话里查找：计数不含自己的输入，⌘G 前进并�
     { timeout: 10000 }
   )
   assert.equal(await page.locator('.find-bar input').inputValue(), 'needleword')
+
+  // A conversation switch closes the bar and takes its highlights with it.
+  await page.keyboard.press('Meta+Alt+ArrowUp')
+  await gone(page, '.find-bar', 5000)
+  await page.waitForFunction(() => CSS.highlights.get('find') === undefined, undefined, {
+    timeout: 5000
+  })
+})
+
+test('查找输入框是普通搜索框；IME 组合只在提交时搜一次', { timeout: 60_000 }, async (t) => {
+  const { page } = await boot(t, { active: 'FIND' })
+  await page.keyboard.press('Meta+f')
+  await page.waitForSelector('.find-bar', { timeout: 5000 })
+  const input = page.locator('.find-bar input')
+  assert.equal(await input.getAttribute('type'), 'search', '不是密码框，输入法不会被安全输入关掉')
+
+  const cdp = await page.context().newCDPSession(page).catch(() => null)
+  if (cdp) {
+    await cdp.send('Input.imeSetComposition', {
+      text: 'needle',
+      selectionStart: 6,
+      selectionEnd: 6
+    })
+    // Composing text is not the query yet: there is no count to show for it.
+    await page.waitForTimeout(250)
+    const during = await page.locator('.find-count').innerText().catch(() => null)
+    assert.ok(during === null || during === '0', `组合中不搜索（计数为 ${during}）`)
+    await cdp.send('Input.insertText', { text: 'needleword' })
+  } else {
+    await page.keyboard.insertText('needleword')
+  }
+  await page.waitForFunction(
+    () => document.querySelector('.find-count')?.textContent === '1/2',
+    undefined,
+    { timeout: 10000 }
+  )
+  assert.equal(await input.inputValue(), 'needleword')
 })
 
 test('⌘L 聚焦所在栏的输入框：中栏，或最后用的右栏', { timeout: 60_000 }, async (t) => {
@@ -317,7 +370,10 @@ test('⌘L 聚焦所在栏的输入框：中栏，或最后用的右栏', { time
 test('模态开着时，导航与新建都不动', { timeout: 60_000 }, async (t) => {
   const { app, page } = await boot(t, { active: 'A1' })
   const before = await railCount(page)
-  await page.locator('.rail-item[data-session-id="A2"] .rail-del').click()
+  await page.locator('.rail-item[data-session-id="A2"]').hover()
+  await page.locator('.rail-item[data-session-id="A2"] .rail-more').click()
+  await page.waitForSelector('.rail-menu', { timeout: 5000 })
+  await page.locator('.rail-menu-item', { hasText: '删除' }).click()
   await page.waitForSelector('.scrim-confirm', { timeout: 5000 })
 
   await page.keyboard.press('Meta+Alt+ArrowDown')
@@ -336,6 +392,53 @@ test('模态开着时，导航与新建都不动', { timeout: 60_000 }, async (t
   assert.equal(await activeId(page), 'A1')
   await page.keyboard.press('Escape')
   await gone(page, '.sheet[role="dialog"]', 5000)
+})
+
+test('⌘F 在打开的文字文件里查找', { timeout: 60_000 }, async (t) => {
+  const { page } = await boot(t, { active: 'A1' })
+  await page.locator('[data-browser-anchor="p1"]').click()
+  await page.waitForSelector('.browser .doc-row', { timeout: 5000 })
+  await page.locator('.browser .doc-row', { hasText: 'notes.md' }).first().click()
+  await page.waitForSelector('.file-head', { timeout: 10000 })
+  await page.keyboard.press('Meta+f')
+  await page.waitForSelector('.find-bar', { timeout: 5000 })
+  await page.keyboard.type('线性代数')
+  await page.waitForFunction(
+    () => document.querySelector('.find-count')?.textContent === '1/1',
+    undefined,
+    { timeout: 10000 }
+  )
+  await page.keyboard.press('Escape')
+  await gone(page, '.find-bar', 5000)
+})
+
+test('流式回答：查找随新文字重跑，不打断当前命中', { timeout: 60_000 }, async (t) => {
+  const { app, page } = await boot(t, { active: 'FIND' })
+  await page.keyboard.press('Meta+f')
+  await page.waitForSelector('.find-bar', { timeout: 5000 })
+  await page.keyboard.type('streammark')
+  await page.waitForFunction(
+    () => document.querySelector('.find-count')?.textContent === '0',
+    undefined,
+    { timeout: 5000 }
+  )
+
+  // The answer keeps arriving after the search was made; the observer walks
+  // the roots again and the new word joins the count.
+  app.fake.plan({ text: '一段回答，里面出现 streammark 这个词。', chunks: 10, delay: 150 })
+  await page.locator(COMPOSER).click()
+  await page.locator(COMPOSER).fill('写一段')
+  await page.locator(COMPOSER).press('Enter')
+  await page.waitForFunction(
+    () => document.querySelector('.find-count')?.textContent === '1/1',
+    undefined,
+    { timeout: 15000 }
+  )
+  await page.waitForFunction(
+    () => (CSS.highlights.get('find')?.size ?? 0) === 1,
+    undefined,
+    { timeout: 5000 }
+  )
 })
 
 test('深色下的查找条截图', { timeout: 60_000 }, async (t) => {

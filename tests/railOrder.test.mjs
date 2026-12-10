@@ -3,12 +3,13 @@ import test from 'node:test'
 
 import { stepSessionId, visibleSessionIds } from '../src/shared/railOrder.ts'
 
-const meta = (id, projectId, updatedAt) => ({
+const meta = (id, projectId, updatedAt, pinnedAt) => ({
   id,
   title: id,
   createdAt: updatedAt,
   updatedAt,
-  ...(projectId ? { projectId } : {})
+  ...(projectId ? { projectId } : {}),
+  ...(pinnedAt !== undefined ? { pinnedAt } : {})
 })
 const project = (id) => ({ id, name: id, root: `/tmp/${id}`, createdAt: 1 })
 
@@ -80,4 +81,31 @@ test('折叠组里的对话不在列表：从近端进入，当前未知时也�
   assert.equal(stepSessionId(ids, null, 1), 'loose-1')
   assert.equal(stepSessionId(ids, null, -1), 'p2-2')
   assert.equal(stepSessionId([], 'loose-1', 1), null)
+})
+
+test('置顶：每个组里置顶行在前，其余按时间；跨组不合成一个置顶层', () => {
+  // Deliberately unsorted: `visibleSessionIds` owns the order, not the caller.
+  const mixed = [
+    meta('loose-new', undefined, 9),
+    meta('p1-new', 'p1', 8),
+    meta('loose-pin', undefined, 1, 50),
+    meta('p2-new', 'p2', 7),
+    meta('p1-pin', 'p1', 2, 60),
+    meta('loose-old', undefined, 3),
+    meta('p1-old', 'p1', 4)
+  ]
+  assert.deepEqual(
+    visibleSessionIds({ sessions: mixed, projects: [project('p1'), project('p2')], fold: open }),
+    [
+      // 对话组：置顶的散行，然后其余按时间。
+      'loose-pin',
+      'loose-new',
+      'loose-old',
+      // 项目组各自置顶在前，不把 p1-pin 提到散行之上。
+      'p1-pin',
+      'p1-new',
+      'p1-old',
+      'p2-new'
+    ]
+  )
 })

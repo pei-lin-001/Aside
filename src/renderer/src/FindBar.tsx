@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FindResult, ShortcutAction } from '../../shared/types'
+import type { ShortcutAction } from '../../shared/types'
 import { Icon } from './icons/Icon'
 import { useChat } from './store'
 
-/** A keystroke, then one page scan: the same pause ⌘K gives its index. */
-const DEBOUNCE_MS = 120
+/** A keystroke, then one walk of the page. Streaming changes arrive at the same pace. */
+const DEBOUNCE_MS = 150
 /** Menu and page can both report one press; see `shortcuts.ts`. */
 const PAIR_MS = 250
-
-const EMPTY: FindResult = { matches: 0, active: 0, final: true }
+/** The block boundaries a match may not cross; inline splits inside one may. */
+const BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, td, th, figcaption'
+const SKIPPED =
+  'button, select, textarea, input, [role="button"], [aria-hidden="true"], [hidden], script, style, noscript'
 
 let lastFind: { action: ShortcutAction; source: 'key' | 'menu'; at: number } | null = null
 
@@ -25,64 +27,196 @@ function modalOpen(): boolean {
   return useChat.getState().settingsOpen || Boolean(document.querySelector('.scrim-confirm'))
 }
 
+const supported = (): boolean =>
+  typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight === 'function'
+
+function paint(ranges: Range[], current: number): void {
+  if (!supported()) return
+  CSS.highlights.set('find', new Highlight(...ranges))
+  if (ranges[current]) CSS.highlights.set('find-current', new Highlight(ranges[current]))
+  else CSS.highlights.delete('find-current')
+}
+
+function clearHighlights(): void {
+  if (!supported()) return
+  CSS.highlights.delete('find')
+  CSS.highlights.delete('find-current')
+}
+
 /**
- * Find inside what the page is showing.
+ * Whether a node is inside something the reader cannot see or operate: a
+ * control, a hidden panel, a decorative label. `content-visibility: auto` is
+ * not hidden — it is how a long conversation stands in — so an offscreen
+ * message is still searchable.
+ */
+function hidden(element: Element, cache: Map<Element, boolean>): boolean {
+  let current: Element | null = element
+  while (current && current !== document.body) {
+    const known = cache.get(current)
+    if (known === true) return true
+    if (known === undefined) {
+      const style = current.matches(SKIPPED) ? null : getComputedStyle(current)
+      const value =
+        style === null ||
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        style.contentVisibility === 'hidden'
+      cache.set(current, value)
+      if (value) return true
+    }
+    current = current.parentElement
+  }
+  return false
+}
+
+interface Segment {
+  node: Text
+  start: number
+  end: number
+}
+
+/** Matches in one block, joined so a word split by inline markup still matches. */
+function blockRanges(nodes: Text[], needle: string): Range[] {
+  const segments: Segment[] = []
+  let size = 0
+  for (const node of nodes) {
+    const value = node.nodeValue ?? ''
+    segments.push({ node, start: size, end: size + value.length })
+    size += value.length
+  }
+  const text = nodes.map((node) => node.nodeValue ?? '').join('')
+  const lower = text.toLowerCase()
+  const out: Range[] = []
+  let at = lower.indexOf(needle)
+  while (at !== -1) {
+    const end = at + needle.length
+    const from = segments.find((segment) => at >= segment.start && at < segment.end)
+    const to =
+      segments.find((segment) => end > segment.start && end <= segment.end) ??
+      segments[segments.length - 1]
+    if (!from || !to) break
+    const range = document.createRange()
+    range.setStart(from.node, at - from.start)
+    range.setEnd(to.node, end - to.start)
+    out.push(range)
+    at = lower.indexOf(needle, end)
+  }
+  return out
+}
+
+/**
+ * Every occurrence under the explicit searchable roots. The roots are marked
+ * `data-findable` so the rail, the composer, chips, buttons and the find bar
+ * itself are not page text for this search.
+ */
+function findRanges(query: string): Range[] {
+  const needle = query.toLowerCase()
+  if (!needle) return []
+  const cache = new Map<Element, boolean>()
+  const ranges: Range[] = []
+  for (const root of document.querySelectorAll<HTMLElement>('[data-findable]')) {
+    if (!root.isConnected || hidden(root, cache)) continue
+    const groups = new Map<Element, Text[]>()
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node as Text
+      if (!text.nodeValue?.trim()) continue
+      const parent = text.parentElement
+      if (!parent || hidden(parent, cache)) continue
+      const block = parent.closest(BLOCKS)
+      const key = block && root.contains(block) ? block : root
+      const list = groups.get(key)
+      if (list) list.push(text)
+      else groups.set(key, [text])
+    }
+    for (const nodes of groups.values()) ranges.push(...blockRanges(nodes, needle))
+  }
+  return ranges
+}
+
+/** The nearest scrollable ancestor, scrolled just enough to show the range. */
+function reveal(range: Range): void {
+  const rect = range.getBoundingClientRect()
+  if (!rect.width || !rect.height) return
+  let element = range.startContainer.parentElement
+  while (element && element !== document.body) {
+    const style = getComputedStyle(element)
+    if (/(auto|scroll)/.test(style.overflowY) && element.scrollHeight > element.clientHeight + 1) break
+    element = element.parentElement
+  }
+  if (!element || element === document.body) return
+  const box = element.getBoundingClientRect()
+  const top = box.top + 8
+  const bottom = box.bottom - 8
+  if (rect.top < top) element.scrollTop += rect.top - top
+  else if (rect.bottom > bottom) element.scrollTop += rect.bottom - bottom
+}
+
+/**
+ * Find inside the reading panes the reader has open.
  *
- * Chromium owns the matches (`webContents.findInPage` through the preload), so
- * the count, the highlight and the scroll are one search rather than a DOM scan
- * that could disagree with what the reader sees. The field is an input: its
- * value is not page text, which is why the bar does not count its own query.
+ * Matches are Ranges over the rendered text and are painted with the CSS
+ * Custom Highlight API: no nodes are inserted, so a streaming answer, the
+ * selection and the note widgets are untouched. Only text under
+ * `data-findable` is walked, so the rail and the find bar never count.
  */
 export function FindBar() {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [result, setResult] = useState<FindResult>(EMPTY)
-  const [caret, setCaret] = useState(0)
-  const [focused, setFocused] = useState(false)
+  const [index, setIndex] = useState(0)
+  const [count, setCount] = useState(0)
   const input = useRef<HTMLInputElement>(null)
   const bar = useRef<HTMLDivElement>(null)
-  /** The next query change starts a fresh scan; a step from a closed bar does not. */
-  const fresh = useRef(true)
-  // The menu listener is bound once; these read the latest render's values.
+  const matches = useRef<Range[]>([])
+  const indexRef = useRef(0)
+  const composing = useRef(false)
   const latest = useRef({ open, query })
   latest.current = { open, query }
+  const runRef = useRef<(text: string, reset: boolean) => void>(() => {})
 
-  const stop = () => {
-    window.api.findStop('clearSelection')
-    setResult(EMPTY)
+  const clear = () => {
+    matches.current = []
+    indexRef.current = 0
+    setIndex(0)
+    setCount(0)
+    clearHighlights()
   }
 
-  /** The mirror draws the caret; this keeps it where the input's own is. */
-  const syncCaret = () => {
-    const field = input.current
-    if (field) setCaret(field.selectionStart ?? field.value.length)
+  const run = (text: string, reset: boolean) => {
+    const found = findRanges(text.trim())
+    matches.current = found
+    const next = reset || !found.length ? 0 : Math.min(indexRef.current, found.length - 1)
+    indexRef.current = next
+    setIndex(next)
+    setCount(found.length)
+    paint(found, next)
+    if (found[next]) reveal(found[next])
   }
+  runRef.current = run
 
   const show = () => {
     if (modalOpen()) return
-    fresh.current = true
     setOpen(true)
     requestAnimationFrame(() => {
       input.current?.focus()
       input.current?.select()
-      syncCaret()
     })
   }
 
   const close = () => {
     setOpen(false)
-    stop()
+    clear()
   }
 
   const step = (direction: 1 | -1) => {
-    // A sheet or a question above the bar keeps navigation still.
     if (modalOpen()) return
-    const text = latest.current.query
-    if (!text.trim()) {
-      input.current?.focus()
-      return
-    }
-    window.api.findStart({ text, forward: direction === 1, findNext: true })
+    const found = matches.current
+    if (!found.length) return
+    const next = (indexRef.current + direction + found.length) % found.length
+    indexRef.current = next
+    setIndex(next)
+    paint(found, next)
+    reveal(found[next])
   }
 
   const stepRef = useRef(step)
@@ -92,37 +226,53 @@ export function FindBar() {
   const closeRef = useRef(close)
   closeRef.current = close
 
-  // Closing always takes the highlight with it; the bar itself is gone but the
-  // scan may still be alive in the page.
+  // A closed bar has no text on screen and no highlight in the page.
   useEffect(() => {
     if (open) return
-    window.api.findStop('clearSelection')
+    clearHighlights()
   }, [open])
 
-  // A fresh query starts at the first match; the bar's own text is not part of
-  // the page, so the input never adds one to the count.
+  useEffect(
+    () => () => {
+      clearHighlights()
+    },
+    []
+  )
+
+  // A new query starts at its first match; while an IME is composing the
+  // document text has not settled, so `compositionend` runs this instead.
   useEffect(() => {
-    if (!open) return
-    if (!fresh.current) {
-      // Opened by ⌘G/⇧⌘G: that step continues the last query, it does not
-      // restart it at the first match.
-      fresh.current = true
-      return
-    }
-    const text = query
-    if (!text.trim()) {
-      stop()
-      return
-    }
-    const timer = window.setTimeout(() => window.api.findStart({ text }), DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
+    if (!open || composing.current) return
+    run(query, true)
   }, [open, query])
 
-  useEffect(() => window.api.onFindResult(setResult), [])
+  // Streaming appends text without a re-render this component sees, so the
+  // roots are watched and walked once per pause. The match index is kept where
+  // it was, clamped to the new list.
+  useEffect(() => {
+    if (!open) return
+    let timer = 0
+    const observer = new MutationObserver((records) => {
+      if (bar.current && records.every((record) => bar.current?.contains(record.target))) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => runRef.current(latest.current.query, false), DEBOUNCE_MS)
+    })
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+    return () => {
+      observer.disconnect()
+      window.clearTimeout(timer)
+    }
+  }, [open])
 
-  // Escape belongs to the innermost surface. A confirm or the settings sheet
-  // above the bar keeps it; otherwise Esc closes the bar wherever the keyboard
-  // is, including after a match moved the page.
+  // Switching conversations drops the old text and its highlights.
+  const sessionId = useChat((state) => state.session?.id)
+  const sessionRef = useRef(sessionId)
+  useEffect(() => {
+    if (sessionRef.current === sessionId) return
+    sessionRef.current = sessionId
+    if (latest.current.open) closeRef.current()
+  }, [sessionId])
+
   useEffect(() => {
     const onCloseRequest = () => closeRef.current()
     window.addEventListener('aside:find-close', onCloseRequest)
@@ -141,25 +291,6 @@ export function FindBar() {
     return () => window.removeEventListener('keydown', onEsc)
   }, [open])
 
-  // Chromium highlights the active match but does not always bring it into a
-  // nested scroller (messages are `content-visibility: auto`); its viewport
-  // rectangle is enough to scroll the pane the reader is looking at.
-  useEffect(() => {
-    const area = result.area
-    if (!result.final || !result.active || !area || !area.width || !area.height) return
-    const margin = document.querySelector('.margin')
-    const inMargin = Boolean(margin && area.x >= margin.getBoundingClientRect().left)
-    const scroller = document.querySelector<HTMLElement>(
-      inMargin ? '.pane-scroll.margin-scroll' : '.pane-scroll.page-scroll'
-    )
-    if (!scroller) return
-    const box = scroller.getBoundingClientRect()
-    const top = box.top + 8
-    const bottom = box.bottom - 8
-    if (area.y < top) scroller.scrollTop += area.y - top
-    else if (area.y + area.height > bottom) scroller.scrollTop += area.y + area.height - bottom
-  }, [result])
-
   useEffect(() => {
     const onMenu = (action: ShortcutAction) => {
       if (action !== 'find' && action !== 'find-next' && action !== 'find-previous') return
@@ -171,11 +302,10 @@ export function FindBar() {
           input.current?.focus()
           input.current?.select()
         }
+      } else if (!latest.current.open) {
+        showRef.current()
+        runRef.current(latest.current.query, true)
       } else {
-        if (!latest.current.open) {
-          showRef.current()
-          fresh.current = false
-        }
         stepRef.current(action === 'find-next' ? 1 : -1)
       }
     }
@@ -204,9 +334,10 @@ export function FindBar() {
       }
       if (!latest.current.open) {
         showRef.current()
-        fresh.current = false
+        runRef.current(latest.current.query, true)
+      } else {
+        stepRef.current(action === 'find-next' ? 1 : -1)
       }
-      stepRef.current(action === 'find-next' ? 1 : -1)
     }
     window.addEventListener('keydown', onKey)
     return () => {
@@ -217,6 +348,7 @@ export function FindBar() {
 
   if (!open) return null
 
+  const typed = Boolean(query.trim())
   return (
     <div
       ref={bar}
@@ -234,21 +366,17 @@ export function FindBar() {
         <Icon name="search" size="sm" />
         <input
           ref={input}
-          // A password field is the one text control Chromium's find-in-page
-          // leaves out; otherwise the bar counts its own value as a match. Its
-          // masked text is transparent and the mirror below draws the query:
-          // generated content is not page text, so it is not counted either.
-          type="password"
+          type="search"
           value={query}
-          onChange={(event) => {
-            setQuery(event.target.value)
-            syncCaret()
+          onChange={(event) => setQuery(event.target.value)}
+          onCompositionStart={() => {
+            composing.current = true
           }}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onSelect={syncCaret}
-          onKeyUp={syncCaret}
-          onClick={syncCaret}
+          onCompositionEnd={(event) => {
+            composing.current = false
+            setQuery(event.currentTarget.value)
+            runRef.current(event.currentTarget.value, true)
+          }}
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
             event.preventDefault()
@@ -259,21 +387,12 @@ export function FindBar() {
           autoComplete="off"
           spellCheck={false}
         />
-        <span className="find-echo" aria-hidden="true">
-          {focused ? (
-            <>
-              <span className="find-echo-part" data-text={query.slice(0, caret)} />
-              <span className="find-caret" />
-              <span className="find-echo-part" data-text={query.slice(caret)} />
-            </>
-          ) : (
-            <span className="find-echo-part" data-text={query} />
-          )}
-        </span>
       </label>
-      <span className="find-count" aria-live="polite">
-        {result.matches ? `${result.active}/${result.matches}` : '0/0'}
-      </span>
+      {typed && (
+        <span className={`find-count${count ? '' : ' is-empty'}`} aria-live="polite">
+          {count ? `${index + 1}/${count}` : '0'}
+        </span>
+      )}
       <button
         type="button"
         className="find-btn find-up"

@@ -484,7 +484,7 @@ const UserText = memo(function UserText({ content }: { content: string }) {
   // One kind of child throughout: a piece is either text or a formula box, and
   // a block formula takes a line of its own.
   return (
-    <p className="ask-text">
+    <p className="ask-text" data-findable="">
       {pieces.map((piece, index) =>
         piece.kind === 'text' ? (
           <span key={index}>{piece.text}</span>
