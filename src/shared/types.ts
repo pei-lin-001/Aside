@@ -825,6 +825,8 @@ export interface Api {
   loadSession(id: string): Promise<Session | null>
   saveSession(session: Session): Promise<void>
   deleteSession(id: string): Promise<void>
+  /** Takes the newest trashed copy of a deleted conversation back. */
+  restoreSession(id: string): Promise<void>
   /** The reader's title, trimmed and capped; empty input changes nothing. */
   renameSession(id: string, title: string): Promise<void>
   /** Marks the row pinned (or clears it) without touching `updatedAt`. */

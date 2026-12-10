@@ -20,10 +20,15 @@ const withAction = (text) => ({
   action: { label: '去设置', target: { kind: 'settings' } }
 })
 
-test('三种寿命：状态短、错误中、带动作最长', () => {
+test('寿命：状态短、带动作的删除提示 8 秒、错误中、错误带动作最长', () => {
   assert.equal(noticeLifetime(state('已清除')), 2500)
   assert.equal(noticeLifetime(error('出错了')), 6000)
   assert.equal(noticeLifetime(withAction('Key 被拒')), 12000)
+  // A state with an action is the 删除 → 撤销 line: long enough to reach it.
+  assert.equal(
+    noticeLifetime({ kind: 'state', text: '已删除', action: { label: '撤销', target: { kind: 'undo' } } }),
+    8000
+  )
 })
 
 test('新提示替换旧提示，并重置期限', () => {

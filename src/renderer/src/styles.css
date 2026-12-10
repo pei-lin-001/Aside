@@ -1561,6 +1561,20 @@
     grid-template-rows: 1fr;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .row-in {
+    display: block;
+    animation: row-fade var(--motion-content) var(--ease-out);
+  }
+  @keyframes row-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
 
 /* A short fade that trails the fold, so the words arrive into a gap that is
    already opening rather than appearing in one frame. */

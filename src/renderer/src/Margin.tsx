@@ -14,7 +14,6 @@ import { Presence } from './Presence'
 import { Row } from './Row'
 import { PresenceList } from './PresenceList'
 import { rightPane } from './rightPane'
-import { askConfirm } from './Confirm'
 import { Spinner } from './Spinner'
 import { activeRunForThread } from './streamRuns'
 import {
@@ -22,8 +21,7 @@ import {
   isBlankBranch,
   threadChain,
   threadLabel,
-  threadOutline,
-  threadSubtree
+  threadOutline
 } from './session'
 import { useChat } from './store'
 
@@ -483,8 +481,6 @@ function ThreadTree({
   const session = useChat((s) => s.session)
   const runs = useChat((s) => s.runs)
   const removeBranch = useChat((s) => s.removeBranch)
-  const notify = useChat((s) => s.notify)
-  const [asking, setAsking] = useState<string | null>(null)
   // The list is the conversation's branches: an input box nobody typed in is
   // not one, and the rows keep their tree order without it.
   const outline = useMemo(() => {
@@ -501,26 +497,12 @@ function ThreadTree({
   }, [panelRef])
 
   /**
-   * Deleting a branch is a row action like deleting a conversation, so it asks
-   * the same question — and says how many branches go with it, because a parent
-   * takes its children: they were asked inside it.
+   * Deleting a branch is a row action like deleting a conversation: it goes at
+   * once, and the notice's 撤销 brings the branch and its descendants back.
    */
-  const remove = async (threadId: string, label: string) => {
+  const remove = (threadId: string) => {
     if (!session) return
-    const ids = threadSubtree(session, threadId)
-    const below = ids.length - 1
-    setAsking(threadId)
-    const yes = await askConfirm({
-      title: `删除分支「${inlinePlain(label, 28)}」？`,
-      detail: below > 0 ? `它的 ${below} 个子分支会一起删除。` : '这条分支的对话会从磁盘上删除。'
-    })
-    setAsking(null)
-    if (!yes) {
-      requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>('.is-current')?.focus())
-      return
-    }
     removeBranch(threadId)
-    notify('已删除')
   }
 
   return (
@@ -584,13 +566,11 @@ function ThreadTree({
                 className="thread-tree-del"
                 aria-label={`删除分支「${inlinePlain(row.label, 28)}」`}
                 data-name="删除分支"
-                disabled={asking === row.id}
                 onClick={(event) => {
                   event.stopPropagation()
-                  void remove(row.id, row.label)
+                  remove(row.id)
                 }}
-                // The confirm question takes the keyboard; the row gets it back
-                // so the list can still be walked with ↑↓ afterwards.
+                // The row's own keys stay in the list: ↑↓ can still be walked.
                 onKeyDown={(event) => {
                   if (event.key !== 'Enter' && event.key !== ' ') return
                   event.stopPropagation()

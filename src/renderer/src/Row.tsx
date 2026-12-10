@@ -59,8 +59,14 @@ export function Row({
   onClick?: () => void
 }) {
   // Only the exit needs a measured end state: `0` is exact on both axes, so
-  // Motion has nothing to read from the DOM and no layout thrash.
-  const exit = axis === 'x' ? { width: 0, opacity: 0 } : { height: 0, opacity: 0 }
+  // Motion has nothing to read from the DOM and no layout thrash. Reduced
+  // motion leaves the opacity fade alone: a row must not collapse its box.
+  const calm = prefersReducedMotion()
+  const exit = calm
+    ? { opacity: 0 }
+    : axis === 'x'
+      ? { width: 0, opacity: 0 }
+      : { height: 0, opacity: 0 }
   // Under reduced motion a neighbour that jumps into place is not motion, it is
   // the result: nothing is tracked, so no row slides.
   const tracked = layout && !prefersReducedMotion()

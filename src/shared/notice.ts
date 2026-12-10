@@ -18,12 +18,15 @@ export interface Notice extends DescribedError {
 
 export const NOTICE_LIFETIME = {
   state: 2500,
+  /** A state with an action (删除 → 撤销) has to stay long enough to use it. */
+  stateAction: 8000,
   error: 6000,
   errorAction: 12000
 } as const
 
 export function noticeLifetime(notice: Notice): number {
-  if (notice.kind === 'state') return NOTICE_LIFETIME.state
+  if (notice.kind === 'state')
+    return notice.action ? NOTICE_LIFETIME.stateAction : NOTICE_LIFETIME.state
   return notice.action ? NOTICE_LIFETIME.errorAction : NOTICE_LIFETIME.error
 }
 

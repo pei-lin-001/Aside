@@ -68,6 +68,8 @@ import {
   listSessions,
   loadSession,
   migrateNotes,
+  purgeSessions,
+  restoreSession,
   mineruKey,
   mineruKeyStatus,
   moveSession,
@@ -81,6 +83,7 @@ import {
   setKey,
   setMineruKey,
   setPinned,
+  sweepTrash,
   updateProjects,
   usageHistory
 } from './store'
@@ -618,6 +621,9 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // A conversation deleted more than a month ago is no longer an undo anyone
+  // can reach: the trash is swept before any list is read.
+  await sweepTrash().catch(() => undefined)
   // The preference decides the window's first colour and the native menus, so
   // it is read before anything is shown. A broken settings file falls back to
   // the system theme; the renderer reports the real error on boot.
@@ -877,6 +883,9 @@ app.whenReady().then(async () => {
     // Housekeeping must not turn a successful delete into an error toast.
     await gcAttachments().catch(() => undefined)
   })
+  // The notice's 撤销 after a delete. Restores the same file, so `updatedAt`,
+  // pin and project are the ones the row had before it left.
+  ipcMain.handle('session:restore', (_e, id: string) => restoreSession(id))
 
   // --- attachments ----------------------------------------------------------
   ipcMain.handle('attachment:pick', () => pickAttachments())
@@ -1250,7 +1259,7 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('session:clear', async () => {
-    await deleteSessions((await listSessions()).map((meta) => meta.id))
+    await purgeSessions((await listSessions()).map((meta) => meta.id))
     const settings = await getSettings()
     await saveSettings({ ...settings, activeSessionId: null })
     await gcAttachments().catch(() => undefined)

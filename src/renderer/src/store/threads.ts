@@ -160,14 +160,38 @@ export const threadsSlice: SliceCreator<ThreadsSlice> = (set, get) => ({
     if (!session) return
     const ids = tree.threadSubtree(session, threadId)
     if (!ids.length) return
+    // Keep the removed rows and their messages in the store until the notice
+    // goes: 撤销 writes exactly these back, and a notice replaced by another
+    // deletion drops them.
+    const removedThreads: Session['threads'] = {}
+    const removedNodes: Session['nodes'] = {}
+    for (const id of ids) {
+      const thread = session.threads[id]
+      if (!thread) continue
+      removedThreads[id] = thread
+      for (const nodeId of thread.nodeIds) {
+        const node = session.nodes[nodeId]
+        if (node) removedNodes[nodeId] = node
+      }
+    }
     const focusThreadId = get().focusThreadId
     const next = tree.removeThreads(session, ids)
     // The reader may have been looking at the branch or at one of its children;
     // both are gone, so the column goes back to what the branch hung off.
     const standing = focusThreadId && ids.includes(focusThreadId)
+    get().notify('已删除分支', {
+      action: { label: '撤销', target: { kind: 'undo' } }
+    })
     set({
       session: next,
-      focusThreadId: standing ? tree.parentFocus(session, threadId) : focusThreadId
+      focusThreadId: standing ? tree.parentFocus(session, threadId) : focusThreadId,
+      undo: {
+        kind: 'branch',
+        sessionId: session.id,
+        rootId: threadId,
+        threads: removedThreads,
+        nodes: removedNodes
+      }
     })
     void persist(next, true)
   },

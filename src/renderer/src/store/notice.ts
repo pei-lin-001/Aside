@@ -30,6 +30,8 @@ export const noticeSlice: SliceCreator<NoticeSlice> = (set, get) => ({
   notify(text, options) {
     if (!text.trim()) return
     set({
+      // A new line replaces the deletion the old one could take back.
+      undo: null,
       notice: {
         kind: options?.kind ?? 'state',
         text,
@@ -40,10 +42,17 @@ export const noticeSlice: SliceCreator<NoticeSlice> = (set, get) => ({
   },
 
   notifyError(error, context) {
-    set({ notice: { kind: 'error', ...describeError(error, context) } })
+    set({ undo: null, notice: { kind: 'error', ...describeError(error, context) } })
   },
 
   runNoticeAction(action) {
+    if (action.target.kind === 'undo') {
+      // Read the pending deletion before closing the line: `undoLast` clears
+      // it once it has the snapshot in hand.
+      void get().undoLast()
+      set({ notice: null })
+      return
+    }
     // The provider may have been deleted while the notice was on screen: fall
     // back to plain settings instead of opening a row that no longer exists.
     const providerId = noticeProviderId(
@@ -56,6 +65,7 @@ export const noticeSlice: SliceCreator<NoticeSlice> = (set, get) => ({
   },
 
   dismissNotice() {
-    set({ notice: null })
+    // The notice is the undo's lifetime: once it is gone, so is the snapshot.
+    set({ notice: null, undo: null })
   }
 })

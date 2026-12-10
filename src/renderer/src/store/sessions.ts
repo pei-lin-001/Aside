@@ -18,7 +18,7 @@ import {
 } from '../streamRuns'
 import { openFirst } from './boot'
 import { reportError, textNotice } from './notice'
-import { cancelSessionSave, flushSessionSave, persist, savesSettled } from './persist'
+import { cancelSessionSave, flushSessionSave, persist, resumeSessionSaves, savesSettled } from './persist'
 import type { SessionsSlice, SliceCreator, Store, StoreGet, StoreSet } from './types'
 
 /**
@@ -351,6 +351,9 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
   },
 
   async removeSession(id) {
+    const before = get()
+    const title = before.sessions.find((meta) => meta.id === id)?.title || '未命名的钻研'
+    const reopen = before.session?.id === id
     try {
       // Deleting a conversation is an explicit stop — for that conversation
       // only. Another one that is streaming keeps its run.
@@ -363,10 +366,61 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       await window.api.deleteSession(id)
       const sessions = await window.api.listSessions()
       set({ sessions })
-      if (get().session?.id !== id) return
-      if (!(await openFirst(get, sessions.map((meta) => meta.id)))) await get().newSession()
+      if (get().session?.id === id) {
+        if (!(await openFirst(get, sessions.map((meta) => meta.id)))) await get().newSession()
+      }
+      // The line and the undo belong to the deletion, not to the switch that
+      // followed it; only this newest deletion can be taken back.
+      get().notify(`已删除「${title}」`, {
+        action: { label: '撤销', target: { kind: 'undo' } }
+      })
+      set({ undo: { kind: 'conversation', id, reopen } })
     } catch (error) {
       reportError(error, { what: '删除对话' })
+    }
+  },
+
+  async undoLast() {
+    const undo = get().undo
+    if (!undo) return
+    if (undo.kind === 'conversation') {
+      try {
+        // The delete marked this id unsavable; a restored file must be saved
+        // again like any other conversation. Its earlier open was cancelled
+        // too, so the reopen below must be allowed to land.
+        resumeSessionSaves(undo.id)
+        cancelledLoads.delete(undo.id)
+        await window.api.restoreSession(undo.id)
+        const sessions = await window.api.listSessions()
+        set({ sessions, undo: null })
+        if (undo.reopen) await get().openSession(undo.id)
+      } catch (error) {
+        set({ undo: null })
+        reportError(error, { what: '撤销删除' })
+      }
+      return
+    }
+    try {
+      // The reader may have gone elsewhere during the notice's lifetime; the
+      // branch is restored into the conversation it belonged to.
+      if (get().session?.id !== undo.sessionId) {
+        const opened = await get().openSession(undo.sessionId, { quiet: true })
+        if (!opened) throw new Error('对话已不存在')
+      }
+      const session = get().session
+      if (!session) return
+      // Merge rather than replace: an answer may have arrived after the branch
+      // was deleted, and it belongs to the same conversation.
+      const next = {
+        ...session,
+        threads: { ...session.threads, ...undo.threads },
+        nodes: { ...session.nodes, ...undo.nodes }
+      }
+      set({ session: next, focusThreadId: undo.rootId, undo: null })
+      void persist(next, true)
+    } catch (error) {
+      set({ undo: null })
+      reportError(error, { what: '撤销删除分支' })
     }
   },
 

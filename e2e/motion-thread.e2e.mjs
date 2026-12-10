@@ -371,16 +371,12 @@ test('切换对话：位置还原好，淡入发生过且全程不动', async (t
   )
 })
 
-test('删除分支：确认后那一列退场，分支 chip 跟着收起', async (t) => {
+test('删除分支：不问，分支 chip 跟着收起，提示可以撤销', async (t) => {
   const { page } = await boot(t)
   await openBranch(page)
   await page.waitForTimeout(900)
   assert.equal(await page.locator('.fork-chip').count(), 1, '回答下面有一个分支 chip')
 
-  // The branch list closes on its own when the confirm takes the transient
-  // slot (dismiss.ts, one surface at a time) and the column leaves when the
-  // branch it was showing is gone. What is left to watch is the column's exit
-  // and the chip's — both are list changes in this column's neighbourhood.
   await page.locator('.tree-btn').click({ timeout: 5000 })
   await page.waitForSelector('.thread-tree', { timeout: 5000 })
   const victim = page
@@ -388,66 +384,16 @@ test('删除分支：确认后那一列退场，分支 chip 跟着收起', async
     .filter({ has: page.locator('.thread-tree-row:not(.is-root)') })
     .last()
   await victim.locator('.thread-tree-del').click({ timeout: 5000 })
-  // The question has to exist before the frame recorder is armed: arming it
-  // first means it looks for a button that is not there yet and never fires.
-  await page.waitForSelector('.confirm', { timeout: 5000 })
-  assert.equal(
-    await page.$$eval('.confirm button', (nodes) => nodes.map((n) => n.textContent?.trim()).join('|')),
-    '取消|删除',
-    '确认框问的是这一条删除'
-  )
-
-  // Every frame from the confirming click. The branch is removed from the
-  // store first and the UI catches up a frame later, so the chip is already
-  // gone in the first frame — what is left to prove here is the column's exit.
-  const trace = page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        const out = []
-        const btn = [...document.querySelectorAll('.confirm button')].find((node) =>
-          node.textContent?.includes('删除')
-        )
-        btn?.addEventListener(
-          'click',
-          () => {
-            const tick = () => {
-              const column = document.querySelector('.margin')
-              out.push({
-                opacity: column ? Number(getComputedStyle(column).opacity) : -1,
-                width: column ? Math.round(column.getBoundingClientRect().width) : -1,
-                marginRight: column ? Math.round(parseFloat(getComputedStyle(column).marginRight)) : 0,
-                chips: document.querySelectorAll('.fork-chip').length
-              })
-              if (out.length < 30) requestAnimationFrame(tick)
-              else resolve(out)
-            }
-            requestAnimationFrame(tick)
-          },
-          { once: true }
-        )
-        // Never wait for a click that does not come.
-        setTimeout(() => resolve(out), 4000)
-      })
-  )
-  const before = await page.evaluate(() => ({
-    chips: document.querySelectorAll('.fork-chip').length
-  }))
-  assert.equal(before.chips, 1, '删除前回答下面有一个分支 chip')
-  await page.locator('.confirm .btn-danger').click({ timeout: 5000 })
-  const frames = (await trace).filter((frame) => frame.opacity >= 0)
-  assert.ok(frames.length > 0, '采到了删除之后的帧')
-
-  // The column leaves rather than vanishing: frames below full opacity, and its
-  // width handed back through the margin while it goes.
-  const fading = frames.filter((frame) => frame.opacity > 0 && frame.opacity < 1)
-  assert.ok(fading.length > 0, `右栏是渐隐的（${frames.map((f) => f.opacity.toFixed(2)).join(' ')}）`)
-  assert.ok(
-    fading.some((frame) => frame.marginRight < 0),
-    `退场中宽度是逐步让出的（${fading.map((f) => f.marginRight).join(' ')}）`
-  )
+  assert.equal(await page.locator('.confirm').count(), 0, '没有确认框')
+  assert.match(await page.locator('.notice-text').innerText(), /已删除分支/)
 
   // And the chip goes with the branch.
   await page.waitForFunction(() => document.querySelectorAll('.fork-chip').length === 0, undefined, {
+    timeout: 5000
+  })
+  // 撤销 brings the same branch back, chip and all.
+  await page.locator('.notice-action').click()
+  await page.waitForFunction(() => document.querySelectorAll('.fork-chip').length === 1, undefined, {
     timeout: 5000
   })
 })

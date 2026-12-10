@@ -52,6 +52,11 @@ export function cancelSessionSave(id: string): void {
   deletedSessions.add(id)
 }
 
+/** An undo brought the file back: saves for it must write again. */
+export function resumeSessionSaves(id: string): void {
+  deletedSessions.delete(id)
+}
+
 /**
  * Lands an id's debounced save now. A caller that edits the file through
  * another channel (rename, pin) needs this first: `savesSettled()` cannot see

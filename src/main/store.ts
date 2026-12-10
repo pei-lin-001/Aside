@@ -30,6 +30,8 @@ import {
   providerBinding
 } from '../shared/providerConfig'
 import { deleteJSONFile, readJSONFile, writeJSONFile } from './atomicJson'
+import { cleanTrash, moveToTrash, restoreFromTrash, trashDir } from './trash'
+import { referencedAttachmentIds } from '../shared/attachments'
 import { finishNotesSweep, readNotesSweepDone } from './migrationMarker'
 import { SessionIndexer, entryUsage, sessionMeta } from './sessionIndex'
 import { normalizeSession, storedSession } from '../shared/sessionSchema'
@@ -44,6 +46,8 @@ import {
 
 // Resolved lazily: the app name (and therefore userData) is set in index.ts.
 export const sessionsDir = () => join(app.getPath('userData'), 'sessions')
+/** Deleted conversations, kept for undo and for the 30-day sweep. */
+export const trashDirectory = () => trashDir(app.getPath('userData'))
 const settingsPath = () => join(app.getPath('userData'), 'settings.json')
 const secretsPath = () => join(app.getPath('userData'), 'secrets.json')
 const projectsPath = () => join(app.getPath('userData'), 'projects.json')
@@ -277,6 +281,19 @@ export async function sessionAttachmentIds(): Promise<Set<string> | null> {
   if (!complete) return null
   const ids = new Set<string>()
   for (const entry of entries.values()) for (const id of entry.attachmentIds) ids.add(id)
+  // A trashed conversation can come back within the notice's lifetime: its
+  // attachments are still referenced. An unreadable trash file keeps the GC
+  // away rather than losing them.
+  const names = await readdir(trashDirectory()).catch((error: NodeJS.ErrnoException) =>
+    error.code === 'ENOENT' ? [] : null
+  )
+  if (!names) return null
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    const stored = await readJSONFile<unknown>(join(trashDirectory(), name), undefined)
+    if (stored === undefined) return null
+    for (const id of referencedAttachmentIds(stored)) ids.add(id)
+  }
   return ids
 }
 
@@ -383,7 +400,7 @@ export function moveSession(id: string, projectId: string | null): Promise<void>
 
 export async function deleteSession(id: string): Promise<void> {
   readerTitles.delete(id)
-  await deleteJSONFile(sessionPath(id))
+  await moveToTrash(sessionPath(id), trashDirectory(), id, Date.now())
   await sessionIndex().deleted(id)
 }
 
@@ -392,9 +409,33 @@ export async function deleteSessions(ids: string[]): Promise<void> {
   if (!ids.length) return
   for (const id of ids) {
     readerTitles.delete(id)
+    await moveToTrash(sessionPath(id), trashDirectory(), id, Date.now())
+  }
+  await sessionIndex().deletedMany(ids)
+}
+
+/** Deletes without the trash: 清空全部 is the one action that means forever. */
+export async function purgeSessions(ids: string[]): Promise<void> {
+  if (!ids.length) return
+  for (const id of ids) {
+    readerTitles.delete(id)
     await deleteJSONFile(sessionPath(id))
   }
   await sessionIndex().deletedMany(ids)
+}
+
+/** Puts one trashed conversation back; throws when there is nothing to restore. */
+export async function restoreSession(id: string): Promise<void> {
+  sessionPath(id)
+  const raw = await restoreFromTrash(sessionsDir(), trashDirectory(), id)
+  const session = normalizeSession(raw)
+  if (!session || session.id !== id) throw new Error('这场对话已不在回收站')
+  await sessionIndex().saved(session)
+}
+
+/** Startup housekeeping: drop trashed files older than a month. */
+export function sweepTrash(): Promise<string[]> {
+  return cleanTrash(trashDirectory(), Date.now())
 }
 
 // --- notes: a notebook of their own ---------------------------------------

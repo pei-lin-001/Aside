@@ -203,11 +203,10 @@ test('全部分支里可以删除一条分支：二次确认，删掉后回到�
     const row = page.locator('.thread-tree-item', { has: page.locator('.thread-tree-row:not(.is-root)') })
     await row.hover()
     await row.locator('.thread-tree-del').click()
-    await page.waitForSelector('.confirm', { timeout: 5000 })
-    const text = await page.locator('.confirm').innerText()
-    assert.match(text, /删除分支/, '确认框点名删除的是分支')
-    await page.locator('.confirm button', { hasText: '删除' }).click()
-    await page.waitForSelector('.confirm', { state: 'detached', timeout: 3000 })
+    // No question: the notice is the only surface, and it names 撤销.
+    assert.equal(await page.locator('.confirm').count(), 0, '没有确认框')
+    assert.match(await page.locator('.notice-text').innerText(), /已删除分支/)
+    assert.equal(await page.locator('.notice-action').innerText(), '撤销')
 
     // The branch was the one on screen: the column goes back to the conversation.
     await page.waitForFunction(() => !document.querySelector('.margin'), undefined, { timeout: 5000 })

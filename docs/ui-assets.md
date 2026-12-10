@@ -98,7 +98,7 @@
 | `Spinner` | 进行中的转圈 |
 | `Select`、`ThinkSelect` | 模型、思考、权限三个选择器 |
 | `Confirm` | 二次确认 |
-| `Notice`、`ErrorNote` | 短暂提示和错误 |
+| `Notice`、`ErrorNote` | 短暂提示和错误。带动作的提示多一个 `notice-action` 按钮：`撤销` 用于删除对话/分支，状态档停留 8 秒，同一时刻只有最近一次删除可撤销 |
 | `QuickOpen` | 快速打开 |
 | `SearchOverlay` | ⌘K 搜索对话：复用 `QuickOpen` 的面板、搜索框与行（`.quick-*`），多一行摘要和命中底色 |
 | `HoverNames` | 悬停名字提示：`data-phase` 走与浮层同一组透明度 token，退场用 `--motion-pop-out` |
