@@ -6,10 +6,12 @@ import type {
   AttachmentUpload,
   ChatEvent,
   ChatRequest,
+  FindResult,
   Note,
   Provider,
   Session,
-  Settings
+  Settings,
+  ShortcutAction
 } from '../shared/types'
 
 /**
@@ -66,6 +68,20 @@ const api: Api = {
     ipcRenderer.removeAllListeners('search:toggle')
     ipcRenderer.on('search:toggle', handler)
     return () => ipcRenderer.off('search:toggle', handler)
+  },
+  onShortcut: (listener: (action: ShortcutAction) => void) => {
+    const handler = (_e: unknown, action: ShortcutAction) => listener(action)
+    // Two owners (the app-wide router and the find bar) listen at once, so each
+    // removes only its own handler.
+    ipcRenderer.on('shortcut:action', handler)
+    return () => ipcRenderer.off('shortcut:action', handler)
+  },
+  findStart: (request) => ipcRenderer.send('find:start', request),
+  findStop: (action) => ipcRenderer.send('find:stop', action),
+  onFindResult: (listener: (result: FindResult) => void) => {
+    const handler = (_e: unknown, result: FindResult) => listener(result)
+    ipcRenderer.on('find:result', handler)
+    return () => ipcRenderer.off('find:result', handler)
   },
   listDrafts: () => ipcRenderer.invoke('drafts:list'),
   // A closing window cannot await a handler; the main process queues the write.

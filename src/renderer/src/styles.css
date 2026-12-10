@@ -523,6 +523,124 @@
   display: none;
 }
 
+/* The find bar floats in the head's empty top-right corner, above the title's
+   first line, so it never covers what is being read. It sits over the macOS
+   drag strip, hence its own no-drag. */
+.find-bar {
+  position: absolute;
+  top: 6px;
+  right: var(--page-pad);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 4px 0 0;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-1);
+  -webkit-app-region: no-drag;
+}
+.find-field {
+  width: 176px;
+}
+.find-field > input {
+  height: 24px;
+  color: transparent;
+  caret-color: transparent;
+  padding: 0 6px 0 calc(8px + var(--icon-sm) + var(--icon-gap));
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+}
+.find-field > input:focus {
+  outline: none;
+}
+.find-field > input::selection {
+  background: transparent;
+}
+/* The query is drawn from generated content: the password field's masked text
+   stays invisible, and generated content is not part of the page's find text. */
+.find-echo {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  left: calc(8px + var(--icon-sm) + var(--icon-gap));
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  white-space: pre;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.find-echo-part {
+  flex: 0 0 auto;
+}
+.find-echo-part::before {
+  content: attr(data-text);
+  white-space: pre;
+}
+.find-caret {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 1.15em;
+  background: var(--ink);
+  animation: find-caret 1.1s steps(1) infinite;
+}
+@keyframes find-caret {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  50.01%,
+  100% {
+    opacity: 0;
+  }
+}
+.find-field > input::-ms-reveal {
+  display: none;
+}
+.find-field > input::placeholder {
+  color: var(--ink-3);
+}
+.find-count {
+  min-width: 42px;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+.find-btn {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.find-btn:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.find-btn:active {
+  background: var(--fill-active);
+}
+.find-up svg {
+  transform: rotate(180deg);
+}
+
 /* --- rail ----------------------------------------------------------------- */
 
 .rail {

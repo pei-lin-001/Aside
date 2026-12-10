@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { ConfirmHost } from './Confirm'
 import { ConversationView } from './ConversationView'
 import { FileView } from './FileView'
+import { FindBar } from './FindBar'
 import { Margin } from './Margin'
 import { Notebook } from './Notebook'
 import { HoverNames } from './HoverNames'
@@ -19,6 +20,7 @@ import { normalizeReading } from '../../shared/reading'
 import { normalizeTheme } from '../../shared/theme'
 import { useTheme } from './theme'
 import { useChat } from './store'
+import { installShortcuts } from './shortcuts'
 import { loadWenkai } from './webfonts'
 
 export function App() {
@@ -48,6 +50,10 @@ export function App() {
   useEffect(() => {
     void boot()
   }, [boot])
+
+  // The menu's accelerators arrive through the preload; the keydown fallback
+  // covers a non-mac menu and a press the menu never sees.
+  useEffect(() => installShortcuts(), [])
 
   // Reading preferences are four CSS variables, so a change shows up in both
   // panes at once and needs no re-render of the prose. The font is a stack name:
@@ -99,6 +105,7 @@ export function App() {
             />
           )}
           <Notebook />
+          <FindBar />
         </main>
         <Margin />
         <RailBrowser />

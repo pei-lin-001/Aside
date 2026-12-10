@@ -26,6 +26,7 @@ import type {
   Provider,
   Session,
   Settings,
+  ShortcutAction,
   ToolCall
 } from '../shared/types'
 import { runTurn } from './agent'
@@ -215,6 +216,8 @@ let papersPending: PaperEvent[] = []
 let papersTimer: NodeJS.Timeout | null = null
 /** The window the ⌘K menu item talks to; the menu outlives no window but one. */
 let appWindow: BrowserWindow | null = null
+/** The request whose found-in-page answers the bar shows; 0 means none. */
+let findRequestId = 0
 
 function sendPaperEvent(event: PaperEvent): void {
   papersPending.push(event)
@@ -595,6 +598,18 @@ function createWindow() {
     openExternally(url)
   })
 
+  // A scan of an older query can finish after a newer one was started; only the
+  // newest request may move the bar's count.
+  win.webContents.on('found-in-page', (_event, result) => {
+    if (result.requestId !== findRequestId) return
+    win.webContents.send('find:result', {
+      matches: result.matches,
+      active: result.activeMatchOrdinal,
+      final: result.finalUpdate,
+      area: result.selectionArea
+    })
+  })
+
   // Only a local dev server may own the renderer: the preload exposes approve
   // and abort rights, so a remote origin must never be able to claim the window.
   const devURL = process.env.ELECTRON_RENDERER_URL ?? ''
@@ -617,8 +632,100 @@ app.whenReady().then(async () => {
   // would also scale the head and the panes; this template keeps the default
   // menu's other items without the three zoom roles. Building the menu here
   // also stops a later `role: 'viewMenu'` from bringing them back.
+  const sendShortcut = (action: ShortcutAction) =>
+    appWindow?.webContents.send('shortcut:action', action)
+
+  const settingsItem: MenuItemConstructorOptions = {
+    label: '设置…',
+    accelerator: 'CmdOrCtrl+,',
+    click: () => sendShortcut('settings')
+  }
+
+  // The app menu is the shortcut list on macOS, so Settings lives where the
+  // system puts it; the default role has no Preferences item to carry ⌘,.
+  const appMenu: MenuItemConstructorOptions = {
+    label: app.name,
+    submenu: [
+      { role: 'about' },
+      { type: 'separator' },
+      settingsItem,
+      { type: 'separator' },
+      { role: 'services' },
+      { type: 'separator' },
+      { role: 'hide' },
+      { role: 'hideOthers' },
+      { role: 'unhide' },
+      { type: 'separator' },
+      { role: 'quit' }
+    ]
+  }
+
+  const file: MenuItemConstructorOptions = {
+    label: '文件',
+    submenu: [
+      {
+        label: '新对话',
+        accelerator: 'CmdOrCtrl+N',
+        click: () => sendShortcut('new-conversation')
+      },
+      { type: 'separator' },
+      {
+        // ⌘W closes the surface the reader is in, never the window: a window
+        // that closes mid-question would lose the conversation they are reading.
+        label: '关闭对话',
+        accelerator: 'CmdOrCtrl+W',
+        click: () => sendShortcut('close-conversation')
+      },
+      {
+        label: '关闭窗口',
+        accelerator: 'Shift+CmdOrCtrl+W',
+        role: 'close'
+      },
+      ...(process.platform === 'darwin'
+        ? []
+        : ([{ type: 'separator' }, settingsItem, { type: 'separator' }, { role: 'quit' }] as MenuItemConstructorOptions[]))
+    ]
+  }
+
+  const edit: MenuItemConstructorOptions = {
+    label: '编辑',
+    submenu: [
+      { role: 'undo' },
+      { role: 'redo' },
+      { type: 'separator' },
+      { role: 'cut' },
+      { role: 'copy' },
+      { role: 'paste' },
+      { role: 'pasteAndMatchStyle' },
+      { role: 'delete' },
+      { role: 'selectAll' },
+      { type: 'separator' },
+      {
+        label: '查找…',
+        accelerator: 'CmdOrCtrl+F',
+        click: () => sendShortcut('find')
+      },
+      {
+        label: '查找下一个',
+        accelerator: 'CmdOrCtrl+G',
+        click: () => sendShortcut('find-next')
+      },
+      {
+        label: '查找上一个',
+        accelerator: 'Shift+CmdOrCtrl+G',
+        click: () => sendShortcut('find-previous')
+      },
+      { type: 'separator' },
+      {
+        label: '聚焦输入框',
+        accelerator: 'CmdOrCtrl+L',
+        click: () => sendShortcut('focus-composer')
+      }
+    ]
+  }
+
   const view: MenuItemConstructorOptions = {
-    label: 'View',
+    label: '视图',
     submenu: [
       { role: 'reload' },
       { role: 'forceReload' },
@@ -633,15 +740,33 @@ app.whenReady().then(async () => {
         click: () => appWindow?.webContents.send('search:toggle')
       },
       { type: 'separator' },
+      {
+        // ⌥⌘ and not ⌘: ⌘↑/↓ belong to the caret inside a text field.
+        label: '上一个对话',
+        accelerator: 'Alt+CmdOrCtrl+Up',
+        click: () => sendShortcut('previous-conversation')
+      },
+      {
+        label: '下一个对话',
+        accelerator: 'Alt+CmdOrCtrl+Down',
+        click: () => sendShortcut('next-conversation')
+      },
+      { type: 'separator' },
+      {
+        label: '切换侧栏',
+        accelerator: 'CmdOrCtrl+\\',
+        click: () => sendShortcut('toggle-rail')
+      },
+      { type: 'separator' },
       { role: 'togglefullscreen' }
     ]
   }
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
       [
-        ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
-        { role: 'fileMenu' },
-        { role: 'editMenu' },
+        ...(process.platform === 'darwin' ? [appMenu] : []),
+        file,
+        edit,
         view,
         { role: 'windowMenu' },
         {
@@ -663,6 +788,25 @@ app.whenReady().then(async () => {
   // queue as every other JSON file the app owns.
   const draftsPath = (): string => join(app.getPath('userData'), 'drafts.json')
   ipcMain.handle('settings:get', () => getSettings())
+  // Page search for the find bar. The window owns the search: the menu, the
+  // bar's buttons and its keys all land here, so there is one set of matches.
+  ipcMain.on('find:start', (event, request: { text?: unknown; forward?: unknown; findNext?: unknown }) => {
+    const text = typeof request?.text === 'string' ? request.text : ''
+    if (!text || event.sender.isDestroyed()) {
+      findRequestId = 0
+      if (!event.sender.isDestroyed()) event.sender.stopFindInPage('clearSelection')
+      return
+    }
+    findRequestId = event.sender.findInPage(text, {
+      forward: request.forward !== false,
+      findNext: request.findNext === true,
+      matchCase: false
+    })
+  })
+  ipcMain.on('find:stop', (event, action: 'clearSelection' | 'keepSelection') => {
+    findRequestId = 0
+    if (!event.sender.isDestroyed()) event.sender.stopFindInPage(action)
+  })
   ipcMain.handle('settings:save', async (_e, settings: Settings) => {
     await saveSettings(settings)
     // Native menus, dialogs and context menus follow the reader's choice too.

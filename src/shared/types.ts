@@ -749,6 +749,29 @@ export type ChatEvent =
   | { requestId: string; type: 'aborted' }
   | { requestId: string; type: 'error'; message: string }
 
+/** What a menu item outside the default roles asks the renderer to do. */
+export type ShortcutAction =
+  | 'new-conversation'
+  | 'close-conversation'
+  | 'previous-conversation'
+  | 'next-conversation'
+  | 'toggle-rail'
+  | 'find'
+  | 'find-next'
+  | 'find-previous'
+  | 'focus-composer'
+  | 'settings'
+
+/** One answer from `webContents.findInPage`. */
+export interface FindResult {
+  matches: number
+  /** 1-based; 0 when Chromium has no active match yet. */
+  active: number
+  final: boolean
+  /** The active match in viewport coordinates; the bar scrolls it into view. */
+  area?: { x: number; y: number; width: number; height: number }
+}
+
 export interface Api {
   platform: string
   getSettings(): Promise<Settings>
@@ -774,6 +797,13 @@ export interface Api {
   searchSessions(query: string): Promise<SessionSearchHit[]>
   /** The menu's ⌘K, so the menu and the key take the same road. */
   onSearchToggle(listener: () => void): () => void
+  /** Every menu item whose accelerator is not a default role, after the same road. */
+  onShortcut(listener: (action: ShortcutAction) => void): () => void
+  /** Starts a page search; the answer arrives through `onFindResult`. */
+  findStart(request: { text: string; forward?: boolean; findNext?: boolean }): void
+  /** Ends a page search; `clearSelection` also removes its highlights. */
+  findStop(action: 'clearSelection' | 'keepSelection'): void
+  onFindResult(listener: (result: FindResult) => void): () => void
   /**
    * The notebook's rows, newest writing first: two lines and a stamp each, not
    * the body. Reading it also moves notes left in session files by the first

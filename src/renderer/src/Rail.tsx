@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { relativeStamp } from '../../shared/notes'
 import { sessionProjectId } from '../../shared/docRef'
+import { visibleSessionIds } from '../../shared/railOrder'
 import type { Project, Session, SessionMeta } from '../../shared/types'
 import { Icon } from './icons/Icon'
 import { InlineText } from './inlineRender'
@@ -12,6 +13,7 @@ import { isEmptyConversation } from './session'
 import { Spinner } from './Spinner'
 import { generatingSessionIds } from './streamRuns'
 import { useChat } from './store'
+import { publishRailOrder } from './railOrder'
 import { PresenceList } from './PresenceList'
 import { Row } from './Row'
 
@@ -80,6 +82,20 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const [projectsOpen, setProjectsOpen] = useState(
     () => localStorage.getItem(PROJECTS_KEY) !== 'closed'
   )
+
+  // ⌥⌘↑/↓ move through exactly the rows this render draws. Publishing the
+  // flattened order keeps the fold state in one place instead of making the
+  // shortcut re-derive which groups are shut.
+  const visibleOrder = useMemo(
+    () =>
+      visibleSessionIds({
+        sessions,
+        projects,
+        fold: { chats: chatsOpen, projects: projectsOpen, groups: foldedProjects }
+      }),
+    [sessions, projects, chatsOpen, projectsOpen, foldedProjects]
+  )
+  useEffect(() => publishRailOrder(visibleOrder), [visibleOrder])
 
   /** An empty conversation is deletable without a question: nothing would be lost. */
   const deleteChat = async (session: SessionMeta) => {
