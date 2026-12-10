@@ -294,7 +294,8 @@ test('确认框：遮罩与卡片一起退场', async (t) => {
   const { page } = await boot(t)
   // A conversation with something in it asks before it is deleted.
   await page.locator('.rail-item[data-session-id="conv-m"]').hover()
-  await page.locator('.rail-item[data-session-id="conv-m"] .rail-del').click()
+  await page.locator('.rail-item[data-session-id="conv-m"] .rail-more').click()
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await page.waitForSelector('.confirm', { timeout: 5000 })
   assert.equal(await count(page, '.scrim-confirm'), 1, '遮罩在')
   await escapeAndWatch(page, '.scrim-confirm', '确认框')

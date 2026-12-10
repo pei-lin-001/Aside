@@ -542,6 +542,13 @@ export interface Session {
   /** Set once the title model has had its one shot at naming this session. */
   named?: boolean
   /**
+   * Set when the reader renamed this conversation by hand. A model title must
+   * never replace it; the apply step checks this at the moment a reply lands.
+   */
+  renamed?: boolean
+  /** When the reader pinned it; absent means unpinned. */
+  pinnedAt?: number
+  /**
    * The permission mode chosen for this conversation; absent means the reader's
    * default (`Settings.preferences.permission`). A thread may override it.
    */
@@ -574,6 +581,8 @@ export interface SessionMeta {
   id: string
   title: string
   updatedAt: number
+  /** Present when pinned; the rail puts pinned rows first. */
+  pinnedAt?: number
   projectId?: string
   /** The file a legacy document session was about; opening it reopens that file. */
   doc?: DocRef
@@ -785,6 +794,12 @@ export interface Api {
   loadSession(id: string): Promise<Session | null>
   saveSession(session: Session): Promise<void>
   deleteSession(id: string): Promise<void>
+  /** The reader's title, trimmed and capped; empty input changes nothing. */
+  renameSession(id: string, title: string): Promise<void>
+  /** Marks the row pinned (or clears it) without touching `updatedAt`. */
+  setPinned(id: string, pinned: boolean): Promise<void>
+  /** Moves the conversation to a project (null moves it out); only `projectId` changes. */
+  moveSession(id: string, projectId: string | null): Promise<void>
   /** Unsent composer text on disk, already pruned of deleted conversations. */
   listDrafts(): Promise<StoredDrafts>
   /** Replaces the whole file; fire-and-forget so a closing window can flush. */

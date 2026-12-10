@@ -141,7 +141,8 @@ test('删除对话：那一行先塌下去，再没有了', async (t) => {
     requestAnimationFrame(tick)
   }, 'conv-0')
 
-  await row.locator('.rail-del').click()
+  await row.locator('.rail-more').click()
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await gone(page, '.rail-item[data-session-id="conv-0"]')
 
   const samples = await page.evaluate(() => window.__rowExit)

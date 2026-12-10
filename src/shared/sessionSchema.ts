@@ -226,12 +226,26 @@ export function normalizeSession(stored: unknown): Session | null {
     const thread = normalizeThread(value, document)
     if (thread) threads[id] = thread
   }
-  const { schema, doc, threads: _threads, paper: rawPaper, ...rest } = stored
+  const {
+    schema,
+    doc,
+    threads: _threads,
+    paper: rawPaper,
+    pinnedAt: rawPinnedAt,
+    renamed: rawRenamed,
+    ...rest
+  } = stored
   const paper = paperOf(rawPaper)
+  // Absent in every file written before pinning existed: that reads as
+  // unpinned. A damaged stamp is dropped alone, like the other bad fields.
+  const pinnedAt = finite(rawPinnedAt) ? rawPinnedAt : undefined
+  const renamed = rawRenamed === true ? true : undefined
   return {
     ...(rest as unknown as Session),
     schema: finite(schema) ? schema : 1,
     threads,
+    ...(renamed ? { renamed } : {}),
+    ...(pinnedAt !== undefined ? { pinnedAt } : {}),
     ...(document ? { doc: document } : {}),
     ...(paper ? { paper } : {})
   }

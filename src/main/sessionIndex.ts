@@ -17,10 +17,11 @@ import { mapLimit } from './limited.ts'
  */
 
 export const INDEX_FILE = 'index.json'
-// Bumped from 1 when entries gained `doc`: an entry is re-parsed only when its
-// file's mtime or size changes, so an old row would otherwise never grow the
-// field. A new number is one full rebuild at start.
-export const INDEX_VERSION = 2
+// Bumped from 1 when entries gained `doc`, and from 2 when they gained
+// `pinnedAt`: an entry is re-parsed only when its file's mtime or size changes,
+// so an old row would otherwise never grow the field. A new number is one full
+// rebuild at start.
+export const INDEX_VERSION = 3
 /** The suffix a session file carries; the index file itself is not a session. */
 const SESSION_SUFFIX = '.json'
 const SESSION_ID = /^[A-Za-z0-9_-]+$/
@@ -34,6 +35,8 @@ export interface IndexedSession {
   id: string
   title: string
   updatedAt: number
+  /** Present when pinned; the rail orders pinned rows first. */
+  pinnedAt?: number
   projectId?: string
   /** The document this session is an aside about, when it has one. */
   doc?: DocRef
@@ -84,6 +87,7 @@ export function indexEntry(
     id: session.id,
     title: typeof session.title === 'string' ? session.title : '',
     updatedAt: finite(session.updatedAt) ? session.updatedAt : 0,
+    ...(finite(session.pinnedAt) ? { pinnedAt: session.pinnedAt } : {}),
     ...(projectId ? { projectId } : {}),
     ...(doc ? { doc } : {}),
     ...(session.usage ? { usage: session.usage } : {}),
@@ -100,6 +104,7 @@ export function sessionMeta(entry: IndexedSession): SessionMeta {
     id: entry.id,
     title: entry.title,
     updatedAt: entry.updatedAt,
+    ...(entry.pinnedAt !== undefined ? { pinnedAt: entry.pinnedAt } : {}),
     ...(entry.projectId ? { projectId: entry.projectId } : {}),
     ...(entry.doc ? { doc: entry.doc } : {}),
     ...(entry.usage ? { usage: entry.usage } : {})
@@ -150,6 +155,7 @@ function cleanEntry(id: string, raw: unknown): IndexedSession | null {
     id,
     title: value.title,
     updatedAt: value.updatedAt,
+    ...(finite(value.pinnedAt) ? { pinnedAt: value.pinnedAt } : {}),
     ...(typeof value.projectId === 'string' && value.projectId
       ? { projectId: value.projectId }
       : {}),

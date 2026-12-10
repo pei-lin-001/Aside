@@ -59,6 +59,11 @@ const api: Api = {
   usageHistory: () => ipcRenderer.invoke('usage:history'),
   loadSession: (id: string) => ipcRenderer.invoke('session:load', id),
   saveSession: (session: Session) => ipcRenderer.invoke('session:save', session),
+  renameSession: (id: string, title: string) =>
+    ipcRenderer.invoke('session:rename', id, title),
+  setPinned: (id: string, pinned: boolean) => ipcRenderer.invoke('session:pin', id, pinned),
+  moveSession: (id: string, projectId: string | null) =>
+    ipcRenderer.invoke('session:move', id, projectId),
   deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
   searchSessions: (query: string) => ipcRenderer.invoke('session:search', query),
   onSearchToggle: (listener: () => void) => {

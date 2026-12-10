@@ -1,5 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode
+} from 'react'
+import { createPortal } from 'react-dom'
 import { relativeStamp } from '../../shared/notes'
+import { moveTargets, orderSessionRows } from '../../shared/sessionRows'
 import { sessionProjectId } from '../../shared/docRef'
 import { visibleSessionIds } from '../../shared/railOrder'
 import type { Project, Session, SessionMeta } from '../../shared/types'
@@ -8,6 +19,7 @@ import { InlineText } from './inlineRender'
 import { inlinePlain } from './inlineText'
 import { askConfirm } from './Confirm'
 import { hasDraftForSession } from './composerDraft'
+import { useDismiss } from './dismiss'
 import { useNow } from './relativeClock'
 import { isEmptyConversation } from './session'
 import { Spinner } from './Spinner'
@@ -25,6 +37,276 @@ const PROJECTS_KEY = 'study-rail-projects'
 function RailDate({ at }: { at: number }) {
   const now = useNow()
   return <span className="rail-date">{relativeStamp(at, now)}</span>
+}
+
+/**
+ * Where a menu was asked to appear. `below` hangs under a button or a pointer;
+ * `side` opens to the right of a parent item, and flips to `left` when the
+ * window has no room.
+ */
+interface MenuAnchor {
+  placement: 'below' | 'side'
+  x: number
+  y: number
+  /** `side`: the parent item's left edge, used when flipping. */
+  left?: number
+  /** `below`: the menu's right edge sits on `x`, instead of its left edge. */
+  alignRight?: boolean
+}
+
+/**
+ * The app's menu surface: a `role="menu"` of menuitem buttons on the popover
+ * paper, with ↑↓ walking and the shared dismissal contract. Portalled because
+ * the rail's list scrolls and would otherwise clip it. Row menus and their
+ * submenus are both this component; only the items differ.
+ */
+function MenuPanel({
+  label,
+  anchor,
+  trigger,
+  panelRef,
+  exemptPress,
+  registry = true,
+  escape = 'always',
+  onClose,
+  onKeyDown,
+  children
+}: {
+  label: string
+  anchor: MenuAnchor
+  trigger: { current: HTMLElement | null }
+  panelRef?: { current: HTMLDivElement | null }
+  /** A press that belongs to another panel of the same menu (its submenu). */
+  exemptPress?: (target: Node) => boolean
+  /** A submenu shares its parent's claim instead of taking one of its own. */
+  registry?: boolean
+  escape?: 'always' | 'inside' | 'off'
+  onClose: () => void
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void
+  children: ReactNode
+}) {
+  const own = useRef<HTMLDivElement>(null)
+  const panel = panelRef ?? own
+  useDismiss({
+    open: true,
+    setOpen: (open) => !open && onClose(),
+    trigger,
+    panel,
+    registry,
+    escape,
+    ...(exemptPress ? { exemptPress } : {})
+  })
+
+  // Measure after the panel exists, then keep it inside the window: a row near
+  // the bottom would otherwise open its menu off screen. A side menu flips to
+  // the parent's left when the right edge would overflow. The first focus is
+  // the first item, so the keyboard lands where the menu starts.
+  useLayoutEffect(() => {
+    const node = panel.current
+    if (!node) return
+    const rect = node.getBoundingClientRect()
+    const margin = 8
+    const gap = 4
+    let left: number
+    let top = anchor.y
+    if (anchor.placement === 'side') {
+      left = anchor.x + gap
+      if (left + rect.width > window.innerWidth - margin) {
+        left = (anchor.left ?? anchor.x) - rect.width - gap
+      }
+    } else {
+      left = anchor.alignRight ? anchor.x - rect.width : anchor.x
+    }
+    node.style.left = `${Math.max(margin, Math.min(left, window.innerWidth - rect.width - margin))}px`
+    node.style.top = `${Math.max(margin, Math.min(top, window.innerHeight - rect.height - margin))}px`
+    node
+      .querySelector<HTMLElement>(':scope > [role="menuitem"]:not(:disabled)')
+      ?.focus({ preventScroll: true })
+  }, [anchor])
+
+  return createPortal(
+    <div
+      ref={panel}
+      className="rail-menu"
+      role="menu"
+      aria-label={label}
+      style={{ left: anchor.x, top: anchor.y }}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+        if (event.defaultPrevented) return
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        const items = [
+          ...(panel.current?.querySelectorAll<HTMLElement>(':scope > [role="menuitem"]') ?? [])
+        ].filter((item) => !(item as HTMLButtonElement).disabled)
+        const at = items.indexOf(document.activeElement as HTMLElement)
+        const next = items[at + (event.key === 'ArrowDown' ? 1 : -1)]
+        if (!next) return
+        event.preventDefault()
+        next.focus()
+      }}
+    >
+      {children}
+    </div>,
+    document.body
+  )
+}
+
+/**
+ * A conversation row's menu: pin, rename, move, delete. It is the branch tree's
+ * shape and the app's popover surface; 移到项目 is the same component anchored
+ * to its own item, the way a macOS submenu opens to the side.
+ */
+function RowMenu({
+  pinned,
+  projects,
+  projectId,
+  moving,
+  anchor,
+  trigger,
+  onRename,
+  onPin,
+  onMove,
+  onDelete,
+  onClose
+}: {
+  pinned: boolean
+  projects: readonly Project[]
+  projectId?: string
+  /** A turn is running: moving would change the scope under it. */
+  moving: boolean
+  anchor: MenuAnchor
+  trigger: { current: HTMLElement | null }
+  onRename: () => void
+  onPin: () => void
+  onMove: (projectId: string | null) => void
+  onDelete: () => void
+  onClose: () => void
+}) {
+  const moveItem = useRef<HTMLButtonElement>(null)
+  const submenuPanel = useRef<HTMLDivElement>(null)
+  const hoverTimer = useRef<number | null>(null)
+  const [submenu, setSubmenu] = useState<MenuAnchor | null>(null)
+  const targets = moveTargets(projects, projectId)
+
+  const clearHover = () => {
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current)
+    hoverTimer.current = null
+  }
+  useEffect(() => clearHover, [])
+
+  const openSubmenu = () => {
+    if (moving) return
+    const rect = moveItem.current?.getBoundingClientRect()
+    if (!rect) return
+    setSubmenu({ placement: 'side', x: rect.right, y: rect.top, left: rect.left })
+  }
+  const closeSubmenu = () => {
+    clearHover()
+    setSubmenu(null)
+  }
+
+  return (
+    <>
+      <MenuPanel
+        label="对话操作"
+        anchor={anchor}
+        trigger={trigger}
+        onClose={onClose}
+        escape={submenu ? 'off' : 'always'}
+        exemptPress={(target) => Boolean(submenuPanel.current?.contains(target))}
+      >
+        <button type="button" role="menuitem" className="rail-menu-item" onClick={onPin}>
+          {pinned ? '取消置顶' : '置顶'}
+        </button>
+        <button type="button" role="menuitem" className="rail-menu-item" onClick={onRename}>
+          重命名
+        </button>
+        {targets.length > 0 && (
+          <button
+            ref={moveItem}
+            type="button"
+            role="menuitem"
+            className="rail-menu-item rail-menu-parent"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(submenu)}
+            aria-disabled={moving}
+            disabled={moving}
+            onPointerEnter={() => {
+              if (moving) return
+              // A pointer resting on the item opens the submenu, but not so
+              // fast that passing over it on the way to 删除 opens it.
+              clearHover()
+              hoverTimer.current = window.setTimeout(openSubmenu, 180)
+            }}
+            onPointerLeave={clearHover}
+            onClick={() => {
+              clearHover()
+              if (moving) return
+              if (submenu) closeSubmenu()
+              else openSubmenu()
+            }}
+            onKeyDown={(event) => {
+              if (moving) return
+              if (event.key !== 'ArrowRight' && event.key !== 'Enter' && event.key !== ' ') return
+              event.preventDefault()
+              event.stopPropagation()
+              openSubmenu()
+            }}
+          >
+            <span className="rail-menu-text">移到项目</span>
+            <Icon name="chevron-right" size="sm" className="rail-menu-caret" />
+          </button>
+        )}
+        <div className="rail-menu-sep" role="separator" />
+        <button
+          type="button"
+          role="menuitem"
+          className="rail-menu-item is-danger"
+          onClick={onDelete}
+        >
+          删除
+        </button>
+      </MenuPanel>
+      {submenu && (
+        <MenuPanel
+          label="移到项目"
+          anchor={submenu}
+          trigger={moveItem}
+          panelRef={submenuPanel}
+          registry={false}
+          onClose={closeSubmenu}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowLeft') return
+            event.preventDefault()
+            event.stopPropagation()
+            closeSubmenu()
+            moveItem.current?.focus()
+          }}
+        >
+          {targets.map((target, index) => (
+            <Fragment key={target.kind === 'out' ? 'out' : target.id}>
+              {target.kind === 'out' && index > 0 && (
+                <div className="rail-menu-sep" role="separator" />
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="rail-menu-item"
+                onClick={() => {
+                  closeSubmenu()
+                  onMove(target.kind === 'out' ? null : target.id)
+                }}
+              >
+                <span className="rail-menu-text">
+                  {target.kind === 'out' ? '移出项目' : target.name}
+                </span>
+              </button>
+            </Fragment>
+          ))}
+        </MenuPanel>
+      )}
+    </>
+  )
 }
 
 /**
@@ -73,9 +355,21 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const closeBrowser = useChat((s) => s.closeBrowser)
   const newSession = useChat((s) => s.newSession)
   const removeSession = useChat((s) => s.removeSession)
+  const renameSession = useChat((s) => s.renameSession)
+  const setPinned = useChat((s) => s.setPinned)
+  const moveSession = useChat((s) => s.moveSession)
   const addProject = useChat((s) => s.addProject)
   const removeProject = useChat((s) => s.removeProject)
   const setSettingsOpen = useChat((s) => s.setSettingsOpen)
+  const [menuFor, setMenuFor] = useState<{ id: string; anchor: MenuAnchor } | null>(null)
+  // The menu gives Escape back to the control that opened it, exactly like the
+  // branch tree; a right-click returns to the row's open button.
+  const menuTrigger = useRef<HTMLElement | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const editRef = useRef<HTMLInputElement>(null)
+  // Escape unmounts the field, which may also blur it: the blur must not commit.
+  const cancelled = useRef(false)
   const mac = window.api.platform === 'darwin'
   const [foldedProjects, setFoldedProjects] = useState<string[]>([])
   const [chatsOpen, setChatsOpen] = useState(() => localStorage.getItem(CHATS_KEY) !== 'closed')
@@ -111,42 +405,198 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   }
 
   // A chat whose project is gone is still readable; it falls back to the top list.
+  const ordered = useMemo(() => orderSessionRows(sessions), [sessions])
+  // While a title is being edited the list keeps the order it had when the
+  // edit began: a turn finishing in another conversation changes `updatedAt`
+  // and would otherwise re-sort the rows, moving the field from under the
+  // reader's caret. Ids are frozen, not the rows, so their dates and titles
+  // stay live; a session that disappears is simply dropped.
+  const [frozen, setFrozen] = useState<string[] | null>(null)
+  const rows = useMemo(() => {
+    if (!frozen) return ordered
+    const byId = new Map(ordered.map((session) => [session.id, session]))
+    const kept = frozen
+      .map((id) => byId.get(id))
+      .filter((session): session is SessionMeta => session !== undefined)
+    return [...kept, ...ordered.filter((session) => !frozen.includes(session.id))]
+  }, [ordered, frozen])
   const known = new Set(projects.map((project) => project.id))
-  const loose = sessions.filter((session) => !session.projectId || !known.has(session.projectId))
+  const loose = rows.filter((session) => !session.projectId || !known.has(session.projectId))
+
+  // The field is the title in place, so it takes the text and the keyboard at
+  // once: typing replaces the old name instead of appending to it.
+  useEffect(() => {
+    if (!editingId) return
+    const field = editRef.current
+    if (!field) return
+    field.focus()
+    field.select()
+    // Select-all also scrolls a long title to its end; the reader should see
+    // the name start where the title starts.
+    field.scrollLeft = 0
+  }, [editingId])
+
+  const startEdit = (session: SessionMeta) => {
+    setMenuFor(null)
+    cancelled.current = false
+    setFrozen(rows.map((row) => row.id))
+    setDraft(session.title)
+    setEditingId(session.id)
+  }
+
+  // Commit on Enter and on blur; an unchanged or empty title is dropped by the
+  // store, so the old one stays without the rail having to compare.
+  const commitEdit = () => {
+    if (cancelled.current) {
+      cancelled.current = false
+      return
+    }
+    const id = editingId
+    const title = draft
+    setFrozen(null)
+    setEditingId(null)
+    if (id) void renameSession(id, title)
+  }
+
+  const openMenu = (id: string, anchor: MenuAnchor) => setMenuFor({ id, anchor })
 
   const row = (session: SessionMeta, nested: boolean) => {
     const title = session.title || '未命名的钻研'
+    const editing = editingId === session.id
+    const open = menuFor?.id === session.id
     return (
-      // A conversation row is sorted by recency, so a new one, a delete or a
-      // rename that moves it is a place change for everything below: `layout`
-      // is what makes those rows slide instead of jump. Arriving and leaving go
-      // through `.row-in` and Row's own exit, the same as every other list.
-      <Row key={session.id} layout>
+      // A conversation row is sorted by pin and recency, so a new one, a delete
+      // or a pin is a place change for everything below: `layout` is what makes
+      // those rows slide instead of jump. Arriving and leaving go through
+      // `.row-in` and Row's own exit, the same as every other list. The row
+      // being edited opts out: its own box must not animate while the caret is
+      // in it (and the list order is frozen for the same reason).
+      <Row key={session.id} layout={!editing}>
         <div
           className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
           data-session-id={session.id}
+          onContextMenu={(event) => {
+            event.preventDefault()
+            menuTrigger.current = event.currentTarget.querySelector<HTMLElement>('.rail-open')
+            openMenu(session.id, {
+              placement: 'below',
+              x: event.clientX,
+              y: event.clientY,
+              alignRight: false
+            })
+          }}
         >
+          {editing ? (
+            <div className="rail-open">
+              <input
+                ref={editRef}
+                className="rail-title-input"
+                value={draft}
+                aria-label="重命名对话"
+                spellCheck={false}
+                onChange={(event) => setDraft(event.target.value)}
+                onBlur={commitEdit}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    event.currentTarget.blur()
+                    return
+                  }
+                  if (event.key !== 'Escape') return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  cancelled.current = true
+                  setFrozen(null)
+                  setEditingId(null)
+                }}
+              />
+              <span className="rail-meta">
+                {session.pinnedAt !== undefined && (
+                  <Icon name="pin" size="sm" className="rail-pin" />
+                )}
+                <RailDate at={session.updatedAt} />
+              </span>
+            </div>
+          ) : (
+            <button
+              className="rail-open"
+              onClick={() => void openSession(session.id)}
+              // The hover name is the title as words: no dollars, no asterisks.
+              title={inlinePlain(session.title || '未命名的钻研', 80)}
+            >
+              {/* A title is model-written: a formula in it is typeset, not printed. */}
+              <span
+                className="rail-title-wrap"
+                onDoubleClick={(event) => {
+                  event.preventDefault()
+                  startEdit(session)
+                }}
+              >
+                <InlineText text={title} className="rail-title" max={80} />
+              </span>
+              <span className="rail-meta">
+                {session.pinnedAt !== undefined && (
+                  <Icon name="pin" size="sm" className="rail-pin" />
+                )}
+                <RailDate at={session.updatedAt} />
+                {generating.has(session.id) && <Spinner label="正在生成" />}
+              </span>
+            </button>
+          )}
           <button
-            className="rail-open"
-            onClick={() => void openSession(session.id)}
-            // The hover name is the title as words: no dollars, no asterisks.
-            title={inlinePlain(session.title || '未命名的钻研', 80)}
+            className="rail-del rail-more"
+            aria-label="更多"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            data-name="更多"
+            onClick={(event) => {
+              if (open) {
+                setMenuFor(null)
+                return
+              }
+              menuTrigger.current = event.currentTarget
+              const rect = event.currentTarget.getBoundingClientRect()
+              openMenu(session.id, {
+                placement: 'below',
+                x: rect.right,
+                y: rect.bottom + 4,
+                alignRight: true
+              })
+            }}
           >
-            {/* A title is model-written: a formula in it is typeset, not printed. */}
-            <InlineText text={title} className="rail-title" max={80} />
-            <span className="rail-meta">
-              <RailDate at={session.updatedAt} />
-              {generating.has(session.id) && <Spinner label="正在生成" />}
-            </span>
+            <Icon name="more" size="sm" />
           </button>
-          <button
-            className="rail-del"
-            aria-label="删除这场对话"
-            data-name="删除对话"
-            onClick={() => void deleteChat(session)}
-          >
-            <Icon name="trash" size="sm" />
-          </button>
+          {open && menuFor && (
+            <RowMenu
+              pinned={session.pinnedAt !== undefined}
+              // A legacy document session's tool root follows its file, not
+              // projectId, so moving it would not move its scope: no submenu.
+              projects={session.doc ? [] : projects}
+              projectId={session.projectId}
+              moving={generating.has(session.id)}
+              anchor={menuFor.anchor}
+              trigger={menuTrigger}
+              onRename={() => startEdit(session)}
+              onPin={() => {
+                setMenuFor(null)
+                void setPinned(session.id, session.pinnedAt === undefined)
+              }}
+              onMove={(projectId) => {
+                setMenuFor(null)
+                // The reader must see where the row went, even if that group
+                // was folded.
+                if (projectId !== null) {
+                  setFoldedProjects((previous) => previous.filter((id) => id !== projectId))
+                }
+                void moveSession(session.id, projectId)
+              }}
+              onDelete={() => {
+                setMenuFor(null)
+                void deleteChat(session)
+              }}
+              onClose={() => setMenuFor(null)}
+            />
+          )}
         </div>
       </Row>
     )
@@ -200,7 +650,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
     void addProject()
   }
 
-  const chatsIn = (project: Project) => sessions.filter((session) => session.projectId === project.id)
+  const chatsIn = (project: Project) => rows.filter((session) => session.projectId === project.id)
 
   /**
    * A project owns its conversations: they are deleted with it. The folder on

@@ -51,6 +51,9 @@ export const ICONS = {
   'chevron-left': '<path d="M14.5 6.5 9 12l5.5 5.5"/>',
   'chevron-right': '<path d="M9.5 6.5 15 12l-5.5 5.5"/>',
   check: '<path d="M5 12.5 9.5 17 19 6.5"/>',
+  more: '<circle cx="6" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.2" fill="currentColor" stroke="none"/>',
+  pin:
+    '<path d="M9.5 3.5h5l-.75 5.35L17 12v1.5H7V12l3.25-3.15z"/><path d="M12 13.5v7"/>',
   trash:
     '<path d="M4.5 6.5h15"/><path d="M9.5 6.5V4.8A1.8 1.8 0 0 1 11.3 3h1.4a1.8 1.8 0 0 1 1.8 1.8v1.7"/><path d="M6.5 6.5l.8 12a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12"/><path d="M10.3 10.5v6M13.7 10.5v6"/>',
   edit:
