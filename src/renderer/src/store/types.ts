@@ -88,6 +88,8 @@ interface Store {
   browser: Browser | null
   /** ⌘P is open. */
   quickOpen: boolean
+  /** ⌘K is open: conversation search, over every conversation on disk. */
+  searchOpen: boolean
   /** The rail is unfolded; the reader's choice, kept in localStorage. */
   railOpen: boolean
   /** With a file open and nothing focused: the right column shows the conversation. */
@@ -130,6 +132,8 @@ interface Store {
   /** Resolves false when the file could not be opened; `quiet` skips the notice. */
   openSession(id: string, options?: { quiet?: boolean }): Promise<boolean>
   removeSession(id: string): Promise<void>
+  /** Re-reads the rail's conversations and projects from disk (a restore added some). */
+  refreshLibrary(): Promise<void>
   /** Resolves false when nothing was sent, so the composer keeps the draft. */
   send(
     threadId: string,
@@ -138,7 +142,24 @@ interface Store {
     quotes?: MessageQuote[]
   ): Promise<boolean>
   nameSession(id: string): Promise<void>
+  /** The reader's title, trimmed and capped; empty input changes nothing. */
+  renameSession(id: string, title: string): Promise<void>
+  /** Pins or unpins a row; `updatedAt` and list order by time stay put. */
+  setPinned(id: string, pinned: boolean): Promise<void>
+  /** Moves a conversation to a project (null moves it out); only `projectId` changes. */
+  moveSession(id: string, projectId: string | null): Promise<void>
   retry(threadId: string): Promise<void>
+  /**
+   * Replaces the thread's last question with `text` and answers it again. The
+   * turn it replaces stays as a version; quotes and attachments stay with the
+   * question. Resolves false when nothing was sent (refused, running, no turn).
+   */
+  editQuestion(threadId: string, text: string): Promise<boolean>
+  /**
+   * Makes one stored attempt of an answer the active one. The user bubble
+   * follows the question it answered; the change is saved at once.
+   */
+  switchVersion(threadId: string, nodeId: string, index: number): Promise<void>
   /** Stops one thread's run (or every run of the open conversation). */
   stop(threadId?: string): void
   /** Aborts every run; deleting all conversations is the only caller. */
@@ -201,6 +222,11 @@ interface Store {
   /** Opens ⌘P; does nothing for a conversation without a project. */
   openQuickOpen(): void
   closeQuickOpen(): void
+  /** Opens ⌘K, from any view; the overlay is the page's own, not a project's. */
+  openSearch(): void
+  closeSearch(): void
+  /** The menu item and the key share this: one press, one state. */
+  toggleSearch(source?: 'key' | 'menu'): void
   /** Folds or unfolds the rail, and closes the popover when folding. */
   setRailOpen(open: boolean): void
   /** Opens an aside on a passage of `doc` under the thread the right column shows. */
@@ -261,10 +287,13 @@ export type BootSlice = Pick<Store, 'boot'>
 
 export type SessionsSlice = Pick<
   Store,
-  'newSession' | 'openSession' | 'removeSession' | 'nameSession'
+  'newSession' | 'openSession' | 'removeSession' | 'refreshLibrary' | 'nameSession' | 'renameSession' | 'setPinned' | 'moveSession'
 >
 
-export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool' | 'abortAll'>
+export type StreamSlice = Pick<
+  Store,
+  'send' | 'retry' | 'editQuestion' | 'switchVersion' | 'stop' | 'approveTool' | 'abortAll'
+>
 
 export type ThreadsSlice = Pick<
   Store,
@@ -305,6 +334,9 @@ export type BrowseSlice = Pick<
   | 'enterBrowserDir'
   | 'openQuickOpen'
   | 'closeQuickOpen'
+  | 'openSearch'
+  | 'closeSearch'
+  | 'toggleSearch'
   | 'setRailOpen'
 >
 

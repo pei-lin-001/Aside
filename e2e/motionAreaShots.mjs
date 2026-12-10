@@ -233,7 +233,10 @@ async function railShots(app, suffix) {
   const row = page.locator('.rail-item[data-session-id="conv-3"]')
   await row.hover()
   shots.push(
-    await midCollapse(app, `rail-${suffix}`, row, () => row.locator('.rail-del').click())
+    await midCollapse(app, `rail-${suffix}`, row, async () => {
+      await row.locator('.rail-more').click()
+      await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+    })
   )
   await page.waitForTimeout(800)
   return shots

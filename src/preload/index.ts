@@ -9,7 +9,8 @@ import type {
   Note,
   Provider,
   Session,
-  Settings
+  Settings,
+  ShortcutAction
 } from '../shared/types'
 
 /**
@@ -57,7 +58,31 @@ const api: Api = {
   usageHistory: () => ipcRenderer.invoke('usage:history'),
   loadSession: (id: string) => ipcRenderer.invoke('session:load', id),
   saveSession: (session: Session) => ipcRenderer.invoke('session:save', session),
+  renameSession: (id: string, title: string) =>
+    ipcRenderer.invoke('session:rename', id, title),
+  setPinned: (id: string, pinned: boolean) => ipcRenderer.invoke('session:pin', id, pinned),
+  moveSession: (id: string, projectId: string | null) =>
+    ipcRenderer.invoke('session:move', id, projectId),
   deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
+  searchSessions: (query: string) => ipcRenderer.invoke('session:search', query),
+  onSearchToggle: (listener: () => void) => {
+    // One subscriber, ever: boot can run again (a reload, a retried boot), and a
+    // second listener would open the overlay twice for one press of the menu.
+    const handler = () => listener()
+    ipcRenderer.removeAllListeners('search:toggle')
+    ipcRenderer.on('search:toggle', handler)
+    return () => ipcRenderer.off('search:toggle', handler)
+  },
+  onShortcut: (listener: (action: ShortcutAction) => void) => {
+    const handler = (_e: unknown, action: ShortcutAction) => listener(action)
+    // Two owners (the app-wide router and the find bar) listen at once, so each
+    // removes only its own handler.
+    ipcRenderer.on('shortcut:action', handler)
+    return () => ipcRenderer.off('shortcut:action', handler)
+  },
+  listDrafts: () => ipcRenderer.invoke('drafts:list'),
+  // A closing window cannot await a handler; the main process queues the write.
+  saveDrafts: (drafts) => ipcRenderer.send('drafts:save', drafts),
   listNotes: () => ipcRenderer.invoke('notes:list'),
   getNote: (id: string) => ipcRenderer.invoke('notes:get', id),
   searchNotes: (query: string) => ipcRenderer.invoke('notes:search', query),
@@ -100,6 +125,11 @@ const api: Api = {
   openLink: (url: string) => ipcRenderer.send('link:open', url),
   revealData: () => ipcRenderer.invoke('data:reveal'),
   exportSessions: () => ipcRenderer.invoke('data:export'),
+  importSessions: () => ipcRenderer.invoke('data:import'),
+  exportSessionMarkdown: (id: string) => ipcRenderer.invoke('session:markdown', id),
+  openLogs: () => ipcRenderer.invoke('data:open-logs'),
+  logError: (entry: { source: string; message: string; stack?: string }) =>
+    ipcRenderer.send('log:error', entry),
   clearCapabilityCache: () => ipcRenderer.invoke('cache:clear'),
   clearSessions: () => ipcRenderer.invoke('session:clear'),
   pickAttachments: () => ipcRenderer.invoke('attachment:pick'),
@@ -115,7 +145,10 @@ const api: Api = {
     ipcRenderer.on('chat:event', handler)
     return () => ipcRenderer.off('chat:event', handler)
   },
-  papers
+  papers,
+  // Only the e2e build gets this flag: the renderer then installs a hook that
+  // raises a real uncaught error, and the scenario checks it reached the log.
+  ...(process.env.ASIDE_E2E === '1' ? { e2e: true } : {})
 }
 
 contextBridge.exposeInMainWorld('api', api)

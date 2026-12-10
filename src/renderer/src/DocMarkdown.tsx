@@ -45,7 +45,7 @@ export const DocMarkdown = memo(function DocMarkdown({
     copySelection(event, root, range ? exactSourceSlice(range, root, source) : undefined)
   }
   return (
-    <div className="prose file-sheet" onCopy={onCopy}>
+    <div className="prose file-sheet" data-findable="" onCopy={onCopy}>
       <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={plugins} components={COMPONENTS}>
         {text}
       </Markdown>

@@ -41,7 +41,7 @@
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 自绘图标 | 在用 | `src/renderer/src/icons/icons.ts`（46 个）和 `Icon.tsx`：24 格，描边 1.6，圆头。三档尺寸 `--icon-sm/md/lg` = 16/18/22px |
+| 自绘图标 | 在用 | `src/renderer/src/icons/icons.ts`（48 个）和 `Icon.tsx`：24 格，描边 1.6，圆头。三档尺寸 `--icon-sm/md/lg` = 16/18/22px。对话行菜单新增 `more`（三点）与 `pin`（图钉）；回答动作行的 `编辑` 与版本翻页复用已有的 `edit` / `chevron-left` / `chevron-right` |
 | Lucide | 候选 | ISC。样张页 `experiments/style-tiles/icons/lucide/` |
 | Phosphor thin / light / regular | 候选 | MIT。`icons/phosphor-*/` |
 | Tabler outline | 候选 | MIT。`icons/tabler/` |
@@ -62,6 +62,7 @@
 | 关键帧 | `styles.css` | `pop`（浮层）、`panel-right`（右栏）、`rise`（新内容）、`spin`（转圈）、`jump-mark`、`blink`、`process-pulse` |
 | 退场组件 | `src/renderer/src/Presence.tsx` | 包了一层 Motion 的 AnimatePresence；变体有 pop、panel、rise、collapse、fade；每个退场帧都带 `pointer-events: none`，离场的遮罩和菜单不再吞下一次点击；开启「减少动态效果」时自动只剩 fade |
 | 列表行 | `src/renderer/src/Row.tsx` | 一行列表：入场是 CSS 的 `.row-in`（0fr → 1fr），退场是 Motion 的 collapse；`axis="x"` 用于横向托盘；`layout` 让相邻行用 layout 弹簧让位（左栏对话、项目组） |
+| 回答版本切换 | `styles.css` 的 `.version-swap` / `version-in` | 换版本时内容只做一次 `--motion-content` 的淡入；`calm` 规则把它变成同一时长的不透明度过渡 |
 | 列表容器 | `src/renderer/src/PresenceList.tsx` | 只做两件事：`AnimatePresence initial={false}` 留住退场中的行；`useListSettled()` 告诉行「这是一次恢复还是一次到场」，启动时恢复的几十行不各演一遍入场 |
 | 非入场非退场的手感 | `src/renderer/src/pop.ts` | `useHeld`（退场期间留住已被清空的位置或文字）、`useSwap`（就地换字，新旧两词交叉淡化）、`exitMs`（退场时长，含减少动态效果时的取值） |
 | 图标互换 | `src/renderer/src/SwapIcon.tsx` | 复制→对勾、发送→停止这类原地换字形：两个图标同框，只换不透明度，按钮尺寸和热区不动 |
@@ -98,11 +99,13 @@
 | `Confirm` | 二次确认 |
 | `Notice`、`ErrorNote` | 短暂提示和错误 |
 | `QuickOpen` | 快速打开 |
+| `SearchOverlay` | ⌘K 搜索对话：复用 `QuickOpen` 的面板、搜索框与行（`.quick-*`），多一行摘要和命中底色 |
 | `HoverNames` | 悬停名字提示：`data-phase` 走与浮层同一组透明度 token，退场用 `--motion-pop-out` |
 | `NoteFormatBar` | 笔记格式浮层（马克笔、字色） |
 | `InlineText`（`inlineRender.tsx`） | 标题和预览里的单行文字与公式；`wrap` 给页面标题：可以换两行，不加省略号 |
 | `Presence` | 退场；浮层、面板和列表行的开合 |
 | `Row`、`PresenceList` | 列表行的入场与退场；容器留住退场中的行 |
+| 对话行菜单（`Rail.tsx` 的 `MenuPanel` / `RowMenu`） | 左栏对话行的 `role="menu"`：分支树同款表面（`--paper-raise`、`--shadow-pop`、`pop`），portal 到 `body`，触发钮/右键定位，`↑↓` 行走；`移到项目` 的子菜单是同一个 `MenuPanel`，贴父项右侧、越界时翻到左侧并夹在窗口内 |
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
 | `PickChip` | 选区旁的操作浮层 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |

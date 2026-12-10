@@ -156,6 +156,31 @@ export interface AnswerTiming {
   doneAt: number
 }
 
+/**
+ * One attempt at an answer, kept when a retry or an edited question replaces
+ * it. It holds every field the attempt owns, so restoring it is enough to put
+ * the old answer back.
+ */
+export interface AnswerVersion {
+  content: string
+  reasoning?: string
+  parts?: Part[]
+  wire?: ChatMessage[]
+  tools?: ToolCall[]
+  error?: string
+  usage?: Usage
+  processMs?: number
+  timing?: AnswerTiming
+  model?: string
+  providerId?: string
+  presetId?: string
+  /** This attempt was stopped by the reader or found interrupted on load. */
+  stopped?: true
+  createdAt: number
+  /** The question this attempt answered; see `pushVersion`. */
+  question?: string
+}
+
 export interface MessageNode {
   id: string
   role: 'user' | 'assistant'
@@ -205,6 +230,25 @@ export interface MessageNode {
   processMs?: number
   /** Present only on answers whose provider reported output tokens. */
   timing?: AnswerTiming
+  /**
+   * Written while the answer is still arriving, cleared by the final save. A
+   * file loaded with it still set was interrupted by a crash or a hard quit:
+   * `settleInterrupted()` closes it the way the stop button would.
+   */
+  streaming?: true
+  /**
+   * The reader stopped this answer (or it was found interrupted on load). It is
+   * a fact about the answer that survives a reload, unlike the run map.
+   */
+  stopped?: true
+  /**
+   * Every attempt this answer has had, oldest first; the node's own fields are
+   * the active one. A retry or an edited question appends here instead of
+   * throwing the previous attempt away.
+   */
+  versions?: AnswerVersion[]
+  /** Index into `versions` of the attempt shown above; absent means 0. */
+  activeVersion?: number
   createdAt: number
 }
 
@@ -268,6 +312,21 @@ export interface MessageQuote {
   locator: DocLocator
   text: string
 }
+
+/** A quote still in a composer: the sent shape plus the id the tray removes it by. */
+export interface DraftQuote extends MessageQuote {
+  id: string
+}
+
+/** What one composer holds while nobody is typing in it. */
+export interface StoredDraft {
+  text: string
+  /** Quoted passages travel with the words they were quoted for. */
+  quotes?: DraftQuote[]
+}
+
+/** Every composer's unsent text, keyed by `session:thread`. */
+export type StoredDrafts = Record<string, StoredDraft>
 
 /**
  * A rectangle on a displayed page or image, normalised to 0–1 with the origin
@@ -516,6 +575,13 @@ export interface Session {
   /** Set once the title model has had its one shot at naming this session. */
   named?: boolean
   /**
+   * Set when the reader renamed this conversation by hand. A model title must
+   * never replace it; the apply step checks this at the moment a reply lands.
+   */
+  renamed?: boolean
+  /** When the reader pinned it; absent means unpinned. */
+  pinnedAt?: number
+  /**
    * The permission mode chosen for this conversation; absent means the reader's
    * default (`Settings.preferences.permission`). A thread may override it.
    */
@@ -548,10 +614,39 @@ export interface SessionMeta {
   id: string
   title: string
   updatedAt: number
+  /** Present when pinned; the rail puts pinned rows first. */
+  pinnedAt?: number
   projectId?: string
   /** The file a legacy document session was about; opening it reopens that file. */
   doc?: DocRef
   usage?: Usage
+}
+
+/** One message's searchable text, in the order the conversation holds it. */
+export interface SessionSearchSource {
+  id: string
+  title: string
+  updatedAt: number
+  projectName?: string
+  messages: Array<{ nodeId: string; text: string; at: number }>
+}
+
+/** The one line a content hit shows: at most 40 characters each side. */
+export interface SessionSearchSnippet {
+  before: string
+  hit: string
+  after: string
+}
+
+/** One row of the ⌘K overlay: a conversation, and where inside it the match is. */
+export interface SessionSearchHit {
+  id: string
+  title: string
+  updatedAt: number
+  projectName?: string
+  /** The message a content hit matched; absent on a title hit and the recent list. */
+  nodeId?: string
+  snippet?: SessionSearchSnippet
 }
 
 /** A tool call as the provider delivered it, arguments still raw JSON. */
@@ -696,6 +791,19 @@ export type ChatEvent =
   | { requestId: string; type: 'aborted' }
   | { requestId: string; type: 'error'; message: string }
 
+/** What a menu item outside the default roles asks the renderer to do. */
+export type ShortcutAction =
+  | 'new-conversation'
+  | 'close-conversation'
+  | 'previous-conversation'
+  | 'next-conversation'
+  | 'toggle-rail'
+  | 'find'
+  | 'find-next'
+  | 'find-previous'
+  | 'focus-composer'
+  | 'settings'
+
 export interface Api {
   platform: string
   getSettings(): Promise<Settings>
@@ -709,6 +817,26 @@ export interface Api {
   loadSession(id: string): Promise<Session | null>
   saveSession(session: Session): Promise<void>
   deleteSession(id: string): Promise<void>
+  /** The reader's title, trimmed and capped; empty input changes nothing. */
+  renameSession(id: string, title: string): Promise<void>
+  /** Marks the row pinned (or clears it) without touching `updatedAt`. */
+  setPinned(id: string, pinned: boolean): Promise<void>
+  /** Moves the conversation to a project (null moves it out); only `projectId` changes. */
+  moveSession(id: string, projectId: string | null): Promise<void>
+  /** Unsent composer text on disk, already pruned of deleted conversations. */
+  listDrafts(): Promise<StoredDrafts>
+  /** Replaces the whole file; fire-and-forget so a closing window can flush. */
+  saveDrafts(drafts: StoredDrafts): void
+  /**
+   * Conversations whose title or message text answers `query`, ranked: title
+   * hits first, then content hits with one snippet each. An empty query is the
+   * recent list, for the overlay's other half.
+   */
+  searchSessions(query: string): Promise<SessionSearchHit[]>
+  /** The menu's ⌘K, so the menu and the key take the same road. */
+  onSearchToggle(listener: () => void): () => void
+  /** Every menu item whose accelerator is not a default role, after the same road. */
+  onShortcut(listener: (action: ShortcutAction) => void): () => void
   /**
    * The notebook's rows, newest writing first: two lines and a stamp each, not
    * the body. Reading it also moves notes left in session files by the first
@@ -759,6 +887,16 @@ export interface Api {
   /** Opens the data folder in Finder; returns the path it opened. */
   revealData(): Promise<string>
   exportSessions(): Promise<ExportResult>
+  /** Reads a backup and merges new ids into the library; never overwrites. */
+  importSessions(): Promise<ImportResult>
+  /** One conversation as Markdown in a file the reader names. */
+  exportSessionMarkdown(id: string): Promise<ExportResult>
+  /** Opens the folder the crash log lives in; returns its path. */
+  openLogs(): Promise<string>
+  /** Errors only; forwarded into the local crash log. */
+  logError(entry: CrashLogEntry): void
+  /** Present only in the e2e build; the renderer installs its crash hook. */
+  e2e?: boolean
   clearCapabilityCache(): Promise<void>
   /** Deletes every conversation on disk. The reader confirms first. */
   clearSessions(): Promise<void>
@@ -793,4 +931,17 @@ export interface ExportResult {
   canceled?: boolean
   path?: string
   count?: number
+}
+
+export interface ImportResult {
+  canceled?: boolean
+  /** Conversations added; existing ids are counted in `skipped`, never replaced. */
+  imported?: number
+  skipped?: number
+}
+
+export interface CrashLogEntry {
+  source: string
+  message: string
+  stack?: string
 }

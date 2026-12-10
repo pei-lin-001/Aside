@@ -12,7 +12,7 @@ import {
   type WebContents
 } from 'electron'
 import { createReadStream, realpathSync, watch, type FSWatcher } from 'node:fs'
-import { open, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { PaperEvent } from '../shared/paper'
@@ -26,6 +26,7 @@ import type {
   Provider,
   Session,
   Settings,
+  ShortcutAction,
   ToolCall
 } from '../shared/types'
 import { runTurn } from './agent'
@@ -40,7 +41,9 @@ import {
   saveAttachment,
   settleAttachments
 } from './attachmentStore'
-import { readJSONFile } from './atomicJson'
+import { readJSONFile, writeJSONFile } from './atomicJson'
+import { draftsFile, parseDraftsFile, pruneDrafts } from '../shared/draftFile'
+import { searchSessions } from './sessionSearch'
 import { indexProjectFiles, listProjectDir, probeProjectPaths, projectRootOf, readDocFile } from './docRead'
 import { contentType, docTokens, inside, parseRange, pdfjsAssetPath } from './docProtocol'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
@@ -49,6 +52,8 @@ import { existingInside } from './tools'
 import { LAUNCH_BACKGROUND, normalizeTheme } from '../shared/theme'
 import { TITLE_PROMPT } from '../shared/prompts'
 import { storedSession } from '../shared/sessionSchema'
+import { BACKUP_VERSION, mergeById, parseBackup } from '../shared/backupMerge'
+import { markdownFileName, sessionMarkdown } from '../shared/sessionMarkdown'
 import {
   deleteNote,
   deleteSession,
@@ -58,24 +63,31 @@ import {
   keyForProvider,
   keyStatus,
   listNoteSummaries,
+  listNotes,
   listProjects,
   listSessions,
   loadSession,
   migrateNotes,
   mineruKey,
   mineruKeyStatus,
+  moveSession,
+  renameSession,
   saveNote,
   saveSession,
   saveSettings,
   searchNotes,
   sessionStorage,
+  sessionsDir,
   setKey,
   setMineruKey,
+  setPinned,
   updateProjects,
   usageHistory
 } from './store'
 import { createPapers, paperAssetPath, resolveTranslationModel } from './papers/ipc'
 import { ImportRejected } from './papers/library'
+import { installCrashLogging, logsDirectory } from './crashLog'
+import { E2E, e2eOpenDialog, e2eSaveDialog, recordE2ECall } from './e2e'
 
 // Without this, dev runs write to Application Support/Electron while a packaged
 // build would write to .../study-chat, so sessions would seem to vanish.
@@ -114,14 +126,16 @@ function applyUserDataOverride(): void {
 
 applyUserDataOverride()
 
-/**
- * The e2e build sets this so the window never appears or takes focus: the test
- * drives it through the DevTools protocol and a visible window would steal the
- * reader's keyboard. Rendering still runs in full because the window is not
- * occluded, only not shown.
- */
-const E2E = process.env.ASIDE_E2E === '1'
+// Installed before the window exists: a crash during startup has to land too.
+installCrashLogging()
 
+/**
+ * The e2e build sets ASIDE_E2E so the window never appears or takes focus: the
+ * test drives it through the DevTools protocol and a visible window would steal
+ * the reader's keyboard. Rendering still runs in full because the window is not
+ * occluded, only not shown. The flag and the other test-only stand-ins live in
+ * ./e2e.
+ */
 // A test run must never reach the login keychain: from a sandboxed worker
 // macOS cannot find it and stops every launch with a 「找不到钥匙串」 dialog
 // on the reader's screen. The mock keychain keeps safeStorage working in memory.
@@ -195,6 +209,13 @@ const approvals = new Approvals()
  * was.
  */
 let papers: ReturnType<typeof createPapers> | null = null
+/**
+ * The drafts file write still in flight. A closing window flushes its unsent
+ * text on the way out; quitting while that write is between its temp file and
+ * the rename would leave only the temp behind, so the quit waits for it.
+ */
+let draftsWrite: Promise<void> = Promise.resolve()
+let draftsBusy = false
 let papersWindow: WebContents | null = null
 
 /**
@@ -204,6 +225,8 @@ let papersWindow: WebContents | null = null
  */
 let papersPending: PaperEvent[] = []
 let papersTimer: NodeJS.Timeout | null = null
+/** The window the ⌘K menu item talks to; the menu outlives no window but one. */
+let appWindow: BrowserWindow | null = null
 
 function sendPaperEvent(event: PaperEvent): void {
   papersPending.push(event)
@@ -562,6 +585,7 @@ function createWindow() {
   // An unshown window must not become the focused one either: a click in the
   // harness would otherwise be a click on the reader's desktop.
   if (E2E) win.setFocusable(false)
+  appWindow = win
 
   // External links open in the user's browser, never inside the app shell.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -605,12 +629,131 @@ app.whenReady().then(async () => {
   // would also scale the head and the panes; this template keeps the default
   // menu's other items without the three zoom roles. Building the menu here
   // also stops a later `role: 'viewMenu'` from bringing them back.
+  const sendShortcut = (action: ShortcutAction) =>
+    appWindow?.webContents.send('shortcut:action', action)
+
+  const settingsItem: MenuItemConstructorOptions = {
+    label: '设置…',
+    accelerator: 'CmdOrCtrl+,',
+    click: () => sendShortcut('settings')
+  }
+
+  // The app menu is the shortcut list on macOS, so Settings lives where the
+  // system puts it; the default role has no Preferences item to carry ⌘,.
+  const appMenu: MenuItemConstructorOptions = {
+    label: app.name,
+    submenu: [
+      { role: 'about' },
+      { type: 'separator' },
+      settingsItem,
+      { type: 'separator' },
+      { role: 'services' },
+      { type: 'separator' },
+      { role: 'hide' },
+      { role: 'hideOthers' },
+      { role: 'unhide' },
+      { type: 'separator' },
+      { role: 'quit' }
+    ]
+  }
+
+  const file: MenuItemConstructorOptions = {
+    label: '文件',
+    submenu: [
+      {
+        label: '新对话',
+        accelerator: 'CmdOrCtrl+N',
+        click: () => sendShortcut('new-conversation')
+      },
+      { type: 'separator' },
+      {
+        // ⌘W closes the surface the reader is in, never the window: a window
+        // that closes mid-question would lose the conversation they are reading.
+        label: '关闭对话',
+        accelerator: 'CmdOrCtrl+W',
+        click: () => sendShortcut('close-conversation')
+      },
+      {
+        label: '关闭窗口',
+        accelerator: 'Shift+CmdOrCtrl+W',
+        role: 'close'
+      },
+      ...(process.platform === 'darwin'
+        ? []
+        : ([{ type: 'separator' }, settingsItem, { type: 'separator' }, { role: 'quit' }] as MenuItemConstructorOptions[]))
+    ]
+  }
+
+  const edit: MenuItemConstructorOptions = {
+    label: '编辑',
+    submenu: [
+      { role: 'undo' },
+      { role: 'redo' },
+      { type: 'separator' },
+      { role: 'cut' },
+      { role: 'copy' },
+      { role: 'paste' },
+      { role: 'pasteAndMatchStyle' },
+      { role: 'delete' },
+      { role: 'selectAll' },
+      { type: 'separator' },
+      {
+        label: '查找…',
+        accelerator: 'CmdOrCtrl+F',
+        click: () => sendShortcut('find')
+      },
+      {
+        label: '查找下一个',
+        accelerator: 'CmdOrCtrl+G',
+        click: () => sendShortcut('find-next')
+      },
+      {
+        label: '查找上一个',
+        accelerator: 'Shift+CmdOrCtrl+G',
+        click: () => sendShortcut('find-previous')
+      },
+      { type: 'separator' },
+      {
+        label: '聚焦输入框',
+        accelerator: 'CmdOrCtrl+L',
+        click: () => sendShortcut('focus-composer')
+      }
+    ]
+  }
+
   const view: MenuItemConstructorOptions = {
-    label: 'View',
+    label: '视图',
     submenu: [
       { role: 'reload' },
       { role: 'forceReload' },
       { role: 'toggleDevTools' },
+      { type: 'separator' },
+      {
+        // The same road as the renderer's own ⌘K: one toggle, one overlay. The
+        // menu owns the accelerator on a real keyboard; the renderer's handler
+        // covers a key the menu never sees (an e2e press, a focused field).
+        label: '搜索对话',
+        accelerator: 'CmdOrCtrl+K',
+        click: () => appWindow?.webContents.send('search:toggle')
+      },
+      { type: 'separator' },
+      {
+        // ⌥⌘ and not ⌘: ⌘↑/↓ belong to the caret inside a text field.
+        label: '上一个对话',
+        accelerator: 'Alt+CmdOrCtrl+Up',
+        click: () => sendShortcut('previous-conversation')
+      },
+      {
+        label: '下一个对话',
+        accelerator: 'Alt+CmdOrCtrl+Down',
+        click: () => sendShortcut('next-conversation')
+      },
+      { type: 'separator' },
+      {
+        label: '切换侧栏',
+        accelerator: 'CmdOrCtrl+\\',
+        click: () => sendShortcut('toggle-rail')
+      },
       { type: 'separator' },
       { role: 'togglefullscreen' }
     ]
@@ -618,9 +761,9 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
       [
-        ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
-        { role: 'fileMenu' },
-        { role: 'editMenu' },
+        ...(process.platform === 'darwin' ? [appMenu] : []),
+        file,
+        edit,
         view,
         { role: 'windowMenu' },
         {
@@ -638,6 +781,9 @@ app.whenReady().then(async () => {
   // fetch already finds a handler.
   protocol.handle('aside', (request) => handleAside(request))
 
+  // Unsent composer text, one file in userData; written through the same atomic
+  // queue as every other JSON file the app owns.
+  const draftsPath = (): string => join(app.getPath('userData'), 'drafts.json')
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:save', async (_e, settings: Settings) => {
     await saveSettings(settings)
@@ -697,7 +843,30 @@ app.whenReady().then(async () => {
   ipcMain.handle('cloud:account', (_e, provider: Provider) => cloudAccount(provider))
 
   ipcMain.handle('session:list', () => listSessions())
+  ipcMain.handle('session:search', (_e, query: string) => searchSessions(String(query ?? '')))
+  // Drafts of composers nobody sent. The file is pruned on the way in, so a
+  // conversation deleted since the last quit does not leave a row behind.
+  ipcMain.handle('drafts:list', async () => {
+    const stored = await readJSONFile<unknown>(draftsPath(), null).catch(() => null)
+    const drafts = parseDraftsFile(stored)
+    const ids = (await listSessions()).map((meta) => meta.id)
+    return pruneDrafts(drafts, ids)
+  })
+  // Fire-and-forget from a closing window: the write is atomic and queued.
+  ipcMain.on('drafts:save', (_event, value: unknown) => {
+    draftsBusy = true
+    draftsWrite = writeJSONFile(draftsPath(), draftsFile(parseDraftsFile(value)))
+      .catch(() => undefined)
+      .finally(() => {
+        draftsBusy = false
+      })
+  })
   ipcMain.handle('session:load', (_e, id: string) => loadSession(id))
+  ipcMain.handle('session:rename', (_e, id: string, title: string) => renameSession(id, title))
+  ipcMain.handle('session:pin', (_e, id: string, pinned: boolean) => setPinned(id, pinned === true))
+  ipcMain.handle('session:move', (_e, id: string, projectId: string | null) =>
+    moveSession(id, projectId ?? null)
+  )
   ipcMain.handle('session:save', async (_e, session: Session) => {
     await saveSession(session)
     settleAttachments(session)
@@ -937,20 +1106,23 @@ app.whenReady().then(async () => {
   // Export is a plain JSON of whole sessions, so a file can be read, grepped or
   // handed to someone else without this application. Sessions are written one at
   // a time: collecting them and stringifying the payload holds every
-  // conversation and a 20 MB string at once.
+  // conversation and a 20 MB string at once. Notes and projects are small and
+  // follow at the end.
   ipcMain.handle('data:export', async () => {
     const stamp = new Date().toISOString().slice(0, 10)
-    const target = await dialog.showSaveDialog({
-      title: '导出对话',
-      defaultPath: join(app.getPath('downloads'), `旁问对话-${stamp}.json`),
-      filters: [{ name: 'JSON', extensions: ['json'] }]
-    })
+    const target =
+      e2eSaveDialog() ??
+      (await dialog.showSaveDialog({
+        title: '导出对话',
+        defaultPath: join(app.getPath('downloads'), `旁问对话-${stamp}.json`),
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      }))
     if (target.canceled || !target.filePath) return { canceled: true }
     const handle = await open(target.filePath, 'w')
     let count = 0
     try {
       await handle.writeFile(
-        `{"app": "旁问", "exportedAt": ${JSON.stringify(new Date().toISOString())}, "sessions": [`
+        `{"app": "旁问", "version": ${BACKUP_VERSION}, "exportedAt": ${JSON.stringify(new Date().toISOString())}, "sessions": [`
       )
       for (const meta of await listSessions()) {
         const session = await loadSession(meta.id)
@@ -960,7 +1132,11 @@ app.whenReady().then(async () => {
         )
         count += 1
       }
-      await handle.writeFile('\n]}\n')
+      const notes = await listNotes()
+      const projects = await listProjects()
+      await handle.writeFile(
+        `\n], "notes": ${JSON.stringify(notes, null, 2)}, "projects": ${JSON.stringify(projects, null, 2)}}\n`
+      )
     } catch (error) {
       // A half-written file must not be left looking like a finished export.
       await handle.close().catch(() => undefined)
@@ -969,6 +1145,85 @@ app.whenReady().then(async () => {
     }
     await handle.close()
     return { path: target.filePath, count }
+  })
+
+  // A restore merges by id and never overwrites: conversations, notes and
+  // projects already in the library are left exactly as they are. Session
+  // files go through saveSession so the index learns each new one immediately.
+  ipcMain.handle('data:import', async () => {
+    const picked =
+      e2eOpenDialog() ??
+      (await dialog.showOpenDialog({
+        title: '导入备份',
+        properties: ['openFile'],
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      }))
+    const path = picked.canceled ? '' : (picked.filePaths[0] ?? '')
+    if (!path) return { canceled: true }
+    let raw: unknown
+    try {
+      raw = JSON.parse(await readFile(path, 'utf8'))
+    } catch {
+      throw new Error('备份文件无法读取')
+    }
+    const read = parseBackup(raw)
+    if (!read.ok) throw new Error(read.error)
+    const { backup } = read
+    // A file on disk counts as existing even when the index could not parse it:
+    // importing over it would destroy the reader's own copy.
+    const stored = await readdir(sessionsDir()).then(
+      (files) =>
+        files
+          .filter((file) => file.endsWith('.json') && file !== 'index.json')
+          .map((file) => file.slice(0, -'.json'.length)),
+      () => []
+    )
+    const sessions = mergeById(backup.sessions, [
+      ...(await listSessions()).map((meta) => meta.id),
+      ...stored
+    ])
+    const notes = mergeById(
+      backup.notes,
+      (await listNotes()).map((note) => note.id)
+    )
+    const projects = mergeById(
+      backup.projects,
+      (await listProjects()).map((project) => project.id)
+    )
+    for (const session of sessions.add) await saveSession(session)
+    for (const note of notes.add) await saveNote(note)
+    if (projects.add.length)
+      await updateProjects((current) => [...current, ...projects.add])
+    return { imported: sessions.add.length, skipped: sessions.skipped }
+  })
+
+  // One conversation as Markdown, for reading or handing on outside the app.
+  ipcMain.handle('session:markdown', async (_e, id: string) => {
+    const session = await loadSession(id)
+    if (!session) throw new Error('对话不存在')
+    const target =
+      e2eSaveDialog() ??
+      (await dialog.showSaveDialog({
+        title: '导出为 Markdown',
+        defaultPath: join(app.getPath('downloads'), markdownFileName(session.title)),
+        filters: [{ name: 'Markdown', extensions: ['md'] }]
+      }))
+    if (target.canceled || !target.filePath) return { canceled: true }
+    await writeFile(target.filePath, sessionMarkdown(session), 'utf8')
+    return { path: target.filePath }
+  })
+
+  // The log folder itself, so the reader can look at what was written. In e2e
+  // the call is recorded instead: Finder must never open on the test machine.
+  ipcMain.handle('data:open-logs', async () => {
+    const dir = logsDirectory()
+    if (E2E) {
+      await recordE2ECall(app.getPath('userData'), { call: 'shell.openPath', path: dir })
+      return dir
+    }
+    await mkdir(dir, { recursive: true })
+    await shell.openPath(dir)
+    return dir
   })
 
   ipcMain.handle('cache:clear', async () => {
@@ -1036,4 +1291,15 @@ app.on('window-all-closed', () => {
 // takes and the only one that is tested.
 app.on('before-quit', () => {
   papers?.dispose()
+})
+
+// The window's last-moment draft flush arrives while the app is already on its
+// way out. Let that write finish before the process goes: an interrupted rename
+// would leave the previous file (or only a `.tmp`) instead of the new drafts.
+let quitWaitsForDrafts = false
+app.on('will-quit', (event) => {
+  if (quitWaitsForDrafts || !draftsBusy) return
+  quitWaitsForDrafts = true
+  event.preventDefault()
+  void draftsWrite.finally(() => app.quit())
 })

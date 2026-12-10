@@ -37,10 +37,17 @@ async function boot(t) {
   return { app, page }
 }
 
+/** Deleting a conversation now lives one step in, under the row's 更多 menu. */
+async function deleteViaMenu(page, id) {
+  await railRow(page, id).hover()
+  await railRow(page, id).locator('.rail-more').click()
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+}
+
 test('删除空对话不问，直接删掉', async (t) => {
   const { app, page } = await boot(t)
   try {
-    await railRow(page, 'empty-1').locator('.rail-del').click()
+    await deleteViaMenu(page, 'empty-1')
     // No question appears at any point.
     await page.waitForFunction(
       () => !document.querySelector('[data-session-id="empty-1"]'),
@@ -58,7 +65,7 @@ test('删除有消息的对话要先确认，取消则保留', async (t) => {
   const { app, page } = await boot(t)
   try {
     await switchTo(page, 'full-1')
-    await railRow(page, 'full-1').locator('.rail-del').click()
+    await deleteViaMenu(page, 'full-1')
     await page.waitForSelector('.confirm', { timeout: 5000 })
     const text = await page.locator('.confirm').innerText()
     assert.match(text, /有内容的对话/, '确认框点名是哪一场对话')
@@ -70,7 +77,7 @@ test('删除有消息的对话要先确认，取消则保留', async (t) => {
     assert.equal(await railRow(page, 'full-1').count(), 1, '取消后对话还在')
 
     // Confirming removes it, and the empty neighbour is untouched.
-    await railRow(page, 'full-1').locator('.rail-del').click()
+    await deleteViaMenu(page, 'full-1')
     await page.waitForSelector('.confirm', { timeout: 5000 })
     await page.locator('.confirm button', { hasText: '删除' }).click()
     await page.waitForFunction(

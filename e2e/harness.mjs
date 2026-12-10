@@ -185,6 +185,26 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
     root,
     consoleLines,
     /**
+     * Ends this app the way a crash does: SIGKILL to the Electron process, no
+     * beforeunload, no final save. The servers go too, so the next launch can
+     * bind without fighting them; the data folder is what the scenario keeps.
+     */
+    async killNow() {
+      const proc = child.process()
+      const exited = new Promise((resolve) => {
+        if (proc.exitCode !== null || proc.signalCode !== null) resolve()
+        else proc.once('exit', resolve)
+      })
+      try {
+        if (proc.pid) process.kill(proc.pid, 'SIGKILL')
+      } catch {
+        // Already gone is the outcome this asked for.
+      }
+      await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000))])
+      await fake.close().catch(() => undefined)
+      await mineruServer?.close().catch(() => undefined)
+    },
+    /**
      * Closes the app first, then the server: a request in flight while the
      * server dies would report a network error instead of the scenario's own.
      */

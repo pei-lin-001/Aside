@@ -1,10 +1,24 @@
 import { docKey, sessionProjectId } from '../../../shared/docRef'
-import type { DocRef } from '../../../shared/types'
+import {
+  modelTitle,
+  moveSessionProject,
+  orderSessionRows,
+  pinSession,
+  readerRename,
+  readerTitle
+} from '../../../shared/sessionRows'
+import type { DocRef, SessionMeta } from '../../../shared/types'
 import * as tree from '../session'
-import { forgetSession, parkSession, runsOfSession, writeRunSession } from '../streamRuns'
+import {
+  forgetSession,
+  parkSession,
+  runsOfSession,
+  settleInterrupted,
+  writeRunSession
+} from '../streamRuns'
 import { openFirst } from './boot'
 import { reportError, textNotice } from './notice'
-import { cancelSessionSave, persist, savesSettled } from './persist'
+import { cancelSessionSave, flushSessionSave, persist, savesSettled } from './persist'
 import type { SessionsSlice, SliceCreator, Store, StoreGet, StoreSet } from './types'
 
 /**
@@ -83,6 +97,15 @@ function settleBlankBranches(set: StoreSet, get: StoreGet): Partial<Store> {
   return { session: next, ...(focused ? { focusThreadId: null } : {}) }
 }
 
+/** The id's row patched, then put back in the rail's one order. */
+function withMeta(
+  sessions: SessionMeta[],
+  id: string,
+  patch: (meta: SessionMeta) => SessionMeta
+): SessionMeta[] {
+  return orderSessionRows(sessions.map((meta) => (meta.id === id ? patch(meta) : meta)))
+}
+
 /** A conversation's runs die with it; nothing else is touched. */
 function abortSessionRuns(set: StoreSet, get: StoreGet, sessionId: string): void {
   const state = get()
@@ -129,13 +152,98 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     const live = get()
     const current = live.session?.id === id ? live.session : live.liveSessions[id]
     if (!current || current.id !== id) return
-    const next = { ...current, title }
+    // Checked now, not when the request started: the reader may have renamed
+    // the conversation while the title model was answering.
+    const next = modelTitle(current, title)
+    if (!next) return
     set(writeRunSession(live, next))
     if (!(await persist(next, true))) return
     try {
       set({ sessions: await window.api.listSessions() })
     } catch (error) {
       reportError(error, { what: '读取对话列表' })
+    }
+  },
+
+  async renameSession(id, title) {
+    const clean = readerTitle(title)
+    if (clean === null) return
+    const state = get()
+    // The open conversation, or the copy a background run writes into, is what
+    // a later stream save reads. Patch it in memory first, then persist through
+    // the same queue as every other save: a 400 ms save holding the old title
+    // is cancelled, so no later write can put it back.
+    const live = state.session?.id === id ? state.session : state.liveSessions[id]
+    const next = live ? readerRename(live, clean) : null
+    set({ sessions: withMeta(state.sessions, id, (meta) => ({ ...meta, title: clean })) })
+    if (next) {
+      set(writeRunSession(get(), next))
+      await persist(next, true)
+      return
+    }
+    try {
+      // A full save already queued, or still waiting on its 400 ms debounce,
+      // carries the old title; land it before the main process edits the file.
+      await flushSessionSave(id)
+      await window.api.renameSession(id, clean)
+    } catch (error) {
+      reportError(error, { what: '重命名对话' })
+    }
+  },
+
+  async setPinned(id, pinned) {
+    const now = Date.now()
+    const state = get()
+    const live = state.session?.id === id ? state.session : state.liveSessions[id]
+    const next = live ? pinSession(live, pinned, now) : null
+    set({
+      sessions: withMeta(state.sessions, id, (meta) => {
+        if (!pinned) {
+          const { pinnedAt: _pinned, ...rest } = meta
+          return rest
+        }
+        return { ...meta, pinnedAt: meta.pinnedAt ?? now }
+      })
+    })
+    if (next && next !== live) {
+      set(writeRunSession(get(), next))
+      await persist(next, true)
+      return
+    }
+    if (live) return
+    try {
+      await flushSessionSave(id)
+      await window.api.setPinned(id, pinned)
+    } catch (error) {
+      reportError(error, { what: '置顶对话' })
+    }
+  },
+
+  async moveSession(id, projectId) {
+    const state = get()
+    // The open conversation, or the copy a background run writes into, is what
+    // the next turn reads its scope from; it moves with the file on disk.
+    const live = state.session?.id === id ? state.session : state.liveSessions[id]
+    const next = live ? moveSessionProject(live, projectId) : null
+    set({
+      sessions: withMeta(state.sessions, id, (meta) => {
+        if (projectId === null) {
+          const { projectId: _project, ...rest } = meta
+          return rest
+        }
+        return { ...meta, projectId }
+      })
+    })
+    // The open conversation moves in memory as well, so the next turn builds
+    // its scope from the new project instead of the old session object.
+    if (next && next !== live) set(writeRunSession(get(), next))
+    try {
+      // A queued full save carries the old project; land it before the move.
+      // The main process then changes only `projectId`, file and index together.
+      await flushSessionSave(id)
+      await window.api.moveSession(id, projectId)
+    } catch (error) {
+      reportError(error, { what: '移动对话' })
     }
   },
 
@@ -210,8 +318,10 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
         return false
       }
       // A quit while waiting for approval leaves a row whose buttons can only
-      // reach a request that no longer exists; settle it on the way in.
-      const session = tree.settleStoppedTools(stored)
+      // reach a request that no longer exists; settle it on the way in. An answer
+      // that was still streaming has no run any more either: it becomes the
+      // stopped node the stop button leaves, with its text and a retry.
+      const session = settleInterrupted(tree.settleStoppedTools(stored))
       // A run may have started for this conversation while the file was read.
       const now = get()
       const currentParked = parkOpenSession(get)
@@ -257,6 +367,18 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       if (!(await openFirst(get, sessions.map((meta) => meta.id)))) await get().newSession()
     } catch (error) {
       reportError(error, { what: '删除对话' })
+    }
+  },
+
+  async refreshLibrary() {
+    try {
+      const [sessions, projects] = await Promise.all([
+        window.api.listSessions(),
+        window.api.listProjects()
+      ])
+      set({ sessions, projects })
+    } catch (error) {
+      reportError(error, { what: '读取对话列表' })
     }
   }
 })

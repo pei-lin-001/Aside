@@ -37,7 +37,7 @@ src/renderer/src/  React 界面
   Composer.tsx  输入框、附件托盘、预设与思考选择、发送 / 停止
   attachmentView.tsx  附件托盘与查看层：缩略图、文件小条、整图查看
   StatsLine.tsx 输入框下面的统计行
-  Message.tsx   一条消息、工具行、复制 / 重试 / 开分支
+  Message.tsx   一条消息、工具行、复制 / 重试 / 开分支 / 编辑问题 / 版本翻页
   Margin.tsx    右栏：rightPane 决定显示主对话还是某条旁问；面包屑、文件行、分支树、拖拽宽度
   rightPane.ts  右栏显示哪一层（纯函数）
   JumpRail.tsx  右侧跳转栏
@@ -278,7 +278,7 @@ export interface DocumentExcerpt {
 
 - **读**：`loadSession()` 在交给界面之前过 `normalizeSession()`（`src/shared/sessionSchema.ts`）。`anchorFrom()`：`kind: 'node'` 不变；`kind: 'doc'` 的 `locator` 按字段校验，`doc` 缺失时回落到会话自己的 `session.doc`，两者都没有就丢锚点；`after` 是字符串就是它，`null` 就是 `null`，没有这个字段是旧文件（整个继承）。`excerpt` 超长或类型不对就丢掉，线程其余部分照常。缺 `schema` 当 1。节点原样带过，`parts` / `processMs` / `timing` / `wire` / `usage` 一个都不碰。
 - **写**：`saveSession()` 写出之前过 `storedSession()`，写 `schema: 3` 和每个线程的 `anchor`，再按锚点派生一份 `forkFromNodeId` 镜像（文件锚点写 `null`），装回旧版本还能找到消息分叉点；镜像只在写时派生、读时忽略，两者不会不一致。非法 `doc` 直接抛错，不静默丢掉。`data:export` 也走 `storedSession()`，导出的文件和磁盘上的新格式同形。
-- **磁盘**：不改文件，除非它本来就要被保存。一场会话在第一次保存时自然升级，只读不改的会话永远保持旧结构，两种都能读。索引 `INDEX_VERSION` 不动（2），条目字段没变；`sessionIndex.ts` 仍然只读 `doc`，不解析锚点，所以一个坏锚点不会连累列表。
+- **磁盘**：不改文件，除非它本来就要被保存。一场会话在第一次保存时自然升级，只读不改的会话永远保持旧结构，两种都能读。索引 `INDEX_VERSION` 随条目字段升号（现在是 3）；`sessionIndex.ts` 仍然只读 `doc` / `pinnedAt` 这类条目字段，不解析锚点，所以一个坏锚点不会连累列表。
 
 ## 附件
 
