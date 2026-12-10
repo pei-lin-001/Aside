@@ -150,7 +150,7 @@ test('pop scales, rise lifts, collapse animates height, fade only fades', () => 
 
   const fade = presenceSpec('fade')
   assert.deepEqual(fade.initial, { opacity: 0 })
-  assert.deepEqual(fade.exit, { opacity: 0 })
+  assert.deepEqual(fade.exit, { opacity: 0, pointerEvents: 'none' })
 })
 
 test('under reduced motion every kind is a bare fade', () => {
@@ -158,10 +158,18 @@ test('under reduced motion every kind is a bare fade', () => {
     const spec = presenceSpec(kind, { reduced: true })
     assert.deepEqual(spec.initial, { opacity: 0 }, `${kind} starts transparent`)
     assert.deepEqual(spec.animate, { opacity: 1 }, `${kind} ends opaque`)
-    assert.deepEqual(spec.exit, { opacity: 0 }, `${kind} leaves transparent`)
+    assert.deepEqual(spec.exit, { opacity: 0, pointerEvents: 'none' }, `${kind} leaves transparent and inert`)
     assert.deepEqual(spec.transition, PRESETS.content.in, `${kind} uses --motion-content`)
     assert.deepEqual(spec.exitTransition, PRESETS.content.out)
   }
+})
+
+test('every departing surface stops taking clicks on its first exit frame', () => {
+  for (const kind of ['pop', 'panel', 'rise', 'collapse', 'fade']) {
+    const spec = presenceSpec(kind)
+    assert.equal(spec.exit.pointerEvents, 'none', `${kind} is inert while leaving`)
+  }
+  assert.equal(presenceSpec('panel', { gutter: 400 }).exit.pointerEvents, 'none')
 })
 
 test('reduced motion is false where matchMedia does not exist', () => {

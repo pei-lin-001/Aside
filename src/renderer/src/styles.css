@@ -103,6 +103,10 @@
   --fill-hover: color-mix(in srgb, var(--ink) 5.5%, transparent);
   --fill-active: color-mix(in srgb, var(--ink) 10%, transparent);
   --ring: color-mix(in srgb, var(--accent) 30%, transparent);
+  /* One ring geometry for every focusable control; a local rule may change
+     which element rings, never how. */
+  --ring-width: 2px;
+  --ring-offset: 2px;
 
   /* Older rows under the live process header fade by opacity only; the newest
      stays at --ink-3. */
@@ -172,6 +176,16 @@
   --note-dock-gap: 10px;
   --note-dock-size: calc(var(--ctl) + 2px);
   --note-dock-clear: calc(var(--note-dock-size) + var(--note-dock-gap) + 4px);
+  /* The lane the pen floats in, beside the composer and outside the sheet. The
+     column gives this width up on its right, so the pen can never sit over a
+     line the reader is reading. 8px is the air between pen and column edge. */
+  --note-lane: calc(var(--note-dock-size) + 8px);
+  /* One band across the three columns: the height the traffic lights sit in,
+     and one text centre line for the rail's tools, the page's compact title,
+     a file's name and the margin's breadcrumb (docs/design.md §六). */
+  --band-h: 50px;
+  /* One fade under every band, and over every composer. */
+  --head-fade: 24px;
   /* The rail's width, so the file popover can sit just beside it. */
   --rail-w: 220px;
   /* The unfold button in the page corner, and the room the folded head keeps
@@ -355,9 +369,12 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    border-radius: var(--r-xs);
+    outline: var(--ring-width) solid var(--accent);
+    outline-offset: var(--ring-offset);
+  }
+  /* A pointer press may focus a control, but it never draws the keyboard ring. */
+  :focus:not(:focus-visible) {
+    outline: none;
   }
 
   ::selection {
@@ -543,6 +560,16 @@
     visibility 0s linear var(--motion-panel-out);
 }
 
+/* Calm keeps the fade: the calm block narrows transition-property, so a
+   `visibility: hidden` there would apply at once and hide the rail before its
+   opacity can run. The rail is inert while folded; visibility is not needed. */
+@media (prefers-reduced-motion: reduce) {
+  .rail,
+  .rail-folded .rail {
+    visibility: visible;
+  }
+}
+
 /* Fold from the rail header; when folded, the same glyph sits in the page
    corner — the header it lived in is gone. */
 .rail-acts {
@@ -579,37 +606,61 @@
 .rail-fold:focus-visible,
 .rail-unfold:focus-visible {
   color: var(--ink);
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 .rail-unfold {
   animation: rise var(--motion-pop-in) var(--ease-spring-pop);
-  position: absolute;
-  top: 38px;
-  left: var(--rail-unfold-left);
+  /* In the page band's flow, right after the traffic lights. */
   /* It is the only way back to the list, so it sits a shade darker than idle. */
   color: var(--ink-2);
 }
 
-[data-platform='darwin'] .rail-unfold {
-  top: 44px;
+/* Folded, the two rail actions move into the page band: the toggle and the new
+   conversation sit right after the traffic lights, in the same row as the
+   compact title. */
+.rail-folded-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 8px;
 }
 
-
-
 .rail-mac {
-  padding-top: 32px;
+  padding-top: 0;
 }
 
 .rail-head {
+  position: relative;
+  flex: 0 0 var(--band-h);
+  height: var(--band-h);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 12px 8px 8px 16px;
+  /* Right-aligned: the left of the band belongs to the traffic lights. */
+  justify-content: flex-end;
+  padding: 0 8px 0 16px;
 }
 
+/* The list fades out under the band, exactly as it does under the page's. */
+.rail-head::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: var(--head-fade);
+  background: linear-gradient(to bottom, var(--margin) 25%, transparent);
+  pointer-events: none;
+}
+
+/* The wordmark is gone from the band; it stays for the aside's accessible name
+   and as the readiness hook every e2e scenario waits on. */
 .rail-mark {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
   font-family: var(--ui);
   font-size: var(--fs-title-sm);
   letter-spacing: 0.01em;
@@ -806,8 +857,6 @@
 }
 .rail-section-add:focus-visible {
   color: var(--ink);
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 .rail-list {
@@ -949,7 +998,16 @@
   /* Above the scroller, so the fade can sit over it; popovers inside the pane
      keep their own, higher layers. */
   z-index: 2;
-  padding: 40px var(--page-pad) 0;
+  /* One band: the same height and the same centre line as the rail's tools and
+     the margin's breadcrumb, and the row the traffic lights sit in. */
+  flex: 0 0 var(--band-h);
+  height: var(--band-h);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* The head gives the pen's lane up too, so the compact title starts on the
+     same x as the thread and the composer. */
+  padding: 0 calc(var(--page-pad) + var(--note-lane)) 0 var(--page-pad);
   background: var(--paper);
 }
 
@@ -959,34 +1017,79 @@
   top: 100%;
   right: 0;
   left: 0;
-  height: 24px;
+  height: var(--head-fade);
   background: linear-gradient(to bottom, var(--paper) 25%, transparent);
   pointer-events: none;
 }
 
-/* With the rail folded, the unfold button sits in the head's top-left corner.
-   Reserve its column on both sides so a centred title keeps its centre while
-   there is room, and only starts after the button when the pane is narrow. */
+/* With the rail folded, the two rail actions sit in the page band's start.
+   The head keeps a symmetric reserve so the compact title stays centred while
+   there is room, and only starts after the buttons when the pane is narrow. */
 .shell.rail-folded .page-head {
   padding-left: max(var(--page-pad), var(--rail-unfold-clear));
-  padding-right: max(var(--page-pad), var(--rail-unfold-clear));
+  padding-right: max(
+    calc(var(--page-pad) + var(--note-lane)),
+    var(--rail-unfold-clear)
+  );
+}
+
+.rail-folded-acts {
+  position: absolute;
+  left: var(--rail-unfold-left);
+  top: 50%;
+  translate: 0 -50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* The compact band title: one line, the rank of the margin's breadcrumb, and
+   quiet until the page title has scrolled out of the thread. */
+.page-band-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: var(--col);
+  margin-inline: auto;
+  font-family: var(--ui);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink-2);
+  opacity: 0;
+  /* Only opacity: the band's height never changes, so nothing under it moves. */
+  transition: opacity var(--motion-content) var(--ease-out);
+}
+.page-head[data-stuck='true'] .page-band-title {
+  opacity: 1;
+}
+
+/* The page's own title, in the scroll flow: it leaves with the text it names
+   instead of standing over it with no mask. It wraps; a heading never ends in
+   an ellipsis. */
+/* Reserved, not shown: an empty conversation has no heading, but its line box
+   stays so the first message does not push the thread down. */
+.page-title.is-bare {
+  visibility: hidden;
 }
 
 .page-title {
   max-width: var(--col);
-  margin: 0 auto;
+  margin: 0 auto 28px;
   font-family: var(--read);
-  font-size: var(--fs-display);
+  font-size: var(--fs-title);
   font-weight: 500;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
 }
 
 .page-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px var(--page-pad);
+  /* The right inset keeps the pen's lane free: text, tables, code and the
+     composer all stop before it, so the floating pen never covers a line
+     (docs/design.md §五). */
+  padding: 24px calc(var(--page-pad) + var(--note-lane)) 24px var(--page-pad);
   /* Scrolled to the end, the last action row clears the floating note button
      above the composer instead of landing underneath it. */
   padding-bottom: var(--note-dock-clear);
@@ -1006,6 +1109,17 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* A title that wraps: same pieces, same formulas, no ellipsis (the page's
+   heading is read, not scanned, so it may take a second line). */
+.inline-wrap,
+.inline-wrap .inline-math {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.inline-wrap {
+  overflow-wrap: anywhere;
 }
 .inline-text .inline-math {
   display: inline-block;
@@ -1069,7 +1183,9 @@
 }
 
 .thread-margin {
-  padding: 0 16px 20px;
+  /* The same inset the margin's composer uses, so its messages start on the
+     line the reader writes on. */
+  padding: 0 var(--page-pad) 20px;
 }
 
 /* A switch of conversation, branch or breadcrumb: the messages fade in, the
@@ -1721,7 +1837,15 @@
 }
 
 .quote-chip {
-  padding: 5px 26px 6px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: var(--ctl-sm);
+  padding: 0 26px 0 10px;
+  color: var(--ink-2);
+}
+.quote-chip.is-open {
+  padding: 3px 26px 4px 10px;
 }
 
 .msg-quote {
@@ -1736,8 +1860,8 @@
 
 .quote-chip:focus-visible,
 .msg-quote:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
+  outline: var(--ring-width) solid var(--ring);
+  outline-offset: var(--ring-offset);
 }
 
 .quote-head {
@@ -1755,6 +1879,11 @@
 .quote-chip .quote-head {
   /* The absolute remove button sits over this row; keep the summary clear. */
   padding-right: 18px;
+  /* The source is a label, not code: same UI face as the chip, with stable
+     figures for line numbers so a changing place does not shuffle the row. */
+  font-family: var(--ui);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
 }
 
 .is-open .quote-head {
@@ -1819,6 +1948,10 @@
   font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--ink-2);
+}
+
+.quote-chip .quote-summary {
+  line-height: 1.3;
 }
 
 .quote-body {
@@ -1923,26 +2056,11 @@ button.branch-doc:hover {
   color: var(--danger);
 }
 
-.fork-glyph {
-  /* Size and box come from .msg-act; only the mark's colour and quietness are
-     its own. Vermilion, dimmed until wanted. */
-  color: var(--aside);
-  opacity: 0.45;
-  transition: opacity var(--motion-instant) var(--ease-out),
-    color var(--motion-instant) var(--ease-out),
-    background var(--motion-instant) var(--ease-out);
-}
-.msg:hover .fork-glyph,
-.fork-glyph:focus-visible {
-  opacity: 0.9;
-}
-.fork-glyph:hover {
-  opacity: 1;
+/* Size, box, resting ink and hover come from `.msg-act`, like copy/note/retry.
+   The accent is a state, not the glyph: only an answer that already has a
+   branch wears it. */
+.fork-glyph[data-forked='true'] {
   color: var(--aside-ink);
-  background: var(--aside-wash);
-}
-.fork-glyph:active {
-  background: var(--aside-wash);
 }
 
 .fork-list {
@@ -1959,23 +2077,22 @@ button.branch-doc:hover {
   max-width: 100%;
   height: var(--ctl-sm);
   padding: 0 9px;
-  /* A branch that exists is a vermilion mark too, but only its hairline and
-     its label: a chip is a quiet thing until it is hovered. */
-  border: 1px solid color-mix(in srgb, var(--aside) 40%, var(--rule));
+  /* A branch is a neutral chip like every other chip; only its unread dot is
+     vermilion, and only while the branch is still empty. */
+  border: 0;
   border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
   font-size: var(--fs-xs);
-  color: var(--aside-ink);
-  transition: border-color var(--motion-instant) var(--ease-out),
-    color var(--motion-instant) var(--ease-out),
+  color: var(--ink-2);
+  transition: color var(--motion-instant) var(--ease-out),
     background var(--motion-instant) var(--ease-out);
 }
 .fork-chip:hover {
-  border-color: var(--aside);
-  color: var(--aside-ink);
-  background: var(--aside-wash);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
 }
 .fork-chip:active {
-  background: var(--aside-wash);
+  background: var(--fill-active);
 }
 
 .fork-chip-label {
@@ -2765,7 +2882,37 @@ button.branch-doc:hover {
 
 .composer-page {
   position: relative;
-  padding: 6px var(--page-pad) 18px;
+  /* The pen's lane, on the right only: the composer, the thread and the band
+     share one content box, so their left edges stay on one line. */
+  padding: 6px calc(var(--page-pad) + var(--note-lane)) 18px var(--page-pad);
+}
+
+/* An empty conversation holds its composer at about two fifths of the column,
+   where the reader will write, instead of at the foot of an empty page. The
+   lift is a transform of the composer's resting place, so the first message
+   moves it down with one transition and no layout work. */
+/* The transition lives on the resting composer, not on the lifted one: the
+   lift is a first frame, and the way back down is the one move the reader
+   sees. A quote added while the page is still empty changes the box's height,
+   and must not slide it anywhere. */
+.composer-page {
+  transition: transform var(--motion-layout) var(--ease-spring-layout);
+}
+/* A constant lift, not one derived from the composer's own height: with
+   `100%` in it, a box that grows (a quote row expanding when the reader
+   presses Send and the caret leaves it) moves between mousedown and mouseup,
+   and the click lands beside the button. Anchored to the pane instead, growth
+   goes upward and the Send button stays where the reader pressed. */
+.composer-page.is-empty {
+  transform: translateY(calc(150px - 60vh));
+  transition: none;
+}
+
+/* The thread of an empty conversation is nothing: the pen and the band are the
+   page. It keeps its place in the flow (invisible, not removed), so the
+   composer stays where it belongs and the lift is the only thing that moves. */
+.pane-frame.is-empty {
+  visibility: hidden;
 }
 
 /* Scroll edge effect: content fades out under the composer instead of being cut. */
@@ -2784,7 +2931,9 @@ button.branch-doc:hover {
 
 .composer-margin {
   position: relative;
-  padding: 8px 12px 12px;
+  /* Identical to the page composer in every number the eye can compare: the
+     same inset, the same box, the same foot. The panes differ in tint only. */
+  padding: 6px var(--page-pad) 18px;
   background: var(--margin);
 }
 
@@ -2793,10 +2942,10 @@ button.branch-doc:hover {
 .composer-margin::before {
   content: '';
   position: absolute;
-  top: -12px;
+  top: calc(-1 * var(--head-fade));
   right: 0;
   left: 0;
-  height: 12px;
+  height: var(--head-fade);
   background: linear-gradient(to top, var(--margin) 25%, transparent);
   pointer-events: none;
 }
@@ -2821,12 +2970,6 @@ button.branch-doc:hover {
   box-shadow: var(--shadow-1), 0 20px 44px -22px color-mix(in srgb, var(--shade) 28%, transparent);
 }
 
-/* A step less radius in the narrow pane, where the box is smaller throughout. */
-.composer-margin .composer-box {
-  padding: 9px 11px 8px;
-  border-radius: 18px;
-}
-
 .composer-input {
   display: block;
   width: 100%;
@@ -2848,7 +2991,7 @@ button.branch-doc:hover {
 }
 
 .composer-margin .composer-input {
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
 }
 
 .composer-foot {
@@ -3611,8 +3754,24 @@ button.branch-doc:hover {
 }
 .overlay[data-phase='exit'] {
   pointer-events: none;
-  transition: opacity var(--motion-pop-in) var(--ease-in),
-    scale var(--motion-pop-in) var(--ease-in);
+  transition: opacity var(--motion-pop-out) var(--ease-in),
+    scale var(--motion-pop-out) var(--ease-in);
+}
+
+/* The measured tip cannot be scaled from a trigger (its anchor is a point, and
+   it is placed after layout), so it takes the same phase machine and the same
+   tokens as a fade rather than the overlay's scale. */
+.name-tip[data-phase='enter'],
+.name-tip[data-phase='exit'] {
+  opacity: 0;
+}
+.name-tip[data-phase='open'] {
+  opacity: 1;
+  transition: opacity var(--motion-pop-in) var(--ease-out);
+}
+.name-tip[data-phase='exit'] {
+  pointer-events: none;
+  transition: opacity var(--motion-pop-out) var(--ease-in);
 }
 
 /* A selection chip's two boxes: what is placed at the passage, and what scales
@@ -3771,8 +3930,8 @@ button.branch-doc:hover {
 
 /* The column beside the page. It takes its own width out of the row, so the
    page beside it is what gives way — and `margin-right` is what it gives back
-   while the panel is away. Motion writes both ends of that margin (see
-   `presence('panel', …, { gutter })`), so the page narrows for the whole
+   while the panel is away. `<Presence gutter>` writes both ends of that
+   margin, so the page narrows for the whole
    entrance and widens for the whole exit instead of snapping at one end. The
    shell clips the row, so the panel slides in from its own edge. */
 .margin {
@@ -3828,11 +3987,12 @@ button.branch-doc:hover {
   position: relative;
   /* Same band-and-fade as the page head, in the margin's own tint. */
   z-index: 2;
-  flex: 0 0 auto;
+  flex: 0 0 var(--band-h);
+  height: var(--band-h);
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
-  padding: 14px 10px 6px 16px;
+  padding: 0 10px 0 16px;
   background: var(--margin);
 }
 
@@ -3842,7 +4002,7 @@ button.branch-doc:hover {
   top: 100%;
   right: 0;
   left: 0;
-  height: 12px;
+  height: var(--head-fade);
   background: linear-gradient(to bottom, var(--margin) 25%, transparent);
   pointer-events: none;
 }
@@ -3949,23 +4109,32 @@ button.crumb:hover {
   width: 100%;
   height: var(--ctl);
   padding: 0 10px;
-  border: 1px dashed var(--rule-2);
+  /* A quiet surface, not a framed control: the same fill language as a tool
+     fold, with the chevron alone saying it opens. */
+  border: 0;
   border-radius: var(--r-sm);
+  background: var(--fill-hover);
   font-size: var(--fs-xs);
   color: var(--ink-2);
   text-align: left;
-  transition: border-color var(--motion-instant) var(--ease-out),
+  transition: background var(--motion-instant) var(--ease-out),
     color var(--motion-instant) var(--ease-out);
 }
 .inherit-bar:hover {
-  border-color: var(--accent);
-  color: var(--accent-ink);
+  background: var(--fill-active);
+  color: var(--ink);
 }
-
-.inherit-toggle {
-  margin-left: auto;
-  color: var(--accent);
-  font-size: var(--fs-2xs);
+.inherit-bar:active {
+  background: var(--fill-active);
+}
+.inherit-bar > .icon {
+  color: var(--ink-3);
+}
+.inherit-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .inherit-list {
@@ -4012,12 +4181,8 @@ button.crumb:hover {
   background: var(--scrim);
 }
 
-/* A veil that is leaving must not catch the press meant for the page behind
-   it: the sheet is already gone from under the pointer, and the next click
-   should be the reader's, not the departing scrim's. */
-.scrim[data-state='closed'] {
-  pointer-events: none;
-}
+/* A veil's exit frame carries `pointerEvents: none` from `presenceSpec`; there
+   is no CSS state to keep in step with it. */
 
 .sheet {
   display: flex;
@@ -6226,8 +6391,9 @@ button.crumb:hover {
 
 .note-dock {
   position: absolute;
-  /* Clear of the jump rail at the pane's right edge. */
-  right: 42px;
+  /* In the lane beside the composer: the column gave this width up on its
+     right, so the pen's centre line is eight pixels clear of the text. */
+  right: calc(var(--page-pad) + 4px);
   z-index: 3;
   pointer-events: none;
 }
@@ -6326,6 +6492,7 @@ button.crumb:hover {
 @media (prefers-reduced-motion: reduce) {
   .note-panel,
   .note-panel.is-open {
+    visibility: visible;
     transform: none;
   }
 }
@@ -7431,12 +7598,12 @@ button.crumb:hover {
 /* The head keeps the page band's top padding; the name is the band's last
    line, so a little room under it keeps its descender off the fade. */
 .file-head {
-  padding-bottom: 4px;
+  padding-bottom: 0;
 }
 
 .file-head-row {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 16px;
   max-width: calc(var(--col) + 64px);
   /* The same inset the sheet gives its text, so the name starts on the file's
@@ -7451,8 +7618,11 @@ button.crumb:hover {
 .file-titles {
   display: flex;
   flex: 1;
-  flex-direction: column;
-  gap: 4px;
+  /* One line in the band: address, then name. The name is the page's own
+     heading in the sheet below; here it is the band's label. */
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -7523,11 +7693,14 @@ button.crumb:hover {
 .file-name {
   margin: 0;
   min-width: 0;
+  max-width: 55%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   font-family: var(--read);
-  font-size: var(--fs-title);
+  /* The band's rank: a file reads as one more thing the band names, and its
+     sheet below is where the name is set large. */
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 1.3;
   color: var(--ink);
@@ -7827,6 +8000,14 @@ button.crumb:hover {
   height: auto;
   max-width: 100%;
   margin-inline: auto;
+}
+
+/* Reduced motion keeps the end state: the composer is at the foot from the
+   first frame, and the first message does not move it. */
+@media (prefers-reduced-motion: reduce) {
+  .composer-page.is-empty {
+    transform: none;
+  }
 }
 
 /* --- calm ----------------------------------------------------------------

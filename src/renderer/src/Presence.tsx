@@ -145,33 +145,3 @@ export function Presence({
     </AnimatePresence>
   )
 }
-
-/**
- * The same vocabulary for something that stays mounted while it opens and
- * closes — a panel toggled by a class, a row that only changes height.
- *
- * ```tsx
- * <motion.aside {...presence('panel', open, { side: 'right' })} className="margin">…
- * ```
- * Spread onto a `motion.*` element: `initial={false}` keeps the first paint
- * from animating, `data-state` lets CSS own whatever is not motion.
- */
-export function presence(
-  kind: PresenceKind,
-  open: boolean,
-  { side, axis = 'y', gutter }: { side?: Side; axis?: Axis; gutter?: number } = {}
-) {
-  const reduced = useReduced()
-  const spec = presenceSpec(kind, {
-    reduced,
-    side,
-    axis,
-    ...(gutter !== undefined ? { gutter } : {})
-  })
-  return {
-    initial: false as const,
-    animate: open ? styleOf(spec.animate) : styleOf(spec.exit),
-    transition: transitionOf(open ? spec.transition : spec.exitTransition),
-    'data-state': open ? 'open' : 'closed'
-  }
-}

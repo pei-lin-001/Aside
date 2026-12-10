@@ -250,11 +250,15 @@ test('笔记面板：笔钮贴着边时，朝另一边开，进窗时让出边�
   assert.deepEqual(bottom, { x: 288, y: 288, width: PANEL_WIDTH, height: PANEL_HEIGHT })
   assert.ok(clearOfPen(bottom, 700, viewport.height - LAUNCHER_MARGIN - pen.height))
 
-  // Near the right edge, halfway down: the taller side is below, so the sheet
-  // opens down and is then pulled up by the window margin.
+  // Near the right edge, halfway down: neither side of the pen can hold the
+  // whole sheet, so it is centred on the pen instead of being pinned to the
+  // window edge. A sheet that opens already at the edge cannot be dragged away
+  // from it (the reader's move down would do nothing), which is the bug this
+  // rule was changed for.
   const right = unfolds(viewport.width - LAUNCHER_MARGIN - pen.width, 400)
-  assert.deepEqual(right, { x: 948, y: 328, width: PANEL_WIDTH, height: PANEL_HEIGHT })
+  assert.deepEqual(right, { x: 948, y: 136, width: PANEL_WIDTH, height: PANEL_HEIGHT })
   assert.ok(right.y + right.height <= viewport.height - PANEL_MARGIN)
+  assert.ok(right.y > PANEL_MARGIN && right.y + right.height < viewport.height - PANEL_MARGIN)
 
   // A pen already at the margin: no negative position escapes the window.
   const left = unfolds(LAUNCHER_MARGIN, 400)

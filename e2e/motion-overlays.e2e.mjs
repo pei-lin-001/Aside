@@ -337,14 +337,25 @@ test('悬停名字：移开后淡出，最终卸载', async (t) => {
   await button.hover()
   await page.waitForSelector('.name-tip', { timeout: 3000 })
   await page.waitForTimeout(300)
-  // Moving off ends the name; the node stays for the fade and then goes.
+  // Moving off ends the name; the node stays for the fade and then goes. The
+  // fade has to pass through a value strictly between the two ends: reading it
+  // once after two frames only proved it was not above 1, which no opacity is.
   await page.mouse.move(8, 400)
-  await frames(page, 2)
-  const during = await count(page, '.name-tip')
-  if (during) {
-    const mid = await page.$eval('.name-tip', shape)
-    assert.ok(mid.opacity <= 1, `退场途中不透明度不应超过 1（读到 ${mid.opacity}）`)
-  }
+  const samples = await page.evaluate(async () => {
+    const out = []
+    const until = performance.now() + 220
+    while (performance.now() < until) {
+      const node = document.querySelector('.name-tip')
+      if (node) out.push(Number(getComputedStyle(node).opacity))
+      await new Promise((done) => setTimeout(done, 8))
+    }
+    return out
+  })
+  assert.ok(samples.length > 0, '退场途中节点还在')
+  assert.ok(
+    samples.some((value) => value > 0.02 && value < 0.95),
+    `退场应经过中间不透明度，读到 ${samples.join(', ')}`
+  )
   await page.waitForSelector('.name-tip', { state: 'detached', timeout: 3000 })
 })
 

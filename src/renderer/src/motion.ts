@@ -150,7 +150,9 @@ export const PRESETS = {
   pop: { in: spring('pop'), out: tween(MOTION.popOut, 'easeIn') },
   layout: { in: spring('layout'), out: spring('layout') },
   panel: { in: spring('panel'), out: tween(MOTION.panelOut, 'easeIn') },
-  content: { in: tween(MOTION.content, 'easeOut'), out: tween(MOTION.content, 'easeIn') }
+  // Every overlay exit uses the same short tween: the entrance may have its
+  // own shape, but leaving always takes `popOut`.
+  content: { in: tween(MOTION.content, 'easeOut'), out: tween(MOTION.popOut, 'easeIn') }
 } as const satisfies Record<string, Preset>
 
 export type PresetName = keyof typeof PRESETS
@@ -219,7 +221,7 @@ export function presenceSpec(
     return {
       initial: { opacity: 0 },
       animate: { opacity: 1 },
-      exit: { opacity: 0 },
+      exit: { opacity: 0, pointerEvents: 'none' },
       transition: PRESETS.content.in,
       exitTransition: PRESETS.content.out
     }
@@ -231,7 +233,7 @@ export function presenceSpec(
       return {
         initial: { opacity: 0, scale: 0.96 },
         animate: { opacity: 1, scale: 1 },
-        exit: { opacity: 0, scale: 0.98 },
+        exit: { opacity: 0, scale: 0.98, pointerEvents: 'none' },
         transition: PRESETS.pop.in,
         exitTransition: PRESETS.pop.out
       }
@@ -262,7 +264,7 @@ export function presenceSpec(
       return {
         initial: { opacity: 0, y: RISE_SHIFT },
         animate: { opacity: 1, y: 0 },
-        exit: { opacity: 0 },
+        exit: { opacity: 0, pointerEvents: 'none' },
         transition: PRESETS.pop.in,
         exitTransition: PRESETS.pop.out
       }
@@ -272,7 +274,7 @@ export function presenceSpec(
       return {
         initial: { opacity: 0, ...shut },
         animate: { opacity: 1, ...opened },
-        exit: { opacity: 0, ...shut },
+        exit: { opacity: 0, ...shut, pointerEvents: 'none' },
         transition: PRESETS.layout.in,
         exitTransition: PRESETS.layout.out
       }
@@ -281,7 +283,7 @@ export function presenceSpec(
       return {
         initial: { opacity: 0 },
         animate: { opacity: 1 },
-        exit: { opacity: 0 },
+        exit: { opacity: 0, pointerEvents: 'none' },
         transition: content.in,
         exitTransition: content.out
       }

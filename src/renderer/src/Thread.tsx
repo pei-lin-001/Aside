@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode
+} from 'react'
 import { SKIP_MIN_NODES } from './contentVisibility'
 import { Message } from './Message'
 import { followAfterScroll, type Follow } from './scrollFollow'
@@ -42,7 +50,16 @@ function messageTops(scroller: HTMLElement, content: HTMLElement): MessageTop[] 
   return out
 }
 
-export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 'margin' }) {
+export function Thread({
+  threadId,
+  voice,
+  banner
+}: {
+  threadId: string
+  voice: 'page' | 'margin'
+  /** The page's own title: it scrolls with the thread it belongs to. */
+  banner?: ReactNode
+}) {
   const session = useChat((s) => s.session)
   // The same thread id comes back in every conversation, so the session is half
   // the key the scroll position is kept under.
@@ -206,6 +223,7 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
 
   return (
     <div className={`thread thread-${voice}${skips ? ' thread-long' : ''}`} ref={attach}>
+      {banner}
       {/* The fade belongs to the messages, not to the scroller. Keying this box
           on what is being shown remounts it on a switch, so the fade replays;
           the scroller above keeps its node, so the place `useLayoutEffect` just

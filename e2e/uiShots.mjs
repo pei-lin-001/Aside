@@ -27,7 +27,8 @@ import {
 } from './fixtures.mjs'
 import { ask, frames, launchApp, settled, switchTo, waitForIdle } from './harness.mjs'
 
-const SHOTS = '/tmp/aside-e2e/shots/ui'
+// ASIDE_SHOTS_DIR lets two runs side by side keep separate folders.
+const SHOTS = process.env.ASIDE_SHOTS_DIR || '/tmp/aside-e2e/shots/ui'
 const WIDE = [1440, 900]
 const NARROW = [1024, 720]
 

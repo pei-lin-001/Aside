@@ -16,16 +16,22 @@ export const InlineText = memo(
   function InlineText({
     text,
     max = INLINE_MAX,
+    wrap = false,
     className
   }: {
     /** Markdown as the model or the reader wrote it. */
     text: string
     max?: number
+    /** A page title: it may take a second line instead of an ellipsis. */
+    wrap?: boolean
     className?: string
   }) {
     const pieces = useMemo(() => inlinePieces(stripInlineMarkdown(text, max), max), [text, max])
+    const classes = ['inline-text', wrap ? 'inline-wrap' : '', className ?? '']
+      .filter(Boolean)
+      .join(' ')
     return (
-      <span className={className ? `inline-text ${className}` : 'inline-text'}>
+      <span className={classes}>
         {pieces.map((piece, index) =>
           piece.kind === 'text' ? (
             <span key={index}>{piece.text}</span>
@@ -42,5 +48,6 @@ export const InlineText = memo(
       </span>
     )
   },
-  (a, b) => a.text === b.text && a.max === b.max && a.className === b.className
+  (a, b) =>
+    a.text === b.text && a.max === b.max && a.wrap === b.wrap && a.className === b.className
 )

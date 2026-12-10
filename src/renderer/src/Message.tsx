@@ -887,6 +887,7 @@ export const Message = memo(function Message({
               <button
                 type="button"
                 className="msg-act fork-glyph"
+                data-forked={forks.length > 0 ? 'true' : undefined}
                 onClick={() => {
                   // A branch under this answer is a door back to it, not a
                   // reason to open a second, empty one. With several, the one
