@@ -24,16 +24,92 @@ body { overflow-wrap: anywhere; }
 * { scrollbar-width: none !important; }
 *::-webkit-scrollbar { display: none !important; }
 input, select, button { font: inherit; accent-color: var(--accent); }
+/* The prose's own paragraph rhythm: a block of text carries its space below. */
+p { margin: 0 0 0.85em; text-wrap: pretty; }
+/* A secondary text button, the same one the notice and settings use: no frame,
+   the faint --fill-hover ground instead of a border, --ctl-sm tall. 6px after
+   whatever it follows, and flush with the column when it opens a line. The
+   lead marker comes from WIDGET_LEAD_CODE: :first-child cannot see a text
+   node, and a model writes a name and its sounds directly before the button. */
 button {
-  padding: 1px 11px; border: 1px solid var(--rule-2); border-radius: var(--r-xs);
-  background: none; color: var(--ink-2); font-size: .88em; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  height: var(--ctl-sm); padding: 0 10px;
+  margin: 4px 0 4px 6px;
+  border: 0; border-radius: var(--r-sm);
+  background: var(--fill-hover); color: var(--ink-2);
+  font-size: .88em; line-height: 1; white-space: nowrap;
+  /* The baseline is the button's own label, so text beside it sits level
+     instead of floating half a line above it. */
+  vertical-align: baseline; cursor: pointer;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
 }
-button:hover { background: var(--fill-hover); color: var(--ink); }
+button:hover { background: var(--fill-active); color: var(--ink); }
+button:active {
+  background: var(--fill-active);
+  scale: .97;
+  animation: press var(--motion-quick) var(--ease-spring-quick);
+}
+button:focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
+button:disabled { opacity: .4; cursor: default; }
+button[data-lead] { margin-inline-start: 0; }
+@keyframes press { from { scale: 1; } }
+/* The dot and its words are 6px apart; two options on one line are about 16px
+   apart once the source's own whitespace is counted. */
+input:is([type='radio'], [type='checkbox']) {
+  width: 14px; height: 14px; margin: 0 6px 0 0; vertical-align: -2px;
+}
+label:has(input:is([type='radio'], [type='checkbox'])) {
+  display: inline-flex; align-items: center;
+  margin: 6px 12px 6px 0;
+}
+/* The same slider as .figure input[type='range'] in the page, --fill included
+   so a widget that drives one still paints the filled part of the track. */
+input[type='range'] {
+  -webkit-appearance: none; appearance: none;
+  width: 11em; max-width: 100%; height: 22px;
+  /* 8px on both sides: after the word before it and before its output. The
+     lead marker lifts it when the slider itself opens the line. */
+  margin: 0 8px;
+  background: transparent; vertical-align: middle; cursor: pointer;
+}
+input[type='range'][data-lead] { margin-inline-start: 0; }
+input[type='range']:focus-visible { outline: none; }
+input[type='range']::-webkit-slider-runnable-track {
+  height: 2px; border-radius: 1px;
+  background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--rule-2) var(--fill, 0%));
+}
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; margin-top: -6px;
+  border: 0; border-radius: 50%; background: var(--accent);
+  outline: 4px solid transparent;
+  transition: background var(--motion-instant) var(--ease-out),
+    outline-color var(--motion-instant) var(--ease-out);
+}
+input[type='range']:hover::-webkit-slider-thumb { background: var(--accent-ink); }
+input[type='range']:focus-visible::-webkit-slider-thumb { outline-color: var(--ring); }
+/* Inline code, set like the page's .prose code. */
+:not(pre) > code {
+  font-family: var(--mono); font-size: .88em;
+  padding: .12em .34em; border-radius: var(--r-xs);
+  background: var(--code-wash); color: var(--accent-ink);
+}
+/* A number that changes while it is read keeps its width. */
+output { font-variant-numeric: tabular-nums; color: var(--accent-ink); }
 .t1 { color: var(--tone-1); } .t2 { color: var(--tone-2); } .t3 { color: var(--tone-3); }
 .t4 { color: var(--tone-4); } .t5 { color: var(--tone-5); }
 .w1 { background: var(--tone-1-wash); } .w2 { background: var(--tone-2-wash); }
 .w3 { background: var(--tone-3-wash); } .w4 { background: var(--tone-4-wash); }
 .w5 { background: var(--tone-5-wash); }
+/* The frame starts and ends flush with what the model wrote, and rows written as
+   sibling blocks keep the prose's rhythm even when the row above ends in a
+   control instead of a paragraph. Last, so it outranks a control's own margin. */
+body > :first-child { margin-top: 0; }
+body > :last-child { margin-bottom: 0; }
+body > * + * { margin-top: 6px; }
+/* Two paragraphs keep the prose's own rhythm instead of stacking both gaps. */
+body > p + p { margin-top: 0; }
 `
 
 /** Custom properties a widget may read; the values are always read from the page. */
@@ -46,6 +122,9 @@ export const WIDGET_TOKEN_NAMES = [
   '--tone-1', '--tone-1-wash', '--tone-2', '--tone-2-wash', '--tone-3', '--tone-3-wash',
   '--tone-4', '--tone-4-wash', '--tone-5', '--tone-5-wash',
   '--r-xs', '--r-sm', '--r-md', '--r-lg',
+  '--ctl-sm',
+  '--ring-width', '--ring-offset',
+  '--motion-instant', '--motion-quick', '--ease-out', '--ease-spring-quick',
   '--read', '--ui', '--mono'
 ]
 
@@ -162,6 +241,49 @@ export const WIDGET_REPORTER_CODE = `
 export const WIDGET_THEME_SCRIPT = `<script>${WIDGET_THEME_CODE}</script>`
 export const WIDGET_REPORTER_SCRIPT = `<script>${WIDGET_REPORTER_CODE}</script>`
 
+/**
+ * Marks a control that opens its line with `data-lead`.
+ *
+ * `button:first-child` cannot tell the two shapes a model writes apart: in
+ * `<div>名字 汪汪<button>` the text is a node, not an element, so the button is
+ * the first *element* child while there is still words in front of it. The
+ * marker is read from the node tree instead: whitespace and comments are
+ * skipped, and any other sibling before the control means it is not leading.
+ *
+ * A widget that rebuilds its rows does so after paint; the observer's callback
+ * is a microtask, so the indent never appears in a frame. Attribute writes are
+ * not observed, so marking a button cannot loop.
+ */
+export const WIDGET_LEAD_CODE = `
+(function () {
+  var CONTROLS = 'button, input[type="range"]'
+  var mark = function () {
+    var nodes = document.querySelectorAll(CONTROLS)
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i]
+      var lead = true
+      for (var prev = node.previousSibling; prev; prev = prev.previousSibling) {
+        if (prev.nodeType === 3) {
+          if (prev.data.trim()) { lead = false; break }
+          continue
+        }
+        /* A comment is not content either. */
+        if (prev.nodeType === 8) continue
+        lead = false
+        break
+      }
+      if (lead) node.setAttribute('data-lead', '')
+      else node.removeAttribute('data-lead')
+    }
+  }
+  new MutationObserver(mark).observe(document.documentElement, {
+    childList: true, subtree: true, characterData: true
+  })
+  mark()
+})()
+`
+export const WIDGET_LEAD_SCRIPT = `<script>${WIDGET_LEAD_CODE}</script>`
+
 /** `:root` block for one palette. */
 export function widgetTokenStyle(tokens: WidgetTokens, theme: ResolvedTheme): string {
   const vars = Object.entries(tokens)
@@ -185,5 +307,5 @@ export function widgetDocument({
 <meta http-equiv="Content-Security-Policy" content="${WIDGET_CSP}">
 <style>${style}${WIDGET_BASE}</style>
 ${WIDGET_THEME_SCRIPT}
-</head><body>${html}${WIDGET_REPORTER_SCRIPT}</body></html>`
+</head><body>${html}${WIDGET_LEAD_SCRIPT}${WIDGET_REPORTER_SCRIPT}</body></html>`
 }

@@ -114,6 +114,7 @@
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
 | `PickChip` | 选区旁的操作浮层 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |
+| `WIDGET_BASE`（`figureWidget.ts`） | ```widget 围栏在沙箱 iframe 里的基础样式：次要文字按钮（`--fill-hover` 底、`--ctl-sm` 高、`--r-sm` 圆角、`--ring-*` 焦点环、按下 0.97、与正文同一基线）、控件与文字的 6px 间距（行首控件由 `WIDGET_LEAD_CODE` 标 `data-lead`，不缩进）、单选/复选、滑块（左右 8px）、行内 `code`、`tabular-nums`；颜色与动效全部由页面按 `WIDGET_TOKEN_NAMES` 传入，主题翻转走 `themechange`，不重建 iframe |
 
 ## 八、样张与截图
 

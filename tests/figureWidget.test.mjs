@@ -3,10 +3,14 @@ import test from 'node:test'
 import vm from 'node:vm'
 
 import {
+  WIDGET_BASE,
   WIDGET_CSP,
+  WIDGET_LEAD_CODE,
+  WIDGET_LEAD_SCRIPT,
   WIDGET_REPORTER_CODE,
   WIDGET_THEME_CODE,
   WIDGET_THEME_SCRIPT,
+  WIDGET_TOKEN_NAMES,
   readPalette,
   readWidgetReport,
   widgetDocument,
@@ -188,6 +192,8 @@ test('widget 文档一次写进调色板和监听脚本，脚本在 widget 之�
   assert.match(doc, /:root \{ --ink: #e7e3d8; --accent: #7db8a1; color-scheme: dark; \}/)
   assert.ok(doc.indexOf(WIDGET_THEME_SCRIPT) < doc.indexOf('<div id="w">'), '主题监听晚于 widget')
   assert.ok(doc.includes(WIDGET_REPORTER_CODE), '高度上报脚本在文档里')
+  assert.ok(doc.includes(WIDGET_LEAD_SCRIPT), '行首标记脚本在文档里')
+  assert.ok(doc.indexOf(WIDGET_LEAD_SCRIPT) > doc.indexOf(html), '行首标记在模型写的标记之后运行')
 
   const light = widgetDocument({ html, style: widgetTokenStyle(tokens, 'light'), theme: 'light' })
   assert.match(light, /<html data-theme="light">/)
@@ -198,4 +204,86 @@ test('主题消息的形状固定，不把页面对象直接丢进去', () => {
   const message = widgetThemeMessage({ '--ink': '#fff' }, 'dark')
   assert.deepEqual(message, { figureTheme: { '--ink': '#fff' }, theme: 'dark' })
   assert.equal(Object.keys(message).length, 2)
+})
+
+test('行首标记：跳过空白与注释，前面有文字或元素就不算行首', () => {
+  const text = (data) => ({ nodeType: 3, data })
+  const element = () => ({ nodeType: 1 })
+  const comment = () => ({ nodeType: 8, data: 'x' })
+  /** Siblings in document order; the closest one is first. */
+  const chain = (nodes) => {
+    let previous = null
+    for (const node of [...nodes].reverse()) {
+      node.previousSibling = previous
+      previous = node
+    }
+    return previous
+  }
+  const control = (nodes) => {
+    const attrs = {}
+    return {
+      previousSibling: chain(nodes),
+      attrs,
+      setAttribute: (name) => {
+        attrs[name] = ''
+      },
+      removeAttribute: (name) => {
+        delete attrs[name]
+      }
+    }
+  }
+
+  const none = control([])
+  const blank = control([text('  \n')])
+  const noted = control([comment(), text(' ')])
+  const worded = control([text(' \n'), text('阿黄 汪汪')])
+  const boxed = control([text(' '), element()])
+  const controls = [none, blank, noted, worded, boxed]
+  let observer = null
+  let observed = null
+  const documentElement = {}
+  vm.runInNewContext(WIDGET_LEAD_CODE, {
+    document: { documentElement, querySelectorAll: () => controls },
+    MutationObserver: class {
+      constructor(callback) {
+        observer = callback
+      }
+      observe(target, options) {
+        observed = { target, options }
+      }
+    }
+  })
+
+  for (const node of [none, blank, noted]) assert.ok('data-lead' in node.attrs, '行首控件有标记')
+  for (const node of [worded, boxed]) assert.equal('data-lead' in node.attrs, false, '前面有内容就不标记')
+  assert.equal(observed.target, documentElement, '观察整棵文档')
+  assert.equal(observed.options.subtree, true, '子树里的重建也要看到')
+  assert.equal(typeof observer, 'function', '装了监听，脚本重建的行也能重新标记')
+
+  // A rebuild puts words in front of a control that was leading before.
+  worded.previousSibling = null
+  worded.attrs['data-lead'] = ''
+  observer()
+  assert.ok('data-lead' in worded.attrs, '没有前文时重新标记')
+  none.previousSibling = text('名字')
+  observer()
+  assert.equal('data-lead' in none.attrs, false, '有了前文就删掉标记')
+})
+
+test('基础样式用到的控件与动效 token 都由页面传进来', () => {
+  // The base is written once for every widget; it may only name values the
+  // page hands over, so both themes (and a theme flip) paint the same way.
+  const local = new Set(['--fill'])
+  for (const [, name] of WIDGET_BASE.matchAll(/var\((--[\w-]+)/g))
+    if (!local.has(name)) assert.ok(WIDGET_TOKEN_NAMES.includes(name), `WIDGET_BASE 里的 ${name} 有来源`)
+  for (const name of [
+    '--ctl-sm',
+    '--ring-width',
+    '--ring-offset',
+    '--motion-instant',
+    '--motion-quick',
+    '--ease-out',
+    '--ease-spring-quick'
+  ])
+    assert.ok(WIDGET_TOKEN_NAMES.includes(name), `${name} 传给 widget`)
 })
