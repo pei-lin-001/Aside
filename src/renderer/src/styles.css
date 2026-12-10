@@ -946,6 +946,7 @@
   position: fixed;
   z-index: 40;
   min-width: 132px;
+  max-width: min(260px, calc(100vw - 16px));
   padding: 4px;
   border: 1px solid var(--rule-2);
   border-radius: var(--r-md);
@@ -958,6 +959,8 @@
 .rail-menu-item {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   width: 100%;
   min-height: var(--ctl-sm);
   padding: 0 8px;
@@ -979,6 +982,24 @@
 .rail-menu-item.is-danger:hover,
 .rail-menu-item.is-danger:focus-visible {
   background: var(--danger-wash);
+}
+.rail-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.rail-menu-item:disabled:hover {
+  background: none;
+  color: var(--ink-2);
+}
+.rail-menu-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-menu-caret {
+  flex: 0 0 auto;
+  color: var(--ink-3);
 }
 
 .rail-menu-sep {

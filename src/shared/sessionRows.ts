@@ -67,3 +67,44 @@ export function orderSessionRows<T extends { updatedAt: number; pinnedAt?: numbe
     return pinned || b.updatedAt - a.updatedAt
   })
 }
+
+/**
+ * The session after the reader moved it to a project (or out of every project).
+ * Only `projectId` changes: the move is not writing, so `updatedAt` keeps its
+ * place in time, and a pin stays a pin. Moving to the project it is already in
+ * changes nothing.
+ */
+export function moveSessionProject(session: Session, projectId: string | null | undefined): Session {
+  const next = typeof projectId === 'string' && projectId !== '' ? projectId : undefined
+  if (session.projectId === next) return session
+  if (next === undefined) {
+    const { projectId: _project, ...rest } = session
+    return rest
+  }
+  return { ...session, projectId: next }
+}
+
+/** One line of the 移到项目 submenu: a project, or the way out of the current one. */
+export type MoveTarget =
+  | { kind: 'project'; id: string; name: string }
+  | { kind: 'out' }
+
+/**
+ * What the submenu offers. The current project is not listed; a conversation
+ * already inside one gets 移出项目 after the others. A project id that is no
+ * longer in `projects` reads as no project (the rail already falls that row
+ * back to 对话), so every project is offered and there is nothing to move out
+ * of. No projects and no current project means no submenu at all.
+ */
+export function moveTargets(
+  projects: readonly { id: string; name: string }[],
+  currentProjectId: string | undefined
+): MoveTarget[] {
+  const inside = currentProjectId !== undefined && projects.some((project) => project.id === currentProjectId)
+  return [
+    ...projects
+      .filter((project) => project.id !== currentProjectId)
+      .map((project): MoveTarget => ({ kind: 'project', id: project.id, name: project.name })),
+    ...(inside ? ([{ kind: 'out' }] as MoveTarget[]) : [])
+  ]
+}

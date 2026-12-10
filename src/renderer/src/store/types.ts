@@ -142,6 +142,8 @@ interface Store {
   renameSession(id: string, title: string): Promise<void>
   /** Pins or unpins a row; `updatedAt` and list order by time stay put. */
   setPinned(id: string, pinned: boolean): Promise<void>
+  /** Moves a conversation to a project (null moves it out); only `projectId` changes. */
+  moveSession(id: string, projectId: string | null): Promise<void>
   retry(threadId: string): Promise<void>
   /** Stops one thread's run (or every run of the open conversation). */
   stop(threadId?: string): void
@@ -265,7 +267,7 @@ export type BootSlice = Pick<Store, 'boot'>
 
 export type SessionsSlice = Pick<
   Store,
-  'newSession' | 'openSession' | 'removeSession' | 'nameSession' | 'renameSession' | 'setPinned'
+  'newSession' | 'openSession' | 'removeSession' | 'nameSession' | 'renameSession' | 'setPinned' | 'moveSession'
 >
 
 export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool' | 'abortAll'>

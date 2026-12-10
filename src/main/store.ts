@@ -33,7 +33,7 @@ import { deleteJSONFile, readJSONFile, writeJSONFile } from './atomicJson'
 import { finishNotesSweep, readNotesSweepDone } from './migrationMarker'
 import { SessionIndexer, entryUsage, sessionMeta } from './sessionIndex'
 import { normalizeSession, storedSession } from '../shared/sessionSchema'
-import { orderSessionRows, pinSession, readerRename } from '../shared/sessionRows'
+import { moveSessionProject, orderSessionRows, pinSession, readerRename } from '../shared/sessionRows'
 import {
   isBoundSecret,
   openSecretRecord,
@@ -374,6 +374,11 @@ export function renameSession(id: string, title: string): Promise<void> {
 /** Pinning is a marker, not an edit: the conversation keeps its place in time. */
 export function setPinned(id: string, pinned: boolean): Promise<void> {
   return updateSession(id, (session) => pinSession(session, pinned === true))
+}
+
+/** Moving changes only the project; the file and the index are written together. */
+export function moveSession(id: string, projectId: string | null): Promise<void> {
+  return updateSession(id, (session) => moveSessionProject(session, projectId))
 }
 
 export async function deleteSession(id: string): Promise<void> {

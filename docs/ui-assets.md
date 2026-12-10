@@ -102,7 +102,7 @@
 | `InlineText`（`inlineRender.tsx`） | 标题和预览里的单行文字与公式 |
 | `Presence`、`presence()` | 退场；常驻面板的展开收起 |
 | `Row`、`PresenceList` | 列表行的入场与退场；容器留住退场中的行 |
-| 对话行菜单（`Rail.tsx` 的 `RowMenu`） | 左栏对话行的 `role="menu"`：分支树同款表面（`--paper-raise`、`--shadow-pop`、`pop`），portal 到 `body`，触发钮/右键定位，`↑↓` 行走 |
+| 对话行菜单（`Rail.tsx` 的 `MenuPanel` / `RowMenu`） | 左栏对话行的 `role="menu"`：分支树同款表面（`--paper-raise`、`--shadow-pop`、`pop`），portal 到 `body`，触发钮/右键定位，`↑↓` 行走；`移到项目` 的子菜单是同一个 `MenuPanel`，贴父项右侧、越界时翻到左侧并夹在窗口内 |
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
 | `PickChip` | 选区旁的操作浮层 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |

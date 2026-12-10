@@ -722,6 +722,8 @@ export interface Api {
   renameSession(id: string, title: string): Promise<void>
   /** Marks the row pinned (or clears it) without touching `updatedAt`. */
   setPinned(id: string, pinned: boolean): Promise<void>
+  /** Moves the conversation to a project (null moves it out); only `projectId` changes. */
+  moveSession(id: string, projectId: string | null): Promise<void>
   /**
    * The notebook's rows, newest writing first: two lines and a stamp each, not
    * the body. Reading it also moves notes left in session files by the first

@@ -60,6 +60,8 @@ const api: Api = {
   renameSession: (id: string, title: string) =>
     ipcRenderer.invoke('session:rename', id, title),
   setPinned: (id: string, pinned: boolean) => ipcRenderer.invoke('session:pin', id, pinned),
+  moveSession: (id: string, projectId: string | null) =>
+    ipcRenderer.invoke('session:move', id, projectId),
   deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
   listNotes: () => ipcRenderer.invoke('notes:list'),
   getNote: (id: string) => ipcRenderer.invoke('notes:get', id),

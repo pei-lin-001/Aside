@@ -1,6 +1,7 @@
 import { docKey, sessionProjectId } from '../../../shared/docRef'
 import {
   modelTitle,
+  moveSessionProject,
   orderSessionRows,
   pinSession,
   readerRename,
@@ -209,6 +210,34 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       await window.api.setPinned(id, pinned)
     } catch (error) {
       reportError(error, { what: '置顶对话' })
+    }
+  },
+
+  async moveSession(id, projectId) {
+    const state = get()
+    // The open conversation, or the copy a background run writes into, is what
+    // the next turn reads its scope from; it moves with the file on disk.
+    const live = state.session?.id === id ? state.session : state.liveSessions[id]
+    const next = live ? moveSessionProject(live, projectId) : null
+    set({
+      sessions: withMeta(state.sessions, id, (meta) => {
+        if (projectId === null) {
+          const { projectId: _project, ...rest } = meta
+          return rest
+        }
+        return { ...meta, projectId }
+      })
+    })
+    // The open conversation moves in memory as well, so the next turn builds
+    // its scope from the new project instead of the old session object.
+    if (next && next !== live) set(writeRunSession(get(), next))
+    try {
+      // A queued full save carries the old project; land it before the move.
+      // The main process then changes only `projectId`, file and index together.
+      await flushSessionSave(id)
+      await window.api.moveSession(id, projectId)
+    } catch (error) {
+      reportError(error, { what: '移动对话' })
     }
   },
 

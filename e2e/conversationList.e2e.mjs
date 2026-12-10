@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
   E2E_DIR,
+  makeProjectFolder,
   makeSession,
   projectRow,
   settingsFor,
@@ -82,6 +83,109 @@ async function seedRail({ userData, fake, folder }, theme = 'system') {
     })
   )
   await writeSession(userData, makeSession({ id: 'empty', title: '空对话', createdAt: ago(10), updatedAt: ago(10) }))
+}
+
+const MOVE_NODES = {
+  u1: { id: 'u1', role: 'user', content: '一个值得留下问题', createdAt: 1 },
+  a1: { id: 'a1', role: 'assistant', content: '一个值得留下回答', createdAt: 2 }
+}
+
+/** Two projects with real folders (A has notes.md), and one loose conversation. */
+async function seedMove({ userData, fake, folder }, theme = 'system') {
+  const settings = settingsFor({ baseURL: fake.baseURL })
+  settings.preferences = { theme }
+  await writeSettings(userData, settings)
+  const second = await makeProjectFolder('move-project-b')
+  await mkdir(userData, { recursive: true })
+  await writeFile(
+    join(userData, 'projects.json'),
+    JSON.stringify(
+      [
+        projectRow({ id: 'pA', name: '项目甲', root: folder }),
+        projectRow({ id: 'pB', name: '项目乙', root: second })
+      ],
+      null,
+      2
+    )
+  )
+  await writeSession(
+    userData,
+    makeSession({
+      id: 'move-me',
+      title: '要从这里搬走的对话',
+      nodes: MOVE_NODES,
+      nodeIds: ['u1', 'a1'],
+      createdAt: ago(60),
+      updatedAt: ago(60)
+    })
+  )
+  await writeSession(
+    userData,
+    makeSession({
+      id: 'inside-a',
+      title: '本来就在项目甲里的对话',
+      projectId: 'pA',
+      nodes: MOVE_NODES,
+      nodeIds: ['u1', 'a1'],
+      createdAt: ago(50),
+      updatedAt: ago(50)
+    })
+  )
+  return { secondRoot: second }
+}
+
+async function bootMove(t, label, theme = 'system') {
+  const app = await launchApp({ label, seed: (paths) => seedMove(paths, theme) })
+  t.after(() => app.close())
+  await app.page.waitForSelector('.rail-mark', { timeout: 20000 })
+  return app
+}
+
+const projectRowEl = (page, name) =>
+  page.locator('.rail-project-row').filter({ hasText: name })
+
+const projectDisclose = (page, name) => projectRowEl(page, name).locator('..').locator('.disclose')
+
+async function openSubmenu(page, id) {
+  await openMenu(page, id)
+  const parent = page.getByRole('menuitem', { name: '移到项目', exact: true })
+  await parent.hover()
+  const submenu = page.getByRole('menu', { name: '移到项目' })
+  await submenu.waitFor({ timeout: 3000 })
+  return submenu
+}
+
+async function underProject(page, id, name) {
+  return page.evaluate(
+    ([sessionId, projectName]) => {
+      const row = document.querySelector(`.rail-item[data-session-id="${sessionId}"]`)
+      const project = [...document.querySelectorAll('.rail-project-row')].find((node) =>
+        node.textContent?.includes(projectName)
+      )
+      return Boolean(
+        row && project && row.closest('.disclose') === project.parentElement?.querySelector('.disclose')
+      )
+    },
+    [id, name]
+  )
+}
+
+async function waitSingleRow(page, id) {
+  await page.waitForFunction(
+    (sessionId) => document.querySelectorAll(`.rail-item[data-session-id="${sessionId}"]`).length === 1,
+    id,
+    { timeout: 5000 }
+  )
+}
+
+function toolOutputs(app) {
+  const turn = app.fake.chats().filter((request) =>
+    (request.body?.messages ?? []).some((message) => message.role === 'tool')
+  )
+  const last = turn.at(-1)
+  return (last?.body?.messages ?? [])
+    .filter((message) => message.role === 'tool')
+    .map((message) => String(message.content))
 }
 
 async function boot(t, label, theme = 'system') {
@@ -601,6 +705,221 @@ test('截图：菜单、原地编辑、置顶行，静止与悬停，浅色与�
     await take(page, 'dark')
   } catch (error) {
     console.log(await first.screenshot('list-shots-fail'))
+    throw error
+  }
+  for (const path of paths) console.log(path)
+})
+
+test('移到项目：折叠的组会展开，行落到组里，重启仍在', async (t) => {
+  const first = await bootMove(t, 'list-move-in')
+  const page = first.page
+  try {
+    await projectRowEl(page, '项目甲').locator('.rail-chevron-end').click()
+    await page.waitForFunction(
+      () => {
+        const row = [...document.querySelectorAll('.rail-project-row')].find((node) =>
+          node.textContent?.includes('项目甲')
+        )
+        return Boolean(row) && !row.parentElement?.querySelector('.disclose')?.classList.contains('is-open')
+      },
+      undefined,
+      { timeout: 3000 }
+    )
+
+    const submenu = await openSubmenu(page, 'move-me')
+    await submenu.getByRole('menuitem', { name: '项目甲', exact: true }).click()
+    await page.waitForFunction(
+      () => !document.querySelector('.rail-menu'),
+      undefined,
+      { timeout: 3000 }
+    )
+    await waitSingleRow(page, 'move-me')
+    assert.equal(await underProject(page, 'move-me', '项目甲'), true, '行在项目甲的组里')
+    assert.match(await projectDisclose(page, '项目甲').getAttribute('class'), /is-open/, '组已展开')
+
+    await waitForStored(first.userData, 'move-me', (session) => session.projectId === 'pA')
+    await first.close()
+    const second = await launchApp({ label: 'list-move-in-restart', dataDir: first.userData })
+    t.after(() => second.close())
+    const page2 = second.page
+    await page2.waitForSelector('.rail-mark', { timeout: 20000 })
+    await page2.waitForFunction(
+      () => Boolean(document.querySelector('.rail-item[data-session-id="move-me"]')),
+      undefined,
+      { timeout: 10000 }
+    )
+    assert.equal(await underProject(page2, 'move-me', '项目甲'), true, '重启后仍在项目甲里')
+  } catch (error) {
+    console.log(await first.screenshot('list-move-in-fail'))
+    throw error
+  }
+})
+
+test('移动后的下一轮在新项目根里跑工具：移动前同一个调用报没有项目目录', async (t) => {
+  const app = await bootMove(t, 'list-move-scope')
+  const page = app.page
+  try {
+    await switchTo(page, 'move-me')
+    assert.equal(await page.locator('[aria-label="权限模式"]').count(), 0, '松散对话没有权限选择器')
+
+    app.fake.plan(
+      {
+        text: '我先读一下。',
+        chunks: 1,
+        toolCalls: [{ id: 'read-before', name: 'read', args: { path: 'notes.md' } }]
+      },
+      { text: '读不到。', chunks: 2 }
+    )
+    await ask(page, '读一下 notes.md')
+    await waitForIdle(page)
+    assert.match(toolOutputs(app).at(-1) ?? '', /没有项目目录/, '移动前的文件工具被拒')
+
+    const submenu = await openSubmenu(page, 'move-me')
+    await submenu.getByRole('menuitem', { name: '项目甲', exact: true }).click()
+    await page.waitForFunction(
+      () => !document.querySelector('.rail-menu'),
+      undefined,
+      { timeout: 3000 }
+    )
+    assert.equal(await page.locator('[aria-label="权限模式"]').count(), 1, '移动后出现权限选择器')
+
+    app.fake.plan(
+      {
+        text: '我再读一下。',
+        chunks: 1,
+        toolCalls: [{ id: 'read-after', name: 'read', args: { path: 'notes.md' } }]
+      },
+      { text: '读到了。', chunks: 2 }
+    )
+    await ask(page, '现在再读 notes.md')
+    await waitForIdle(page)
+    assert.match(toolOutputs(app).at(-1) ?? '', /线性代数/, '移动后读到项目甲里的文件')
+  } catch (error) {
+    console.log(await app.screenshot('list-move-scope-fail'))
+    throw error
+  }
+})
+
+test('键盘：↓ 到移到项目、→ 开子菜单、↓ 选择、Enter 移动；Esc 只关子菜单', async (t) => {
+  const app = await bootMove(t, 'list-move-keys')
+  const page = app.page
+  try {
+    await openMenu(page, 'move-me')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '移到项目')
+    await page.keyboard.press('ArrowRight')
+    const submenu = page.getByRole('menu', { name: '移到项目' })
+    await submenu.waitFor({ timeout: 3000 })
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '项目甲', '子菜单焦点在第一项')
+    await page.keyboard.press('ArrowDown')
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '项目乙')
+    await page.keyboard.press('Enter')
+    await submenu.waitFor({ state: 'detached', timeout: 3000 })
+    await page.waitForFunction(
+      () => document.querySelector('.rail-item[data-session-id="move-me"]')?.classList.contains('rail-item-nested') === true,
+      undefined,
+      { timeout: 3000 }
+    )
+    await waitSingleRow(page, 'move-me')
+    assert.equal(await underProject(page, 'move-me', '项目乙'), true, '键盘把对话移到了项目乙')
+
+    // Inside a project now: the submenu lists the other project and 移出项目.
+    await openMenu(page, 'move-me')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowRight')
+    await submenu.waitFor({ timeout: 3000 })
+    await page.keyboard.press('Escape')
+    await submenu.waitFor({ state: 'detached', timeout: 3000 })
+    assert.equal(await page.locator('.rail-menu').count(), 1, 'Esc 只关子菜单')
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '移到项目', '焦点回到父项')
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('.rail-menu').count(), 0, '再按 Esc 关闭整个菜单')
+
+    await openMenu(page, 'move-me')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowRight')
+    await submenu.waitFor({ timeout: 3000 })
+    await page.keyboard.press('ArrowDown')
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '移出项目')
+    await page.keyboard.press('Enter')
+    await submenu.waitFor({ state: 'detached', timeout: 3000 })
+    await page.waitForFunction(
+      () => !document.querySelector('.rail-item[data-session-id="move-me"]')?.classList.contains('rail-item-nested'),
+      undefined,
+      { timeout: 3000 }
+    )
+    await waitSingleRow(page, 'move-me')
+    assert.equal(await railRow(page, 'move-me').evaluate((node) => node.classList.contains('rail-item-nested')), false, '回到对话')
+  } catch (error) {
+    console.log(await app.screenshot('list-move-keys-fail'))
+    throw error
+  }
+})
+
+test('子菜单几何：贴着父项、每项命中自己、窄窗口里不越界；浅色深色截图', async (t) => {
+  const shots = join(E2E_DIR, 'shots', 'pin')
+  await mkdir(shots, { recursive: true })
+  const paths = []
+  const shoot = async (page, name) => {
+    await calm(page)
+    const path = join(shots, `${name}.png`)
+    await page.screenshot({ path })
+    paths.push(path)
+  }
+
+  const first = await bootMove(t, 'list-move-geometry', 'light')
+  try {
+    const submenu = await openSubmenu(first.page, 'move-me')
+    await calm(first.page)
+    const parent = await first.page.getByRole('menuitem', { name: '移到项目', exact: true }).boundingBox()
+    const box = await submenu.boundingBox()
+    assert.ok(box.x >= parent.x + parent.width - 1, '子菜单在父项右侧')
+    assert.ok(Math.abs(box.y - parent.y) <= 1, '与父项同顶')
+    const misses = await first.page.evaluate(() => {
+      const misses = []
+      for (const node of document.querySelectorAll('.rail-menu[aria-label="移到项目"] [role="menuitem"]')) {
+        const rect = node.getBoundingClientRect()
+        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+        if (hit !== node && !node.contains(hit)) misses.push(node.textContent)
+      }
+      return misses
+    })
+    assert.deepEqual(misses, [], '每个子菜单项的中心都命中自己')
+    await shoot(first.page, 'submenu-light')
+
+    // The menu must still fit after the window is narrowed: flip left or clamp.
+    await first.page.keyboard.press('Escape')
+    await first.page.keyboard.press('Escape')
+    await first.app.evaluate(({ BrowserWindow }, size) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      win.setMinimumSize(300, 300)
+      win.setSize(size.width, size.height)
+    }, { width: 360, height: 700 })
+    await first.page.waitForFunction(() => window.innerWidth < 420, undefined, { timeout: 5000 })
+    const narrow = await openSubmenu(first.page, 'move-me')
+    await calm(first.page)
+    const narrowBox = await narrow.boundingBox()
+    const viewport = await first.page.evaluate(() => ({
+      width: window.innerWidth,
+      height: window.innerHeight
+    }))
+    assert.ok(narrowBox.x >= 0 && narrowBox.x + narrowBox.width <= viewport.width + 0.5, '横向在窗口内')
+    assert.ok(narrowBox.y >= 0 && narrowBox.y + narrowBox.height <= viewport.height + 0.5, '纵向在窗口内')
+    await first.close()
+
+    const dark = settingsFor({ baseURL: 'http://127.0.0.1:9/v1' })
+    dark.preferences = { theme: 'dark' }
+    await writeSettings(first.userData, dark)
+    const second = await launchApp({ label: 'list-move-geometry-dark', dataDir: first.userData })
+    t.after(() => second.close())
+    await second.page.waitForSelector('.rail-mark', { timeout: 20000 })
+    await openSubmenu(second.page, 'move-me')
+    await shoot(second.page, 'submenu-dark')
+  } catch (error) {
+    console.log(await first.screenshot('list-move-geometry-fail'))
     throw error
   }
   for (const path of paths) console.log(path)
