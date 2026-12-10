@@ -211,7 +211,9 @@ test('空对话保持空的，两个面板都不摆示例问题', async () => {
 test('工具根从 sessionProjectId 取，统计行与请求共用 requestPlan', async () => {
   for (const file of ['store/stream.ts', 'StatsLine.tsx']) {
     const source = await read(file)
-    assert.match(source, /sessionProjectId\(/, `${file} 没有用 sessionProjectId`)
+    // Either the id itself or the helper that reads it for both root and
+    // instructions; both go through the document-aware sessionProjectId().
+    assert.match(source, /sessionProjectId\(|projectScope\(/, `${file} 没有用 sessionProjectId`)
     assert.doesNotMatch(source, /session\??\.projectId/, `${file} 还在读 session.projectId`)
     assert.match(source, /requestPlan\(/, `${file} 没有用 requestPlan`)
     assert.doesNotMatch(source, /promptReserve\(/, `${file} 自己算了一份请求计划`)

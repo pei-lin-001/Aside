@@ -33,6 +33,7 @@ import {
   threadOutline,
   threadsForkedAt,
   totalUsage,
+  trimCut,
   withQuote
 } from '../src/renderer/src/session.ts'
 import { referencedAttachmentIds } from '../src/shared/attachments.ts'
@@ -300,6 +301,41 @@ test('上下文预算从最旧的消息整条裁剪，并始终保留最新一�
   assert.equal(contextSize(session, mainThreadId, 0), 20)
   assert.equal(contextSize(session, mainThreadId, 10), 10)
   assert.equal(contextSize(session, mainThreadId, 1), 10)
+})
+
+test('上下文裁剪的位置与请求实际保留下来的第一条一致', () => {
+  let session = createSession()
+  const mainThreadId = session.mainThreadId
+  for (const [id, role, content] of [
+    ['u1', 'user', 'AAAA'],
+    ['a1', 'assistant', 'BBBB'],
+    ['u2', 'user', 'CCCC'],
+    ['a2', 'assistant', 'DDDD']
+  ]) {
+    session = append(session, mainThreadId, message(id, role, content))
+  }
+
+  // No budget, or one the whole history fits: nothing is dropped and the view
+  // has no divider to show.
+  assert.equal(trimCut(session, mainThreadId, 0), null)
+  assert.equal(trimCut(session, mainThreadId, 100), null)
+
+  const cut = trimCut(session, mainThreadId, 10)
+  assert.deepEqual(cut, { droppedCount: 2, firstKeptNodeId: 'u2' })
+  // The request starts at exactly the node the divider names.
+  const sent = contextMessages(session, mainThreadId, 10)
+  assert.equal(sent[0].content, 'CCCC')
+  assert.equal(session.nodes[cut.firstKeptNodeId].content, sent[0].content)
+
+  // A reserve is charged the same way by both: a prompt that leaves no room
+  // moves the cut, and the view still names the request's first message.
+  const reserved = trimCut(session, mainThreadId, 30, undefined, 20)
+  const reservedSent = contextMessages(session, mainThreadId, 30, undefined, 20)
+  if (reserved) {
+    assert.equal(session.nodes[reserved.firstKeptNodeId].content, reservedSent[0].content)
+  } else {
+    assert.equal(reservedSent.length, 4)
+  }
 })
 
 test('重试既有回答时排除目标及同线程后代，并在剩余前缀上应用预算', () => {

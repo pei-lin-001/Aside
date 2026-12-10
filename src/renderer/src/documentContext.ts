@@ -52,10 +52,12 @@ export interface RequestPlan {
 export function requestPlan(input: {
   root?: string
   prompts?: PromptOverrides
+  instructions?: string
 }): RequestPlan {
   const system = {
     ...(input.root ? { root: input.root } : {}),
-    ...(input.prompts ? { prompts: input.prompts } : {})
+    ...(input.prompts ? { prompts: input.prompts } : {}),
+    ...(input.instructions ? { instructions: input.instructions } : {})
   }
   const base = promptReserve(system)
   return {

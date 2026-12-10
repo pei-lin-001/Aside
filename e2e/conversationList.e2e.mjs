@@ -584,9 +584,14 @@ test('几何：更多按钮占旧删除位，标题不让位，菜单项各自�
     await calm(page)
     const moreBox = await more(page, 'a').boundingBox()
     const rowBox = await railRow(page, 'a').boundingBox()
-    const projectDel = await page.locator('.rail-project-row .rail-project-del').first().boundingBox()
-    assert.ok(Math.abs(moreBox.width - projectDel.width) < 0.5, '与项目行按钮同宽')
-    assert.ok(Math.abs(moreBox.height - projectDel.height) < 0.5, '与项目行按钮同高')
+    // The project group's 更多 is the other row-level action button; both rows
+    // use the same control so the rail has one size for it.
+    const projectMore = await page
+      .locator('.rail-project-row .rail-more')
+      .first()
+      .boundingBox()
+    assert.ok(Math.abs(moreBox.width - projectMore.width) < 0.5, '与项目行按钮同宽')
+    assert.ok(Math.abs(moreBox.height - projectMore.height) < 0.5, '与项目行按钮同高')
     assert.ok(Math.abs(moreBox.y + moreBox.height / 2 - (rowBox.y + rowBox.height / 2)) < 0.5, '垂直居中')
     // The old trash sat 2px inside the row; the 更多 button keeps that slot.
     assert.ok(Math.abs(rowBox.x + rowBox.width - 2 - (moreBox.x + moreBox.width)) < 0.5, '右沿是旧的槽位')

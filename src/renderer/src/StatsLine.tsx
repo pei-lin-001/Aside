@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '../../shared/types'
-import { sessionProjectId } from '../../shared/docRef'
+import { projectScope } from '../../shared/docRef'
 import { collectUsageRecords } from '../../shared/usageRecords'
 import {
   answerSpeed,
@@ -105,10 +105,7 @@ export function StatsLine({ threadId }: { threadId: string }) {
     [session?.id, session?.usage]
   )
 
-  const projectId = session ? sessionProjectId(session) : undefined
-  const root = projectId
-    ? projects.find((project) => project.id === projectId)?.root
-    : undefined
+  const scope = session ? projectScope(projects, session) : {}
   const prompts = settings?.preferences?.prompt
 
   // Same computation the page meta used: the next request's size against the
@@ -130,10 +127,10 @@ export function StatsLine({ threadId }: { threadId: string }) {
   const plan = useMemo(
     () =>
       requestPlan({
-        ...(root ? { root } : {}),
-        ...(prompts ? { prompts } : {})
+        ...(prompts ? { prompts } : {}),
+        ...scope
       }),
-    [root, prompts]
+    [scope.root, scope.instructions, prompts]
   )
   // The answer that is arriving is charged by length below, never by re-walking
   // the conversation: the walk is kept across frames and rerun only when the
