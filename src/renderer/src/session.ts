@@ -10,6 +10,7 @@ import {
 } from '../../shared/providerConfig.ts'
 import { excerptText, type DocumentExcerpt } from '../../shared/docExcerpt.ts'
 import { withQuotes } from '../../shared/messageQuotes.ts'
+import { emptyAnswer } from '../../shared/answerVersions.ts'
 import { docKey } from '../../shared/docRef.ts'
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
 import { stripInlineMarkdown } from './inlineText.ts'
@@ -638,21 +639,7 @@ export function startupCandidates(activeId: string | null | undefined, listed: s
  * total is derived again for the same reason.
  */
 export function resetAnswer(session: Session, nodeId: string): Session {
-  const next = patchNode(session, nodeId, {
-    content: '',
-    reasoning: '',
-    // The old transcript belongs to the old attempt; keep it and the new
-    // tool rows would stack underneath it.
-    parts: [],
-    tools: [],
-    wire: undefined,
-    usage: undefined,
-    // A new attempt gets its own clock; the old answer's speed is not its own.
-    timing: undefined,
-    processMs: undefined,
-    error: undefined,
-    createdAt: Date.now()
-  })
+  const next = patchNode(session, nodeId, emptyAnswer(Date.now()))
   return { ...next, usage: totalUsage(next) }
 }
 

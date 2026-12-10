@@ -37,6 +37,8 @@ const MAX = 800
  */
 const FILE_RESERVE = 700
 const PAGE_RESERVE = 480
+/** The centre column's readable floor: below this the rail folds itself away. */
+const MIN_PAGE = 520
 
 /** Stable empties, so a closed margin never hands React a new array. */
 const NO_THREADS: Thread[] = []
@@ -90,6 +92,14 @@ export function Margin() {
   const pane = mainThreadId
     ? rightPane({ view, focusThreadId: known ? focusId : null, mainThreadId, convoOpen })
     : null
+
+  // Opening this column must not squeeze the page below its readable minimum:
+  // the rail is what gives way, and only when the reader had not already folded
+  // it. A reader's own toggle always wins and is never undone (interaction.md
+  // §四.2: what the screen shows does not decide for the reader).
+  const railOpen = useChat((s) => s.railOpen)
+  const autoFolded = useRef(false)
+  const paneOpen = pane !== null
   const asideId = pane?.layer === 'aside' ? pane.threadId : null
 
   // The aside is chrome around a live pane, so it selects what it shows instead
@@ -184,6 +194,31 @@ export function Margin() {
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
   }, [clampWidth])
+
+  useEffect(() => {
+    const state = useChat.getState()
+    // The reader unfolded it after an automatic fold: this fold is theirs now.
+    if (state.railOpen && autoFolded.current) autoFolded.current = false
+    if (!paneOpen) {
+      if (!autoFolded.current) return
+      autoFolded.current = false
+      if (!state.railOpen) state.setRailOpen(true)
+      return
+    }
+    if (!state.railOpen) return
+    const railWidth =
+      Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--rail-w')
+      ) || 220
+    const decide = () => {
+      if (window.innerWidth - railWidth - width >= MIN_PAGE) return
+      autoFolded.current = true
+      useChat.getState().setRailOpen(false)
+    }
+    decide()
+    window.addEventListener('resize', decide)
+    return () => window.removeEventListener('resize', decide)
+  }, [paneOpen, width, railOpen])
 
   useEffect(() => {
     setOpenInherited(false)
@@ -398,11 +433,9 @@ export function Margin() {
                     aria-expanded={openInherited}
                   >
                     <Icon name="inherit" size="sm" />
-                    <span>
-                      继承 {inherited.length} 条
+                    <span className="inherit-label">继承 {inherited.length} 条
                       {trimmedInherited > 0 && ` · ${trimmedInherited} 条未带入`}
                     </span>
-                    <span className="inherit-toggle">{openInherited ? '收起' : '展开'}</span>
                     <Icon name="chevron" size="sm" className="inherit-chevron" />
                   </button>
                   {/* Kept mounted so the bar's own height can close again: the

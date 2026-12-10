@@ -435,16 +435,18 @@ export function FileView({
     <>
       <header className="page-head file-head">
         {!rail && (
-          <button
-            type="button"
-            className="rail-unfold"
-            onClick={onToggleRail}
-            aria-label="展开对话列表"
-            aria-expanded={rail}
-            data-name="展开对话列表"
-          >
-            <Icon name="panel" />
-          </button>
+          <span className="rail-folded-acts">
+            <button
+              type="button"
+              className="rail-unfold"
+              onClick={onToggleRail}
+              aria-label="展开对话列表"
+              aria-expanded={rail}
+              data-name="展开对话列表"
+            >
+              <Icon name="panel" />
+            </button>
+          </span>
         )}
         <div className="file-head-row">
           <div className="file-titles">

@@ -27,12 +27,18 @@ export function Conversation({
   voice,
   placeholder,
   head,
+  banner,
+  empty = false,
   prefix
 }: {
   threadId: string
   voice: 'page' | 'margin'
   placeholder: string
   head: ReactNode
+  /** The page's own title, inside the scroll flow rather than over it. */
+  banner?: ReactNode
+  /** A conversation with nothing in it: the composer is the page. */
+  empty?: boolean
   /** Quote and inherited context, above the thread. Margin only. */
   prefix?: ReactNode
 }) {
@@ -106,7 +112,7 @@ export function Conversation({
     <>
       {head}
       <div
-        className={`pane-frame ${dropping ? 'is-dropping' : ''}`}
+        className={`pane-frame ${dropping ? 'is-dropping' : ''}${empty ? ' is-empty' : ''}`}
         onDragOver={(event) => {
           if (!carriesFiles(event)) return
           event.preventDefault()
@@ -125,7 +131,10 @@ export function Conversation({
       >
         <div className={`pane-scroll ${voice}-scroll`}>
           {prefix}
-          <Thread threadId={threadId} voice={voice} />
+          {/* The title goes inside the column, not beside it: the thread's own
+              box is the one the reader selects text in, and its first child is
+              where the page begins. */}
+          <Thread threadId={threadId} voice={voice} banner={banner} />
         </div>
         <JumpRail threadId={threadId} voice={voice} />
       </div>
@@ -133,6 +142,7 @@ export function Conversation({
         threadId={threadId}
         voice={voice}
         placeholder={placeholder}
+        empty={empty}
         attachments={attachments}
         setAttachments={setAttachments}
         onFiles={takeFiles}

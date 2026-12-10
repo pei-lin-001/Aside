@@ -519,9 +519,16 @@ export function Notebook() {
       setComposerHeight(0)
       return
     }
+    // The pen is centred on the box the reader writes in, not on the wrapper
+    // around it: the wrapper carries the padding and the stats line, which sit
+    // below the box and would push the pen's centre down by their own height.
     const measure = () => {
-      const height = composer.getBoundingClientRect().height
-      setComposerHeight((previous) => (Math.abs(previous - height) < 0.5 ? previous : height))
+      const box = composer.querySelector<HTMLElement>('.composer-box') ?? composer
+      const rect = box.getBoundingClientRect()
+      const page = composer.closest<HTMLElement>('.page')
+      const bottom = page ? page.getBoundingClientRect().bottom : window.innerHeight
+      const mid = bottom - (rect.top + rect.height / 2)
+      setComposerHeight((previous) => (Math.abs(previous - mid) < 0.5 ? previous : mid))
     }
     const observer = new ResizeObserver(measure)
     observer.observe(composer)
@@ -1347,7 +1354,14 @@ export function Notebook() {
         style={
           free
             ? { left: free.x, top: free.y }
-            : { bottom: `calc(${composerHeight}px + var(--note-dock-gap))` }
+            : {
+                // Beside the composer, centred on its centre line: the pen
+                // rides with the box as the reader writes and never sits over
+                // a line of text (the column keeps the lane free above).
+                bottom: composerHeight
+                  ? `calc(${composerHeight}px - var(--note-dock-size) / 2)`
+                  : 'var(--note-dock-gap)'
+              }
         }
       >
         <button

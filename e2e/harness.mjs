@@ -32,29 +32,35 @@ const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
 // Workers build side by side: ASIDE_E2E_OUT names this run's build directory
 // (e2e/builds don't share a folder or they overwrite each other). Without it
 // the standing out-e2e build is used.
-const OUT = join(ROOT, process.env.ASIDE_E2E_OUT || 'out-e2e', 'main', 'index.js')
+const BUILD = join(ROOT, process.env.ASIDE_E2E_OUT || 'out-e2e', 'main')
+const OUT = join(BUILD, 'index.js')
 const SHOTS = join(E2E_DIR, 'shots')
 
 /**
  * The PIDs a `ps -x -o pid=,command=` listing says belong to a leftover harness
  * run.
  *
- * Pure, so the rule can be read (and checked) without a process table: a line
- * has to be an Electron binary and has to carry a profile path under
- * /tmp/aside-e2e. Nothing else is ever a candidate — in particular not the
- * reader's own app, whose command line has neither.
+ * Pure, so the rule can be read (and checked) without a process table. A line
+ * is a candidate only when all three hold: it is an Electron process, it was
+ * started from this run's own build (`out` — the full path of its `main`
+ * folder, which the main process carries as its script and the renderer helper
+ * as `--app-path`, so `out-e2e-alice` never matches `out-e2e-bob`), and it
+ * carries a profile under /tmp/aside-e2e. Workers run side by side; one of
+ * them must never reap another one's app, and the reader's own app has neither
+ * path.
  */
-export function leftoverTargets(listing, { dir = E2E_DIR, self = process.pid } = {}) {
-  const out = []
+export function leftoverTargets(listing, { out = BUILD, dir = E2E_DIR, self = process.pid } = {}) {
+  const targets = []
   for (const line of listing.split('\n')) {
     const [pid, ...rest] = line.trim().split(/\s+/)
     const command = rest.join(' ')
     if (!pid || !/^\d+$/.test(pid) || Number(pid) === self) continue
+    if (!command.includes(out)) continue
     if (!command.includes(dir)) continue
     if (!/(^|\/)Electron(\s|$)/.test(command) && !command.includes('Electron Helper')) continue
-    out.push(Number(pid))
+    targets.push(Number(pid))
   }
-  return out
+  return targets
 }
 
 /**
@@ -62,8 +68,9 @@ export function leftoverTargets(listing, { dir = E2E_DIR, self = process.pid } =
  *
  * A launch that throws between `electron.launch` and the test's own `finally`
  * leaves a hidden Electron running, and the next run would then share the
- * machine with it. `leftoverTargets` decides what is ours; this only sends the
- * signal. A sandbox that forbids `ps` simply yields nothing to kill.
+ * machine with it. `leftoverTargets` decides what is ours (this build, nothing
+ * else); this only sends the signal. A sandbox that forbids `ps` simply yields
+ * nothing to kill.
  */
 function reapLeftovers() {
   let listing = ''
@@ -103,7 +110,8 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
     throw new Error(`没有找到 ${OUT}，先运行 pnpm e2e:build（out-e2e 是 e2e 专用的构建）`)
   // A run that crashed before its `finally` may have left the previous app
   // alive; it would share the machine (and the fake server's port budget) with
-  // this one. Only this build's processes with an e2e profile are reaped.
+  // this one. Only this run's own build directory is reaped: another worker's
+  // e2e app has its own `out-e2e-<name>` and is left alone.
   reapLeftovers()
 
   const fake = await startFakeModel()

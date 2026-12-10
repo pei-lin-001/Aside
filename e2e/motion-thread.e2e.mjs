@@ -35,6 +35,12 @@ async function boot(t, { label = 'motion-thread' } = {}) {
   t.after(() => app.close())
   const { page } = app
   await page.waitForSelector('.rail-mark', { timeout: 20000 })
+  // Start from the conversation every scenario means. Startup opens the newest
+  // file, and two seeds written in one seed() call can tie on the millisecond
+  // (and under load the clock ticks between them), so the order is not a thing
+  // a scenario may assume. Naming the row makes it the same conversation on
+  // an idle machine and a loaded one.
+  await switchTo(page, 'conv-m')
   app.fake.default({ text: ANSWER, chunks: 2, delay: 0 })
   await ask(page, '你好')
   await waitForIdle(page)
@@ -51,7 +57,10 @@ async function again(app, page) {
 async function openBranch(page) {
   const paragraph = page.locator('.msg-reply .prose p').first()
   const box = await paragraph.boundingBox()
-  const y = box.y + box.height / 2
+  // The first line, not the box's middle: a reply that wraps to two lines has
+  // its midpoint on the boundary between them, where a press lands in the gap
+  // and selects nothing.
+  const y = box.y + 6
   await page.mouse.move(box.x + 4, y)
   await page.mouse.down()
   await page.mouse.move(box.x + box.width * 0.7, y, { steps: 8 })
@@ -62,6 +71,147 @@ async function openBranch(page) {
 
 const opacityOf = (page, selector) =>
   page.$eval(selector, (node) => Number(getComputedStyle(node).opacity))
+
+/**
+ * Start recording a switch before it happens.
+ *
+ * The fade (`content-in`, 160 ms) and the restored place are both over long
+ * before a loaded machine delivers the next Playwright command: by then
+ * `getAnimations()` has dropped the finished animation and a sampler started
+ * afterwards has missed the first frames. The recorder is armed while the
+ * other conversation is still on screen and keeps every frame it gets; the
+ * test then states what those frames show, rather than when they arrived.
+ */
+async function recordSwitch(page, target, anchor) {
+  await page.evaluate(
+    ({ target, anchor }) => {
+      const record = { target, frames: [], fade: null }
+      window.__asideSwitch = record
+      const sample = () => {
+        const scroller = document.querySelector('.pane-scroll')
+        if (!scroller) return
+        const active =
+          document.querySelector('.rail-item.is-active')?.getAttribute('data-session-id') ?? null
+        const edge = scroller.getBoundingClientRect().top + scroller.clientTop
+        const nodes = [...scroller.querySelectorAll('[data-node-id]')]
+        // The message crossing the edge is the one the app keeps pinned while
+        // the pane settles; the saved anchor only says the target conversation
+        // has rendered.
+        const crossing = nodes.filter((node) => node.getBoundingClientRect().top <= edge + 1).at(-1)
+        const saved = anchor ? document.querySelector(`[data-node-id="${anchor}"]`) : null
+        const frame = {
+          active,
+          scrollTop: Math.round(scroller.scrollTop),
+          scrollHeight: scroller.scrollHeight,
+          clientHeight: scroller.clientHeight,
+          topOffset: saved
+            ? Math.round((saved.getBoundingClientRect().top - edge) * 10) / 10
+            : null,
+          crossingId: crossing?.dataset.nodeId ?? null,
+          crossingOffset: crossing
+            ? Math.round((crossing.getBoundingClientRect().top - edge) * 10) / 10
+            : null
+        }
+        record.frames.push(frame)
+        // A run of frames that agree on the layout and the scroll position is
+        // the app's own settle having finished. The test waits for that
+        // condition instead of guessing how long a busy machine needs.
+        const prev = record.frames.at(-2)
+        const targetFrame = active === target && frame.topOffset !== null
+        const steady =
+          targetFrame &&
+          prev?.active === target &&
+          prev.topOffset !== null &&
+          prev.scrollHeight === frame.scrollHeight &&
+          Math.abs(prev.crossingOffset - frame.crossingOffset) <= 0.5 &&
+          Math.abs(prev.scrollTop - frame.scrollTop) <= 2
+        record.stable = steady ? (record.stable ?? 0) + 1 : targetFrame ? 1 : 0
+      }
+      const readFade = (node) => {
+        if (record.fade || !node) return
+        // The animation can already have finished by the time a busy machine
+        // runs this. The declaration is still on the element, so its name and
+        // duration are read from there; the keyframes are only readable while
+        // it runs, and are recorded when they are.
+        const style = getComputedStyle(node)
+        const names = style.animationName.split(',').map((name) => name.trim())
+        const index = names.indexOf('content-in')
+        const animation = node
+          .getAnimations?.()
+          .find((item) => item.animationName === 'content-in')
+        if (index < 0 && !animation) return
+        const durations = style.animationDuration.split(',').map((value) => value.trim())
+        const asMs = (value) => (value.endsWith('ms') ? parseFloat(value) : parseFloat(value) * 1000)
+        const keyframeProperties = (name) => {
+          for (const sheet of document.styleSheets) {
+            let rules
+            try {
+              rules = sheet.cssRules
+            } catch {
+              continue
+            }
+            for (const rule of rules) {
+              if (rule instanceof CSSKeyframesRule && rule.name === name)
+                return [...rule.cssRules].flatMap((frame) => [...frame.style])
+            }
+          }
+          return []
+        }
+        record.fade = {
+          duration: animation?.effect?.getTiming().duration ?? asMs(durations[index] ?? '0s'),
+          properties:
+            animation?.effect?.getKeyframes().flatMap((frame) => Object.keys(frame)) ??
+            keyframeProperties('content-in')
+        }
+      }
+      const activeId = () =>
+        document.querySelector('.rail-item.is-active')?.getAttribute('data-session-id') ?? null
+      // `animationstart` is a real event, not a frame: a machine that draws no
+      // frame inside the 160 ms still announces the fade. Reading the node in
+      // an observer may happen before its style exists; this does not.
+      document.addEventListener(
+        'animationstart',
+        (event) => {
+          if (event.animationName !== 'content-in' || activeId() !== target) return
+          readFade(event.target)
+        },
+        true
+      )
+      // And keep looking on every frame for a fade whose event was missed.
+      const observer = new MutationObserver(() => {
+        if (activeId() === target) readFade(document.querySelector('.thread-in'))
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+      let left = 1200
+      const tick = () => {
+        sample()
+        if (activeId() === target) readFade(document.querySelector('.thread-in'))
+        left -= 1
+        if (left > 0) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    },
+    { target, anchor }
+  )
+}
+
+/**
+ * Wait until the recorder has the fade and a settled run of frames of the new
+ * thread. The cap is a guard against a pane that never settles, not a budget
+ * the pass is expected to fit in.
+ */
+async function switchRecording(page, minStable = 8, timeout = 15000) {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    const summary = await page.evaluate(() => ({
+      fade: window.__asideSwitch.fade,
+      stable: window.__asideSwitch.stable ?? 0
+    }))
+    if ((summary.fade && summary.stable >= minStable) || Date.now() > deadline)
+      return page.evaluate(() => window.__asideSwitch)
+    await page.waitForTimeout(50)
+  }
+}
 
 test('分支面板连开连关五次，结束时干净：一个节点、不透明度为 1', async (t) => {
   const { page } = await boot(t)
@@ -163,50 +313,61 @@ test('切换对话：位置还原好，淡入发生过且全程不动', async (t
   // The fade is a CSS animation on `.thread-in`, and `getAnimations()` reports it
   // whether or not a sampler caught a frame: the animation exists, runs for
   // `--motion-content`, and animates opacity only. That is a stronger statement
-  // than a lucky screenshot, and it cannot be lost to a busy commit.
+  // than a lucky screenshot, and it cannot be lost to a busy commit. The
+  // recorder is armed before the click, so the insertion cannot happen first.
+  await recordSwitch(page, 'conv-m', anchor)
   await switchTo(page, 'conv-m')
-  const fade = await page.evaluate(() => {
-    const faded = document.querySelector('.thread-in')
-    if (!faded) return null
-    const animations = faded.getAnimations()
-    const animation = animations.find((item) => item.animationName === 'content-in')
-    if (!animation) return { found: false, names: animations.map((item) => item.animationName) }
-    return {
-      found: true,
-      duration: animation.effect?.getTiming().duration,
-      properties: animation.effect?.getKeyframes().flatMap((frame) => Object.keys(frame))
-    }
-  })
-  assert.ok(fade?.found, `切换时 .thread-in 上跑着淡入（${JSON.stringify(fade)}）`)
-  assert.equal(fade.duration, 160, '淡入是 --motion-content')
+  const recording = await switchRecording(page)
+
+  // The recorder reads the fade from the mutation that inserts the node, so a
+  // machine that spends longer than the 160 ms animation between the click and
+  // the next command cannot lose it.
+  const frames = recording.frames.filter(
+    (frame) => frame.active === 'conv-m' && frame.topOffset !== null
+  )
   assert.ok(
-    fade.properties?.includes('opacity'),
-    `淡入改的是不透明度（${fade.properties}）`
+    recording.fade,
+    `切换时 .thread-in 上跑着淡入（${JSON.stringify(recording.fade)}；帧 ${recording.frames.length}/${frames.length}，稳定 ${recording.stable}，末帧 ${JSON.stringify(recording.frames.at(-1))}）`
+  )
+  assert.equal(recording.fade.duration, 160, '淡入是 --motion-content')
+  assert.ok(
+    recording.fade.properties?.includes('opacity'),
+    `淡入改的是不透明度（${recording.fade.properties}）`
   )
 
-  // The place is restored, not reset to the top, and it holds: the reader comes
-  // back to the middle of the thread they left. The anchor is compared against
-  // the conversation it belongs to rather than across conversations, because a
-  // switch is two renders and the frame boundary between them is not something
-  // a test should need to guess at.
-  const where = await page.evaluate(() => {
-    const scroller = document.querySelector('.pane-scroll')
-    return { top: Math.round(scroller.scrollTop), max: scroller.scrollHeight - scroller.clientHeight }
-  })
-  assert.ok(where.top > 20, `不是回到顶部（${where.top}）`)
-  assert.ok(where.top < where.max - 20, `也不是到底（${where.top} / ${where.max}）`)
-  const settled = where.top
-  const later = await page.evaluate(async () => {
-    const out = []
-    for (let i = 0; i < 20; i += 1) {
-      await new Promise((done) => requestAnimationFrame(done))
-      out.push(Math.round(document.querySelector('.pane-scroll').scrollTop))
-    }
-    return out
-  })
+  // The first frame is the first painted frame: the recorder was armed while
+  // the other conversation was still on screen. The place is already restored
+  // there, not the top and then a jump.
+  assert.ok(frames.length >= 8, `采到足够的目标对话帧（${frames.length}）`)
+  const first = frames[0]
+  const firstMax = first.scrollHeight - first.clientHeight
+  assert.ok(first.scrollTop > 20, `第一帧不是回到顶部（${first.scrollTop}）`)
   assert.ok(
-    later.every((top) => Math.abs(top - settled) <= 2),
-    `20 帧内位置不动（${settled} → ${later.join(' ')}）`
+    first.scrollTop < firstMax - 20,
+    `第一帧也不是到底（${first.scrollTop} / ${firstMax}）`
+  )
+
+  // The thread keeps settling after the first paint (skipped messages get their
+  // real height, formulas typeset) and the app corrects the scroll so the
+  // message the reader left on does not move. The recorder counted a run of
+  // frames that agree on that; those frames are what "全程不动" is measured on:
+  // every frame taken after the settle shows the same pinned message in the
+  // same place.
+  assert.ok(recording.stable >= 8, `采到稳定后的帧（连续 ${recording.stable}）`)
+  const settled = frames.slice(-8)
+  const place = settled[0]
+  assert.ok(
+    settled.every(
+      (frame) =>
+        frame.crossingId === place.crossingId &&
+        Math.abs(frame.crossingOffset - place.crossingOffset) <= 2
+    ),
+    `顶部那条消息不动（${settled.map((frame) => frame.crossingOffset).join(' ')}）`
+  )
+  const tops = settled.map((frame) => frame.scrollTop)
+  assert.ok(
+    Math.max(...tops) - Math.min(...tops) <= 2,
+    `位置不动（${tops.join(' ')}）`
   )
 })
 
