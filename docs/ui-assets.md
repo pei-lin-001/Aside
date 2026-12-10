@@ -111,6 +111,8 @@
 | 项目行菜单（`Rail.tsx` 的 `ProjectMenu`） | 项目组标题行的「更多」：`项目指令`（深链到设置 · 指令里该项目的编辑框并聚焦）、`移除项目`；复用 `MenuPanel` |
 | 项目指令编辑（`settings/Instruction.tsx` 的 `ProjectPrompts`） | 指令页每个项目一段，与内置指令同款卡片与 token 计数；`已设置` 徽标、`清除` |
 | 上下文截断线（`Thread.tsx` 的 `.thread-trim`） | 下一次请求带不进的最早位置：细虚线加 `以上 N 条未带入`；分支栏继承条写作 `继承 N 条 · M 条未带入`。计算与请求同一条路径（`contextTrim.ts`） |
+| `useFocusTrap`（`focusTrap.ts`） | 设置面板、确认框、⌘K 搜索、⌘P 快速打开里 Tab / ⇧Tab 循环，不落到背后的界面 |
+| 重试标签（`Message.tsx` 的 `LiveLabel`） | 回答还没出字时自动重试，「思考中」与「重试 n/2」用 `useSwap` 交叉淡化 |
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
 | `PickChip` | 选区旁的操作浮层 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |

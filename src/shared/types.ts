@@ -795,6 +795,8 @@ export type ChatEvent =
   | { requestId: string; type: 'usage'; usage: Usage }
   /** Everything this turn has added to the history so far (cumulative, whole rounds only). */
   | { requestId: string; type: 'wire'; messages: ChatMessage[] }
+  /** A wait before an automatic retry: the answer's live label says 重试 1/2. */
+  | { requestId: string; type: 'retry'; attempt: number; max: number }
   | { requestId: string; type: 'done' }
   | { requestId: string; type: 'aborted' }
   | { requestId: string; type: 'error'; message: string }

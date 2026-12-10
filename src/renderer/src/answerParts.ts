@@ -34,6 +34,8 @@ export interface LiveStatus {
   label: string
   /** The path or pattern a running tool is pointed at, when it has one. */
   target?: string
+  /** The wait before an automatic retry; it keeps its own label even mid-step. */
+  retry?: boolean
 }
 
 export interface LiveStep {

@@ -221,6 +221,23 @@ export function pickSizeError(name: string, size: number): string | undefined {
   return size > PICK_MAX_BYTES ? `「${name}」超过 100 MB：先截取需要的部分再发` : undefined
 }
 
+/**
+ * The refusal that can be decided from a file's size alone, before a byte is
+ * read. The renderer asks this on a drop; the main process asks the same
+ * questions again once the bytes are there, as the second line of defence.
+ * An image is checked against the pick bound, not the post-downscale one: a
+ * large photo is still shrunk here and would be refused by the wrong limit.
+ */
+export function pickReadError(
+  name: string,
+  size: number,
+  kind: 'image' | 'pdf' | 'text'
+): string | undefined {
+  if (kind === 'image') return pickSizeError(name, size)
+  if (kind === 'pdf') return pdfSizeError(name, size)
+  return textBytesError(name, size)
+}
+
 export function pickTotalError(size: number): string | undefined {
   // Ceiled to whole MB: just over the cap must not read as "100.0 MB > 100 MB".
   return size > PICK_TOTAL_BYTES

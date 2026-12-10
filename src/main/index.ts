@@ -186,6 +186,22 @@ function messageWithCause(error: unknown) {
   return detail && !error.message.includes(detail) ? `${error.message}（${detail}）` : error.message
 }
 
+/**
+ * The log folder, opened the one way both the menu and Settings → 数据 do it.
+ * In e2e the call is recorded instead: Finder must never open on the test
+ * machine.
+ */
+async function openLogsFolder(): Promise<string> {
+  const dir = logsDirectory()
+  if (E2E) {
+    await recordE2ECall(app.getPath('userData'), { call: 'shell.openPath', path: dir })
+    return dir
+  }
+  await mkdir(dir, { recursive: true })
+  await shell.openPath(dir)
+  return dir
+}
+
 /** Models answer with a sentence or a quoted phrase; keep the first clean line. */
 function cleanTitle(raw: string) {
   return (
@@ -774,9 +790,8 @@ app.whenReady().then(async () => {
         { role: 'windowMenu' },
         {
           role: 'help',
-          submenu: [
-            { label: 'Learn More', click: () => void shell.openExternal('https://electronjs.org') }
-          ]
+          label: '帮助',
+          submenu: [{ label: '打开日志文件夹', click: () => void openLogsFolder() }]
         }
       ] satisfies MenuItemConstructorOptions[]
     )
@@ -1241,18 +1256,9 @@ app.whenReady().then(async () => {
     return { path: target.filePath }
   })
 
-  // The log folder itself, so the reader can look at what was written. In e2e
-  // the call is recorded instead: Finder must never open on the test machine.
-  ipcMain.handle('data:open-logs', async () => {
-    const dir = logsDirectory()
-    if (E2E) {
-      await recordE2ECall(app.getPath('userData'), { call: 'shell.openPath', path: dir })
-      return dir
-    }
-    await mkdir(dir, { recursive: true })
-    await shell.openPath(dir)
-    return dir
-  })
+  // The log folder itself, so the reader can look at what was written. The
+  // Help menu's one item goes through the same function.
+  ipcMain.handle('data:open-logs', () => openLogsFolder())
 
   ipcMain.handle('cache:clear', async () => {
     await clearCapabilityCache()

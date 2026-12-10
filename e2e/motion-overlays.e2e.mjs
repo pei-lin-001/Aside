@@ -499,7 +499,8 @@ test('错误块与提示：出现时升起，消失时淡出', async (t) => {
   })
 
   // A failed turn leaves an error block on the answer.
-  app.fake.plan({ error: { status: 500, body: '{"error":{"message":"boom"}}' } })
+  // 400 is not retried, so the block appears on the first answer.
+  app.fake.plan({ error: { status: 400, body: '{"error":{"message":"boom"}}' } })
   await ask(page, '会失败的问题')
   await page.waitForSelector('.msg-error', { timeout: 15000 })
   await page.waitForTimeout(500)

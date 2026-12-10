@@ -26,6 +26,7 @@ import {
   notTextError,
   pdfSizeError,
   pdfSupported,
+  pickReadError,
   pickSizeError,
   pickTotalError,
   referencedAttachmentIds,
@@ -252,6 +253,24 @@ test('目录里每个模型都记下了 pi 的输入模态', () => {
         assert.ok(modality === 'text' || modality === 'image', `${entry.id}/${model.id}`)
     }
   }
+})
+
+test('读文件之前的大小预检：刚好等于上限通过，超一字节拒绝', () => {
+  assert.equal(pickReadError('a.png', PICK_MAX_BYTES, 'image'), undefined)
+  assert.match(pickReadError('a.png', PICK_MAX_BYTES + 1, 'image'), /100 MB/)
+  assert.equal(pickReadError('a.pdf', ATTACHMENT_MAX_BYTES, 'pdf'), undefined)
+  assert.match(pickReadError('a.pdf', ATTACHMENT_MAX_BYTES + 1, 'pdf'), /20 MB/)
+  assert.equal(pickReadError('a.txt', TEXT_MAX_BYTES, 'text'), undefined)
+  assert.match(pickReadError('a.txt', TEXT_MAX_BYTES + 1, 'text'), /1 MB/)
+  // The refusal is the main process's own line, not a second copy of it.
+  assert.equal(
+    pickReadError('a.pdf', ATTACHMENT_MAX_BYTES + 1, 'pdf'),
+    pdfSizeError('a.pdf', ATTACHMENT_MAX_BYTES + 1)
+  )
+  assert.equal(
+    pickReadError('a.png', PICK_MAX_BYTES + 1, 'image'),
+    pickSizeError('a.png', PICK_MAX_BYTES + 1)
+  )
 })
 
 test('文本字节预检在解码前拒绝，且 1 MB 的界限不会误伤能发出去的文件', () => {
