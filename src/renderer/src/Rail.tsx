@@ -6,10 +6,10 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode
 } from 'react'
 import { createPortal } from 'react-dom'
-import { relativeStamp } from '../../shared/notes'
 import { moveTargets, orderSessionRows } from '../../shared/sessionRows'
 import { sessionProjectId } from '../../shared/docRef'
 import { visibleSessionIds } from '../../shared/railOrder'
@@ -20,24 +20,19 @@ import { inlinePlain } from './inlineText'
 import { askConfirm } from './Confirm'
 import { hasDraftForSession } from './composerDraft'
 import { useDismiss } from './dismiss'
-import { useNow } from './relativeClock'
+import { MOTION } from './motion'
 import { isEmptyConversation } from './session'
 import { Spinner } from './Spinner'
 import { generatingSessionIds } from './streamRuns'
 import { useChat } from './store'
 import { publishRailOrder } from './railOrder'
 import { PresenceList } from './PresenceList'
+import { useHeld } from './pop'
 import { Row } from './Row'
 
 /** Whether the loose conversations are folded; a reader choice, so it survives restarts. */
 const CHATS_KEY = 'study-rail-chats'
 const PROJECTS_KEY = 'study-rail-projects'
-
-/** Only the spans that print a time subscribe to the clock; the list does not. */
-function RailDate({ at }: { at: number }) {
-  const now = useNow()
-  return <span className="rail-date">{relativeStamp(at, now)}</span>
-}
 
 /**
  * Where a menu was asked to appear. `below` hangs under a button or a pointer;
@@ -52,6 +47,57 @@ interface MenuAnchor {
   left?: number
   /** `below`: the menu's right edge sits on `x`, instead of its left edge. */
   alignRight?: boolean
+}
+
+/**
+ * The one trailing slot of a conversation row: 更多, the busy ring and the pin
+ * share its fixed box, so showing one never changes the title's width. The
+ * mark stays mounted for one fade after it stops being true, which is what
+ * makes generation end as a crossfade instead of a pop.
+ */
+function RailSlot({
+  generating,
+  pinned,
+  open,
+  onMore
+}: {
+  generating: boolean
+  pinned: boolean
+  open: boolean
+  onMore: (event: ReactMouseEvent<HTMLButtonElement>) => void
+}) {
+  const hold = MOTION.instant * 1000
+  const spinner = useHeld(generating ? true : null, hold)
+  const pin = useHeld(pinned ? true : null, hold)
+  return (
+    <span className="rail-slot">
+      <span className="rail-slot-mark">
+        {spinner && (
+          <span className={`rail-slot-item${generating ? ' is-on' : ''}`}>
+            <Spinner label={generating ? '正在生成' : undefined} />
+          </span>
+        )}
+        {pin && (
+          <span
+            className={`rail-slot-item${pinned && !generating ? ' is-on' : ''}`}
+            aria-hidden="true"
+          >
+            <Icon name="pin" size="sm" className="rail-pin" />
+          </span>
+        )}
+      </span>
+      <button
+        className="rail-del rail-more rail-slot-more"
+        aria-label="更多"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-name="更多"
+        onClick={onMore}
+      >
+        <Icon name="more" size="sm" />
+      </button>
+    </span>
+  )
 }
 
 /**
@@ -359,6 +405,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const openBrowser = useChat((s) => s.openBrowser)
   const closeBrowser = useChat((s) => s.closeBrowser)
   const newSession = useChat((s) => s.newSession)
+  const openSearch = useChat((s) => s.openSearch)
   const removeSession = useChat((s) => s.removeSession)
   const renameSession = useChat((s) => s.renameSession)
   const setPinned = useChat((s) => s.setPinned)
@@ -491,7 +538,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       // in it (and the list order is frozen for the same reason).
       <Row key={session.id} layout={!editing}>
         <div
-          className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''}`}
+          className={`rail-item ${nested ? 'rail-item-nested' : ''} ${currentId === session.id ? 'is-active' : ''} ${open ? 'is-menu' : ''}`}
           data-session-id={session.id}
           onContextMenu={(event) => {
             event.preventDefault()
@@ -528,12 +575,6 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                   setEditingId(null)
                 }}
               />
-              <span className="rail-meta">
-                {session.pinnedAt !== undefined && (
-                  <Icon name="pin" size="sm" className="rail-pin" />
-                )}
-                <RailDate at={session.updatedAt} />
-              </span>
             </div>
           ) : (
             <button
@@ -552,22 +593,13 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
               >
                 <InlineText text={title} className="rail-title" max={80} />
               </span>
-              <span className="rail-meta">
-                {session.pinnedAt !== undefined && (
-                  <Icon name="pin" size="sm" className="rail-pin" />
-                )}
-                <RailDate at={session.updatedAt} />
-                {generating.has(session.id) && <Spinner label="正在生成" />}
-              </span>
             </button>
           )}
-          <button
-            className="rail-del rail-more"
-            aria-label="更多"
-            aria-haspopup="menu"
-            aria-expanded={open}
-            data-name="更多"
-            onClick={(event) => {
+          <RailSlot
+            generating={generating.has(session.id)}
+            pinned={session.pinnedAt !== undefined}
+            open={open}
+            onMore={(event) => {
               if (open) {
                 setMenuFor(null)
                 return
@@ -581,9 +613,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                 alignRight: true
               })
             }}
-          >
-            <Icon name="more" size="sm" />
-          </button>
+          />
           {open && menuFor && (
             <RowMenu
               pinned={session.pinnedAt !== undefined}
@@ -697,6 +727,14 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
             data-name="收起对话列表"
           >
             <Icon name="panel" />
+          </button>
+          <button
+            className="rail-fold rail-search"
+            onClick={openSearch}
+            aria-label="搜索对话"
+            data-name="搜索对话"
+          >
+            <Icon name="search" />
           </button>
           <button className="rail-new" onClick={startChat} aria-label="新对话" data-name="新对话">
             <Icon name="plus" />

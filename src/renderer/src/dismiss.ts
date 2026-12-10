@@ -135,7 +135,11 @@ export function useDismiss({
   useEffect(() => {
     if (!open) return
     if (focusOnOpen) focusOnOpen.current?.focus()
-    if (trigger || !registry) return
+    // A finder names its own search field as the trigger, and that field is
+    // inside the panel: it is not where the surface came from, so the place
+    // to return to still has to be recorded.
+    if (!registry) return
+    if (trigger?.current && !(panel?.current?.contains(trigger.current) ?? false)) return
     previousFocus.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null
   }, [open, focusOnOpen, registry, trigger])
@@ -191,12 +195,22 @@ export function useDismiss({
       // The trigger may be replaced by the render that closes the surface (the
       // provider picker swaps its add button for the list): focus it on the next
       // frame as well, when it exists again.
-      const home = refocus?.current ?? trigger?.current ?? previousFocus.current
+      // A finder hands its search field as the trigger, and that field is
+      // inside the panel about to unmount: focusing it would drop the keyboard
+      // on the body. Only a trigger outside the panel is a home; otherwise the
+      // place the surface was opened from is.
+      const homeOf = () => {
+        if (refocus?.current) return refocus.current
+        const own = trigger?.current
+        if (own && !(panel?.current?.contains(own) ?? false)) return own
+        return previousFocus.current
+      }
+      const home = homeOf()
       if (home && home.isConnected) {
         if (document.activeElement !== home) home.focus()
       } else {
         requestAnimationFrame(() => {
-          const late = refocus?.current ?? trigger?.current ?? previousFocus.current
+          const late = homeOf()
           if (late?.isConnected) late.focus()
         })
       }

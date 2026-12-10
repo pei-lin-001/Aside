@@ -41,7 +41,7 @@
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 自绘图标 | 在用 | `src/renderer/src/icons/icons.ts`（48 个）和 `Icon.tsx`：24 格，描边 1.6，圆头。三档尺寸 `--icon-sm/md/lg` = 16/18/22px。对话行菜单新增 `more`（三点）与 `pin`（图钉）；回答动作行的 `编辑` 与版本翻页复用已有的 `edit` / `chevron-left` / `chevron-right` |
+| 自绘图标 | 在用 | `src/renderer/src/icons/icons.ts`（48 个）和 `Icon.tsx`：24 格，描边 1.6，圆头。三档尺寸 `--icon-sm/md/lg` = 16/18/22px。对话行菜单新增 `more`（三点）与 `pin`（图钉）；左栏顶栏的搜索钮复用已有的 `search`（放大镜），没有新增图标；回答动作行的 `编辑` 与版本翻页复用已有的 `edit` / `chevron-left` / `chevron-right` |
 | Lucide | 候选 | ISC。样张页 `experiments/style-tiles/icons/lucide/` |
 | Phosphor thin / light / regular | 候选 | MIT。`icons/phosphor-*/` |
 | Tabler outline | 候选 | MIT。`icons/tabler/` |
@@ -66,6 +66,7 @@
 | 列表容器 | `src/renderer/src/PresenceList.tsx` | 只做两件事：`AnimatePresence initial={false}` 留住退场中的行；`useListSettled()` 告诉行「这是一次恢复还是一次到场」，启动时恢复的几十行不各演一遍入场 |
 | 非入场非退场的手感 | `src/renderer/src/pop.ts` | `useHeld`（退场期间留住已被清空的位置或文字）、`useSwap`（就地换字，新旧两词交叉淡化）、`exitMs`（退场时长，含减少动态效果时的取值） |
 | 图标互换 | `src/renderer/src/SwapIcon.tsx` | 复制→对勾、发送→停止这类原地换字形：两个图标同框，只换不透明度，按钮尺寸和热区不动 |
+| 对话行尾槽 | `styles.css` 的 `.rail-slot` / `.rail-slot-mark` / `.rail-slot-item` | 更多、转圈、图钉同一格：槽宽固定，换的是不透明度（`--motion-instant` / `--ease-out`）。生成结束是转圈与图钉的交叉淡化，悬停进出从当前值反向，行高和标题省略点都不动 |
 | 选择后的浮层 | `src/renderer/src/PickChip.tsx` | 选区旁的「分支 / 存入笔记 / 引用」：外层定位不动，内层 `pop` 变体从选区长出、缩回选区 |
 | 动效库 | `motion` 14.14，MIT | 用于退场和布局动画 |
 | 统一性测试 | `tests/motionTokens.test.mjs`、`tests/motion.test.mjs`、`tests/pop.test.mjs` | 写死时长或曲线就失败；例外写在测试里，并注明原因 |
@@ -103,6 +104,7 @@
 | `HoverNames` | 悬停名字提示：`data-phase` 走与浮层同一组透明度 token，退场用 `--motion-pop-out` |
 | `NoteFormatBar` | 笔记格式浮层（马克笔、字色） |
 | `InlineText`（`inlineRender.tsx`） | 标题和预览里的单行文字与公式；`wrap` 给页面标题：可以换两行，不加省略号 |
+| 对话行（`Rail.tsx`） | 一行一场对话，高度 `--ctl`；行尾一个槽放更多 / 转圈 / 图钉，标题单行省略；嵌套行保留缩进 |
 | `Presence` | 退场；浮层、面板和列表行的开合 |
 | `Row`、`PresenceList` | 列表行的入场与退场；容器留住退场中的行 |
 | 对话行菜单（`Rail.tsx` 的 `MenuPanel` / `RowMenu`） | 左栏对话行的 `role="menu"`：分支树同款表面（`--paper-raise`、`--shadow-pop`、`pop`），portal 到 `body`，触发钮/右键定位，`↑↓` 行走；`移到项目` 的子菜单是同一个 `MenuPanel`，贴父项右侧、越界时翻到左侧并夹在窗口内 |
