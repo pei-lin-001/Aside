@@ -242,7 +242,8 @@ test('焦点环：鼠标不画，Tab 画同一几何', async (t) => {
 test('退场中的遮罩 30ms 内让出点击', async (t) => {
   const { page } = await boot(t)
   await page.locator('.rail-item[data-session-id="conv-c"]').hover()
-  await page.locator('.rail-item[data-session-id="conv-c"] .rail-del').click()
+  await page.locator('.rail-item[data-session-id="conv-c"] .rail-more').click()
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await page.waitForSelector('.confirm', { timeout: 5000 })
   await page.evaluate(() => {
     window.__clickProbe = { key: 0, click: 0, hit: false }

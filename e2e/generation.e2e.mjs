@@ -110,7 +110,10 @@ test('两个对话同时生成，各自完成；停止一个不影响另一个',
 
     // The second conversation starts its own stream while the first still runs.
     await switchTo(page, 'conv-2')
-    app.fake.plan({ text: '二号的短答案。', chunks: 3, delay: 50 })
+    // Long enough to still be running when the stop button is pressed: the first
+    // send also drops the composer from its empty-state lift, and the click waits
+    // for that to settle.
+    app.fake.plan({ text: '二号的短答案。'.repeat(6), chunks: 10, delay: 300 })
     await ask(page, '二号的问题')
     await waitForReply(page)
     // Both rows are busy at the same time.
