@@ -31,12 +31,34 @@ import {
   type StreamRun
 } from '../streamRuns'
 import { rawErrorText, reportError, textNotice } from './notice'
+import { createPartialSaves } from '../partialSave'
 import { persist } from './persist'
 import type { SliceCreator, StoreGet, StoreSet, StreamSlice } from './types'
 
 /** Prose arrives far faster than React should repaint; coalesce per frame. */
 const chunks = new Map<string, DeltaChunk>()
 let frame = 0
+
+/**
+ * The answer is on screen seconds before it is finished. One save per window,
+ * never overlapping, through the same atomic path as every other save; the
+ * final save at the end of the turn still carries the whole thing, and cancels
+ * anything this one was still waiting to write.
+ */
+const partialSaves = createPartialSaves<Session>({
+  windowMs: 2000,
+  write: (session) => persist(session, true)
+})
+
+/** A turn just ended (or was stopped): its final save replaces any partial. */
+export function cancelPartialSave(sessionId: string): void {
+  partialSaves.cancel(sessionId)
+}
+
+/** A tool row is worth a crash-safe save too, even in a round with no prose. */
+export function requestPartialSave(session: Session): void {
+  partialSaves.request(session.id, session)
+}
 
 function nextFrame(callback: () => void): number {
   if (typeof requestAnimationFrame === 'function') return requestAnimationFrame(callback)
@@ -76,6 +98,8 @@ export function flushDeltas(set: StoreSet, get: StoreGet, only?: string): void {
       ...writeRunSession(state, applied.session),
       ...(applied.run !== run ? patchRun(state, applied.run) : {})
     })
+    // A crash from here on leaves at most one window of words unsaved.
+    partialSaves.request(applied.session.id, applied.session)
   }
 }
 
@@ -308,6 +332,7 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       presetId: active.id,
       model: active.model,
       providerId: active.providerId,
+      streaming: true,
       createdAt: Date.now()
     })
 
@@ -413,7 +438,9 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       const next = tree.patchNode(tree.resetAnswer(base, node.id), node.id, {
         presetId: active.id,
         model: active.model,
-        providerId: active.providerId
+        providerId: active.providerId,
+        streaming: true,
+        stopped: undefined
       })
       set({ session: next, notice: null })
       await streamInto(next.id, threadId, node.id)
@@ -455,6 +482,9 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       }
       const after = get()
       const final = after.session?.id === session.id ? after.session : after.liveSessions[session.id]
+      // The stop's own save is the last word; a partial still waiting must not
+      // land after it and put the node back into its streaming state.
+      cancelPartialSave(session.id)
       if (final) void persist(final, true)
     },
 

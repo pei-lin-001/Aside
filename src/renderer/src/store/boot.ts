@@ -1,4 +1,6 @@
+import type { StoredDrafts } from '../../../shared/draftFile'
 import type { KeyStatus, Project, SessionMeta, Settings } from '../../../shared/types'
+import { loadDrafts } from '../composerDraft'
 import * as tree from '../session'
 import {
   applyToolCall,
@@ -11,7 +13,7 @@ import {
   runSession,
   writeRunSession
 } from '../streamRuns'
-import { flushDeltas, queueDelta } from './stream'
+import { cancelPartialSave, flushDeltas, queueDelta, requestPartialSave } from './stream'
 import { rawErrorText } from './notice'
 import { persist, savesSettled } from './persist'
 import type { BootSlice, SliceCreator, StoreGet, StoreSet } from './types'
@@ -56,17 +58,22 @@ export const bootSlice: SliceCreator<BootSlice> = (set, get) => ({
     let keyStatus: Record<string, KeyStatus>
     let sessions: SessionMeta[]
     let projects: Project[]
+    let drafts: StoredDrafts
     try {
       settings = await window.api.getSettings()
-      ;[keyStatus, sessions, projects] = await Promise.all([
+      ;[keyStatus, sessions, projects, drafts] = await Promise.all([
         window.api.keyStatus(settings.providers),
         window.api.listSessions(),
-        window.api.listProjects()
+        window.api.listProjects(),
+        window.api.listDrafts()
       ])
     } catch (error) {
       set({ ready: true, bootError: rawErrorText(error) })
       return
     }
+    // Before `ready` renders the first composer: a restored draft is the value
+    // its first paint shows, not something that arrives after a blank frame.
+    loadDrafts(drafts)
     set({ settings, keyStatus, sessions, projects, ready: true, bootError: null })
 
     window.api.onChatEvent((event) => {
@@ -122,6 +129,7 @@ export const bootSlice: SliceCreator<BootSlice> = (set, get) => ({
           ...writeRunSession(live, next),
           ...(liveRun.stopped ? {} : patchRun(live, { ...liveRun, afterTool: true }))
         })
+        requestPartialSave(next)
         return
       }
 
@@ -138,6 +146,7 @@ export const bootSlice: SliceCreator<BootSlice> = (set, get) => ({
       }
       const result = finishSession(target, finalRun, event, Date.now())
       // Saved for background and foreground alike; the file is the same one.
+      cancelPartialSave(result.session.id)
       const saved = persist(result.session, true)
       set({ ...writeRunSession(live, result.session), ...removeRun(live, event.requestId) })
       const naming =

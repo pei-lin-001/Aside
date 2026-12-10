@@ -40,7 +40,8 @@ import {
   saveAttachment,
   settleAttachments
 } from './attachmentStore'
-import { readJSONFile } from './atomicJson'
+import { readJSONFile, writeJSONFile } from './atomicJson'
+import { draftsFile, parseDraftsFile, pruneDrafts } from '../shared/draftFile'
 import { searchSessions } from './sessionSearch'
 import { indexProjectFiles, listProjectDir, probeProjectPaths, projectRootOf, readDocFile } from './docRead'
 import { contentType, docTokens, inside, parseRange, pdfjsAssetPath } from './docProtocol'
@@ -196,6 +197,13 @@ const approvals = new Approvals()
  * was.
  */
 let papers: ReturnType<typeof createPapers> | null = null
+/**
+ * The drafts file write still in flight. A closing window flushes its unsent
+ * text on the way out; quitting while that write is between its temp file and
+ * the rename would leave only the temp behind, so the quit waits for it.
+ */
+let draftsWrite: Promise<void> = Promise.resolve()
+let draftsBusy = false
 let papersWindow: WebContents | null = null
 
 /**
@@ -651,6 +659,9 @@ app.whenReady().then(async () => {
   // fetch already finds a handler.
   protocol.handle('aside', (request) => handleAside(request))
 
+  // Unsent composer text, one file in userData; written through the same atomic
+  // queue as every other JSON file the app owns.
+  const draftsPath = (): string => join(app.getPath('userData'), 'drafts.json')
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:save', async (_e, settings: Settings) => {
     await saveSettings(settings)
@@ -711,6 +722,23 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('session:list', () => listSessions())
   ipcMain.handle('session:search', (_e, query: string) => searchSessions(String(query ?? '')))
+  // Drafts of composers nobody sent. The file is pruned on the way in, so a
+  // conversation deleted since the last quit does not leave a row behind.
+  ipcMain.handle('drafts:list', async () => {
+    const stored = await readJSONFile<unknown>(draftsPath(), null).catch(() => null)
+    const drafts = parseDraftsFile(stored)
+    const ids = (await listSessions()).map((meta) => meta.id)
+    return pruneDrafts(drafts, ids)
+  })
+  // Fire-and-forget from a closing window: the write is atomic and queued.
+  ipcMain.on('drafts:save', (_event, value: unknown) => {
+    draftsBusy = true
+    draftsWrite = writeJSONFile(draftsPath(), draftsFile(parseDraftsFile(value)))
+      .catch(() => undefined)
+      .finally(() => {
+        draftsBusy = false
+      })
+  })
   ipcMain.handle('session:load', (_e, id: string) => loadSession(id))
   ipcMain.handle('session:save', async (_e, session: Session) => {
     await saveSession(session)
@@ -1050,4 +1078,15 @@ app.on('window-all-closed', () => {
 // takes and the only one that is tested.
 app.on('before-quit', () => {
   papers?.dispose()
+})
+
+// The window's last-moment draft flush arrives while the app is already on its
+// way out. Let that write finish before the process goes: an interrupted rename
+// would leave the previous file (or only a `.tmp`) instead of the new drafts.
+let quitWaitsForDrafts = false
+app.on('will-quit', (event) => {
+  if (quitWaitsForDrafts || !draftsBusy) return
+  quitWaitsForDrafts = true
+  event.preventDefault()
+  void draftsWrite.finally(() => app.quit())
 })

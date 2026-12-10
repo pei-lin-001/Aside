@@ -67,6 +67,9 @@ const api: Api = {
     ipcRenderer.on('search:toggle', handler)
     return () => ipcRenderer.off('search:toggle', handler)
   },
+  listDrafts: () => ipcRenderer.invoke('drafts:list'),
+  // A closing window cannot await a handler; the main process queues the write.
+  saveDrafts: (drafts) => ipcRenderer.send('drafts:save', drafts),
   listNotes: () => ipcRenderer.invoke('notes:list'),
   getNote: (id: string) => ipcRenderer.invoke('notes:get', id),
   searchNotes: (query: string) => ipcRenderer.invoke('notes:search', query),

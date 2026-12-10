@@ -1517,6 +1517,17 @@
   margin-left: -4px;
 }
 
+/* 已停止: a label in the answer's action row, sized and coloured like the meta
+   line it sits beside rather than like a button. */
+.msg-stopped {
+  align-self: center;
+  margin-right: 6px;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
 .msg-act {
   width: var(--ctl-sm);
   height: var(--ctl-sm);
