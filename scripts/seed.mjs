@@ -1,4 +1,5 @@
-// Dev-only: seeds a demo session into the app's userData dir so the UI can be
+// Dev-only: seeds a demo session into the development userData dir (`study-chat-dev`,
+// what an unpackaged run uses; never the installed app's `study-chat`) so the UI can be
 // screenshotted without a model call. Run with `node scripts/seed.mjs`.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -7,10 +8,10 @@ import { join } from 'node:path'
 // `node scripts/seed.mjs <sessions-dir>` for any platform or profile.
 const defaultDir =
   process.platform === 'darwin'
-    ? join(homedir(), 'Library/Application Support/study-chat/sessions')
+    ? join(homedir(), 'Library/Application Support/study-chat-dev/sessions')
     : process.platform === 'win32'
-      ? join(process.env.APPDATA ?? homedir(), 'study-chat/sessions')
-      : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'study-chat/sessions')
+      ? join(process.env.APPDATA ?? homedir(), 'study-chat-dev/sessions')
+      : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'study-chat-dev/sessions')
 const dir = process.argv[2] ?? defaultDir
 mkdirSync(dir, { recursive: true })
 
