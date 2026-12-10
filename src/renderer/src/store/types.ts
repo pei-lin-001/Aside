@@ -88,6 +88,8 @@ interface Store {
   browser: Browser | null
   /** ⌘P is open. */
   quickOpen: boolean
+  /** ⌘K is open: conversation search, over every conversation on disk. */
+  searchOpen: boolean
   /** The rail is unfolded; the reader's choice, kept in localStorage. */
   railOpen: boolean
   /** With a file open and nothing focused: the right column shows the conversation. */
@@ -201,6 +203,11 @@ interface Store {
   /** Opens ⌘P; does nothing for a conversation without a project. */
   openQuickOpen(): void
   closeQuickOpen(): void
+  /** Opens ⌘K, from any view; the overlay is the page's own, not a project's. */
+  openSearch(): void
+  closeSearch(): void
+  /** The menu item and the key share this: one press, one state. */
+  toggleSearch(source?: 'key' | 'menu'): void
   /** Folds or unfolds the rail, and closes the popover when folding. */
   setRailOpen(open: boolean): void
   /** Opens an aside on a passage of `doc` under the thread the right column shows. */
@@ -305,6 +312,9 @@ export type BrowseSlice = Pick<
   | 'enterBrowserDir'
   | 'openQuickOpen'
   | 'closeQuickOpen'
+  | 'openSearch'
+  | 'closeSearch'
+  | 'toggleSearch'
   | 'setRailOpen'
 >
 

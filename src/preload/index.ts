@@ -58,6 +58,15 @@ const api: Api = {
   loadSession: (id: string) => ipcRenderer.invoke('session:load', id),
   saveSession: (session: Session) => ipcRenderer.invoke('session:save', session),
   deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
+  searchSessions: (query: string) => ipcRenderer.invoke('session:search', query),
+  onSearchToggle: (listener: () => void) => {
+    // One subscriber, ever: boot can run again (a reload, a retried boot), and a
+    // second listener would open the overlay twice for one press of the menu.
+    const handler = () => listener()
+    ipcRenderer.removeAllListeners('search:toggle')
+    ipcRenderer.on('search:toggle', handler)
+    return () => ipcRenderer.off('search:toggle', handler)
+  },
   listNotes: () => ipcRenderer.invoke('notes:list'),
   getNote: (id: string) => ipcRenderer.invoke('notes:get', id),
   searchNotes: (query: string) => ipcRenderer.invoke('notes:search', query),

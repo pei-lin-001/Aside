@@ -41,6 +41,7 @@ import {
   settleAttachments
 } from './attachmentStore'
 import { readJSONFile } from './atomicJson'
+import { searchSessions } from './sessionSearch'
 import { indexProjectFiles, listProjectDir, probeProjectPaths, projectRootOf, readDocFile } from './docRead'
 import { contentType, docTokens, inside, parseRange, pdfjsAssetPath } from './docProtocol'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
@@ -204,6 +205,8 @@ let papersWindow: WebContents | null = null
  */
 let papersPending: PaperEvent[] = []
 let papersTimer: NodeJS.Timeout | null = null
+/** The window the ⌘K menu item talks to; the menu outlives no window but one. */
+let appWindow: BrowserWindow | null = null
 
 function sendPaperEvent(event: PaperEvent): void {
   papersPending.push(event)
@@ -562,6 +565,7 @@ function createWindow() {
   // An unshown window must not become the focused one either: a click in the
   // harness would otherwise be a click on the reader's desktop.
   if (E2E) win.setFocusable(false)
+  appWindow = win
 
   // External links open in the user's browser, never inside the app shell.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -611,6 +615,15 @@ app.whenReady().then(async () => {
       { role: 'reload' },
       { role: 'forceReload' },
       { role: 'toggleDevTools' },
+      { type: 'separator' },
+      {
+        // The same road as the renderer's own ⌘K: one toggle, one overlay. The
+        // menu owns the accelerator on a real keyboard; the renderer's handler
+        // covers a key the menu never sees (an e2e press, a focused field).
+        label: '搜索对话',
+        accelerator: 'CmdOrCtrl+K',
+        click: () => appWindow?.webContents.send('search:toggle')
+      },
       { type: 'separator' },
       { role: 'togglefullscreen' }
     ]
@@ -697,6 +710,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('cloud:account', (_e, provider: Provider) => cloudAccount(provider))
 
   ipcMain.handle('session:list', () => listSessions())
+  ipcMain.handle('session:search', (_e, query: string) => searchSessions(String(query ?? '')))
   ipcMain.handle('session:load', (_e, id: string) => loadSession(id))
   ipcMain.handle('session:save', async (_e, session: Session) => {
     await saveSession(session)

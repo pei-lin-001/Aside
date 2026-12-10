@@ -554,6 +554,33 @@ export interface SessionMeta {
   usage?: Usage
 }
 
+/** One message's searchable text, in the order the conversation holds it. */
+export interface SessionSearchSource {
+  id: string
+  title: string
+  updatedAt: number
+  projectName?: string
+  messages: Array<{ nodeId: string; text: string; at: number }>
+}
+
+/** The one line a content hit shows: at most 40 characters each side. */
+export interface SessionSearchSnippet {
+  before: string
+  hit: string
+  after: string
+}
+
+/** One row of the ⌘K overlay: a conversation, and where inside it the match is. */
+export interface SessionSearchHit {
+  id: string
+  title: string
+  updatedAt: number
+  projectName?: string
+  /** The message a content hit matched; absent on a title hit and the recent list. */
+  nodeId?: string
+  snippet?: SessionSearchSnippet
+}
+
 /** A tool call as the provider delivered it, arguments still raw JSON. */
 export interface WireToolCall {
   id: string
@@ -709,6 +736,14 @@ export interface Api {
   loadSession(id: string): Promise<Session | null>
   saveSession(session: Session): Promise<void>
   deleteSession(id: string): Promise<void>
+  /**
+   * Conversations whose title or message text answers `query`, ranked: title
+   * hits first, then content hits with one snippet each. An empty query is the
+   * recent list, for the overlay's other half.
+   */
+  searchSessions(query: string): Promise<SessionSearchHit[]>
+  /** The menu's ⌘K, so the menu and the key take the same road. */
+  onSearchToggle(listener: () => void): () => void
   /**
    * The notebook's rows, newest writing first: two lines and a stamp each, not
    * the body. Reading it also moves notes left in session files by the first

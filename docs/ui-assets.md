@@ -97,6 +97,7 @@
 | `Confirm` | 二次确认 |
 | `Notice`、`ErrorNote` | 短暂提示和错误 |
 | `QuickOpen` | 快速打开 |
+| `SearchOverlay` | ⌘K 搜索对话：复用 `QuickOpen` 的面板、搜索框与行（`.quick-*`），多一行摘要和命中底色 |
 | `HoverNames` | 悬停名字提示 |
 | `NoteFormatBar` | 笔记格式浮层（马克笔、字色） |
 | `InlineText`（`inlineRender.tsx`） | 标题和预览里的单行文字与公式 |
