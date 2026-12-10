@@ -840,6 +840,7 @@
 .rail-project-row {
   display: flex;
   align-items: center;
+  height: var(--ctl);
   border-radius: var(--r-sm);
   /* The one hover row that had no transition; the rail has one vocabulary for
      it now, and it matches `.rail-item` exactly (see audit §5.5). */
@@ -906,13 +907,51 @@
   text-overflow: ellipsis;
 }
 
-.rail-project-new {
-  opacity: 0;
+/* Project rows reserve one trailing slot too: the busy mark is over the
+   actions in the same box, and the actions fade in without changing width. */
+.rail-project-slot {
+  flex: 0 0 calc(var(--ctl-sm) * 2);
+  width: calc(var(--ctl-sm) * 2);
+  height: var(--ctl-sm);
+  position: relative;
+  display: grid;
+  place-items: center;
 }
-
-.rail-project-row:hover .rail-project-new,
-.rail-project-row:hover .rail-more {
+.rail-project-mark,
+.rail-project-actions {
+  grid-area: 1 / 1;
+}
+.rail-project-mark {
+  display: grid;
+  place-items: center;
+  /* Sits in the 更多 cell of the wider project slot, the same mark in the same
+     place as a conversation row's. */
+  justify-items: end;
+  padding-right: 7px;
+  pointer-events: none;
+  transition: opacity var(--motion-instant) var(--ease-out);
+}
+.rail-project-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  opacity: 0;
+  transition: opacity var(--motion-instant) var(--ease-out);
+}
+/* The actions fade as one group; their own reveal rule belongs to the
+   conversation row, not here. */
+.rail-project-actions .rail-del {
   opacity: 1;
+}
+.rail-project-row:hover .rail-project-actions,
+.rail-project-row:focus-within .rail-project-actions,
+.rail-project-row.is-menu .rail-project-actions {
+  opacity: 1;
+}
+.rail-project-row:hover .rail-project-mark,
+.rail-project-row:focus-within .rail-project-mark,
+.rail-project-row.is-menu .rail-project-mark {
+  opacity: 0;
 }
 
 .rail-item-nested {
@@ -997,10 +1036,6 @@
 .rail-item.is-active .rail-title {
   color: var(--ink);
   font-weight: 500;
-}
-
-.rail-project-row > .spinner {
-  margin-right: 4px;
 }
 
 /* The one trailing slot. Its width is always reserved, so revealing 更多 on

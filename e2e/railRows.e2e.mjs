@@ -214,6 +214,25 @@ test('悬停不移动标题，也不改变尾部槽的盒子', async (t) => {
   assert.ok(Math.abs(after.x - before.x) <= 0.5, `title x ${before.x} -> ${after.x}`)
   assert.ok(Math.abs(after.width - before.width) <= 0.5, 'title width is fixed')
   assert.equal(after.slot, before.slot, 'the slot always reserves its width')
+
+  // A project row follows the same rule: its name does not move when the + /
+  // 更多 actions fade in, and the fixed slot holds them.
+  const projectBefore = await page.evaluate(() => {
+    const name = document.querySelector('.rail-project-row .rail-project-name')
+    const rect = name.getBoundingClientRect()
+    return { x: rect.x, width: rect.width }
+  })
+  await page.locator('.rail-project-row').first().hover()
+  await page.waitForTimeout(250)
+  const projectAfter = await page.evaluate(() => {
+    const name = document.querySelector('.rail-project-row .rail-project-name')
+    const rect = name.getBoundingClientRect()
+    const actions = document.querySelector('.rail-project-slot .rail-project-actions')
+    return { x: rect.x, width: rect.width, actions: Number(getComputedStyle(actions).opacity) }
+  })
+  assert.ok(Math.abs(projectAfter.x - projectBefore.x) <= 0.5, 'project name x is fixed')
+  assert.ok(Math.abs(projectAfter.width - projectBefore.width) <= 0.5, 'project name width is fixed')
+  assert.equal(projectAfter.actions, 1, 'project actions fade in on hover')
 })
 
 test('悬停时图钉交叉淡入 更多，槽的尺寸不变', async (t) => {
@@ -472,6 +491,8 @@ test('截图：浅色、深色、悬停、重命名、窄窗与交叉淡化帧',
   await railRow(page, 'row-0').locator('.spinner').waitFor({ timeout: 5000 })
   await away(page)
   await shot('rail-generating')
+  await page.locator('.rail-project-row').first().hover()
+  await shot('rail-project-hover')
   await page.waitForTimeout(7000)
 
   // A real crop strip of the hover crossfade. The strip slows the two opacity

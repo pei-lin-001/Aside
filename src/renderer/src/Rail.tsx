@@ -845,7 +845,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                   // one moves the groups below, so it is laid out like a row.
                   <Row key={project.id} layout className="rail-project">
                     <div
-                      className="rail-project-row"
+                      className={`rail-project-row${projectMenuFor?.id === project.id ? ' is-menu' : ''}`}
                       onContextMenu={(event) => {
                         event.preventDefault()
                         menuTrigger.current =
@@ -889,41 +889,51 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                           </button>
                         </>
                       )}
-                      {working && <Spinner label="正在生成" />}
-                      <button
-                        className="rail-del rail-project-new"
-                        aria-label="在这个项目里新开对话"
-                        data-name="新对话"
-                        onClick={() => void newSession(project.id)}
-                      >
-                        <Icon name="plus" size="sm" />
-                      </button>
-                      <button
-                        className="rail-del rail-more"
-                        aria-label="更多"
-                        aria-haspopup="menu"
-                        aria-expanded={projectMenuFor?.id === project.id}
-                        data-name="更多"
-                        onClick={(event) => {
-                          if (projectMenuFor?.id === project.id) {
-                            setProjectMenuFor(null)
-                            return
-                          }
-                          menuTrigger.current = event.currentTarget
-                          const rect = event.currentTarget.getBoundingClientRect()
-                          setProjectMenuFor({
-                            id: project.id,
-                            anchor: {
-                              placement: 'below',
-                              x: rect.right,
-                              y: rect.bottom + 4,
-                              alignRight: true
-                            }
-                          })
-                        }}
-                      >
-                        <Icon name="more" size="sm" />
-                      </button>
+                      {/* The same fixed slot as a conversation row: the
+                          spinner, + and 更多 share it, so neither a folded
+                          group's busy mark nor the hover actions can push the
+                          project name. */}
+                      <span className="rail-project-slot">
+                        <span className="rail-project-mark">
+                          {working && <Spinner label="正在生成" />}
+                        </span>
+                        <span className="rail-project-actions">
+                          <button
+                            className="rail-del rail-project-new"
+                            aria-label="在这个项目里新开对话"
+                            data-name="新对话"
+                            onClick={() => void newSession(project.id)}
+                          >
+                            <Icon name="plus" size="sm" />
+                          </button>
+                          <button
+                            className="rail-del rail-more"
+                            aria-label="更多"
+                            aria-haspopup="menu"
+                            aria-expanded={projectMenuFor?.id === project.id}
+                            data-name="更多"
+                            onClick={(event) => {
+                              if (projectMenuFor?.id === project.id) {
+                                setProjectMenuFor(null)
+                                return
+                              }
+                              menuTrigger.current = event.currentTarget
+                              const rect = event.currentTarget.getBoundingClientRect()
+                              setProjectMenuFor({
+                                id: project.id,
+                                anchor: {
+                                  placement: 'below',
+                                  x: rect.right,
+                                  y: rect.bottom + 4,
+                                  alignRight: true
+                                }
+                              })
+                            }}
+                          >
+                            <Icon name="more" size="sm" />
+                          </button>
+                        </span>
+                      </span>
                       {/* The current project's name opens its files; another
                           project's name folds the group like this chevron. */}
                       <button
