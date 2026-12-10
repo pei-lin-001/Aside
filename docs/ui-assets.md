@@ -96,7 +96,7 @@
 |---|---|
 | `Icon` | 所有图标 |
 | `Spinner` | 进行中的转圈 |
-| `Select`、`ThinkSelect` | 模型、思考、权限三个选择器 |
+| `Select`、`ThinkSelect` | 模型、思考、权限三个选择器；弹层按 `.select-frame` 量出的定位框摆放，祖先有 transform（空对话抬起的输入框）也贴着按钮 |
 | `Confirm` | 二次确认 |
 | `Notice`、`ErrorNote` | 短暂提示和错误。带动作的提示多一个 `notice-action` 按钮：`撤销` 用于删除对话/分支，状态档停留 8 秒，同一时刻只有最近一次删除可撤销 |
 | `QuickOpen` | 快速打开 |

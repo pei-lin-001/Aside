@@ -4111,6 +4111,14 @@ button.branch-doc:hover {
   transform: rotate(180deg);
 }
 
+/* Measures the box a fixed popup is positioned against (see Select). */
+.select-frame {
+  position: fixed;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .select-pop {
   position: fixed;
   z-index: 60;

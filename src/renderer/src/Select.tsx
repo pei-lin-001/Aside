@@ -29,6 +29,7 @@ interface Props {
 interface Anchor {
   left: number
   top: number
+  /** From the bottom of the box the popup is positioned against. */
   bottom: number
   width: number
 }
@@ -89,6 +90,7 @@ export function Select({
   const [flip, setFlip] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const pop = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLSpanElement>(null)
 
   // The popup only ever shows what the filter allows; a commit takes the row
   // the reader sees, not its index in the full list.
@@ -111,7 +113,22 @@ export function Select({
   const openMenu = () => {
     const rect = button.current?.getBoundingClientRect()
     if (!rect) return
-    setAnchor({ left: rect.left, top: rect.bottom, bottom: rect.top, width: rect.width })
+    // A fixed popup is placed against the window only when no ancestor has a
+    // transform; the lifted empty-state composer has one, and then `left`,
+    // `top` and `bottom` count from that ancestor's box instead. The probe is
+    // fixed at inset 0 in the same place in the tree, so its box is whatever
+    // the popup is really positioned against.
+    const box = frame.current?.getBoundingClientRect() ?? {
+      left: 0,
+      top: 0,
+      bottom: window.innerHeight
+    }
+    setAnchor({
+      left: rect.left - box.left,
+      top: rect.bottom - box.top,
+      bottom: box.bottom - rect.top,
+      width: rect.width
+    })
     // Rough popup height: 8px padding + 28px per row, capped at 260px.
     const height = Math.min(options.length * 28 + 8, 260)
     setFlip(rect.bottom + height + 8 > window.innerHeight)
@@ -190,7 +207,7 @@ export function Select({
     '--origin-x': '12px',
     '--origin-y': flip ? '100%' : '0px',
     ...(flip
-      ? { bottom: window.innerHeight - anchor.bottom + 4 }
+      ? { bottom: anchor.bottom + 4 }
       : { top: anchor.top + 4 })
   } as unknown as React.CSSProperties
 
@@ -216,6 +233,7 @@ export function Select({
         <SelectValue label={selected?.label ?? '—'} />
         <Icon name="chevron" size="sm" className="select-chevron" />
       </button>
+      <span ref={frame} className="select-frame" aria-hidden="true" />
 
       {/* The origin is the button's own edge, so a menu that opens downwards
           grows from its top and one that flipped grows from its bottom. Both
