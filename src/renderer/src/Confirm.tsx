@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useDismiss } from './dismiss'
+import { useFocusTrap } from './focusTrap'
 import { useHeld } from './pop'
 import { Presence } from './Presence'
 import { MOTION } from './motion'
@@ -72,6 +73,8 @@ export function ConfirmHost() {
   // The promise is already resolved when the card starts leaving, so the
   // question it was asked about is kept for the exit's length.
   const shown = useHeld(request ?? null, MOTION.popOut * 1000)
+  // Enter stays on the question itself; Tab cycles the two buttons.
+  useFocusTrap(dialog, Boolean(request))
 
   // Escape answers no, and only this question hears it: it is the innermost
   // surface, so the settings sheet underneath keeps its own Escape for later.

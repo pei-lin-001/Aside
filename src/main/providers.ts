@@ -7,6 +7,7 @@ import {
 } from '../shared/providerConfig.ts'
 import { catalogEntry } from '../shared/providerCatalog.ts'
 import { buildProtocolBody, chatEndpoint, hasCacheControl, stripCacheControl } from './protocol.ts'
+import { retryPlan } from '../shared/retry.ts'
 import { readNDJSON, readSSE } from './streamParsers.ts'
 
 export type Channel = 'answer' | 'thinking'
@@ -147,7 +148,6 @@ async function readResponses(
 
   await readSSE(body, (payload) => {
     if (payload === '[DONE]') return
-    touch()
     const json = parseEvent(payload)
     // A relay may report an error in the chat/completions shape instead of a
     // failed response event; either way it must not look like a quiet end.
@@ -174,6 +174,7 @@ async function readResponses(
     if (type === 'response.output_item.added') {
       const item = json.item
       if (item?.type === 'function_call') {
+        touch()
         const hit = slot(Number(json.output_index ?? slots.size))
         hit.id = String(item.call_id ?? '')
         hit.name = String(item.name ?? '')
@@ -266,7 +267,6 @@ async function readGoogle(
 
   await readSSE(body, (payload) => {
     if (payload === '[DONE]') return
-    touch()
     const json = parseEvent(payload)
     if (json.error) throw new Error(String(json.error.message ?? '响应里有一个错误'))
     const candidate = json.candidates?.[0]
@@ -276,6 +276,7 @@ async function readGoogle(
       if (!part.functionCall) continue
       const name = String(part.functionCall.name ?? '')
       if (!name) continue
+      touch()
       // Gemini 3 hands an id back; older models have none, so one is made up.
       const provided = String(part.functionCall.id ?? '')
       const id = provided && !calls.some((call) => call.id === provided)
@@ -307,7 +308,12 @@ export async function streamChat(
   apiKey: string,
   onDelta: (channel: Channel, text: string) => void,
   signal: AbortSignal,
-  tools?: ToolSchema[]
+  tools?: ToolSchema[],
+  /**
+   * Called once per pause before a retry, so the renderer can say
+   * 「重试 1/2」 where it would otherwise still say 思考中.
+   */
+  onRetry?: (retry: { attempt: number; max: number; delayMs: number }) => void
 ): Promise<StreamResult> {
   const provider = normalizeProvider(req.provider)
   const { model, temperature, messages, think } = req
@@ -403,7 +409,14 @@ export async function streamChat(
         if (thinkingRejected && generation) delete generation.thinkingConfig
         return run()
       }
-      throw new Error(`${provider.name} ${res.status}: ${detail || res.statusText}`)
+      // The status and the server's own pause travel with the error: the retry
+      // loop below decides from them, not from a parsed message.
+      const failure = new Error(
+        `${provider.name} ${res.status}: ${detail || res.statusText}`
+      ) as Error & { status?: number; retryAfter?: string | null }
+      failure.status = res.status
+      failure.retryAfter = res.headers.get('retry-after')
+      throw failure
     }
 
     if (responses) return await readResponses(res.body, emit, () => (delivered = true))
@@ -413,7 +426,6 @@ export async function streamChat(
 
     if (ollama) {
       await readNDJSON(res.body, (json) => {
-        delivered = true
         if (json.error)
           throw new Error(
             typeof json.error === 'string'
@@ -439,7 +451,9 @@ export async function streamChat(
           emit('answer', message.content)
         // Ollama hands over whole calls with parsed arguments. Its `index` is
         // local to one chunk, so the running count is what keeps two calls apart.
-        for (const [index, call] of (message?.tool_calls ?? []).entries()) {
+        const ollamaCalls = message?.tool_calls ?? []
+        if (ollamaCalls.length) delivered = true
+        for (const [index, call] of ollamaCalls.entries()) {
           const name = String(call?.function?.name ?? '')
           if (!name) continue
           calls.set(`ollama-${calls.size}-${name}`, {
@@ -465,7 +479,6 @@ export async function streamChat(
       } catch {
         throw new Error('响应不是有效的 JSON')
       }
-      delivered = true
       if (json.error) throw new Error(json.error.message ?? '响应里有一个错误')
 
       if (anthropic) {
@@ -476,6 +489,7 @@ export async function streamChat(
           // API versions repeat the input and cache counts here too.
           usage = foldAnthropicUsage(anthropicCounts, json.usage) ?? usage
         } else if (json.type === 'content_block_start' && json.content_block?.type === 'tool_use') {
+          delivered = true
           partial.set(json.index, {
             id: String(json.content_block.id ?? `tool_${json.index}`),
             name: String(json.content_block.name ?? ''),
@@ -523,6 +537,7 @@ export async function streamChat(
       if (typeof delta.content === 'string' && delta.content) emit('answer', delta.content)
 
       for (const item of delta.tool_calls ?? []) {
+        delivered = true
         // A call without `index` (some relays) is new only when it names an id
         // that was not seen yet; anything else continues the previous slot, or
         // two parallel calls would merge into invalid JSON args, and a
@@ -555,13 +570,47 @@ export async function streamChat(
     }
   }
 
-  try {
-    return await run()
-  } catch (error) {
-    // A pooled keep-alive socket the server has already closed dies as
-    // UND_ERR_SOCKET before a single byte: worth one fresh connection.
-    const code = (error as { cause?: { code?: string } }).cause?.code
-    if (code === 'UND_ERR_SOCKET' && !delivered && !signal.aborted) return await run()
-    throw error
+  for (let retries = 0; ; retries++) {
+    // A retry starts from zero: anything the failed attempt emitted would be
+    // repeated, so `delivered` is reset with the bytes that never arrived.
+    delivered = false
+    try {
+      return await run()
+    } catch (error) {
+      if (signal.aborted) throw error
+      const failure = error as Error & {
+        status?: number
+        retryAfter?: string | null
+        cause?: { code?: string; message?: string }
+      }
+      const plan = retryPlan({
+        ...(typeof failure.status === 'number' ? { status: failure.status } : {}),
+        retryAfter: failure.retryAfter ?? null,
+        // undici hides a cut socket's reason in `cause`; both lines classify.
+        message: [failure.message, failure.cause?.code, failure.cause?.message]
+          .filter(Boolean)
+          .join(' '),
+        delivered,
+        retries
+      })
+      if (!plan) throw error
+      onRetry?.(plan)
+      // A stop during the wait ends the turn at once: no further request.
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => {
+          clearTimeout(timer)
+          reject(
+            signal.reason ??
+              Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })
+          )
+        }
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', abort)
+          resolve()
+        }, plan.delayMs)
+        signal.addEventListener('abort', abort, { once: true })
+        if (signal.aborted) abort()
+      })
+    }
   }
 }

@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom'
 import { sessionProjectId } from '../../shared/docRef'
 import type { DocIndex } from '../../shared/types'
 import { useDismiss } from './dismiss'
+import { useFocusTrap } from './focusTrap'
 import { nameOf, parentOf, rankFiles } from './fileBrowser'
 import { Icon } from './icons/Icon'
 import { MOTION } from './motion'
@@ -43,6 +44,7 @@ export function QuickOpen() {
   // The dialog is its own scrim; there is no trigger button, so Escape and a
   // press on the backdrop close it and the field takes the keyboard back after.
   const dialog = useRef<HTMLDivElement>(null)
+  useFocusTrap(dialog, open && Boolean(projectId))
   // Mounted for as long as either layer is on screen. The two read the same
   // flag, so the veil and the panel always leave together; `show` keeps the
   // project the panel was opened for, which `projectId` no longer is.

@@ -12,7 +12,7 @@ import { messagePieces } from './inlineText'
 import { renderMath } from './mathRender'
 import { MOTION, SPRING, linearEasing, prefersReducedMotion } from './motion.ts'
 import { PickChip } from './PickChip'
-import { useHeld } from './pop'
+import { useHeld, useSwap } from './pop'
 import { ErrorBlock } from './ErrorNote'
 import { SentAttachments } from './attachmentView'
 import { estimateMessageHeight } from './contentVisibility'
@@ -46,6 +46,8 @@ interface Props {
   node: MessageNode
   threadId: string
   streaming: boolean
+  /** An automatic retry is waiting: the live label says 重试 1/2. */
+  retrying?: { attempt: number; max: number }
   /** The margin speaks in a quieter, serif voice than the page. */
   voice: 'page' | 'margin'
   /** Last node of a settled thread, so this is the one a retry would replace. */
@@ -588,6 +590,27 @@ function QuestionEditor({
   )
 }
 
+/**
+ * The running word, crossing over to the next one in place (重试 1/2 → 思考中)
+ * instead of blinking between two frames. Both spans keep the slot occupied
+ * for one quick beat, so the row never goes empty or jumps.
+ */
+function LiveLabel({ label }: { label: string }) {
+  const { now, before } = useSwap(label, MOTION.quick * 1000)
+  return (
+    <span className="process-live-label swap-text">
+      {before !== null && (
+        <span className="swap-text-out" aria-hidden="true">
+          {before}
+        </span>
+      )}
+      <span key={now} className="swap-text-in">
+        {now}
+      </span>
+    </span>
+  )
+}
+
 /** Everything that led to the answer, folded into one quiet row. */
 function ProcessFold({
   parts,
@@ -624,7 +647,7 @@ function ProcessFold({
   const answering = live?.label === '回答中'
   const elapsed = processSeconds(processMs)
   const steps = liveSteps(parts)
-  const echoed = !open && steps.length > 0 && live?.label !== '等待批准'
+  const echoed = !open && steps.length > 0 && live?.label !== '等待批准' && !live?.retry
   return (
     <div className={`process ${open ? 'process-open' : ''}`}>
       <button type="button" className="process-toggle" aria-expanded={open} onClick={onToggle}>
@@ -635,7 +658,7 @@ function ProcessFold({
             <span className="process-dot" aria-hidden="true" />
             {/* The newest preview row already says what is running; the head
                 then only keeps the clock and the count. */}
-            <span className="process-live-label">{echoed ? '过程' : live.label}</span>
+            <LiveLabel label={echoed ? '过程' : live.label} />
             {!echoed && live.target && <span className="process-target">{live.target}</span>}
             <Elapsed startedAt={startedAt} />
             {summary.calls > 0 && (
@@ -777,6 +800,7 @@ export const Message = memo(function Message({
   node,
   threadId,
   streaming,
+  retrying,
   voice,
   tail,
   lastQuestion,
@@ -812,7 +836,10 @@ export const Message = memo(function Message({
   // header is the whole progress report until the first step arrives.
   const waiting =
     streaming && !partition.liveStatus && !partition.answer.length && folded.length === 0
-  const foldLive = partition.liveStatus ?? (waiting ? { label: '思考中' } : null)
+  const foldLive =
+    retrying && streaming
+      ? { label: `重试 ${retrying.attempt}/${retrying.max}`, retry: true }
+      : (partition.liveStatus ?? (waiting ? { label: '思考中' } : null))
   const isUser = node.role === 'user'
   const quotes = isUser ? quotesOf(node) : []
   const canCopy = !streaming && Boolean(partition.answerText.trim())

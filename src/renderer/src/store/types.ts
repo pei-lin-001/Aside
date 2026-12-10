@@ -66,6 +66,17 @@ export interface DocJump {
   locator: DocLocator
 }
 
+/** A delete the notice can still take back. Only the newest one is kept. */
+export type UndoEntry =
+  | { kind: 'conversation'; id: string; reopen: boolean }
+  | {
+      kind: 'branch'
+      sessionId: string
+      rootId: string
+      threads: Session['threads']
+      nodes: Session['nodes']
+    }
+
 interface Store {
   ready: boolean
   settings: Settings | null
@@ -111,6 +122,8 @@ interface Store {
   /** Project whose 项目指令 editor the rail asked the sheet to open. */
   settingsProject: string | null
   notice: Notice | null
+  /** The deletion the current notice can undo; discarded with the notice. */
+  undo: UndoEntry | null
   /** `${providerId}:${model}` → what that model says it supports (null = nothing). */
   modelMeta: Record<string, ModelMeta | null>
   /** `${providerId}:${model}` → temporary probe failure; never cached as "no capability". */
@@ -136,6 +149,8 @@ interface Store {
   /** Resolves false when the file could not be opened; `quiet` skips the notice. */
   openSession(id: string, options?: { quiet?: boolean }): Promise<boolean>
   removeSession(id: string): Promise<void>
+  /** Takes back the deletion the current notice names, if there still is one. */
+  undoLast(): Promise<void>
   /** Re-reads the rail's conversations and projects from disk (a restore added some). */
   refreshLibrary(): Promise<void>
   /** Resolves false when nothing was sent, so the composer keeps the draft. */
@@ -293,7 +308,7 @@ export type BootSlice = Pick<Store, 'boot'>
 
 export type SessionsSlice = Pick<
   Store,
-  'newSession' | 'openSession' | 'removeSession' | 'refreshLibrary' | 'nameSession' | 'renameSession' | 'setPinned' | 'moveSession'
+  'newSession' | 'openSession' | 'removeSession' | 'undoLast' | 'refreshLibrary' | 'nameSession' | 'renameSession' | 'setPinned' | 'moveSession'
 >
 
 export type StreamSlice = Pick<

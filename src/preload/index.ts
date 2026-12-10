@@ -64,6 +64,7 @@ const api: Api = {
   moveSession: (id: string, projectId: string | null) =>
     ipcRenderer.invoke('session:move', id, projectId),
   deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
+  restoreSession: (id: string) => ipcRenderer.invoke('session:restore', id),
   searchSessions: (query: string) => ipcRenderer.invoke('session:search', query),
   onSearchToggle: (listener: () => void) => {
     // One subscriber, ever: boot can run again (a reload, a retried boot), and a

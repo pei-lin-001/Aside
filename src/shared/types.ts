@@ -795,6 +795,8 @@ export type ChatEvent =
   | { requestId: string; type: 'usage'; usage: Usage }
   /** Everything this turn has added to the history so far (cumulative, whole rounds only). */
   | { requestId: string; type: 'wire'; messages: ChatMessage[] }
+  /** A wait before an automatic retry: the answer's live label says 重试 1/2. */
+  | { requestId: string; type: 'retry'; attempt: number; max: number }
   | { requestId: string; type: 'done' }
   | { requestId: string; type: 'aborted' }
   | { requestId: string; type: 'error'; message: string }
@@ -825,6 +827,8 @@ export interface Api {
   loadSession(id: string): Promise<Session | null>
   saveSession(session: Session): Promise<void>
   deleteSession(id: string): Promise<void>
+  /** Takes the newest trashed copy of a deleted conversation back. */
+  restoreSession(id: string): Promise<void>
   /** The reader's title, trimmed and capped; empty input changes nothing. */
   renameSession(id: string, title: string): Promise<void>
   /** Marks the row pinned (or clears it) without touching `updatedAt`. */

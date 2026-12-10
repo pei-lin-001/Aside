@@ -354,10 +354,11 @@ test('文件浮层：Esc 关闭有退场，连点五次不留残影', async (t) 
 
 test('确认框：遮罩与卡片一起退场', async (t) => {
   const { page } = await boot(t)
-  // A conversation with something in it asks before it is deleted.
-  await page.locator('.rail-item[data-session-id="conv-m"]').hover()
-  await page.locator('.rail-item[data-session-id="conv-m"] .rail-more').click()
-  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  // Removing a project asks first (deleting a conversation is undone instead).
+  const project = page.locator('.rail-project-row').first()
+  await project.hover()
+  await project.locator('.rail-more').click()
+  await page.getByRole('menuitem', { name: '移除项目' }).click()
   await page.waitForSelector('.confirm', { timeout: 5000 })
   assert.equal(await count(page, '.scrim-confirm'), 1, '遮罩在')
   await escapeAndWatch(page, '.scrim-confirm', '确认框')
@@ -499,7 +500,8 @@ test('错误块与提示：出现时升起，消失时淡出', async (t) => {
   })
 
   // A failed turn leaves an error block on the answer.
-  app.fake.plan({ error: { status: 500, body: '{"error":{"message":"boom"}}' } })
+  // 400 is not retried, so the block appears on the first answer.
+  app.fake.plan({ error: { status: 400, body: '{"error":{"message":"boom"}}' } })
   await ask(page, '会失败的问题')
   await page.waitForSelector('.msg-error', { timeout: 15000 })
   await page.waitForTimeout(500)

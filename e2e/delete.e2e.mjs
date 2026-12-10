@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import test from 'node:test'
 import { makeSession, settingsFor, writeSession, writeSettings } from './fixtures.mjs'
 import { launchApp, railRow, switchTo } from './harness.mjs'
 
 /**
- * Deleting asks only when something would be lost. An empty conversation is one
- * row and a title; one with a message is the reader's work, and the question
- * names it.
+ * Deleting no longer asks: the row leaves at once and the notice's 撤销 is the
+ * safety net. The conversation is the reader's work either way.
  */
 
 const WITH_MESSAGE = {
@@ -44,50 +45,47 @@ async function deleteViaMenu(page, id) {
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
 }
 
-test('删除空对话不问，直接删掉', async (t) => {
-  const { app, page } = await boot(t)
-  try {
-    await deleteViaMenu(page, 'empty-1')
-    // No question appears at any point.
-    await page.waitForFunction(
-      () => !document.querySelector('[data-session-id="empty-1"]'),
-      undefined,
-      { timeout: 5000 }
-    )
-    assert.equal(await page.locator('.confirm').count(), 0, '没有出现确认框')
-  } catch (error) {
-    console.log(await app.screenshot('delete-empty-fail'))
-    throw error
-  }
-})
-
-test('删除有消息的对话要先确认，取消则保留', async (t) => {
+test('删除有内容的对话不问，行退场并出现带撤销的提示', async (t) => {
   const { app, page } = await boot(t)
   try {
     await switchTo(page, 'full-1')
     await deleteViaMenu(page, 'full-1')
-    await page.waitForSelector('.confirm', { timeout: 5000 })
-    const text = await page.locator('.confirm').innerText()
-    assert.match(text, /有内容的对话/, '确认框点名是哪一场对话')
-    assert.match(text, /删除/, '有一个明确的删除按钮')
-
-    // 取消 keeps the conversation.
-    await page.locator('.confirm button', { hasText: '取消' }).click()
-    await page.waitForSelector('.confirm', { state: 'detached', timeout: 3000 })
-    assert.equal(await railRow(page, 'full-1').count(), 1, '取消后对话还在')
-
-    // Confirming removes it, and the empty neighbour is untouched.
-    await deleteViaMenu(page, 'full-1')
-    await page.waitForSelector('.confirm', { timeout: 5000 })
-    await page.locator('.confirm button', { hasText: '删除' }).click()
     await page.waitForFunction(
       () => !document.querySelector('[data-session-id="full-1"]'),
       undefined,
       { timeout: 5000 }
     )
-    assert.equal(await railRow(page, 'empty-1').count(), 1, '另一场对话不受影响')
+    assert.equal(await page.locator('.confirm').count(), 0, '没有出现确认框')
+    assert.match(await page.locator('.notice-text').innerText(), /已删除「有内容的对话」/)
+    assert.equal(await page.locator('.notice-action').innerText(), '撤销')
   } catch (error) {
     console.log(await app.screenshot('delete-full-fail'))
+    throw error
+  }
+})
+
+test('撤销把对话和它的文件带回原位置', async (t) => {
+  const { app, page } = await boot(t)
+  try {
+    await switchTo(page, 'full-1')
+    await deleteViaMenu(page, 'full-1')
+    await page.waitForFunction(() => !document.querySelector('[data-session-id="full-1"]'))
+    const trashed = (await readdir(join(app.userData, 'trash'))).find((name) =>
+      name.startsWith('full-1.')
+    )
+    assert.ok(trashed, '文件在回收站里')
+
+    await page.locator('.notice-action').click()
+    await page.waitForSelector('[data-session-id="full-1"]', { timeout: 5000 })
+    assert.equal(await page.locator('.confirm').count(), 0, '撤销也不提问')
+    assert.ok(JSON.parse(await readFile(join(app.userData, 'sessions', 'full-1.json'), 'utf8')))
+    assert.equal(
+      (await readdir(join(app.userData, 'trash'))).some((name) => name.startsWith('full-1.')),
+      false,
+      '回收站里没有这一份了'
+    )
+  } catch (error) {
+    console.log(await app.screenshot('delete-undo-fail'))
     throw error
   }
 })

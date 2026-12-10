@@ -370,10 +370,13 @@ test('⌘L 聚焦所在栏的输入框：中栏，或最后用的右栏', { time
 test('模态开着时，导航与新建都不动', { timeout: 60_000 }, async (t) => {
   const { app, page } = await boot(t, { active: 'A1' })
   const before = await railCount(page)
-  await page.locator('.rail-item[data-session-id="A2"]').hover()
-  await page.locator('.rail-item[data-session-id="A2"] .rail-more').click()
+  // Deleting a conversation no longer asks; removing a project still does, and
+  // that confirm is what this scenario keeps the page under.
+  const project = page.locator('.rail-project-row').first()
+  await project.hover()
+  await project.locator('.rail-more').click()
   await page.waitForSelector('.rail-menu', { timeout: 5000 })
-  await page.locator('.rail-menu-item', { hasText: '删除' }).click()
+  await page.getByRole('menuitem', { name: '移除项目' }).click()
   await page.waitForSelector('.scrim-confirm', { timeout: 5000 })
 
   await page.keyboard.press('Meta+Alt+ArrowDown')

@@ -35,6 +35,7 @@ const initialState = {
   settingsTarget: null,
   settingsProject: null,
   notice: null,
+  undo: null,
   modelMeta: {},
   modelMetaError: {},
   catalogs: {},

@@ -260,6 +260,7 @@ export function Thread({
                 node={node}
                 threadId={threadId}
                 streaming={run?.nodeId === id}
+                retrying={run?.nodeId === id ? run.retry : undefined}
                 voice={voice}
                 tail={index === thread.nodeIds.length - 1 && !run}
                 lastQuestion={index === lastQuestion}

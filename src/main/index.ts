@@ -68,6 +68,8 @@ import {
   listSessions,
   loadSession,
   migrateNotes,
+  purgeSessions,
+  restoreSession,
   mineruKey,
   mineruKeyStatus,
   moveSession,
@@ -81,6 +83,7 @@ import {
   setKey,
   setMineruKey,
   setPinned,
+  sweepTrash,
   updateProjects,
   usageHistory
 } from './store'
@@ -181,6 +184,22 @@ function messageWithCause(error: unknown) {
   const cause = (error as { cause?: { code?: string; message?: string } }).cause
   const detail = cause?.code ?? cause?.message
   return detail && !error.message.includes(detail) ? `${error.message}（${detail}）` : error.message
+}
+
+/**
+ * The log folder, opened the one way both the menu and Settings → 数据 do it.
+ * In e2e the call is recorded instead: Finder must never open on the test
+ * machine.
+ */
+async function openLogsFolder(): Promise<string> {
+  const dir = logsDirectory()
+  if (E2E) {
+    await recordE2ECall(app.getPath('userData'), { call: 'shell.openPath', path: dir })
+    return dir
+  }
+  await mkdir(dir, { recursive: true })
+  await shell.openPath(dir)
+  return dir
 }
 
 /** Models answer with a sentence or a quoted phrase; keep the first clean line. */
@@ -618,6 +637,9 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // A conversation deleted more than a month ago is no longer an undo anyone
+  // can reach: the trash is swept before any list is read.
+  await sweepTrash().catch(() => undefined)
   // The preference decides the window's first colour and the native menus, so
   // it is read before anything is shown. A broken settings file falls back to
   // the system theme; the renderer reports the real error on boot.
@@ -768,9 +790,8 @@ app.whenReady().then(async () => {
         { role: 'windowMenu' },
         {
           role: 'help',
-          submenu: [
-            { label: 'Learn More', click: () => void shell.openExternal('https://electronjs.org') }
-          ]
+          label: '帮助',
+          submenu: [{ label: '打开日志文件夹', click: () => void openLogsFolder() }]
         }
       ] satisfies MenuItemConstructorOptions[]
     )
@@ -877,6 +898,9 @@ app.whenReady().then(async () => {
     // Housekeeping must not turn a successful delete into an error toast.
     await gcAttachments().catch(() => undefined)
   })
+  // The notice's 撤销 after a delete. Restores the same file, so `updatedAt`,
+  // pin and project are the ones the row had before it left.
+  ipcMain.handle('session:restore', (_e, id: string) => restoreSession(id))
 
   // --- attachments ----------------------------------------------------------
   ipcMain.handle('attachment:pick', () => pickAttachments())
@@ -1232,25 +1256,16 @@ app.whenReady().then(async () => {
     return { path: target.filePath }
   })
 
-  // The log folder itself, so the reader can look at what was written. In e2e
-  // the call is recorded instead: Finder must never open on the test machine.
-  ipcMain.handle('data:open-logs', async () => {
-    const dir = logsDirectory()
-    if (E2E) {
-      await recordE2ECall(app.getPath('userData'), { call: 'shell.openPath', path: dir })
-      return dir
-    }
-    await mkdir(dir, { recursive: true })
-    await shell.openPath(dir)
-    return dir
-  })
+  // The log folder itself, so the reader can look at what was written. The
+  // Help menu's one item goes through the same function.
+  ipcMain.handle('data:open-logs', () => openLogsFolder())
 
   ipcMain.handle('cache:clear', async () => {
     await clearCapabilityCache()
   })
 
   ipcMain.handle('session:clear', async () => {
-    await deleteSessions((await listSessions()).map((meta) => meta.id))
+    await purgeSessions((await listSessions()).map((meta) => meta.id))
     const settings = await getSettings()
     await saveSettings({ ...settings, activeSessionId: null })
     await gcAttachments().catch(() => undefined)

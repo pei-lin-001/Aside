@@ -542,7 +542,7 @@ test('置顶：菜单里置顶后排到组首、有针图标，重启仍在；�
   }
 })
 
-test('右键打开同一个菜单；删除有内容的对话仍然先问，空对话不问', async (t) => {
+test('右键打开同一个菜单；删除立刻发生，撤销带回对话', async (t) => {
   const app = await boot(t, 'list-delete')
   const page = app.page
   try {
@@ -558,11 +558,14 @@ test('右键打开同一个菜单；删除有内容的对话仍然先问，空�
     )
 
     await item(page, '删除').click()
-    await page.waitForSelector('.confirm', { timeout: 3000 })
-    assert.match(await page.locator('.confirm-title').innerText(), /有内容的对话/, '确认框点名这场对话')
-    await page.getByRole('button', { name: '取消' }).click()
-    await page.locator('.confirm').waitFor({ state: 'detached', timeout: 3000 })
-    assert.equal(await railRow(page, 'full').count(), 1, '取消后对话还在')
+    await page.waitForFunction(() => !document.querySelector('[data-session-id="full"]'), undefined, {
+      timeout: 5000
+    })
+    assert.equal(await page.locator('.confirm').count(), 0, '有内容的对话也不再问')
+    assert.match(await page.locator('.notice-text').innerText(), /已删除「有内容的对话」/)
+    await page.locator('.notice-action').click()
+    await page.waitForSelector('[data-session-id="full"]')
+    assert.equal(await railRow(page, 'full').count(), 1, '撤销后对话还在')
 
     await openMenu(page, 'empty')
     await item(page, '删除').click()

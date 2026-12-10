@@ -94,7 +94,17 @@ export const bootSlice: SliceCreator<BootSlice> = (set, get) => ({
 
       if (event.type === 'delta') {
         // Deltas still arriving for a stopped turn are noise: its node is closed.
-        if (!run.stopped) queueDelta(set, get, event.requestId, event.channel, event.text)
+        if (!run.stopped) {
+          // The first word means the retry answered: the label goes back to
+          // 思考中 / 回答中.
+          if (run.retry) set(patchRun(state, { ...run, retry: undefined }))
+          queueDelta(set, get, event.requestId, event.channel, event.text)
+        }
+        return
+      }
+      if (event.type === 'retry') {
+        if (run.stopped) return
+        set(patchRun(state, { ...run, retry: { attempt: event.attempt, max: event.max } }))
         return
       }
       if (event.type === 'usage') {
@@ -127,7 +137,9 @@ export const bootSlice: SliceCreator<BootSlice> = (set, get) => ({
         const next = applyToolCall(target, liveRun, event.call, liveRun.stopped === true)
         set({
           ...writeRunSession(live, next),
-          ...(liveRun.stopped ? {} : patchRun(live, { ...liveRun, afterTool: true }))
+          ...(liveRun.stopped
+            ? {}
+            : patchRun(live, { ...liveRun, afterTool: true, retry: undefined }))
         })
         requestPartialSave(next)
         return

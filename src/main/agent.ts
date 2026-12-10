@@ -121,7 +121,14 @@ export async function runTurn(
         hooks.onEvent({ requestId, type: 'delta', channel, text: chunk })
       },
       signal,
-      tools
+      tools,
+      (retry) =>
+        hooks.onEvent({
+          requestId,
+          type: 'retry',
+          attempt: retry.attempt,
+          max: retry.max
+        })
     )
 
     // Cost is reported before the round is judged: a turn that calls tools

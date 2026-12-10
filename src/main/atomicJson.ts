@@ -99,3 +99,21 @@ export function deleteJSONFile(path: string): Promise<void> {
   void operation.then(cleanup, cleanup)
   return operation
 }
+
+/**
+ * Moves a file after any write still queued for its old path: a delete that
+ * races a save must take the saved bytes with it, not the older ones.
+ */
+export function moveJSONFile(path: string, target: string): Promise<void> {
+  const previous = writeQueues.get(path) ?? Promise.resolve()
+  const operation = previous.catch(() => undefined).then(async () => {
+    await mkdir(dirname(target), { recursive: true })
+    await rename(path, target)
+  })
+  writeQueues.set(path, operation)
+  const cleanup = () => {
+    if (writeQueues.get(path) === operation) writeQueues.delete(path)
+  }
+  void operation.then(cleanup, cleanup)
+  return operation
+}

@@ -7,7 +7,9 @@ import {
   IMAGE_MAX_EDGE,
   formatFileSize,
   isImageFile,
-  mimeForName
+  isPdfFile,
+  mimeForName,
+  pickReadError
 } from '../../shared/attachments'
 import {
   ATTACHMENT_NAME_COLUMNS,
@@ -127,6 +129,14 @@ export interface PreparedAttachment {
 export async function prepareFile(file: File): Promise<PreparedAttachment> {
   const looksImage = isImageFile({ name: file.name, mime: file.type })
   const name = file.name || (looksImage ? 'image.png' : '附件')
+  // Size is known before a byte is read. Refusing here is what keeps a 2 GB
+  // drop out of the renderer's heap; main checks again after the read.
+  const tooLarge = pickReadError(
+    name,
+    file.size,
+    looksImage ? 'image' : isPdfFile({ name: file.name, mime: file.type }) ? 'pdf' : 'text'
+  )
+  if (tooLarge) throw new Error(tooLarge)
   if (looksImage) {
     const image = await downscaleImage(file, name)
     const ref = await window.api.saveAttachment({

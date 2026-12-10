@@ -13,15 +13,13 @@ import { createPortal } from 'react-dom'
 import { moveTargets, orderSessionRows } from '../../shared/sessionRows'
 import { sessionProjectId } from '../../shared/docRef'
 import { visibleSessionIds } from '../../shared/railOrder'
-import type { Project, Session, SessionMeta } from '../../shared/types'
+import type { Project, SessionMeta } from '../../shared/types'
 import { Icon } from './icons/Icon'
 import { InlineText } from './inlineRender'
 import { inlinePlain } from './inlineText'
 import { askConfirm } from './Confirm'
-import { hasDraftForSession } from './composerDraft'
 import { useDismiss } from './dismiss'
 import { MOTION } from './motion'
-import { isEmptyConversation } from './session'
 import { Spinner } from './Spinner'
 import { generatingSessionIds } from './streamRuns'
 import { useChat } from './store'
@@ -397,33 +395,6 @@ function ProjectMenu({
   )
 }
 
-/**
- * Whether deleting this conversation would lose anything: its messages and
- * asides are in its file, notes name it, and a composer may still hold an
- * unsent sentence. Attachment bytes ride on message nodes and capture threads,
- * so the session's own content already covers them.
- */
-async function conversationEmpty(id: string): Promise<boolean> {
-  const current = useChat.getState().session
-  let session: Session | null = current?.id === id ? current : null
-  if (!session) {
-    try {
-      session = await window.api.loadSession(id)
-    } catch {
-      // Without the file there is no way to know; ask as before.
-      return false
-    }
-  }
-  if (!session) return false
-  let notes = 0
-  try {
-    notes = (await window.api.listNotes()).filter((note) => note.sessionId === id).length
-  } catch {
-    return false
-  }
-  return isEmptyConversation(session, { notes, draft: hasDraftForSession(id) })
-}
-
 export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }) {
   const sessions = useChat((s) => s.sessions)
   const projects = useChat((s) => s.projects)
@@ -487,16 +458,12 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   )
   useEffect(() => publishRailOrder(visibleOrder), [visibleOrder])
 
-  /** An empty conversation is deletable without a question: nothing would be lost. */
+  /**
+   * Deleting is immediate; the notice's 撤销 is the safety net. The row leaves
+   * with its own collapse, and deleting the open conversation opens the next one
+   * the rail would have picked.
+   */
   const deleteChat = async (session: SessionMeta) => {
-    if (!(await conversationEmpty(session.id))) {
-      const title = session.title || '未命名的钻研'
-      const yes = await askConfirm({
-        title: `删除「${title}」？`,
-        detail: '这场对话的全文会从磁盘上删除。'
-      })
-      if (!yes) return
-    }
     await removeSession(session.id)
   }
 

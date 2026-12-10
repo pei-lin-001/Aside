@@ -17,6 +17,8 @@ export type ErrorTarget =
   | { kind: 'provider-settings'; providerId: string }
   /** Open Settings; the caller decides the page. */
   | { kind: 'settings' }
+  /** Run the renderer's one pending undo, then close the notice. */
+  | { kind: 'undo' }
 
 export interface ErrorAction {
   /** A short label button, e.g. 去设置. */
