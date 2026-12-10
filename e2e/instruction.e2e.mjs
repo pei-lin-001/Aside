@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 import { DEFAULT_PROMPTS, builtinStamp } from '../src/shared/prompts.ts'
@@ -44,7 +45,7 @@ async function boot(t, preferences) {
 }
 
 async function openInstruction(page) {
-  await page.keyboard.press('Meta+Comma')
+  await page.locator('.rail-foot .ghost').click()
   await page.waitForSelector('.sheet', { timeout: 5000 })
   await page.locator('.sheet-nav-item', { hasText: '指令' }).click()
   await page.waitForSelector('.prompt-slot', { timeout: 5000 })
@@ -115,7 +116,7 @@ test('旧设置里的文风覆盖值不显示、不生效，也不出现在保�
     // nothing reads it, so it must stop being carried forward.
     await page.locator('.prompt-slot').nth(0).locator('textarea').fill(MINE + '再短一点。')
     const settingsPath = `${app.userData}/settings.json`
-    const read = () => page.evaluate((path) => window.api.e2e.readFile(path), settingsPath)
+    const read = () => readFile(settingsPath, 'utf8')
     const stored = await waitForSettings(read, (prefs) => prefs?.prompt?.main === MINE + '再短一点。')
     assert.equal(stored.prompt.style, undefined)
     assert.equal(stored.promptBasis.style, undefined)
@@ -207,7 +208,7 @@ test('写进设置文件：覆盖值与当时内置的哈希一起落盘，重�
     // with `waitForFunction`: an async predicate resolves to a truthy Promise
     // and the wait returns before the read it was meant to wait for.
     const settingsPath = `${app.userData}/settings.json`
-    const read = () => page.evaluate((path) => window.api.e2e.readFile(path), settingsPath)
+    const read = () => readFile(settingsPath, 'utf8')
     const stored = await waitForSettings(read, (prefs) => prefs?.prompt?.branch === MY_FIGURE)
     assert.equal(stored.prompt.branch, MY_FIGURE)
     assert.equal(stored.prompt.main, undefined, '恢复内置把键删掉了')
