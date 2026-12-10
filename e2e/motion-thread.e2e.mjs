@@ -57,7 +57,10 @@ async function again(app, page) {
 async function openBranch(page) {
   const paragraph = page.locator('.msg-reply .prose p').first()
   const box = await paragraph.boundingBox()
-  const y = box.y + box.height / 2
+  // The first line, not the box's middle: a reply that wraps to two lines has
+  // its midpoint on the boundary between them, where a press lands in the gap
+  // and selects nothing.
+  const y = box.y + 6
   await page.mouse.move(box.x + 4, y)
   await page.mouse.down()
   await page.mouse.move(box.x + box.width * 0.7, y, { steps: 8 })

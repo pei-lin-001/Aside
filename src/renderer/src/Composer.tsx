@@ -51,6 +51,8 @@ interface Props {
   threadId: string
   voice: 'page' | 'margin'
   placeholder: string
+  /** The column is still empty: the composer is the page, not its foot. */
+  empty?: boolean
   attachments: PendingAttachment[]
   setAttachments: Dispatch<SetStateAction<PendingAttachment[]>>
   /** Dropped, pasted or picked files go through the pane's one intake. */
@@ -66,6 +68,7 @@ export function Composer({
   threadId,
   voice,
   placeholder,
+  empty = false,
   attachments,
   setAttachments,
   onFiles
@@ -291,7 +294,7 @@ export function Composer({
   }
 
   return (
-    <div className={`composer composer-${voice}`}>
+    <div className={`composer composer-${voice}${empty ? ' is-empty' : ''}`}>
       <div
         className={`composer-box ${dropping ? 'is-dropping' : ''}`}
         onDragOver={(event) => {

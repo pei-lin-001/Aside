@@ -149,6 +149,17 @@ interface Store {
   /** Moves a conversation to a project (null moves it out); only `projectId` changes. */
   moveSession(id: string, projectId: string | null): Promise<void>
   retry(threadId: string): Promise<void>
+  /**
+   * Replaces the thread's last question with `text` and answers it again. The
+   * turn it replaces stays as a version; quotes and attachments stay with the
+   * question. Resolves false when nothing was sent (refused, running, no turn).
+   */
+  editQuestion(threadId: string, text: string): Promise<boolean>
+  /**
+   * Makes one stored attempt of an answer the active one. The user bubble
+   * follows the question it answered; the change is saved at once.
+   */
+  switchVersion(threadId: string, nodeId: string, index: number): Promise<void>
   /** Stops one thread's run (or every run of the open conversation). */
   stop(threadId?: string): void
   /** Aborts every run; deleting all conversations is the only caller. */
@@ -279,7 +290,10 @@ export type SessionsSlice = Pick<
   'newSession' | 'openSession' | 'removeSession' | 'refreshLibrary' | 'nameSession' | 'renameSession' | 'setPinned' | 'moveSession'
 >
 
-export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool' | 'abortAll'>
+export type StreamSlice = Pick<
+  Store,
+  'send' | 'retry' | 'editQuestion' | 'switchVersion' | 'stop' | 'approveTool' | 'abortAll'
+>
 
 export type ThreadsSlice = Pick<
   Store,

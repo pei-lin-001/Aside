@@ -188,15 +188,40 @@ export function panelFromLauncher(opening: PanelOpening): PanelRect {
   const freeBottom = viewport.height - launcherBottom - margin
 
   // Ties open right and down: the reading direction, and the pen's usual
-  // home at the bottom right then unfolds up and to the left.
+  // home at the bottom right then unfolds up and to the left. A side that can
+  // hold the whole sheet wins; when neither can, the sheet is centred on the
+  // pen instead of being pushed against the window edge, because a sheet that
+  // opens already pinned to an edge cannot be dragged away from it — which is
+  // how a reader met a card that would not move down.
+  const { width, height } = opening.size
+  const right = launcherRight + PANEL_GAP
+  const left = launcher.x - PANEL_GAP - width
+  const down = launcherBottom + PANEL_GAP
+  const up = launcher.y - PANEL_GAP - height
+  const fitsRight = freeRight >= width
+  const fitsLeft = freeLeft >= width
+  const fitsDown = freeBottom >= height
+  const fitsUp = freeTop >= height
   const x =
-    freeRight >= freeLeft
-      ? launcherRight + PANEL_GAP
-      : launcher.x - PANEL_GAP - opening.size.width
+    fitsRight && fitsLeft
+      ? freeRight >= freeLeft
+        ? right
+        : left
+      : fitsRight
+        ? right
+        : fitsLeft
+          ? left
+          : launcher.x + launcherSize.width / 2 - width / 2
   const y =
-    freeBottom >= freeTop
-      ? launcherBottom + PANEL_GAP
-      : launcher.y - PANEL_GAP - opening.size.height
+    fitsDown && fitsUp
+      ? freeBottom >= freeTop
+        ? down
+        : up
+      : fitsDown
+        ? down
+        : fitsUp
+          ? up
+          : launcher.y + launcherSize.height / 2 - height / 2
 
   let rect = clampPanel({ x, y, ...opening.size }, viewport)
   const guard = opening.guard

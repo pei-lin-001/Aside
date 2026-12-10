@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode
+} from 'react'
 import { SKIP_MIN_NODES } from './contentVisibility'
 import { Message } from './Message'
 import { followAfterScroll, type Follow } from './scrollFollow'
@@ -42,7 +50,16 @@ function messageTops(scroller: HTMLElement, content: HTMLElement): MessageTop[] 
   return out
 }
 
-export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 'margin' }) {
+export function Thread({
+  threadId,
+  voice,
+  banner
+}: {
+  threadId: string
+  voice: 'page' | 'margin'
+  /** The page's own title: it scrolls with the thread it belongs to. */
+  banner?: ReactNode
+}) {
   const session = useChat((s) => s.session)
   // The same thread id comes back in every conversation, so the session is half
   // the key the scroll position is kept under.
@@ -203,9 +220,22 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   // Only a thread long enough to have messages out of view is worth skipping:
   // a short one is rendered whole, exactly as it was before.
   const skips = thread.nodeIds.length >= SKIP_MIN_NODES
+  // The thread's last question, when its answer is the node right after it: the
+  // one turn 编辑 may replace.
+  let lastUser = -1
+  for (let at = thread.nodeIds.length - 1; at >= 0; at -= 1) {
+    if (session.nodes[thread.nodeIds[at]]?.role !== 'user') continue
+    lastUser = at
+    break
+  }
+  const lastQuestion =
+    lastUser >= 0 && session.nodes[thread.nodeIds[lastUser + 1]]?.role === 'assistant'
+      ? lastUser
+      : -1
 
   return (
     <div className={`thread thread-${voice}${skips ? ' thread-long' : ''}`} ref={attach}>
+      {banner}
       {/* The fade belongs to the messages, not to the scroller. Keying this box
           on what is being shown remounts it on a switch, so the fade replays;
           the scroller above keeps its node, so the place `useLayoutEffect` just
@@ -222,6 +252,11 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
               streaming={run?.nodeId === id}
               voice={voice}
               tail={index === thread.nodeIds.length - 1 && !run}
+              lastQuestion={index === lastQuestion}
+              editLocked={
+                index === lastQuestion && forkedAt.has(thread.nodeIds[index + 1])
+              }
+              busy={Boolean(run)}
               forked={forkedAt.has(id)}
             />
           )

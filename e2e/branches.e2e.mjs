@@ -608,22 +608,28 @@ test('标题里公式与汉字同一条基线，省略号也在这条线上', as
         drop: mord ? mord.getBoundingClientRect().bottom - baseline : null,
         // The formula is drawn, not printed: no dollars on screen.
         text: host.innerText,
-        // The title is longer than its column, so it is cut with an ellipsis.
+        // Wider than its column: the page title wraps, the rail row cuts.
         scroll: host.scrollWidth,
         client: host.clientWidth
       }
     })
-    // The formula does not grow the line: the row is still one line of text.
+    // The formula does not grow its line: the title's box is a whole number of
+    // line boxes, so every line in it is the same height. The page title wraps
+    // now (design.md §六), so it may be two lines; a line the formula pushed
+    // open would leave a fraction. A 160-character title takes four lines here.
+    const lines = info.height / info.lineHeight
     assert.ok(
-      info.height < info.lineHeight * 1.35,
-      `标题仍是一行（高 ${info.height}，行高 ${info.lineHeight}）`
+      Math.abs(lines - Math.round(lines)) < 0.15 && lines <= 4.5,
+      `标题的行高没有被公式撑开（高 ${info.height}，行高 ${info.lineHeight}）`
     )
     assert.ok(
       info.drop !== null && info.drop > 1 && info.drop < 9,
       `标题里的公式在基线上（descent=${info.drop}）`
     )
     assert.ok(!info.text.includes('$'), '标题里没有美元符号')
-    assert.ok(info.scroll > info.client, '标题被省略号截断')
+    // The page's own title wraps instead of ending in an ellipsis; the rail row
+    // of the same conversation keeps its one line.
+    assert.ok(info.scroll <= info.client + 1, '标题换行，不再用省略号截断')
     // The rail row of the same conversation draws the same line, and is one
     // line tall too — a formula must not push the row open there either.
     const rail = page.locator('.rail-item[data-session-id="math-title"] .rail-title').first()

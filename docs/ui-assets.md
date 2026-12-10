@@ -41,7 +41,7 @@
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 自绘图标 | 在用 | `src/renderer/src/icons/icons.ts`（48 个）和 `Icon.tsx`：24 格，描边 1.6，圆头。三档尺寸 `--icon-sm/md/lg` = 16/18/22px。对话行菜单新增 `more`（三点）与 `pin`（图钉） |
+| 自绘图标 | 在用 | `src/renderer/src/icons/icons.ts`（48 个）和 `Icon.tsx`：24 格，描边 1.6，圆头。三档尺寸 `--icon-sm/md/lg` = 16/18/22px。对话行菜单新增 `more`（三点）与 `pin`（图钉）；回答动作行的 `编辑` 与版本翻页复用已有的 `edit` / `chevron-left` / `chevron-right` |
 | Lucide | 候选 | ISC。样张页 `experiments/style-tiles/icons/lucide/` |
 | Phosphor thin / light / regular | 候选 | MIT。`icons/phosphor-*/` |
 | Tabler outline | 候选 | MIT。`icons/tabler/` |
@@ -60,9 +60,9 @@
 | 弹簧求解和预设 | `src/renderer/src/motion.ts` | quick、pop、layout、panel、content 五组预设；Motion 用的 transition；`prefersReducedMotion()` |
 | CSS 变量 | `styles.css` 的 `:root`（由 `pnpm motion:tokens` 生成） | `--motion-instant/quick/pop-in/pop-out/layout/panel-in/panel-out/content/wash-hold/wash-fade/spin/pulse/blink`，`--ease-spring-quick/pop/layout/panel`，`--ease-out/in` |
 | 关键帧 | `styles.css` | `pop`（浮层）、`panel-right`（右栏）、`rise`（新内容）、`spin`（转圈）、`jump-mark`、`blink`、`process-pulse` |
-| 退场组件 | `src/renderer/src/Presence.tsx` | 包了一层 Motion 的 AnimatePresence；变体有 pop、panel、rise、collapse、fade；开启「减少动态效果」时自动只剩 fade |
-| 常驻展开收起 | `Presence.tsx` 的 `presence(kind, open, …)` | 摊到 `motion.*` 上，供不卸载、只切换开关的面板用（右栏、左栏）；`data-state` 交给 CSS |
+| 退场组件 | `src/renderer/src/Presence.tsx` | 包了一层 Motion 的 AnimatePresence；变体有 pop、panel、rise、collapse、fade；每个退场帧都带 `pointer-events: none`，离场的遮罩和菜单不再吞下一次点击；开启「减少动态效果」时自动只剩 fade |
 | 列表行 | `src/renderer/src/Row.tsx` | 一行列表：入场是 CSS 的 `.row-in`（0fr → 1fr），退场是 Motion 的 collapse；`axis="x"` 用于横向托盘；`layout` 让相邻行用 layout 弹簧让位（左栏对话、项目组） |
+| 回答版本切换 | `styles.css` 的 `.version-swap` / `version-in` | 换版本时内容只做一次 `--motion-content` 的淡入；`calm` 规则把它变成同一时长的不透明度过渡 |
 | 列表容器 | `src/renderer/src/PresenceList.tsx` | 只做两件事：`AnimatePresence initial={false}` 留住退场中的行；`useListSettled()` 告诉行「这是一次恢复还是一次到场」，启动时恢复的几十行不各演一遍入场 |
 | 非入场非退场的手感 | `src/renderer/src/pop.ts` | `useHeld`（退场期间留住已被清空的位置或文字）、`useSwap`（就地换字，新旧两词交叉淡化）、`exitMs`（退场时长，含减少动态效果时的取值） |
 | 图标互换 | `src/renderer/src/SwapIcon.tsx` | 复制→对勾、发送→停止这类原地换字形：两个图标同框，只换不透明度，按钮尺寸和热区不动 |
@@ -75,7 +75,7 @@
 两条实现约束，改的时候容易踩：
 
 - **嵌套的 `Presence` 不会播内层退场。** Motion 在父节点离场时原样留住子节点，于是内层永远收不到「关闭」。外层用 `fade` 负责退场，内层改用 CSS 入场（`.pop-in`、`.panel-in`、`.rise`）——确认框、快速打开、设置面板、格式浮层都是这么做的。
-- **面板让位靠负 margin。** 右栏这类会挤压相邻栏的面板，`presence` 在入场时把宽度写成负 `margin-right` 再收到 0，相邻栏因此全程跟着走，而不是结束一瞬间跳一下。`.shell` 用 `overflow: clip` 而不是 `hidden`：`hidden` 仍是滚动容器，焦点落进浮层时会把整窗横向推开几像素。
+- **面板让位靠负 margin。** 右栏这类会挤压相邻栏的面板，`<Presence gutter>` 在入场时把宽度写成负 `margin-right` 再收到 0，相邻栏因此全程跟着走，而不是结束一瞬间跳一下。左栏和笔记面板是常驻节点，由各自的 CSS 过渡管开合；没有 `presence()` 助手，也没有 `data-state`。`.shell` 用 `overflow: clip` 而不是 `hidden`：`hidden` 仍是滚动容器，焦点落进浮层时会把整窗横向推开几像素。
 
 ## 六、形状、尺寸、层次
 
@@ -85,7 +85,9 @@
 | 阴影 `--shadow-1/pop/sheet`、`--scrim` | 由 `--shade` 派生；纸面层次靠 `--shadow-sheet` |
 | 控件高度 `--ctl/ctl-sm/ctl-xs` | 30 / 26 / 20px |
 | 字号 `--fs-2xs..lg` | 12–16px；正文 `--fs-read` 随阅读缩放 |
-| 布局 | `--rail-w` 220px；笔记启动钮 `--note-dock-*` |
+| 焦点环 `--ring-width` / `--ring-offset` | 2 / 2px；只有 `:focus-visible` 画，组件不写自己的偏移；文本输入保留点击即有的边框与光圈 |
+| 布局 | `--rail-w` 220px；`--band-h` 50px（三栏共用的顶栏，macOS 红绿灯所在的一行）；`--head-fade` 24px（顶栏下、输入框上的同一段渐隐）；`--note-lane`（输入框右侧给笔记笔钮让出的车道）；笔记启动钮 `--note-dock-*` |
+| 圆角（输入框） | 主栏与分支栏同一个 `--r-xl`（22） |
 
 ## 七、共用组件
 
@@ -98,10 +100,10 @@
 | `Notice`、`ErrorNote` | 短暂提示和错误 |
 | `QuickOpen` | 快速打开 |
 | `SearchOverlay` | ⌘K 搜索对话：复用 `QuickOpen` 的面板、搜索框与行（`.quick-*`），多一行摘要和命中底色 |
-| `HoverNames` | 悬停名字提示 |
+| `HoverNames` | 悬停名字提示：`data-phase` 走与浮层同一组透明度 token，退场用 `--motion-pop-out` |
 | `NoteFormatBar` | 笔记格式浮层（马克笔、字色） |
-| `InlineText`（`inlineRender.tsx`） | 标题和预览里的单行文字与公式 |
-| `Presence`、`presence()` | 退场；常驻面板的展开收起 |
+| `InlineText`（`inlineRender.tsx`） | 标题和预览里的单行文字与公式；`wrap` 给页面标题：可以换两行，不加省略号 |
+| `Presence` | 退场；浮层、面板和列表行的开合 |
 | `Row`、`PresenceList` | 列表行的入场与退场；容器留住退场中的行 |
 | 对话行菜单（`Rail.tsx` 的 `MenuPanel` / `RowMenu`） | 左栏对话行的 `role="menu"`：分支树同款表面（`--paper-raise`、`--shadow-pop`、`pop`），portal 到 `body`，触发钮/右键定位，`↑↓` 行走；`移到项目` 的子菜单是同一个 `MenuPanel`，贴父项右侧、越界时翻到左侧并夹在窗口内 |
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
