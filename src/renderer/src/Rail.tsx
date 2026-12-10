@@ -166,6 +166,7 @@ function RowMenu({
   onRename,
   onPin,
   onMove,
+  onExport,
   onDelete,
   onClose
 }: {
@@ -179,6 +180,7 @@ function RowMenu({
   onRename: () => void
   onPin: () => void
   onMove: (projectId: string | null) => void
+  onExport: () => void
   onDelete: () => void
   onClose: () => void
 }) {
@@ -257,6 +259,9 @@ function RowMenu({
             <Icon name="chevron-right" size="sm" className="rail-menu-caret" />
           </button>
         )}
+        <button type="button" role="menuitem" className="rail-menu-item" onClick={onExport}>
+          导出为 Markdown
+        </button>
         <div className="rail-menu-sep" role="separator" />
         <button
           type="button"
@@ -360,6 +365,8 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const moveSession = useChat((s) => s.moveSession)
   const addProject = useChat((s) => s.addProject)
   const removeProject = useChat((s) => s.removeProject)
+  const notify = useChat((s) => s.notify)
+  const notifyError = useChat((s) => s.notifyError)
   const setSettingsOpen = useChat((s) => s.setSettingsOpen)
   const [menuFor, setMenuFor] = useState<{ id: string; anchor: MenuAnchor } | null>(null)
   // The menu gives Escape back to the control that opened it, exactly like the
@@ -402,6 +409,17 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       if (!yes) return
     }
     await removeSession(session.id)
+  }
+
+  const exportMarkdown = async (session: SessionMeta) => {
+    setMenuFor(null)
+    try {
+      const result = await window.api.exportSessionMarkdown(session.id)
+      if (result.canceled) return
+      notify('已导出 Markdown')
+    } catch (error) {
+      notifyError(error, { what: '导出 Markdown' })
+    }
   }
 
   // A chat whose project is gone is still readable; it falls back to the top list.
@@ -590,6 +608,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
                 }
                 void moveSession(session.id, projectId)
               }}
+              onExport={() => void exportMarkdown(session)}
               onDelete={() => {
                 setMenuFor(null)
                 void deleteChat(session)

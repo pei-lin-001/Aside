@@ -13,6 +13,7 @@ import { useChat } from '../store'
 export function DataPage() {
   const sessions = useChat((s) => s.sessions)
   const newSession = useChat((s) => s.newSession)
+  const refreshLibrary = useChat((s) => s.refreshLibrary)
   const abortAll = useChat((s) => s.abortAll)
   const [info, setInfo] = useState<AppInfo | null>(null)
   const notify = useChat((s) => s.notify)
@@ -29,6 +30,19 @@ export function DataPage() {
       notify(`已导出 ${result.count ?? 0} 场对话`)
     } catch (error) {
       notifyError(error, { what: '导出对话' })
+    }
+  }
+
+  const importBackup = async () => {
+    try {
+      const result = await window.api.importSessions()
+      if (result.canceled) return
+      // The rail and every project group read from disk; a restore wrote files
+      // behind their back, so both lists are read again.
+      await refreshLibrary()
+      notify(`已导入 ${result.imported ?? 0} 个对话 · 跳过 ${result.skipped ?? 0} 个`)
+    } catch (error) {
+      notifyError(error, { what: '导入备份' })
     }
   }
 
@@ -89,6 +103,10 @@ export function DataPage() {
                 <Icon name="export" size="sm" />
                 导出全部
               </button>
+              <button className="btn btn-secondary" onClick={() => void importBackup()}>
+                <Icon name="restore" size="sm" />
+                导入备份
+              </button>
             </div>
           </div>
           <div className="set-row">
@@ -99,6 +117,22 @@ export function DataPage() {
                   ? `${info.attachmentCount} 个 · ${formatFileSize(info.attachmentsBytes)}`
                   : '…'}
               </span>
+            </div>
+          </div>
+          <div className="set-row">
+            <div className="set-label">日志</div>
+            <div className="set-control">
+              <button
+                className="btn btn-secondary"
+                onClick={() =>
+                  window.api
+                    .openLogs()
+                    .catch((error) => notifyError(error, { what: '打开日志文件夹' }))
+                }
+              >
+                <Icon name="folder" size="sm" />
+                打开日志文件夹
+              </button>
             </div>
           </div>
         </div>

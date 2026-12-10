@@ -33,6 +33,9 @@ node e2e/smoke.mjs  # 只启动一次、打印窗口状态；排查"起不来"�
   `backgroundThrottling`：窗口不出现、不抢键盘，但计时器、rAF、合成照常跑，测出来的时序和
   真窗口一致。
 - 构建产物在 `out-e2e/`（已 gitignore），**不碰** `out/`——那是 `pnpm dev` 正在用的。
+- 原生对话框和 Finder 在 e2e 里不出现：`ASIDE_E2E_OPEN_PATH` / `ASIDE_E2E_SAVE_PATH`
+  分别顶替打开、保存对话框（没设就当取消），`打开日志文件夹` 只往 userData 的
+  `e2e-calls.log` 记一行。
 - 启动时 `reapLeftovers()` 会清掉上一次崩溃残留的进程。判据是纯函数
   `leftoverTargets()`（`tests/e2eReap.test.mjs` 里测过）：进程是 Electron（或它的
   Helper），且命令行带 `/tmp/aside-e2e` 下的 profile。用户正在用的应用和 `pnpm dev`

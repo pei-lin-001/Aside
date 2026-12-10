@@ -12,7 +12,7 @@ import {
   type WebContents
 } from 'electron'
 import { createReadStream, realpathSync, watch, type FSWatcher } from 'node:fs'
-import { open, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { PaperEvent } from '../shared/paper'
@@ -52,6 +52,8 @@ import { existingInside } from './tools'
 import { LAUNCH_BACKGROUND, normalizeTheme } from '../shared/theme'
 import { TITLE_PROMPT } from '../shared/prompts'
 import { storedSession } from '../shared/sessionSchema'
+import { BACKUP_VERSION, mergeById, parseBackup } from '../shared/backupMerge'
+import { markdownFileName, sessionMarkdown } from '../shared/sessionMarkdown'
 import {
   deleteNote,
   deleteSession,
@@ -61,6 +63,7 @@ import {
   keyForProvider,
   keyStatus,
   listNoteSummaries,
+  listNotes,
   listProjects,
   listSessions,
   loadSession,
@@ -74,6 +77,7 @@ import {
   saveSettings,
   searchNotes,
   sessionStorage,
+  sessionsDir,
   setKey,
   setMineruKey,
   setPinned,
@@ -82,6 +86,8 @@ import {
 } from './store'
 import { createPapers, paperAssetPath, resolveTranslationModel } from './papers/ipc'
 import { ImportRejected } from './papers/library'
+import { installCrashLogging, logsDirectory } from './crashLog'
+import { E2E, e2eOpenDialog, e2eSaveDialog, recordE2ECall } from './e2e'
 
 // Without this, dev runs write to Application Support/Electron while a packaged
 // build would write to .../study-chat, so sessions would seem to vanish.
@@ -120,14 +126,16 @@ function applyUserDataOverride(): void {
 
 applyUserDataOverride()
 
-/**
- * The e2e build sets this so the window never appears or takes focus: the test
- * drives it through the DevTools protocol and a visible window would steal the
- * reader's keyboard. Rendering still runs in full because the window is not
- * occluded, only not shown.
- */
-const E2E = process.env.ASIDE_E2E === '1'
+// Installed before the window exists: a crash during startup has to land too.
+installCrashLogging()
 
+/**
+ * The e2e build sets ASIDE_E2E so the window never appears or takes focus: the
+ * test drives it through the DevTools protocol and a visible window would steal
+ * the reader's keyboard. Rendering still runs in full because the window is not
+ * occluded, only not shown. The flag and the other test-only stand-ins live in
+ * ./e2e.
+ */
 // A test run must never reach the login keychain: from a sandboxed worker
 // macOS cannot find it and stops every launch with a 「找不到钥匙串」 dialog
 // on the reader's screen. The mock keychain keeps safeStorage working in memory.
@@ -1098,20 +1106,23 @@ app.whenReady().then(async () => {
   // Export is a plain JSON of whole sessions, so a file can be read, grepped or
   // handed to someone else without this application. Sessions are written one at
   // a time: collecting them and stringifying the payload holds every
-  // conversation and a 20 MB string at once.
+  // conversation and a 20 MB string at once. Notes and projects are small and
+  // follow at the end.
   ipcMain.handle('data:export', async () => {
     const stamp = new Date().toISOString().slice(0, 10)
-    const target = await dialog.showSaveDialog({
-      title: '导出对话',
-      defaultPath: join(app.getPath('downloads'), `旁问对话-${stamp}.json`),
-      filters: [{ name: 'JSON', extensions: ['json'] }]
-    })
+    const target =
+      e2eSaveDialog() ??
+      (await dialog.showSaveDialog({
+        title: '导出对话',
+        defaultPath: join(app.getPath('downloads'), `旁问对话-${stamp}.json`),
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      }))
     if (target.canceled || !target.filePath) return { canceled: true }
     const handle = await open(target.filePath, 'w')
     let count = 0
     try {
       await handle.writeFile(
-        `{"app": "旁问", "exportedAt": ${JSON.stringify(new Date().toISOString())}, "sessions": [`
+        `{"app": "旁问", "version": ${BACKUP_VERSION}, "exportedAt": ${JSON.stringify(new Date().toISOString())}, "sessions": [`
       )
       for (const meta of await listSessions()) {
         const session = await loadSession(meta.id)
@@ -1121,7 +1132,11 @@ app.whenReady().then(async () => {
         )
         count += 1
       }
-      await handle.writeFile('\n]}\n')
+      const notes = await listNotes()
+      const projects = await listProjects()
+      await handle.writeFile(
+        `\n], "notes": ${JSON.stringify(notes, null, 2)}, "projects": ${JSON.stringify(projects, null, 2)}}\n`
+      )
     } catch (error) {
       // A half-written file must not be left looking like a finished export.
       await handle.close().catch(() => undefined)
@@ -1130,6 +1145,85 @@ app.whenReady().then(async () => {
     }
     await handle.close()
     return { path: target.filePath, count }
+  })
+
+  // A restore merges by id and never overwrites: conversations, notes and
+  // projects already in the library are left exactly as they are. Session
+  // files go through saveSession so the index learns each new one immediately.
+  ipcMain.handle('data:import', async () => {
+    const picked =
+      e2eOpenDialog() ??
+      (await dialog.showOpenDialog({
+        title: '导入备份',
+        properties: ['openFile'],
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      }))
+    const path = picked.canceled ? '' : (picked.filePaths[0] ?? '')
+    if (!path) return { canceled: true }
+    let raw: unknown
+    try {
+      raw = JSON.parse(await readFile(path, 'utf8'))
+    } catch {
+      throw new Error('备份文件无法读取')
+    }
+    const read = parseBackup(raw)
+    if (!read.ok) throw new Error(read.error)
+    const { backup } = read
+    // A file on disk counts as existing even when the index could not parse it:
+    // importing over it would destroy the reader's own copy.
+    const stored = await readdir(sessionsDir()).then(
+      (files) =>
+        files
+          .filter((file) => file.endsWith('.json') && file !== 'index.json')
+          .map((file) => file.slice(0, -'.json'.length)),
+      () => []
+    )
+    const sessions = mergeById(backup.sessions, [
+      ...(await listSessions()).map((meta) => meta.id),
+      ...stored
+    ])
+    const notes = mergeById(
+      backup.notes,
+      (await listNotes()).map((note) => note.id)
+    )
+    const projects = mergeById(
+      backup.projects,
+      (await listProjects()).map((project) => project.id)
+    )
+    for (const session of sessions.add) await saveSession(session)
+    for (const note of notes.add) await saveNote(note)
+    if (projects.add.length)
+      await updateProjects((current) => [...current, ...projects.add])
+    return { imported: sessions.add.length, skipped: sessions.skipped }
+  })
+
+  // One conversation as Markdown, for reading or handing on outside the app.
+  ipcMain.handle('session:markdown', async (_e, id: string) => {
+    const session = await loadSession(id)
+    if (!session) throw new Error('对话不存在')
+    const target =
+      e2eSaveDialog() ??
+      (await dialog.showSaveDialog({
+        title: '导出为 Markdown',
+        defaultPath: join(app.getPath('downloads'), markdownFileName(session.title)),
+        filters: [{ name: 'Markdown', extensions: ['md'] }]
+      }))
+    if (target.canceled || !target.filePath) return { canceled: true }
+    await writeFile(target.filePath, sessionMarkdown(session), 'utf8')
+    return { path: target.filePath }
+  })
+
+  // The log folder itself, so the reader can look at what was written. In e2e
+  // the call is recorded instead: Finder must never open on the test machine.
+  ipcMain.handle('data:open-logs', async () => {
+    const dir = logsDirectory()
+    if (E2E) {
+      await recordE2ECall(app.getPath('userData'), { call: 'shell.openPath', path: dir })
+      return dir
+    }
+    await mkdir(dir, { recursive: true })
+    await shell.openPath(dir)
+    return dir
   })
 
   ipcMain.handle('cache:clear', async () => {
