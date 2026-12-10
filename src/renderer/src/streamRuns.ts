@@ -265,13 +265,35 @@ export function applyToolCall(
  */
 export function settleStoppedNode(session: Session, run: StreamRun, now: number): Session {
   const settled = tree.settleStoppedTools(session, run.nodeId)
-  const node = settled.nodes[run.nodeId]
-  if (!node) return settled
+  let next = tree.patchNode(settled, run.nodeId, { stopped: true, streaming: undefined })
+  const node = next.nodes[run.nodeId]
+  if (!node) return next
   const processMs = processDuration(node, now)
-  let next =
-    processMs !== undefined ? tree.patchNode(settled, run.nodeId, { processMs }) : settled
-  if (!node.content.trim())
-    next = tree.patchNode(next, run.nodeId, { error: '已停止生成' })
+  if (processMs !== undefined) next = tree.patchNode(next, run.nodeId, { processMs })
+  if (!node.content.trim()) next = tree.patchNode(next, run.nodeId, { error: '已停止生成' })
+  return next
+}
+
+/**
+ * Answers a crash left mid-stream. A loaded node still carrying `streaming` was
+ * never closed by a final save, so it is closed here exactly as the stop button
+ * would close it: open tool rows settled, the clock stopped, no spinner, and
+ * the same 已停止 marker the button writes. A conversation that never crashed
+ * has no such node and is returned untouched.
+ */
+export function settleInterrupted(session: Session, now = Date.now()): Session {
+  const interrupted = Object.entries(session.nodes).filter(([, node]) => node.streaming)
+  if (!interrupted.length) return session
+  let next = tree.settleStoppedTools(session)
+  for (const [id, node] of interrupted) {
+    const processMs = processDuration(node, now)
+    next = tree.patchNode(next, id, {
+      streaming: undefined,
+      stopped: true,
+      ...(processMs !== undefined ? { processMs } : {}),
+      ...(!node.content.trim() ? { error: '已停止生成' } : {})
+    })
+  }
   return next
 }
 
@@ -297,10 +319,14 @@ export function finishSession(
   const node = session.nodes[run.nodeId]
   if (!node) return { session, answered: false, onMain: false }
   const processMs = processDuration(node, now)
-  let next =
-    processMs !== undefined
-      ? tree.patchNode(session, run.nodeId, { processMs })
-      : session
+  // The final save is what ends the on-disk "still streaming" state. An aborted
+  // turn also keeps the marker the stop button writes, so a reload can still
+  // tell it apart from a finished answer.
+  let next = tree.patchNode(session, run.nodeId, {
+    streaming: undefined,
+    ...(event.type === 'aborted' ? { stopped: true as const } : {}),
+    ...(processMs !== undefined ? { processMs } : {})
+  })
   if (event.type === 'error') {
     next = tree.patchNode(next, run.nodeId, { error: event.message })
   } else {

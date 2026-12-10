@@ -9,7 +9,13 @@ import {
 } from '../../../shared/sessionRows'
 import type { DocRef, SessionMeta } from '../../../shared/types'
 import * as tree from '../session'
-import { forgetSession, parkSession, runsOfSession, writeRunSession } from '../streamRuns'
+import {
+  forgetSession,
+  parkSession,
+  runsOfSession,
+  settleInterrupted,
+  writeRunSession
+} from '../streamRuns'
 import { openFirst } from './boot'
 import { reportError, textNotice } from './notice'
 import { cancelSessionSave, flushSessionSave, persist, savesSettled } from './persist'
@@ -312,8 +318,10 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
         return false
       }
       // A quit while waiting for approval leaves a row whose buttons can only
-      // reach a request that no longer exists; settle it on the way in.
-      const session = tree.settleStoppedTools(stored)
+      // reach a request that no longer exists; settle it on the way in. An answer
+      // that was still streaming has no run any more either: it becomes the
+      // stopped node the stop button leaves, with its text and a retry.
+      const session = settleInterrupted(tree.settleStoppedTools(stored))
       // A run may have started for this conversation while the file was read.
       const now = get()
       const currentParked = parkOpenSession(get)

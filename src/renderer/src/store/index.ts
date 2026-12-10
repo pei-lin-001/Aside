@@ -26,6 +26,7 @@ const initialState = {
   openDir: null,
   browser: null,
   quickOpen: false,
+  searchOpen: false,
   railOpen: initialRailOpen(),
   convoOpen: false,
   runs: {},

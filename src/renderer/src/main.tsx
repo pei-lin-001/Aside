@@ -5,6 +5,7 @@ import './fonts.css'
 import 'katex/dist/katex.min.css'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { startDraftPersistence } from './draftPersistence'
 import { installFigureKit } from './figureKit'
 import './styles.css'
 
@@ -14,5 +15,8 @@ document.documentElement.dataset.platform = window.api.platform
 
 // Figures are declared in markup; this is the one place that makes them move.
 installFigureKit()
+
+// Unsent text outlives the window; the debounce starts with the first keystroke.
+startDraftPersistence()
 
 createRoot(document.getElementById('root')!).render(<App />)

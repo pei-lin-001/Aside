@@ -43,7 +43,7 @@ import {
 } from './secretRecord'
 
 // Resolved lazily: the app name (and therefore userData) is set in index.ts.
-const sessionsDir = () => join(app.getPath('userData'), 'sessions')
+export const sessionsDir = () => join(app.getPath('userData'), 'sessions')
 const settingsPath = () => join(app.getPath('userData'), 'settings.json')
 const secretsPath = () => join(app.getPath('userData'), 'secrets.json')
 const projectsPath = () => join(app.getPath('userData'), 'projects.json')

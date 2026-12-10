@@ -7,6 +7,7 @@ import { Notebook } from './Notebook'
 import { HoverNames } from './HoverNames'
 import { Icon } from './icons/Icon'
 import { QuickOpen } from './QuickOpen'
+import { SearchOverlay } from './SearchOverlay'
 import { Rail } from './Rail'
 import { RailBrowser } from './RailBrowser'
 import { NoticeBar } from './Notice'
@@ -102,6 +103,7 @@ export function App() {
         <Margin />
         <RailBrowser />
         <QuickOpen />
+        <SearchOverlay />
       </ProjectPathsContext.Provider>
       <Settings />
       <ConfirmHost />

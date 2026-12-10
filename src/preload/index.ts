@@ -63,6 +63,18 @@ const api: Api = {
   moveSession: (id: string, projectId: string | null) =>
     ipcRenderer.invoke('session:move', id, projectId),
   deleteSession: (id: string) => ipcRenderer.invoke('session:delete', id),
+  searchSessions: (query: string) => ipcRenderer.invoke('session:search', query),
+  onSearchToggle: (listener: () => void) => {
+    // One subscriber, ever: boot can run again (a reload, a retried boot), and a
+    // second listener would open the overlay twice for one press of the menu.
+    const handler = () => listener()
+    ipcRenderer.removeAllListeners('search:toggle')
+    ipcRenderer.on('search:toggle', handler)
+    return () => ipcRenderer.off('search:toggle', handler)
+  },
+  listDrafts: () => ipcRenderer.invoke('drafts:list'),
+  // A closing window cannot await a handler; the main process queues the write.
+  saveDrafts: (drafts) => ipcRenderer.send('drafts:save', drafts),
   listNotes: () => ipcRenderer.invoke('notes:list'),
   getNote: (id: string) => ipcRenderer.invoke('notes:get', id),
   searchNotes: (query: string) => ipcRenderer.invoke('notes:search', query),

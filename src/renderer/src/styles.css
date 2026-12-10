@@ -513,6 +513,15 @@
   width: 100%;
   padding-left: calc(8px + var(--icon-sm) + var(--icon-gap));
 }
+/* The native clear glyph is the system's saturated blue cross, heavier than any
+   icon in the app and unlike every other control. The field's own Esc already
+   takes the query away (it closes the panel), so the glyph is not replaced. */
+.search-field > input::-webkit-search-cancel-button,
+.search-field > input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
 
 /* --- rail ----------------------------------------------------------------- */
 
@@ -1622,6 +1631,17 @@
   gap: 2px;
   margin-top: 6px;
   margin-left: -4px;
+}
+
+/* 已停止: a label in the answer's action row, sized and coloured like the meta
+   line it sits beside rather than like a button. */
+.msg-stopped {
+  align-self: center;
+  margin-right: 6px;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
 .msg-act {
@@ -7504,8 +7524,14 @@ button.crumb:hover {
   align-items: baseline;
   gap: 10px;
   width: 100%;
-  min-height: var(--ctl-sm);
-  padding: 0 10px;
+  /* One fixed line box for every row: a Latin title and a Chinese one have
+     different font metrics (17.5px vs 20px at 14px), and with a min-height the
+     text sat at the top of the row and every row looked a different height.
+     The row is one line box tall plus equal padding, so both scripts sit on
+     the same baseline at the same offset. */
+  --row-line: 18px;
+  height: var(--ctl-sm);
+  padding: calc((var(--ctl-sm) - var(--row-line)) / 2) 10px;
   border-radius: var(--r-sm);
   text-align: left;
 }
@@ -7518,6 +7544,7 @@ button.crumb:hover {
   min-width: 0;
   overflow: hidden;
   font-size: var(--fs-sm);
+  line-height: var(--row-line, 18px);
   color: var(--ink);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -7529,9 +7556,73 @@ button.crumb:hover {
   overflow: hidden;
   font-family: var(--mono);
   font-size: var(--fs-2xs);
+  line-height: var(--row-line, 18px);
   color: var(--ink-3);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* ---------------------------------------------------------------------------
+   ⌘K: the same finder, over conversations. The rows it shares with ⌘P keep
+   that panel's height to the pixel; only a content hit grows a second line,
+   and its hit wears the wash a jump lands with — a match is a place in the
+   text, not a second colour.
+--------------------------------------------------------------------------- */
+
+.search-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  height: var(--row-line, 18px);
+}
+
+.search-date {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-left: 10px;
+  font-size: var(--fs-2xs);
+  line-height: var(--row-line, 18px);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+/* Two lines exactly: the title line, a hair of gap, the snippet line. */
+.search-row {
+  --row-line: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 1px;
+  height: calc(var(--ctl-sm) + 18px);
+  padding: 3px 10px;
+}
+
+.search-snippet {
+  height: 18px;
+  overflow: hidden;
+  font-size: var(--fs-2xs);
+  line-height: 18px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The wash token the reader already knows from a jump, at full strength for a
+   run of characters: the same meaning ("this is the passage") without a new
+   colour, and it keeps the ink legible in both themes. */
+.search-hit {
+  border-radius: 3px;
+  background: var(--jump-wash);
+  color: inherit;
+}
+
+.quick-empty {
+  margin: 2px 10px 4px;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
 }
 
 /* ---------------------------------------------------------------------------

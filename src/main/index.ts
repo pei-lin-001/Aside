@@ -40,7 +40,9 @@ import {
   saveAttachment,
   settleAttachments
 } from './attachmentStore'
-import { readJSONFile } from './atomicJson'
+import { readJSONFile, writeJSONFile } from './atomicJson'
+import { draftsFile, parseDraftsFile, pruneDrafts } from '../shared/draftFile'
+import { searchSessions } from './sessionSearch'
 import { indexProjectFiles, listProjectDir, probeProjectPaths, projectRootOf, readDocFile } from './docRead'
 import { contentType, docTokens, inside, parseRange, pdfjsAssetPath } from './docProtocol'
 import { clearCapabilityCache, cloudAccount, modelCatalog, modelMeta } from './models'
@@ -198,6 +200,13 @@ const approvals = new Approvals()
  * was.
  */
 let papers: ReturnType<typeof createPapers> | null = null
+/**
+ * The drafts file write still in flight. A closing window flushes its unsent
+ * text on the way out; quitting while that write is between its temp file and
+ * the rename would leave only the temp behind, so the quit waits for it.
+ */
+let draftsWrite: Promise<void> = Promise.resolve()
+let draftsBusy = false
 let papersWindow: WebContents | null = null
 
 /**
@@ -207,6 +216,8 @@ let papersWindow: WebContents | null = null
  */
 let papersPending: PaperEvent[] = []
 let papersTimer: NodeJS.Timeout | null = null
+/** The window the ⌘K menu item talks to; the menu outlives no window but one. */
+let appWindow: BrowserWindow | null = null
 
 function sendPaperEvent(event: PaperEvent): void {
   papersPending.push(event)
@@ -565,6 +576,7 @@ function createWindow() {
   // An unshown window must not become the focused one either: a click in the
   // harness would otherwise be a click on the reader's desktop.
   if (E2E) win.setFocusable(false)
+  appWindow = win
 
   // External links open in the user's browser, never inside the app shell.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -615,6 +627,15 @@ app.whenReady().then(async () => {
       { role: 'forceReload' },
       { role: 'toggleDevTools' },
       { type: 'separator' },
+      {
+        // The same road as the renderer's own ⌘K: one toggle, one overlay. The
+        // menu owns the accelerator on a real keyboard; the renderer's handler
+        // covers a key the menu never sees (an e2e press, a focused field).
+        label: '搜索对话',
+        accelerator: 'CmdOrCtrl+K',
+        click: () => appWindow?.webContents.send('search:toggle')
+      },
+      { type: 'separator' },
       { role: 'togglefullscreen' }
     ]
   }
@@ -641,6 +662,9 @@ app.whenReady().then(async () => {
   // fetch already finds a handler.
   protocol.handle('aside', (request) => handleAside(request))
 
+  // Unsent composer text, one file in userData; written through the same atomic
+  // queue as every other JSON file the app owns.
+  const draftsPath = (): string => join(app.getPath('userData'), 'drafts.json')
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:save', async (_e, settings: Settings) => {
     await saveSettings(settings)
@@ -700,6 +724,24 @@ app.whenReady().then(async () => {
   ipcMain.handle('cloud:account', (_e, provider: Provider) => cloudAccount(provider))
 
   ipcMain.handle('session:list', () => listSessions())
+  ipcMain.handle('session:search', (_e, query: string) => searchSessions(String(query ?? '')))
+  // Drafts of composers nobody sent. The file is pruned on the way in, so a
+  // conversation deleted since the last quit does not leave a row behind.
+  ipcMain.handle('drafts:list', async () => {
+    const stored = await readJSONFile<unknown>(draftsPath(), null).catch(() => null)
+    const drafts = parseDraftsFile(stored)
+    const ids = (await listSessions()).map((meta) => meta.id)
+    return pruneDrafts(drafts, ids)
+  })
+  // Fire-and-forget from a closing window: the write is atomic and queued.
+  ipcMain.on('drafts:save', (_event, value: unknown) => {
+    draftsBusy = true
+    draftsWrite = writeJSONFile(draftsPath(), draftsFile(parseDraftsFile(value)))
+      .catch(() => undefined)
+      .finally(() => {
+        draftsBusy = false
+      })
+  })
   ipcMain.handle('session:load', (_e, id: string) => loadSession(id))
   ipcMain.handle('session:rename', (_e, id: string, title: string) => renameSession(id, title))
   ipcMain.handle('session:pin', (_e, id: string, pinned: boolean) => setPinned(id, pinned === true))
@@ -1044,4 +1086,15 @@ app.on('window-all-closed', () => {
 // takes and the only one that is tested.
 app.on('before-quit', () => {
   papers?.dispose()
+})
+
+// The window's last-moment draft flush arrives while the app is already on its
+// way out. Let that write finish before the process goes: an interrupted rename
+// would leave the previous file (or only a `.tmp`) instead of the new drafts.
+let quitWaitsForDrafts = false
+app.on('will-quit', (event) => {
+  if (quitWaitsForDrafts || !draftsBusy) return
+  quitWaitsForDrafts = true
+  event.preventDefault()
+  void draftsWrite.finally(() => app.quit())
 })
