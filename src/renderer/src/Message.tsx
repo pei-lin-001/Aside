@@ -4,6 +4,7 @@ import { AnimatePresence } from 'motion/react'
 import { useShallow } from 'zustand/shallow'
 import { canOpenProjectFile } from '../../shared/docRef'
 import { quotePath, quotePlace, quotesOf } from '../../shared/messageQuotes'
+import { versionPosition } from '../../shared/answerVersions'
 import type { MessageNode, MessageQuote, Part, ToolCall, Thread } from '../../shared/types'
 import { Icon } from './icons/Icon'
 import { InlineText } from './inlineRender'
@@ -49,6 +50,12 @@ interface Props {
   voice: 'page' | 'margin'
   /** Last node of a settled thread, so this is the one a retry would replace. */
   tail?: boolean
+  /** Last question of the thread, with an answer after it: the one 编辑 opens. */
+  lastQuestion?: boolean
+  /** That answer has a fork, so its text may not be replaced; 编辑 refuses. */
+  editLocked?: boolean
+  /** This thread has a request in flight; changing versions has to wait for it. */
+  busy?: boolean
   /** Has a branch under it; whether there is one, not the list (ForkChips). */
   forked: boolean
 }
@@ -506,6 +513,81 @@ const UserText = memo(function UserText({ content }: { content: string }) {
   )
 })
 
+/**
+ * Editing the last question in place of its bubble. Enter sends, Shift+Enter
+ * keeps a line, Esc gives the old text back; an IME's confirming Enter is not a
+ * send. The box is as tall as what is in it, up to the CSS cap.
+ */
+function QuestionEditor({
+  initial,
+  pending,
+  onCancel,
+  onSend
+}: {
+  initial: string
+  /** A send is on its way through the gate; a second one would race it. */
+  pending: boolean
+  onCancel: () => void
+  onSend: (text: string) => void
+}) {
+  const [text, setText] = useState(initial)
+  const box = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const element = box.current
+    if (!element) return
+    element.style.height = 'auto'
+    element.style.height = `${element.scrollHeight}px`
+  }, [text])
+  useEffect(() => {
+    const element = box.current
+    if (!element) return
+    element.focus()
+    element.setSelectionRange(element.value.length, element.value.length)
+  }, [])
+  const empty = !text.trim()
+  const send = () => {
+    if (empty || pending) return
+    onSend(text)
+  }
+  return (
+    <div className="ask-edit">
+      <textarea
+        ref={box}
+        className="ask-edit-input"
+        value={text}
+        rows={1}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            onCancel()
+            return
+          }
+          if (event.key !== 'Enter' || event.shiftKey) return
+          // While an IME composes, Enter belongs to the candidate list.
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          event.preventDefault()
+          send()
+        }}
+      />
+      <div className="ask-edit-acts">
+        <button type="button" className="btn btn-quiet ask-edit-cancel" onClick={onCancel}>
+          取消
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary ask-edit-send"
+          onClick={send}
+          disabled={empty || pending}
+        >
+          发送
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** Everything that led to the answer, folded into one quiet row. */
 function ProcessFold({
   parts,
@@ -697,10 +779,16 @@ export const Message = memo(function Message({
   streaming,
   voice,
   tail,
+  lastQuestion,
+  editLocked,
+  busy,
   forked
 }: Props) {
   const fork = useChat((s) => s.fork)
   const retry = useChat((s) => s.retry)
+  const editQuestion = useChat((s) => s.editQuestion)
+  const switchVersion = useChat((s) => s.switchVersion)
+  const notify = useChat((s) => s.notify)
   const approveTool = useChat((s) => s.approveTool)
   const provider = useChat((s) =>
     node.providerId ? s.settings?.providers.find((item) => item.id === node.providerId) : undefined
@@ -753,6 +841,8 @@ export const Message = memo(function Message({
   const [copied, setCopied] = useState(false)
   const [openTools, setOpenTools] = useState<string[]>([])
   const [processOpen, setProcessOpen] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editPending, setEditPending] = useState(false)
   // A path in a tool row is the raw call's own: `args` is a line written for
   // the reader and cannot be split back into fields.
   const targets = useMemo(() => toolPaths(node), [node.wire, node.parts, node.tools])
@@ -760,6 +850,33 @@ export const Message = memo(function Message({
     void navigator.clipboard.writeText(partition.answerText)
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1400)
+  }
+  // 编辑 belongs to the thread's last question, and only while nothing runs.
+  const canEdit = !streaming && !busy && isUser && Boolean(lastQuestion)
+  // The version pager: hidden under a fork (its anchor points into the active
+  // text) and shown disabled while this thread generates.
+  const position = isUser ? null : versionPosition(node)
+  const canSwitch = Boolean(position) && forks.length === 0
+  const switchBlocked = Boolean(streaming || busy)
+  // A version switch replaces the words under the reader; a short crossfade
+  // says the page changed rather than the text being rewritten in place. The
+  // counter remounts the content so the CSS keyframes replay on every switch.
+  const shown = isUser ? node.content : String(node.activeVersion ?? 0)
+  const [previousShown, setPreviousShown] = useState(shown)
+  const [swaps, setSwaps] = useState(0)
+  if (shown !== previousShown) {
+    setPreviousShown(shown)
+    setSwaps(swaps + 1)
+  }
+  useEffect(() => {
+    if (!lastQuestion) setEditing(false)
+  }, [lastQuestion])
+  const sendEdit = (text: string) => {
+    setEditPending(true)
+    void editQuestion(threadId, text).then((ok) => {
+      setEditPending(false)
+      if (ok) setEditing(false)
+    })
   }
 
   // Select any passage of a reply to fork right there. The document listeners
@@ -773,7 +890,7 @@ export const Message = memo(function Message({
   return (
     <article
       ref={article}
-      className={`msg ${isUser ? 'msg-ask' : 'msg-reply'} voice-${voice}`}
+      className={`msg ${isUser ? 'msg-ask' : 'msg-reply'} voice-${voice}${editing ? ' msg-editing' : ''}`}
       // The extent of `data-link` highlighting: twins are only twins within one message.
       data-msg=""
       // The jump rail finds a round's question by this, never by content.
@@ -790,10 +907,21 @@ export const Message = memo(function Message({
           <>
             {quotes.length > 0 && <SentQuotes quotes={quotes} nodeId={node.id} />}
             {node.attachments?.length ? <SentAttachments refs={node.attachments} /> : null}
-            {node.content.trim() ? <UserText content={node.content} /> : null}
+            {editing ? (
+              <QuestionEditor
+                initial={node.content}
+                pending={editPending}
+                onCancel={() => setEditing(false)}
+                onSend={sendEdit}
+              />
+            ) : node.content.trim() ? (
+              <div key={swaps} className={swaps ? 'version-swap' : undefined}>
+                <UserText content={node.content} />
+              </div>
+            ) : null}
           </>
         ) : (
-          <>
+          <div key={swaps} className={swaps ? 'version-swap' : undefined}>
             {(folded.length > 0 || waiting) && (
               <ProcessFold
                 parts={folded}
@@ -837,7 +965,7 @@ export const Message = memo(function Message({
               />
             ))}
             {streaming && <span className="caret" aria-label="正在生成" />}
-          </>
+          </div>
         )}
         <ErrorBlock
           open={Boolean(node.error)}
@@ -851,8 +979,51 @@ export const Message = memo(function Message({
         {/* One row for every action on an answer; the fork is an action like
             copy and retry, so it shares their box and still appears when an
             empty answer leaves nothing to copy. */}
-        {(canCopy || canRetry || canFork || canKeep || stopped) && (
+        {(canCopy || canRetry || canFork || canKeep || stopped || canSwitch || canEdit) &&
+          !editing && (
           <div className="msg-acts">
+            {canEdit && (
+              <button
+                type="button"
+                className="msg-act"
+                onClick={() => {
+                  // A fork's anchor points into this answer's text, so the
+                  // question may not be replaced underneath it.
+                  if (editLocked) {
+                    notify('这条回答已有分支，不能修改问题', { kind: 'error' })
+                    return
+                  }
+                  setEditing(true)
+                }}
+                aria-label="编辑"
+                data-name="编辑"
+              >
+                <Icon name="edit" />
+              </button>
+            )}
+            {canSwitch && position && (
+              <div className="version-switch" role="group" aria-label="回答版本">
+                <button
+                  type="button"
+                  className="msg-act version-step"
+                  onClick={() => void switchVersion(threadId, node.id, position.index - 2)}
+                  disabled={switchBlocked || position.index <= 1}
+                  aria-label="上一版"
+                >
+                  <Icon name="chevron-left" size="sm" />
+                </button>
+                <span className="version-count">{`${position.index}/${position.total}`}</span>
+                <button
+                  type="button"
+                  className="msg-act version-step"
+                  onClick={() => void switchVersion(threadId, node.id, position.index)}
+                  disabled={switchBlocked || position.index >= position.total}
+                  aria-label="下一版"
+                >
+                  <Icon name="chevron-right" size="sm" />
+                </button>
+              </div>
+            )}
             {stopped && <span className="msg-stopped">已停止</span>}
             {canCopy && (
               <button

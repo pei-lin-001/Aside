@@ -37,7 +37,7 @@ src/renderer/src/  React 界面
   Composer.tsx  输入框、附件托盘、预设与思考选择、发送 / 停止
   attachmentView.tsx  附件托盘与查看层：缩略图、文件小条、整图查看
   StatsLine.tsx 输入框下面的统计行
-  Message.tsx   一条消息、工具行、复制 / 重试 / 开分支
+  Message.tsx   一条消息、工具行、复制 / 重试 / 开分支 / 编辑问题 / 版本翻页
   Margin.tsx    右栏：rightPane 决定显示主对话还是某条旁问；面包屑、文件行、分支树、拖拽宽度
   rightPane.ts  右栏显示哪一层（纯函数）
   JumpRail.tsx  右侧跳转栏

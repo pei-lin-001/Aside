@@ -156,6 +156,31 @@ export interface AnswerTiming {
   doneAt: number
 }
 
+/**
+ * One attempt at an answer, kept when a retry or an edited question replaces
+ * it. It holds every field the attempt owns, so restoring it is enough to put
+ * the old answer back.
+ */
+export interface AnswerVersion {
+  content: string
+  reasoning?: string
+  parts?: Part[]
+  wire?: ChatMessage[]
+  tools?: ToolCall[]
+  error?: string
+  usage?: Usage
+  processMs?: number
+  timing?: AnswerTiming
+  model?: string
+  providerId?: string
+  presetId?: string
+  /** This attempt was stopped by the reader or found interrupted on load. */
+  stopped?: true
+  createdAt: number
+  /** The question this attempt answered; see `pushVersion`. */
+  question?: string
+}
+
 export interface MessageNode {
   id: string
   role: 'user' | 'assistant'
@@ -216,6 +241,14 @@ export interface MessageNode {
    * a fact about the answer that survives a reload, unlike the run map.
    */
   stopped?: true
+  /**
+   * Every attempt this answer has had, oldest first; the node's own fields are
+   * the active one. A retry or an edited question appends here instead of
+   * throwing the previous attempt away.
+   */
+  versions?: AnswerVersion[]
+  /** Index into `versions` of the attempt shown above; absent means 0. */
+  activeVersion?: number
   createdAt: number
 }
 

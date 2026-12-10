@@ -1520,6 +1520,57 @@
   opacity: 1;
 }
 
+/* Editing the last question: the bubble becomes an input on the same paper, so
+   the words stay where they were; 取消 / 发送 sit under it. While it is open the
+   body takes the width a bubble may grow to, right-aligned: a short question
+   must not wrap just because the old bubble happened to be narrow. */
+.msg-ask.msg-editing .msg-body {
+  flex: 1 1 auto;
+}
+.msg-ask .ask-edit {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+}
+.ask-edit-input {
+  width: 100%;
+  max-height: 40vh;
+  margin: 0;
+  padding: 9px 14px;
+  border: none;
+  border-radius: var(--r-md);
+  background: var(--margin-raise);
+  color: var(--ink);
+  font-family: var(--read);
+  font-size: var(--fs-lg);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  resize: none;
+  transition: box-shadow var(--motion-instant) var(--ease-out);
+}
+/* The composer's focus treatment, not the global accent ring: the field itself
+   has no outline, and the surface lifts by the same shadow the composer box
+   takes on focus-within. */
+.ask-edit-input:focus {
+  outline: none;
+  box-shadow: var(--shadow-1), 0 20px 44px -22px color-mix(in srgb, var(--shade) 28%, transparent);
+}
+.ask-edit-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.ask-edit-acts .btn {
+  height: var(--ctl-sm);
+}
+.ask-edit-send:disabled {
+  opacity: 0.4;
+}
+
 /* A whole ReAct round of calls reads as one line, not twelve chips. */
 .tool-run {
   display: block;
@@ -1743,6 +1794,45 @@
 }
 .msg-act:active {
   background: var(--fill-active);
+}
+
+/* The version pager shares the action row's height, so the row does not grow
+   when it appears; the count is tabular so ‹ 9/10 › does not shift its
+   neighbours. */
+.version-switch {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--ctl-sm);
+  margin-right: 2px;
+}
+.version-count {
+  min-width: 3ch;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+}
+.version-step:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* A version switch replaces the words under the reader; the crossfade says the
+   page changed rather than the text being edited in place. Reduced motion keeps
+   only the fade (styles.css `calm`), which is the intended calm form. */
+.version-swap {
+  animation: version-in var(--motion-content) var(--ease-out);
+}
+@keyframes version-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* An error arriving in the column it belongs to, and a tool's error keeping its

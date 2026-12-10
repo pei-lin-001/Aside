@@ -203,6 +203,18 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
   // Only a thread long enough to have messages out of view is worth skipping:
   // a short one is rendered whole, exactly as it was before.
   const skips = thread.nodeIds.length >= SKIP_MIN_NODES
+  // The thread's last question, when its answer is the node right after it: the
+  // one turn 编辑 may replace.
+  let lastUser = -1
+  for (let at = thread.nodeIds.length - 1; at >= 0; at -= 1) {
+    if (session.nodes[thread.nodeIds[at]]?.role !== 'user') continue
+    lastUser = at
+    break
+  }
+  const lastQuestion =
+    lastUser >= 0 && session.nodes[thread.nodeIds[lastUser + 1]]?.role === 'assistant'
+      ? lastUser
+      : -1
 
   return (
     <div className={`thread thread-${voice}${skips ? ' thread-long' : ''}`} ref={attach}>
@@ -222,6 +234,11 @@ export function Thread({ threadId, voice }: { threadId: string; voice: 'page' | 
               streaming={run?.nodeId === id}
               voice={voice}
               tail={index === thread.nodeIds.length - 1 && !run}
+              lastQuestion={index === lastQuestion}
+              editLocked={
+                index === lastQuestion && forkedAt.has(thread.nodeIds[index + 1])
+              }
+              busy={Boolean(run)}
               forked={forkedAt.has(id)}
             />
           )
