@@ -41,7 +41,7 @@
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 自绘图标 | 在用 | `src/renderer/src/icons/icons.ts`（46 个）和 `Icon.tsx`：24 格，描边 1.6，圆头。三档尺寸 `--icon-sm/md/lg` = 16/18/22px |
+| 自绘图标 | 在用 | `src/renderer/src/icons/icons.ts`（48 个）和 `Icon.tsx`：24 格，描边 1.6，圆头。三档尺寸 `--icon-sm/md/lg` = 16/18/22px。对话行菜单新增 `more`（三点）与 `pin`（图钉） |
 | Lucide | 候选 | ISC。样张页 `experiments/style-tiles/icons/lucide/` |
 | Phosphor thin / light / regular | 候选 | MIT。`icons/phosphor-*/` |
 | Tabler outline | 候选 | MIT。`icons/tabler/` |
@@ -102,6 +102,7 @@
 | `InlineText`（`inlineRender.tsx`） | 标题和预览里的单行文字与公式 |
 | `Presence`、`presence()` | 退场；常驻面板的展开收起 |
 | `Row`、`PresenceList` | 列表行的入场与退场；容器留住退场中的行 |
+| 对话行菜单（`Rail.tsx` 的 `RowMenu`） | 左栏对话行的 `role="menu"`：分支树同款表面（`--paper-raise`、`--shadow-pop`、`pop`），portal 到 `body`，触发钮/右键定位，`↑↓` 行走 |
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
 | `PickChip` | 选区旁的操作浮层 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |

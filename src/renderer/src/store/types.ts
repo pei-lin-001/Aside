@@ -138,6 +138,10 @@ interface Store {
     quotes?: MessageQuote[]
   ): Promise<boolean>
   nameSession(id: string): Promise<void>
+  /** The reader's title, trimmed and capped; empty input changes nothing. */
+  renameSession(id: string, title: string): Promise<void>
+  /** Pins or unpins a row; `updatedAt` and list order by time stay put. */
+  setPinned(id: string, pinned: boolean): Promise<void>
   retry(threadId: string): Promise<void>
   /** Stops one thread's run (or every run of the open conversation). */
   stop(threadId?: string): void
@@ -261,7 +265,7 @@ export type BootSlice = Pick<Store, 'boot'>
 
 export type SessionsSlice = Pick<
   Store,
-  'newSession' | 'openSession' | 'removeSession' | 'nameSession'
+  'newSession' | 'openSession' | 'removeSession' | 'nameSession' | 'renameSession' | 'setPinned'
 >
 
 export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool' | 'abortAll'>

@@ -892,6 +892,101 @@
   color: var(--danger);
 }
 
+/* The same slot and reveal as the old delete button, but the row's menu is not
+   destructive, so its glyph answers in ink rather than danger red. */
+.rail-more:hover {
+  color: var(--ink);
+}
+
+/* The title in place: the wrapper is the line the input replaces, so the text
+   of both starts at the same left edge and sits on the same baseline. */
+.rail-title-wrap {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+}
+/* The line itself must be the constrained box, or a nowrap span would paint
+   under the 更多 button instead of ending in an ellipsis. */
+.rail-title-wrap .rail-title {
+  display: block;
+  width: 100%;
+}
+.rail-title-input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  outline: none;
+  /* No selection wash on the row while the reader edits the name. */
+  box-shadow: none;
+}
+.rail-item.is-active .rail-title-input {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.rail-pin {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+}
+
+/* --- conversation row menu -------------------------------------------------
+   The branch tree's menu surface: same paper, rule, shadow and `pop`, anchored
+   to the 更多 button or the pointer. Fixed, because the rail list scrolls.
+--------------------------------------------------------------------------- */
+
+.rail-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  animation: pop var(--motion-pop-in) var(--ease-spring-pop);
+  -webkit-app-region: no-drag;
+}
+
+.rail-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--ctl-sm);
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-align: left;
+  color: var(--ink-2);
+}
+.rail-menu-item:hover,
+.rail-menu-item:focus-visible {
+  background: var(--fill-hover);
+  color: var(--ink);
+  outline: none;
+}
+.rail-menu-item.is-danger {
+  color: var(--danger);
+}
+.rail-menu-item.is-danger:hover,
+.rail-menu-item.is-danger:focus-visible {
+  background: var(--danger-wash);
+}
+
+.rail-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--rule-2);
+}
+
 .rail-foot {
   padding: 8px;
 }

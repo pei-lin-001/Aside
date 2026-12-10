@@ -12,8 +12,8 @@
 
 | 路径 | 内容 | 写法 |
 |---|---|---|
-| `sessions/<id>.json` | 一场对话：`nodes`（消息按 id 索引）+ `threads`（线程树）+ 标题、时间、`projectId`、`named`、`usage` | 每场一个文件，缩进 2 |
-| `sessions/index.json` | 派生索引：每场对话的 id、标题、更新时间、项目、用量、附件 id、文件大小与 mtime | 派生数据，删了会重建 |
+| `sessions/<id>.json` | 一场对话：`nodes`（消息按 id 索引）+ `threads`（线程树）+ 标题、时间、`projectId`、`named`、`renamed`、`pinnedAt`、`usage` | 每场一个文件，缩进 2 |
+| `sessions/index.json` | 派生索引：每场对话的 id、标题、更新时间、置顶、项目、用量、附件 id、文件大小与 mtime | 派生数据，删了会重建 |
 | `notes/<id>.json` | 一条笔记：`id`、`title`、`text`、`sessionId?`、`createdAt`、`updatedAt` | 每条一个文件 |
 | `settings.json` | 供应商、预设、默认预设、当前对话、`preferences` | 一份，`schema: 4` |
 | `projects.json` | 打开过的文件夹：`{id,name,root,createdAt}`，`root` 是 `realpath` 之后的绝对路径 | 一份 |
@@ -37,7 +37,7 @@
 - **读时映射**：`normalizeSession()`（`src/shared/sessionSchema.ts`）在交给界面之前逐字段校验：锚点认不出的 `locator.kind` 原样保留（新版本写的，旧版本当 `lost`），`doc` 缺失回落到会话自己的 `doc`，两者都没有就丢掉锚点而不是猜；`excerpt`、`capture` 坏了单独丢，线程其余部分照常；节点一个字段都不重建（`parts` / `processMs` / `timing` / `wire` / `usage` 原样带过）。
 - **写时镜像**：`storedSession()` 写 `schema`、每个线程的 `anchor`，再派生一份 `forkFromNodeId` 镜像给旧版本看。镜像只在写时生成、读时忽略，所以两者不可能不一致。
 - **设置的版本独立**：`settings.json` 的 `SCHEMA = 4` 和会话的 `schema` 是两套数，各走各的。
-- **索引有自己的版本**：`INDEX_VERSION = 2`，版本不对就整本重建。索引与文件之间靠 mtime/size 比较，所以「会话写了、索引没写」崩掉是安全的。
+- **索引有自己的版本**：`INDEX_VERSION = 3`，版本不对就整本重建。索引与文件之间靠 mtime/size 比较，所以「会话写了、索引没写」崩掉是安全的；给条目加字段（如 `pinnedAt`）也要升一次号，旧行才会长出新字段。
 
 ### 一次性迁移
 

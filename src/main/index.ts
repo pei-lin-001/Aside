@@ -64,6 +64,7 @@ import {
   migrateNotes,
   mineruKey,
   mineruKeyStatus,
+  renameSession,
   saveNote,
   saveSession,
   saveSettings,
@@ -71,6 +72,7 @@ import {
   sessionStorage,
   setKey,
   setMineruKey,
+  setPinned,
   updateProjects,
   usageHistory
 } from './store'
@@ -698,6 +700,8 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('session:list', () => listSessions())
   ipcMain.handle('session:load', (_e, id: string) => loadSession(id))
+  ipcMain.handle('session:rename', (_e, id: string, title: string) => renameSession(id, title))
+  ipcMain.handle('session:pin', (_e, id: string, pinned: boolean) => setPinned(id, pinned === true))
   ipcMain.handle('session:save', async (_e, session: Session) => {
     await saveSession(session)
     settleAttachments(session)

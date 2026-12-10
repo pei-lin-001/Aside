@@ -33,6 +33,7 @@ import { deleteJSONFile, readJSONFile, writeJSONFile } from './atomicJson'
 import { finishNotesSweep, readNotesSweepDone } from './migrationMarker'
 import { SessionIndexer, entryUsage, sessionMeta } from './sessionIndex'
 import { normalizeSession, storedSession } from '../shared/sessionSchema'
+import { orderSessionRows, pinSession, readerRename } from '../shared/sessionRows'
 import {
   isBoundSecret,
   openSecretRecord,
@@ -244,9 +245,8 @@ export function updateProjects(
  */
 export async function listSessions(): Promise<SessionMeta[]> {
   const { entries } = await sessionIndex().load()
-  return [...entries.values()]
-    .map(sessionMeta)
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+  // One order for every place the rail lists rows: pinned first, then newest.
+  return orderSessionRows([...entries.values()].map(sessionMeta))
 }
 
 /**
@@ -311,15 +311,73 @@ export async function loadSession(id: string): Promise<Session | null> {
 
 export async function saveSession(session: Session): Promise<void> {
   if (!session || !session.nodes || !session.threads) throw new Error('会话格式无效')
+  const kept = keepReaderTitle(session)
   // `storedSession()` throws on a doc that is not a DocRef: a silent drop would
   // leave a document session looking like a plain conversation.
-  await writeJSONFile(sessionPath(session.id), storedSession(session))
+  await writeJSONFile(sessionPath(kept.id), storedSession(kept))
   // The entry is built from the session already in hand, so a save costs one
   // stat, not a re-parse of the file it just wrote.
-  await sessionIndex().saved(session)
+  await sessionIndex().saved(kept)
+}
+
+/**
+ * Titles the reader set by hand, for this run. A save that started before the
+ * rename (a conversation still loading, a stream snapshot) carries no
+ * `renamed` marker; without this it would write the old title back after the
+ * rename landed. The map is enough across a run because a fresh renderer reads
+ * `renamed` off the file before it can save.
+ */
+const readerTitles = new Map<string, string>()
+
+function keepReaderTitle(session: Session): Session {
+  if (session.renamed === true) {
+    readerTitles.set(session.id, session.title)
+    return session
+  }
+  const title = readerTitles.get(session.id)
+  if (title === undefined) return session
+  return { ...session, title, named: true, renamed: true }
+}
+
+/**
+ * Read-modify-write on one session file, serialised per id. The session file
+ * and its index entry are written the same way `saveSession()` does, so a
+ * rename or pin is atomic in disk terms: the index cannot be left describing
+ * the old title or the old pin state.
+ */
+const sessionUpdates = new Map<string, Promise<void>>()
+
+function updateSession(id: string, change: (session: Session) => Session | null): Promise<void> {
+  const previous = sessionUpdates.get(id) ?? Promise.resolve()
+  const operation = previous.catch(() => undefined).then(async () => {
+    const session = await loadSession(id)
+    if (!session) return
+    const next = change(session)
+    if (!next || next === session) return
+    if (next.renamed === true) readerTitles.set(next.id, next.title)
+    await writeJSONFile(sessionPath(id), storedSession(next))
+    await sessionIndex().saved(next)
+  })
+  sessionUpdates.set(id, operation)
+  const cleanup = () => {
+    if (sessionUpdates.get(id) === operation) sessionUpdates.delete(id)
+  }
+  void operation.then(cleanup, cleanup)
+  return operation
+}
+
+/** The reader's title. Empty input leaves the file untouched, `updatedAt` too. */
+export function renameSession(id: string, title: string): Promise<void> {
+  return updateSession(id, (session) => readerRename(session, title))
+}
+
+/** Pinning is a marker, not an edit: the conversation keeps its place in time. */
+export function setPinned(id: string, pinned: boolean): Promise<void> {
+  return updateSession(id, (session) => pinSession(session, pinned === true))
 }
 
 export async function deleteSession(id: string): Promise<void> {
+  readerTitles.delete(id)
   await deleteJSONFile(sessionPath(id))
   await sessionIndex().deleted(id)
 }
@@ -327,7 +385,10 @@ export async function deleteSession(id: string): Promise<void> {
 /** A bulk delete updates the index once, not once per file. */
 export async function deleteSessions(ids: string[]): Promise<void> {
   if (!ids.length) return
-  for (const id of ids) await deleteJSONFile(sessionPath(id))
+  for (const id of ids) {
+    readerTitles.delete(id)
+    await deleteJSONFile(sessionPath(id))
+  }
   await sessionIndex().deletedMany(ids)
 }
 
