@@ -125,6 +125,11 @@ const api: Api = {
   openLink: (url: string) => ipcRenderer.send('link:open', url),
   revealData: () => ipcRenderer.invoke('data:reveal'),
   exportSessions: () => ipcRenderer.invoke('data:export'),
+  importSessions: () => ipcRenderer.invoke('data:import'),
+  exportSessionMarkdown: (id: string) => ipcRenderer.invoke('session:markdown', id),
+  openLogs: () => ipcRenderer.invoke('data:open-logs'),
+  logError: (entry: { source: string; message: string; stack?: string }) =>
+    ipcRenderer.send('log:error', entry),
   clearCapabilityCache: () => ipcRenderer.invoke('cache:clear'),
   clearSessions: () => ipcRenderer.invoke('session:clear'),
   pickAttachments: () => ipcRenderer.invoke('attachment:pick'),
@@ -140,7 +145,10 @@ const api: Api = {
     ipcRenderer.on('chat:event', handler)
     return () => ipcRenderer.off('chat:event', handler)
   },
-  papers
+  papers,
+  // Only the e2e build gets this flag: the renderer then installs a hook that
+  // raises a real uncaught error, and the scenario checks it reached the log.
+  ...(process.env.ASIDE_E2E === '1' ? { e2e: true } : {})
 }
 
 contextBridge.exposeInMainWorld('api', api)

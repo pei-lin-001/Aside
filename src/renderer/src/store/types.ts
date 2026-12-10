@@ -132,6 +132,8 @@ interface Store {
   /** Resolves false when the file could not be opened; `quiet` skips the notice. */
   openSession(id: string, options?: { quiet?: boolean }): Promise<boolean>
   removeSession(id: string): Promise<void>
+  /** Re-reads the rail's conversations and projects from disk (a restore added some). */
+  refreshLibrary(): Promise<void>
   /** Resolves false when nothing was sent, so the composer keeps the draft. */
   send(
     threadId: string,
@@ -274,7 +276,7 @@ export type BootSlice = Pick<Store, 'boot'>
 
 export type SessionsSlice = Pick<
   Store,
-  'newSession' | 'openSession' | 'removeSession' | 'nameSession' | 'renameSession' | 'setPinned' | 'moveSession'
+  'newSession' | 'openSession' | 'removeSession' | 'refreshLibrary' | 'nameSession' | 'renameSession' | 'setPinned' | 'moveSession'
 >
 
 export type StreamSlice = Pick<Store, 'send' | 'retry' | 'stop' | 'approveTool' | 'abortAll'>

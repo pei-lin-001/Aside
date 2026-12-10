@@ -368,5 +368,17 @@ export const sessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
     } catch (error) {
       reportError(error, { what: '删除对话' })
     }
+  },
+
+  async refreshLibrary() {
+    try {
+      const [sessions, projects] = await Promise.all([
+        window.api.listSessions(),
+        window.api.listProjects()
+      ])
+      set({ sessions, projects })
+    } catch (error) {
+      reportError(error, { what: '读取对话列表' })
+    }
   }
 })

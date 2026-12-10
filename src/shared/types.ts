@@ -854,6 +854,16 @@ export interface Api {
   /** Opens the data folder in Finder; returns the path it opened. */
   revealData(): Promise<string>
   exportSessions(): Promise<ExportResult>
+  /** Reads a backup and merges new ids into the library; never overwrites. */
+  importSessions(): Promise<ImportResult>
+  /** One conversation as Markdown in a file the reader names. */
+  exportSessionMarkdown(id: string): Promise<ExportResult>
+  /** Opens the folder the crash log lives in; returns its path. */
+  openLogs(): Promise<string>
+  /** Errors only; forwarded into the local crash log. */
+  logError(entry: CrashLogEntry): void
+  /** Present only in the e2e build; the renderer installs its crash hook. */
+  e2e?: boolean
   clearCapabilityCache(): Promise<void>
   /** Deletes every conversation on disk. The reader confirms first. */
   clearSessions(): Promise<void>
@@ -888,4 +898,17 @@ export interface ExportResult {
   canceled?: boolean
   path?: string
   count?: number
+}
+
+export interface ImportResult {
+  canceled?: boolean
+  /** Conversations added; existing ids are counted in `skipped`, never replaced. */
+  imported?: number
+  skipped?: number
+}
+
+export interface CrashLogEntry {
+  source: string
+  message: string
+  stack?: string
 }
