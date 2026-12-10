@@ -146,7 +146,7 @@
 | 测试永远不用真实 userData | 现状 |
 | 数据只来自 fixtures、临时目录和 `127.0.0.1` 假服务 | 现状 |
 | 真实模型调用只在明确同意时做，且用合成内容，不贴真实论文或笔记 | 现状 |
-| 不跑 `scripts/seed.mjs`，不读写 `~/Library/Application Support/study-chat` | 现状 |
+| 不读写安装版的 `~/Library/Application Support/study-chat`：未打包的运行自动用 `study-chat-dev`，`scripts/seed.mjs` 也只写那里 | 现状 |
 | 截图、日志、失败证据只落在临时目录，进不了仓库 | 现状（`/tmp/aside-e2e/`） |
 | 平台化后：迁移与性能演练只用副本，副本用完即删；演练脚本拒绝指向真实数据目录 | 平台化后 |
 

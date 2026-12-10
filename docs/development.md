@@ -44,7 +44,7 @@ pnpm -s typecheck                  # 类型检查
 - **界面纯逻辑**：两个面板都走 `Conversation`、滚动类名唯一、空状态两个面板都有、跳转栏轮次、统计行的速度与用量、用量页的聚合与图表刻度、阅读项的范围钳制、供应商目录的分组与搜索、key 状态、笔记的可见范围 / 引文 / 布局、流式事件归属。
 - **存储**：JSON 缺失 fallback、损坏文件报错、`0600` 写入、同路径并发写的顺序与临时文件清理。
 
-`scripts/seed.mjs` 会写真实数据目录，不要运行。`scripts/figure-fixtures.mjs` 只在开发时构造内存里的示例会话，用来检查图示外观，不落盘。改完供应商目录（`src/shared/providerCatalogData.ts`）要运行 `node scripts/gen-catalog-index.mjs`，重新生成渲染层首屏用的两份投影（`providerCatalogIndexData.ts`、`providerCatalogModelData.ts`）；忘了跑，`tests/providerCatalogIndex.test.mjs` 会失败。
+`scripts/seed.mjs` 写开发数据目录 `study-chat-dev`，不碰安装版的数据。`scripts/figure-fixtures.mjs` 只在开发时构造内存里的示例会话，用来检查图示外观，不落盘。改完供应商目录（`src/shared/providerCatalogData.ts`）要运行 `node scripts/gen-catalog-index.mjs`，重新生成渲染层首屏用的两份投影（`providerCatalogIndexData.ts`、`providerCatalogModelData.ts`）；忘了跑，`tests/providerCatalogIndex.test.mjs` 会失败。
 
 ## 数据在哪
 
@@ -53,6 +53,8 @@ pnpm -s typecheck                  # 类型检查
 - macOS：`~/Library/Application Support/study-chat/`
 - Windows：`%APPDATA%\study-chat\`
 - Linux：`~/.config/study-chat/`
+
+这是安装版的目录。未打包的运行（`pnpm dev`、`pnpm start`）用同级的 `study-chat-dev/`，开发数据不会混进正在使用的数据；e2e 用 `ASIDE_USER_DATA` 指到 `/tmp/aside-e2e/` 下。
 
 | 路径 | 内容 |
 |---|---|

@@ -94,7 +94,13 @@ app.setName('study-chat')
  */
 function applyUserDataOverride(): void {
   const raw = process.env.ASIDE_USER_DATA
-  if (!raw) return
+  if (!raw) {
+    // An unpackaged run (`pnpm dev`, `pnpm start`, a probe) is development. The reader
+    // keeps using the installed app at the same time, so development data gets its own
+    // folder and can never mix with theirs.
+    if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'study-chat-dev'))
+    return
+  }
   if (!isAbsolute(raw)) throw new Error(`ASIDE_USER_DATA 必须是绝对路径：${raw}`)
   const real = realpathSync.native(raw)
   const realAppData = realpathSync.native(app.getPath('appData'))
