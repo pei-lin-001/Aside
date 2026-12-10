@@ -89,6 +89,10 @@ export const browseSlice: SliceCreator<BrowseSlice> = (set, get) => ({
     else get().openSearch()
   },
 
+  setRailWidth(width) {
+    set({ railWidth: width })
+  },
+
   setRailOpen(open) {
     set({ railOpen: open, ...(open ? {} : { browser: null }) })
     try {

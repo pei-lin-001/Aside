@@ -23,6 +23,7 @@ import {
   threadLabel,
   threadOutline
 } from './session'
+import { MIN_PAGE } from './railWidth'
 import { useChat } from './store'
 
 const MIN = 330
@@ -35,9 +36,6 @@ const MAX = 800
  */
 const FILE_RESERVE = 700
 const PAGE_RESERVE = 480
-/** The centre column's readable floor: below this the rail folds itself away. */
-const MIN_PAGE = 520
-
 /** Stable empties, so a closed margin never hands React a new array. */
 const NO_THREADS: Thread[] = []
 const NO_LABELS: string[] = []
@@ -96,6 +94,7 @@ export function Margin() {
   // it. A reader's own toggle always wins and is never undone (interaction.md
   // §四.2: what the screen shows does not decide for the reader).
   const railOpen = useChat((s) => s.railOpen)
+  const railWidth = useChat((s) => s.railWidth)
   const autoFolded = useRef(false)
   const paneOpen = pane !== null
   const asideId = pane?.layer === 'aside' ? pane.threadId : null
@@ -204,10 +203,6 @@ export function Margin() {
       return
     }
     if (!state.railOpen) return
-    const railWidth =
-      Number.parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue('--rail-w')
-      ) || 220
     const decide = () => {
       if (window.innerWidth - railWidth - width >= MIN_PAGE) return
       autoFolded.current = true
@@ -216,7 +211,7 @@ export function Margin() {
     decide()
     window.addEventListener('resize', decide)
     return () => window.removeEventListener('resize', decide)
-  }, [paneOpen, width, railOpen])
+  }, [paneOpen, width, railOpen, railWidth])
 
   useEffect(() => {
     setOpenInherited(false)

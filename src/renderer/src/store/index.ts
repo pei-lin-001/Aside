@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { bootSlice } from './boot'
 import { browseSlice, initialRailOpen } from './browse'
+import { clampRailWidth, readRailWidth } from '../railWidth'
 import { fileSlice } from './file'
 import { modelsSlice } from './models'
 import { bindNoticeSink, noticeSlice } from './notice'
@@ -28,6 +29,10 @@ const initialState = {
   quickOpen: false,
   searchOpen: false,
   railOpen: initialRailOpen(),
+  railWidth: clampRailWidth(
+    readRailWidth(globalThis.localStorage),
+    typeof window === 'undefined' ? 1440 : window.innerWidth
+  ),
   convoOpen: false,
   runs: {},
   liveSessions: {},

@@ -103,6 +103,8 @@ interface Store {
   searchOpen: boolean
   /** The rail is unfolded; the reader's choice, kept in localStorage. */
   railOpen: boolean
+  /** The rail's width in px; 200–400, and never so wide the page goes under MIN_PAGE. */
+  railWidth: number
   /** With a file open and nothing focused: the right column shows the conversation. */
   convoOpen: boolean
   /**
@@ -248,6 +250,8 @@ interface Store {
   toggleSearch(source?: 'key' | 'menu'): void
   /** Folds or unfolds the rail, and closes the popover when folding. */
   setRailOpen(open: boolean): void
+  /** Sets the rail's width; the caller has already clamped it to the window. */
+  setRailWidth(width: number): void
   /** Opens an aside on a passage of `doc` under the thread the right column shows. */
   forkDoc(doc: DocRef, locator: DocLocator, quote?: string, extras?: ForkExtras): void
   /**
@@ -359,6 +363,7 @@ export type BrowseSlice = Pick<
   | 'closeSearch'
   | 'toggleSearch'
   | 'setRailOpen'
+  | 'setRailWidth'
 >
 
 export type SettingsSlice = Pick<

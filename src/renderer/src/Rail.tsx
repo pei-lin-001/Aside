@@ -19,13 +19,20 @@ import { InlineText } from './inlineRender'
 import { inlinePlain } from './inlineText'
 import { askConfirm } from './Confirm'
 import { useDismiss } from './dismiss'
-import { MOTION } from './motion'
+import { MOTION, prefersReducedMotion } from './motion'
 import { Spinner } from './Spinner'
 import { generatingSessionIds } from './streamRuns'
 import { useChat } from './store'
 import { publishRailOrder } from './railOrder'
 import { PresenceList } from './PresenceList'
 import { useHeld } from './pop'
+import {
+  RAIL_DEFAULT,
+  RAIL_MIN,
+  RAIL_WIDTH_KEY,
+  clampRailWidth,
+  collapsesRail
+} from './railWidth'
 import { Row } from './Row'
 
 /** Whether the loose conversations are folded; a reader choice, so it survives restarts. */
@@ -413,6 +420,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const openBrowser = useChat((s) => s.openBrowser)
   const closeBrowser = useChat((s) => s.closeBrowser)
   const newSession = useChat((s) => s.newSession)
+  const setRailWidth = useChat((s) => s.setRailWidth)
   const openSearch = useChat((s) => s.openSearch)
   const removeSession = useChat((s) => s.removeSession)
   const renameSession = useChat((s) => s.renameSession)
@@ -437,12 +445,83 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const editRef = useRef<HTMLInputElement>(null)
   // Escape unmounts the field, which may also blur it: the blur must not commit.
   const cancelled = useRef(false)
+  // The rail's edge drag: the width follows the pointer, but only the release
+  // writes it down, and a release left of the collapse line folds instead.
+  const draggingRail = useRef(false)
+  const widthBeforeDrag = useRef(0)
+  const [restoringWidth, setRestoringWidth] = useState(false)
   const mac = window.api.platform === 'darwin'
   const [foldedProjects, setFoldedProjects] = useState<string[]>([])
   const [chatsOpen, setChatsOpen] = useState(() => localStorage.getItem(CHATS_KEY) !== 'closed')
   const [projectsOpen, setProjectsOpen] = useState(
     () => localStorage.getItem(PROJECTS_KEY) !== 'closed'
   )
+
+  /** The width the right column currently takes; 0 when it is closed. */
+  const rightPaneWidth = () =>
+    document.querySelector('.margin')?.getBoundingClientRect().width ?? 0
+
+  const finishRailDrag = (pointerX?: number) => {
+    if (!draggingRail.current) return
+    draggingRail.current = false
+    document.body.classList.remove('rail-dragging')
+    // Releasing past the edge is a fold, not a 199px rail. The width goes back
+    // to what the reader had before the drag, so unfolding restores it.
+    if (pointerX !== undefined && collapsesRail(pointerX)) {
+      setRailWidth(widthBeforeDrag.current)
+      useChat.getState().setRailOpen(false)
+    }
+    try {
+      localStorage.setItem(RAIL_WIDTH_KEY, String(useChat.getState().railWidth))
+    } catch {
+      // The drag still works; only the memory is lost.
+    }
+  }
+
+  // A window that loses focus mid-drag must not leave the body in drag state.
+  useEffect(() => {
+    const stop = () => finishRailDrag()
+    window.addEventListener('blur', stop)
+    return () => window.removeEventListener('blur', stop)
+    // finishRailDrag only reads refs and the store, both stable for this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // The window can take room away after the width was chosen: re-clamp to the
+  // same rule the drag uses, so a stored 400 cannot squeeze a smaller window.
+  useEffect(() => {
+    const fit = () =>
+      setRailWidth(
+        clampRailWidth(useChat.getState().railWidth, window.innerWidth, rightPaneWidth())
+      )
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [setRailWidth])
+
+  // The restore transition is temporary: after it has run (or failed to, when
+  // the width was already the default), the class comes off.
+  useEffect(() => {
+    if (!restoringWidth) return
+    const timer = window.setTimeout(() => setRestoringWidth(false), MOTION.layout * 1000 + 200)
+    return () => window.clearTimeout(timer)
+  }, [restoringWidth])
+
+  const restoreRailWidth = () => {
+    if (prefersReducedMotion()) {
+      setRailWidth(RAIL_DEFAULT)
+    } else {
+      // The class has to be in the previous style first, or the browser sees a
+      // property change and a new transition list in the same frame and skips
+      // the transition. One frame later is invisible to the reader.
+      setRestoringWidth(true)
+      window.requestAnimationFrame(() => setRailWidth(RAIL_DEFAULT))
+    }
+    try {
+      localStorage.setItem(RAIL_WIDTH_KEY, String(RAIL_DEFAULT))
+    } catch {
+      // As above: the width is already home until this window closes.
+    }
+  }
 
   // ⌥⌘↑/↓ move through exactly the rows this render draws. Publishing the
   // flattened order keeps the fold state in one place instead of making the
@@ -724,7 +803,10 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   }
 
   return (
-    <aside className={`rail ${mac ? 'rail-mac' : ''}`} inert={folded}>
+    <aside
+      className={`rail ${mac ? 'rail-mac' : ''}${restoringWidth ? ' is-restoring-width' : ''}`}
+      inert={folded}
+    >
       <div className="rail-head">
         <span className="rail-mark">旁问</span>
         <div className="rail-acts">
@@ -950,6 +1032,35 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           设置
         </button>
       </div>
+      <div
+        className="rail-grip"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整左栏宽度"
+        onPointerDown={(event) => {
+          if (event.button !== 0) return
+          draggingRail.current = true
+          widthBeforeDrag.current = useChat.getState().railWidth
+          document.body.classList.add('rail-dragging')
+          event.currentTarget.setPointerCapture(event.pointerId)
+        }}
+        onPointerMove={(event) => {
+          if (!draggingRail.current) return
+          // Past the edge the rail stays at its minimum; only the release
+          // decides whether this was a fold.
+          const width = collapsesRail(event.clientX)
+            ? RAIL_MIN
+            : clampRailWidth(event.clientX, window.innerWidth, rightPaneWidth())
+          setRailWidth(width)
+        }}
+        onPointerUp={(event) => {
+          finishRailDrag(event.clientX)
+          if (event.currentTarget.hasPointerCapture(event.pointerId))
+            event.currentTarget.releasePointerCapture(event.pointerId)
+        }}
+        onPointerCancel={() => finishRailDrag()}
+        onDoubleClick={restoreRailWidth}
+      />
     </aside>
   )
 }

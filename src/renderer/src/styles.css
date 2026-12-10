@@ -446,6 +446,7 @@
 [data-platform='darwin'] .rail-mac .rail-head,
 [data-platform='darwin'] .rail-mac .rail-list,
 [data-platform='darwin'] .rail-mac .rail-foot,
+[data-platform='darwin'] .rail-grip,
 [data-platform='darwin'] .page-head button,
 [data-platform='darwin'] .margin-head button {
   -webkit-app-region: no-drag;
@@ -629,6 +630,7 @@
 /* --- rail ----------------------------------------------------------------- */
 
 .rail {
+  position: relative;
   flex: 0 0 var(--rail-w);
   display: flex;
   flex-direction: column;
@@ -642,6 +644,13 @@
   transition: margin-left var(--motion-panel-in) var(--ease-spring-panel),
     opacity var(--motion-content) var(--ease-out),
     visibility 0s linear 0s;
+}
+
+/* Double-clicking the rail grip returns it to 220: the width itself gets the
+   one transition the rail normally does not have. The class is temporary, so
+   ordinary drags still follow the pointer with no easing. */
+.rail.is-restoring-width {
+  transition: flex-basis var(--motion-layout) var(--ease-spring-layout);
 }
 
 .rail-folded .rail {
@@ -4450,18 +4459,30 @@ button.branch-doc:hover {
    is only the boundary itself: a 2px line that takes the accent while hovered
    or held. A filled 9px band read as a seam down the middle of one page, which
    is what a resize handle must never look like. */
-.margin-grip {
+/* The two column edges are the same handle: an 11px hot zone centred on the
+   seam, showing only a 2px accent line while hovered or held. The margin's
+   grip sits on its left edge, the rail's on its right; everything else is one
+   rule so the pair cannot drift apart. */
+.margin-grip,
+.rail-grip {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -5px;
   width: 11px;
   cursor: col-resize;
   z-index: 3;
   touch-action: none;
   background: none;
 }
-.margin-grip::after {
+.margin-grip {
+  left: -5px;
+}
+/* 5px into the rail (its 1px seam included), 5px into the page. */
+.rail-grip {
+  right: -6px;
+}
+.margin-grip::after,
+.rail-grip::after {
   content: '';
   position: absolute;
   top: 0;
@@ -4474,11 +4495,23 @@ button.branch-doc:hover {
 }
 .margin-grip:hover::after,
 .margin-grip:active::after,
-.margin-grip:focus-visible::after {
+.margin-grip:focus-visible::after,
+.rail-grip:hover::after,
+.rail-grip:active::after,
+.rail-grip:focus-visible::after {
   background: var(--accent);
 }
-.margin-grip:focus-visible {
+.margin-grip:focus-visible,
+.rail-grip:focus-visible {
   outline: none;
+}
+
+/* While the rail's edge is held: the pointer is a resize handle everywhere,
+   and a drag that crosses the page cannot select the prose it passes over. */
+body.rail-dragging,
+body.rail-dragging * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 .margin-head {

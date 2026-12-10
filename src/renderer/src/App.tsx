@@ -37,6 +37,7 @@ export function App() {
   const projectId = useChat((s) => (s.session ? sessionProjectId(s.session) : undefined))
   const openProjectPath = useChat((s) => s.openProjectPath)
   const rail = useChat((s) => s.railOpen)
+  const railWidth = useChat((s) => s.railWidth)
   const setRailOpen = useChat((s) => s.setRailOpen)
   const paths = useMemo(
     () =>
@@ -46,6 +47,12 @@ export function App() {
 
   // The rail folds away; the choice survives a restart.
   const toggleRail = () => setRailOpen(!rail)
+
+  // One source for the rail's width: the store writes the CSS variable every
+  // other rule already reads (rail, folded margin, file popover).
+  useEffect(() => {
+    document.documentElement.style.setProperty('--rail-w', `${railWidth}px`)
+  }, [railWidth])
 
   useEffect(() => {
     void boot()
