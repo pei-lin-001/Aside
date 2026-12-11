@@ -116,6 +116,30 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - 原文件：`packages/core/src/docx/paragraphParser.test.ts`；`packages/core/src/layout-engine/` 下的 `paginator.test.ts`、`__tests__/force-page-break-empty.test.ts`、`integration/section-breaks.test.ts`、`integration/table-row-break.test.ts`；`packages/core/src/layout-bridge/__tests__/footnoteLayout.test.ts`
 - 翻译到：`tests/writing/refDocxImport.test.mjs`、`tests/writing/refPagination.test.mjs`
 
+### 5. ProseMirror/prosemirror-tables
+
+- 仓库：https://github.com/ProseMirror/prosemirror-tables
+- 许可证：MIT
+- 版权行：`Copyright (C) 2015-2016 by Marijn Haverbeke <marijnh@gmail.com> and others`
+- 原文件：`test/commands.test.ts`、`test/input.test.ts`、`test/copypaste.test.ts`、`test/cellselection.test.ts`
+- 翻译到：`tests/writing/refTables.test.mjs`
+
+### 6. ueberdosis/tiptap
+
+- 仓库：https://github.com/ueberdosis/tiptap
+- 许可证：MIT
+- 版权行：`Copyright (c) 2025, Tiptap GmbH`
+- 原文件：`packages/extension-table/tests/integration/deleteSelection.test.ts`、`tableClipboard.test.ts`、`tableCellEmptyContent.test.ts`；`packages/extension-list/tests/integration/listKeymapTab.test.ts`、`listKeymapIsolatingDelete.test.ts`、`listKeymapPartialJoin.test.ts`、`listKeymapSelectionDelete.test.ts`
+- 翻译到：`tests/writing/refTables.test.mjs`、`tests/writing/refLists.test.mjs`
+
+### 7. ProseMirror/prosemirror-schema-list
+
+- 仓库：https://github.com/ProseMirror/prosemirror-schema-list
+- 许可证：MIT
+- 版权行：`Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others`
+- 原文件：`test/test-commands.ts`
+- 翻译到：`tests/writing/refLists.test.mjs`
+
 ---
 
 ## 一次性汇总的署名段落（可直接粘贴）

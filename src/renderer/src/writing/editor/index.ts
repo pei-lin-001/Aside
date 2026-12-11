@@ -23,7 +23,7 @@
  *   `destroy()` is lost, so the shell should take the last `onChange` (or call
  *   `getManuscript()`) before tearing the editor down.
  */
-import { EditorState, TextSelection, type Selection, type Transaction } from 'prosemirror-state'
+import { EditorState, NodeSelection, TextSelection, type Selection, type Transaction } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
@@ -622,18 +622,27 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
 
   function reveal(id: string): void {
     let found = -1
+    // Any mark of this decision, on text or on a block: a struck figure keeps
+    // its suggestion on the node, and a card that did nothing when pressed
+    // would be a dead control in the review list.
     view.state.doc.descendants((node, pos) => {
       if (found >= 0) return false
-      if (node.isText && node.marks.some((mark) => mark.attrs.id === id)) {
+      if (node.marks.some((mark) => mark.type.name.startsWith('suggestion_') && mark.attrs.id === id)) {
         found = pos
         return false
       }
       return true
     })
     if (found < 0) return
-    jumpTo(found, (transaction) =>
-      transaction.setSelection(TextSelection.near(transaction.doc.resolve(found)))
-    )
+    jumpTo(found, (transaction) => {
+      const node = transaction.doc.nodeAt(found)
+      // A block's suggestion is on the node itself: select the object, not a
+      // caret in its caption.
+      if (node && node.isBlock && !node.isTextblock) {
+        return transaction.setSelection(NodeSelection.create(transaction.doc, found))
+      }
+      return transaction.setSelection(TextSelection.near(transaction.doc.resolve(found)))
+    })
   }
 
   // --- actions -------------------------------------------------------------

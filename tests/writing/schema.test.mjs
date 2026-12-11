@@ -44,7 +44,17 @@ test('every node and mark in the contract exists with the documented name', () =
     'citation',
     'cross_ref'
   ]
-  const expectedMarks = ['strong', 'em', 'sup', 'sub', 'code', 'link', 'suggestion_insert', 'suggestion_delete']
+  const expectedMarks = [
+    'strong',
+    'em',
+    'sup',
+    'sub',
+    'code',
+    'link',
+    'suggestion_insert',
+    'suggestion_delete',
+    'suggestion_join'
+  ]
   assert.deepEqual(Object.keys(schema.nodes).sort(), expectedNodes.sort())
   assert.deepEqual(Object.keys(schema.marks).sort(), expectedMarks.sort())
 })
@@ -144,7 +154,7 @@ test('suggestion marks carry a shared id, author and time', () => {
   })
   assert.equal(collected.length, 2)
   assert.equal(collected[0].attrs.id, collected[1].attrs.id)
-  assert.deepEqual(SUGGESTION_MARKS, ['suggestion_insert', 'suggestion_delete'])
+  assert.deepEqual(SUGGESTION_MARKS, ['suggestion_insert', 'suggestion_delete', 'suggestion_join'])
 })
 
 test('a mark cannot be both an insertion and a deletion', () => {

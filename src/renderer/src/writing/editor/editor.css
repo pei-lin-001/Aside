@@ -1063,6 +1063,25 @@
   background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 
+/* A whole block pending deletion: a figure, a table, a formula. It stays on the
+   page (nothing is decided yet) but reads as struck through, with the same
+   danger tone the inline strike uses. No words are added: the rule is the
+   sign. */
+.we-prose .we-block-deleted {
+  opacity: 0.55;
+  border-left: 3px solid color-mix(in srgb, var(--danger) 65%, var(--ink-3));
+  padding-left: 0.5em;
+}
+
+/* A deleted paragraph mark, at the end of the block whose boundary goes. It is
+   a widget, not text: the document holds no character for it. */
+.we-prose .we-join-pilcrow {
+  color: color-mix(in srgb, var(--danger) 65%, var(--ink-3));
+  text-decoration: line-through;
+  user-select: none;
+  pointer-events: none;
+}
+
 /* The gap cursor and the drop cursor both have to be visible on paper. */
 .we-prose .ProseMirror-gapcursor::after {
   border-top-color: var(--accent);

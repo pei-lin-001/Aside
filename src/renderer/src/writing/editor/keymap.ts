@@ -298,6 +298,83 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
   }
 
   /**
+   * The start of the next textblock after the caret, or -1 when another block
+   * stands in the way.
+   *
+   * The walk may only pass through the containers a line can sit behind — a
+   * list item, a list — and stops at the first textblock. A figure, a table, a
+   * formula or a quote between the two lines is not a paragraph mark: joining
+   * over it would take the object away, so the key declines and leaves the
+   * block to the base keymap.
+   */
+  function nextTextblockAfter(state: EditorState): number {
+    const { $from } = state.selection
+    let found = -1
+    let blocked = false
+    state.doc.nodesBetween($from.pos, state.doc.content.size, (node, pos) => {
+      if (found >= 0 || blocked) return false
+      // The caret's own ancestors start before it: keep descending until the
+      // walk reaches content after it.
+      if (pos <= $from.pos) return true
+      if (node.isTextblock) {
+        found = pos
+        return false
+      }
+      const name = node.type.name
+      if (name === 'bullet_list' || name === 'ordered_list' || name === 'list_item') return true
+      blocked = true
+      return false
+    })
+    return blocked ? -1 : found
+  }
+
+  /**
+   * Delete at the end of a list item's line: the next line's words join this
+   * one in place, and the item or the paragraph that held them goes.
+   *
+   * Word's rule. The base keymap instead moves the next block into the list (a
+   * new item) or lifts it into the item above (a paragraph inside the item),
+   * which is a different document after one key: two items where the reader
+   * meant one line, or a paragraph where the list ended. Only a caret at the
+   * very end of the item's line claims the key, and only when the joining line
+   * is outside this item and not deeper than it — a nested list after the line
+   * is the base keymap's business.
+   */
+  function joinListEdge(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+    const { $from, empty } = state.selection
+    if (!empty || !$from.parent.isTextblock) return false
+    if ($from.parentOffset !== $from.parent.content.size) return false
+    let itemDepth = -1
+    for (let depth = $from.depth; depth > 0; depth -= 1) {
+      if ($from.node(depth).type === listItem) {
+        itemDepth = depth
+        break
+      }
+    }
+    if (itemDepth < 2) return false
+    const next = nextTextblockAfter(state)
+    if (next < 0) return false
+    const $next = state.doc.resolve(next + 1)
+    let targetItem = -1
+    for (let depth = $next.depth; depth > 0; depth -= 1) {
+      if ($next.node(depth).type === listItem) {
+        targetItem = depth
+        break
+      }
+    }
+    // The next paragraph in the same item is an ordinary join. A target deeper
+    // than this item is a nested line, which Delete at this edge does not take.
+    if (targetItem === itemDepth && $next.before(targetItem) === $from.before(itemDepth)) return false
+    if (targetItem > itemDepth) return false
+    if (!dispatch) return true
+    // One delete: the paragraph mark, the item boundary (or the list's end) and
+    // the next line's opening all go, and its words stay where the caret is.
+    const tr = state.tr.delete($from.pos, next + 1)
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, $from.pos)).scrollIntoView())
+    return true
+  }
+
+  /**
    * The table block the caret stands beside, with the paragraph it is in.
    *
    * Both keys are about one document shape: a paragraph that meets a table at
@@ -516,6 +593,7 @@ export function manuscriptKeymap(schema: Schema, context: KeyContext) {
           return true
         }
       }
+      if (joinListEdge(state, dispatch)) return true
       if (tableEdgeKey('before', state, dispatch)) return true
       return false
     },

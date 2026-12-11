@@ -23,7 +23,8 @@
  * merge with the proposal it decides on, or with the typing that follows it.
  * "Accept all" settles the whole batch in one transaction for the same reason.
  */
-import { Mark, type MarkType, Node as PMNode, type NodeType, type ResolvedPos, type Schema } from 'prosemirror-model'
+import { canJoin } from 'prosemirror-transform'
+import { Fragment, Mark, type MarkType, Node as PMNode, type NodeType, type ResolvedPos, type Schema } from 'prosemirror-model'
 import { EditorState, Plugin, TextSelection, type Selection, type Transaction } from 'prosemirror-state'
 import { liftTarget } from 'prosemirror-transform'
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list'
@@ -75,7 +76,14 @@ export function suggestionMark(schema: Schema, kind: 'insert' | 'delete', option
   })
 }
 
-/** Marks a range as deleted by the given suggestion. */
+/**
+ * Marks a range as deleted by the given suggestion.
+ *
+ * A range that is exactly one block (a figure, a table block, a formula, a
+ * page break — what a `NodeSelection` on an atom produces) gets a *node* mark:
+ * an inline mark cannot sit on a block, and striking the caption's words would
+ * leave the picture in place. Every other range is struck inline as before.
+ */
 export function markDeleted(
   state: EditorState,
   from: number,
@@ -87,9 +95,36 @@ export function markDeleted(
   let tr = state.tr
   // Remove an existing insertion on the same range first: text cannot be both
   // inserted and deleted by the same reviewer.
+  const block = blockAt(state.doc, from, to)
+  if (block) {
+    tr = tr.removeNodeMark(block.from, state.schema.marks.suggestion_insert)
+    return tr.addNodeMark(block.from, mark).setMeta('addToHistory', true)
+  }
   tr = tr.removeMark(from, to, state.schema.marks.suggestion_insert)
   tr = tr.addMark(from, to, mark)
   return tr.setMeta('addToHistory', true)
+}
+
+/**
+ * The block that occupies exactly `from`–`to`, when it is not a textblock.
+ *
+ * `null` for a text range, and for a range that only covers part of a block:
+ * those are struck inside their block, as they always were.
+ */
+export function blockAt(doc: PMNode, from: number, to: number): { from: number; node: PMNode } | null {
+  if (to <= from) return null
+  const node = doc.nodeAt(from)
+  if (!node || node.nodeSize !== to - from) return null
+  if (!node.isBlock || node.isTextblock) return null
+  // A click selects the picture, but the *figure* is what the reader means —
+  // and the figure is the object with a caption (and the one a mark can
+  // describe). The same goes for a table's block.
+  const $at = doc.resolve(from)
+  const parent = $at.depth > 0 ? $at.parent : null
+  if (parent && (parent.type.name === 'figure' || parent.type.name === 'table_block')) {
+    return { from: $at.before($at.depth), node: parent }
+  }
+  return { from, node }
 }
 
 /**
@@ -173,8 +208,19 @@ export function resolveSuggestions(state: EditorState, ids: string[], decision: 
   const goes = decision === 'accept' ? struck : inserted
   const removes = (marks: readonly Mark[]): boolean =>
     marks.some((mark) => mark.type === goes && wanted.has(String(mark.attrs.id)))
-  const ranges: Array<{ from: number; to: number; marks: readonly Mark[]; block?: true }> = []
+  const ranges: Array<{ from: number; to: number; marks: readonly Mark[]; block?: true; node?: true }> = []
   state.doc.descendants((node, pos, parent) => {
+    // A block carrying the mark itself (a figure, a table block, a formula):
+    // the decision is about the block, so accepting a deletion takes the whole
+    // node away and rejecting it takes the mark off. Its children are not
+    // visited — the node's own mark is the decision.
+    const onNode = node.marks.filter(
+      (mark) => (mark.type === struck || mark.type === inserted) && wanted.has(String(mark.attrs.id))
+    )
+    if (node.isBlock && !node.isTextblock && onNode.length) {
+      ranges.push({ from: pos, to: pos + node.nodeSize, marks: onNode, block: true, node: true })
+      return false
+    }
     // A block whose whole content goes is removed as a block, so no empty
     // paragraph (or empty list) is left behind. The parent keeps at least one
     // child: when all of them would go, the first stays and only its text goes.
@@ -193,6 +239,16 @@ export function resolveSuggestions(state: EditorState, ids: string[], decision: 
   })
   // Apply from the end backwards, so earlier positions stay valid.
   for (const range of ranges.reverse()) {
+    if (range.node) {
+      // Accepting a struck block takes it out; rejecting an inserted one does
+      // the same. The other decision only takes the mark off the block.
+      const goesAway = range.marks.some(
+        (mark) => (mark.type === struck && decision === 'accept') || (mark.type === inserted && decision === 'reject')
+      )
+      if (goesAway) tr.delete(range.from, range.to)
+      else for (const mark of range.marks) tr.removeNodeMark(range.from, mark)
+      continue
+    }
     if (range.block) {
       tr.delete(range.from, range.to)
       continue
@@ -209,7 +265,72 @@ export function resolveSuggestions(state: EditorState, ids: string[], decision: 
   }
   // Nothing found is not a decision: an empty transaction would still seal the
   // history group for something that did not happen.
-  return ranges.length ? isolatedStep(tr) : tr
+  if (!ranges.length) return tr
+  // Paragraph marks last: the struck words go first, so the blocks the joins
+  // merge are the ones the reader ends up with. Applying from the end keeps the
+  // earlier positions valid while later ones move.
+  resolveJoins(tr, wanted, decision)
+  fillEmptyContainers(tr)
+  // The decision is not another edit: without this tag the recording plugin would
+  // see the deletion it just made as the reader's writing — accepting a struck
+  // figure would re-mark it with a new suggestion instead of taking it away.
+  return isolatedStep(tr.setMeta('suggestionSynthetic', true))
+}
+
+/**
+ * Accepts or rejects the paragraph-mark deletions of one decision.
+ *
+ * Accepting joins the block carrying the mark to the one after it — that is the
+ * paragraph mark going away, which is what Word does. Blocks that cannot merge
+ * (a heading into a figure, two different list kinds) stay apart: the decision
+ * about the words still stands, and `canJoin` is the schema's own answer.
+ */
+function resolveJoins(tr: Transaction, wanted: Set<string>, decision: 'accept' | 'reject'): void {
+  const type = tr.doc.type.schema.marks.suggestion_join
+  if (!type) return
+  const found: Array<{ pos: number; mark: Mark }> = []
+  tr.doc.descendants((node, pos) => {
+    const mark = node.marks.find((candidate) => candidate.type === type && wanted.has(String(candidate.attrs.id)))
+    if (mark) found.push({ pos, mark })
+    return true
+  })
+  for (const { pos, mark } of found.reverse()) {
+    const node = tr.doc.nodeAt(pos)
+    if (!node) continue
+    if (decision === 'reject') {
+      tr.removeNodeMark(pos, mark)
+      continue
+    }
+    const at = pos + node.nodeSize
+    // The mark comes off before the join: joining keeps the first block's
+    // marks, so leaving it on would hand the merged paragraph a paragraph mark
+    // that no longer exists.
+    tr.removeNodeMark(pos, mark)
+    if (canJoin(tr.doc, at)) tr.join(at)
+  }
+}
+
+/**
+ * Puts a default block back into every container a decision emptied.
+ *
+ * Deleting the only paragraph of a footnote, or the last block of a document,
+ * is a legitimate press — but a document, a note or a list item with nothing in
+ * it is not a document the schema can write, so the removal is repaired with the
+ * block the container would have put there itself.
+ */
+function fillEmptyContainers(tr: Transaction): void {
+  // Collect first, insert from the end: a repair changes the positions of every
+  // container after it, and walking a document while inserting into it would
+  // repair the wrong places when a decision emptied more than one.
+  const empty: Array<{ pos: number; type: NodeType }> = []
+  tr.doc.descendants((node, pos) => {
+    if (node.isTextblock || node.isLeaf || node.childCount > 0) return true
+    const type = node.type.contentMatch.defaultType
+    if (!type || !node.type.validContent(Fragment.from(type.create()))) return true
+    empty.push({ pos, type })
+    return true
+  })
+  for (const { pos, type } of empty.reverse()) tr.insert(pos + 1, type.create())
 }
 
 /** True when every piece of inline content under `node` is taken out by the decision. */
@@ -248,6 +369,40 @@ export function pendingSuggestions(doc: PMNode): PendingSuggestion[] {
   return found
 }
 
+/**
+ * What a struck or inserted *block* is called in the review list.
+ *
+ * A block has no text of its own, and 「deleted: (empty)」 is not a decision
+ * anyone can read: the caption is what tells two figures apart, so it travels
+ * with the label.
+ */
+function blockLabel(node: PMNode): string {
+  const caption = (name: string): string => {
+    let text = ''
+    node.forEach((child) => {
+      if (child.type.name === name) text = child.textContent
+    })
+    return text
+  }
+  switch (node.type.name) {
+    case 'figure':
+      return `[图] ${caption('figure_caption')}`.trim()
+    case 'table_block':
+      return `[表] ${caption('table_caption')}`.trim()
+    case 'math_display':
+      return '[公式]'
+    case 'toc':
+      return '[目录]'
+    case 'page_break':
+      return '[分页]'
+    case 'bullet_list':
+    case 'ordered_list':
+      return node.textContent
+    default:
+      return `[${node.type.name}]${node.textContent ? ` ${node.textContent}` : ''}`
+  }
+}
+
 /** One walk per document node: see `pendingSuggestions`. */
 const pendingCache = new WeakMap<PMNode, PendingSuggestion[]>()
 
@@ -255,7 +410,12 @@ function computePending(doc: PMNode): PendingSuggestion[] {
   const found = new Map<string, PendingSuggestion>()
   doc.descendants((node, pos) => {
     for (const mark of node.marks) {
-      if (mark.type.name !== 'suggestion_delete' && mark.type.name !== 'suggestion_insert') continue
+      if (
+        mark.type.name !== 'suggestion_delete' &&
+        mark.type.name !== 'suggestion_insert' &&
+        mark.type.name !== 'suggestion_join'
+      )
+        continue
       const id = String(mark.attrs.id ?? '')
       if (!id) continue
       const entry = found.get(id) ?? {
@@ -267,9 +427,14 @@ function computePending(doc: PMNode): PendingSuggestion[] {
         from: pos,
         to: pos + node.nodeSize
       }
-      const text = node.text ?? ''
+      // A paragraph mark is part of the deletion it travels with, never a
+      // suggestion of its own: it adds no words to the entry.
+      // A block carries its suggestion on itself: it has no `text`, so the
+      // review list and the bubble read a name for it instead — 「[图] 图一」.
+      const text =
+        mark.type.name === 'suggestion_join' ? '' : node.isText ? node.text ?? '' : node.isBlock ? blockLabel(node) : ''
       if (mark.type.name === 'suggestion_delete') entry.deleted += text
-      else entry.inserted += text
+      else if (mark.type.name === 'suggestion_insert') entry.inserted += text
       entry.from = Math.min(entry.from, pos)
       entry.to = Math.max(entry.to, pos + node.nodeSize)
       found.set(id, entry)

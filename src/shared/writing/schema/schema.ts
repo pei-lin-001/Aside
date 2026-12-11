@@ -166,6 +166,12 @@ const nodes: Record<string, NodeSpec> = {
    */
   doc: {
     content: 'title? block+',
+    // Undecided block-level changes (a struck figure, a table) sit on the block
+    // itself, so the container has to allow the suggestion marks
+    // (prosemirror-suggest-changes/src/schema.ts, MIT). Textblocks are
+    // untouched: inline text keeps carrying them.
+    marks: 'suggestion_insert suggestion_delete suggestion_join',
+
     attrs: {
       lang: { default: 'zh' },
       headingNumbering: { default: true }
@@ -251,6 +257,11 @@ const nodes: Record<string, NodeSpec> = {
 
   blockquote: {
     content: 'paragraph+',
+    // Undecided block-level changes (a struck figure, a table) sit on the block
+    // itself, so the container has to allow the suggestion marks
+    // (prosemirror-suggest-changes/src/schema.ts, MIT). Textblocks are
+    // untouched: inline text keeps carrying them.
+    marks: 'suggestion_insert suggestion_delete suggestion_join',
     group: 'block',
     defining: true,
     parseDOM: [{ tag: 'blockquote' }],
@@ -274,6 +285,12 @@ const nodes: Record<string, NodeSpec> = {
 
   list_item: {
     content: 'paragraph block*',
+    // Undecided block-level changes (a struck figure, a table) sit on the block
+    // itself, so the container has to allow the suggestion marks
+    // (prosemirror-suggest-changes/src/schema.ts, MIT). Textblocks are
+    // untouched: inline text keeps carrying them.
+    marks: 'suggestion_insert suggestion_delete suggestion_join',
+
     defining: true,
     parseDOM: [{ tag: 'li' }],
     toDOM: (): DOMOutputSpec => ['li', 0]
@@ -481,6 +498,9 @@ const nodes: Record<string, NodeSpec> = {
 
   table_header: {
     content: 'paragraph block*',
+    // Block-level pending changes sit on the block itself (see `doc`).
+    marks: 'suggestion_insert suggestion_delete suggestion_join',
+
     tableRole: 'header_cell',
     isolating: true,
     attrs: cellAttrs(),
@@ -493,6 +513,9 @@ const nodes: Record<string, NodeSpec> = {
 
   table_cell: {
     content: 'paragraph block*',
+    // Block-level pending changes sit on the block itself (see `doc`).
+    marks: 'suggestion_insert suggestion_delete suggestion_join',
+
     tableRole: 'cell',
     isolating: true,
     attrs: cellAttrs(),
@@ -524,6 +547,12 @@ const nodes: Record<string, NodeSpec> = {
     inline: true,
     group: 'inline',
     content: 'paragraph+',
+    // Undecided block-level changes (a struck figure, a table) sit on the block
+    // itself, so the container has to allow the suggestion marks
+    // (prosemirror-suggest-changes/src/schema.ts, MIT). Textblocks are
+    // untouched: inline text keeps carrying them.
+    marks: 'suggestion_insert suggestion_delete suggestion_join',
+
     isolating: true,
     attrs: { id: { default: null } },
     parseDOM: [{ tag: 'span[data-footnote]' }],
@@ -681,6 +710,25 @@ const marks: Record<string, MarkSpec> = {
       { 'data-suggestion': mark.attrs.id, 'data-author': mark.attrs.author, 'data-time': mark.attrs.time },
       0
     ]
+  },
+  /**
+   * A paragraph mark the reader deleted with the words: the boundary *after*
+   * the block carrying this mark. It is a node mark, never inline — there is no
+   * character to hang it on — and it is the only thing that makes accepting a
+   * cross-block deletion merge the two paragraphs, the way Word does.
+   *
+   * 照 prosemirror-suggest-changes/src/schema.ts 的 `blockBoundarySuggestion`
+   * （MIT）：它也用节点标记表达「块边界被删掉了」，接受时 join、拒绝时只去掉标记。
+   */
+  suggestion_join: {
+    attrs: suggestionAttrs,
+    inclusive: false,
+    parseDOM: [{ tag: 'span[data-suggestion-join]', getAttrs: (dom) => suggestionParse(dom as HTMLElement) }],
+    toDOM: (mark): DOMOutputSpec => [
+      'span',
+      { 'data-suggestion-join': mark.attrs.id, 'data-author': mark.attrs.author, 'data-time': mark.attrs.time },
+      0
+    ]
   }
 }
 
@@ -690,4 +738,4 @@ export type ManuscriptNode = keyof typeof nodes
 
 /** Marks that the presence of a suggestion disqualifies: a tracked deletion
  * cannot itself be a suggestion insertion, and vice versa. */
-export const SUGGESTION_MARKS = ['suggestion_insert', 'suggestion_delete'] as const
+export const SUGGESTION_MARKS = ['suggestion_insert', 'suggestion_delete', 'suggestion_join'] as const

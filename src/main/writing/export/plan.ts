@@ -230,7 +230,13 @@ export function buildPlan(
   const numbering = numberDocument(doc, { headingNumbering: doc.attrs.headingNumbering !== false })
   const citation = formatCitations(references, numbering)
   const mathFailures: string[] = []
-  const builder = new PlanBuilder({ lang, numbering, citation, mathFailures })
+  const builder = new PlanBuilder({
+    lang,
+    numbering,
+    citation,
+    mathFailures,
+    keepSuggestions: options.keepSuggestions === true
+  })
 
   const blocks: Block[] = []
   let title = ''
@@ -247,6 +253,12 @@ export function buildPlan(
       // every format. The readers' own file name is what stands in for it.
       if (!title.trim()) return
     }
+    // A block waiting for a decision on its own deletion: accepted content is
+    // what every exporter but Word works on, so it does not reach the plan. With
+    // `keepSuggestions` it stays, exactly as a struck run does (the Word writer
+    // is what turns either into a tracked change). The rule lives in
+    // `PlanBuilder.block`, so a struck figure inside a cell or a list item is
+    // dropped the same way as one at the top of the document.
     blocks.push(...builder.block(child, tocEntries))
   })
 
@@ -260,6 +272,7 @@ interface BuilderInit {
   numbering: Numbering
   citation: FormattedCitation
   mathFailures: string[]
+  keepSuggestions: boolean
 }
 
 class PlanBuilder {
@@ -274,6 +287,10 @@ class PlanBuilder {
   }
 
   block(node: PMNode, tocEntries: TocEntry[] = []): Block[] {
+    // A block waiting for a decision on its own deletion is not content yet.
+    // `keepSuggestions` is the Word export, where the writer decides what the
+    // pending change looks like; every other format is "accept all".
+    if (!this.init.keepSuggestions && carriesDeletion(node)) return []
     switch (node.type.name) {
       case 'title':
         return [{ kind: 'title', runs: this.inline(node), align: readLayout(node).align }]
@@ -517,6 +534,11 @@ class PlanBuilder {
 }
 
 /** The undecided edit on a node, if it carries one. */
+/** True when the block itself carries an undecided deletion. */
+function carriesDeletion(node: PMNode): boolean {
+  return node.marks.some((mark) => mark.type.name === 'suggestion_delete')
+}
+
 function readSuggestion(node: PMNode): Suggestion | undefined {
   for (const mark of node.marks) {
     if (mark.type.name !== 'suggestion_insert' && mark.type.name !== 'suggestion_delete') continue

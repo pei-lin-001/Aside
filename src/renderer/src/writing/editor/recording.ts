@@ -236,13 +236,13 @@ export function suggestTransaction(
   if (appliesSuggestionMarks(tr)) return tr
   const deleteType = state.schema.marks.suggestion_delete
   const insertType = state.schema.marks.suggestion_insert
+  const joinType = state.schema.marks.suggestion_join
   if (!deleteType || !insertType) return tr
   // Nothing is rewritten unless this transaction really takes text away — with
   // one exception: words typed *inside* a struck run belong to that run's
   // suggestion, and joining it here is what keeps one decision one decision.
   // Everything else that only inserts is `appendTransaction`'s job.
-  const deletions = textDeletions(tr)
-  if (deletions === 'unsupported') return tr
+  const deletions = deletingSteps(tr)
   if (!deletions.length && !insertsIntoDeletion(tr, state.schema.marks.suggestion_delete)) return tr
 
   const out = state.tr
@@ -298,10 +298,29 @@ export function suggestTransaction(
       const left = adjacentDeletion(out.doc, from, -1, deleteType)
       const right = adjacentDeletion(out.doc, to, 1, deleteType)
       attrs = (left ?? right)?.attrs ?? base
-      out.addMark(from, to, deleteType.create(attrs))
+      // A block cannot carry an inline mark (and striking a figure's caption
+      // would leave the picture behind), so whole blocks get the mark on the
+      // node itself. The words of the range — the paragraphs it crosses, the
+      // text around a struck figure — are still struck inline, one id for the
+      // whole action.
+      const blocks = coveredBlocks(out.doc, from, to)
+      for (const block of blocks) out.addNodeMark(block.from, deleteType.create(attrs))
+      // A deletion that crosses a paragraph boundary also deletes the
+      // paragraph mark: every block it spans except the last gets a join mark,
+      // so accepting the decision merges them the way Word does.
+      for (const at of joinPositions(out.doc, from, to)) {
+        if (out.doc.nodeAt(at)?.marks.some((mark) => mark.type === joinType)) continue
+        out.addNodeMark(at, joinType.create(attrs))
+      }
+      let cursor = from
+      for (const block of blocks) {
+        if (block.from > cursor) out.addMark(cursor, block.from, deleteType.create(attrs))
+        cursor = block.to
+      }
+      if (cursor < to) out.addMark(cursor, to, deleteType.create(attrs))
       // Two runs of different ids that now touch are one decision: the one on
       // the left keeps its id, the one on the right is re-marked with it.
-      if (right && String(right.attrs.id) !== String(attrs.id)) {
+      if (right && String(right.attrs.id) !== String(attrs.id) && !blocks.length) {
         out.removeMark(right.from, right.to, deleteType)
         out.addMark(right.from, right.to, deleteType.create(attrs))
       }
@@ -329,9 +348,16 @@ export function suggestTransaction(
         open = String(attrs.id)
       }
     } else if (step.slice.content.size > 0) {
-      // A block insertion (the empty paragraph an Enter at a block's start puts
-      // above it) is structure, not text: it is carried over as it is.
+      // A block insertion (a pasted figure, the empty paragraph an Enter at a
+      // block's start puts above it) is carried over as it is; the blocks it
+      // puts in get the insertion mark on the node, so one accept or reject
+      // settles them with the rest of the action.
       out.replace(from, from, step.slice)
+      const moved = out.steps[out.steps.length - 1]
+      const insertedTo = moved ? moved.getMap().map(from) : from
+      for (const block of coveredBlocks(out.doc, from, insertedTo)) {
+        out.addNodeMark(block.from, insertType.create(attrs))
+      }
     }
   }
 
@@ -355,25 +381,84 @@ export function suggestTransaction(
   return out.setMeta('suggestionSynthetic', true)
 }
 
-/** Every step of `tr` that removes text, or `'unsupported'` for a block. */
-function textDeletions(tr: Transaction): ReplaceStep[] | 'unsupported' {
-  const steps: ReplaceStep[] = []
-  for (let index = 0; index < tr.steps.length; index += 1) {
-    const step = tr.steps[index]
-    if (!(step instanceof ReplaceStep) || step.to <= step.from) continue
-    // What the step takes out, as content: a range inside a textblock is inline
-    // content, a range across textblocks is a fragment of them. Anything else —
-    // a figure, a table block, a formula — cannot be struck yet: the mark has
-    // no inline text to sit on, and keeping the block would need a node mark.
-    // Those keep going through as real deletions until the schema grows one.
-    let block = false
-    tr.docs[index].slice(step.from, step.to).content.forEach((node) => {
-      if (node.isBlock && !node.isTextblock) block = true
-    })
-    if (block) return 'unsupported'
-    steps.push(step)
+/**
+ * Every step of `tr` that takes content out.
+ *
+ * What comes out may be inline (a character, a word) or a whole block (a
+ * figure, a table block, a formula, a page break). Both are recorded — the
+ * block with a node mark, the text with an inline one — since this round
+ * (prosemirror-suggest-changes/src/replaceStep.ts:209-235, MIT).
+ */
+function deletingSteps(tr: Transaction): ReplaceStep[] {
+  return tr.steps.filter((step): step is ReplaceStep => step instanceof ReplaceStep && step.to > step.from)
+}
+
+/**
+ * The positions of the blocks whose boundary `from`–`to` deletes.
+ *
+ * Every block in the range but the last one: for two paragraphs that is the
+ * first, for three it is the first two. A range inside a single block has none,
+ * because no paragraph mark goes with it.
+ *
+ * 照 prosemirror-suggest-changes/src/replaceStep.ts:122-208（MIT）：它在跨块的
+ * 删除上给前一块加块边界标记。
+ */
+function joinPositions(doc: PMNode, from: number, to: number): number[] {
+  if (to <= from) return []
+  const $from = doc.resolve(from)
+  const $to = doc.resolve(to)
+  // A paragraph mark only goes when the deletion *starts* in one block and
+  // *ends* in another. Removing a figure or a table takes the block itself, not
+  // the boundary between two blocks of text, and merging the paragraphs around
+  // the hole is not what the reader asked for.
+  if (!$from.parent.isTextblock || !$to.parent.isTextblock || $from.parent === $to.parent) return []
+  const range = $from.blockRange($to)
+  if (!range || range.end <= range.start) return []
+  // The block the range ends in keeps its paragraph mark; the boundary *into*
+  // it is the one deleted here.
+  const ending = $to.before($to.depth)
+  const blocks: number[] = []
+  // Only a textblock has a paragraph mark. A figure or a formula standing
+  // between the two lines is taken by the deletion as a block; it has no
+  // boundary to join, and a pilcrow drawn after it would mark something that
+  // was never deleted.
+  let at = range.start
+  for (let index = range.startIndex; index < range.parent.childCount; index += 1) {
+    if (at >= ending) break
+    const child = range.parent.child(index)
+    if (child.isTextblock) blocks.push(at)
+    at += child.nodeSize
   }
-  return steps
+  return blocks
+}
+
+/**
+ * The whole blocks inside `from`–`to`, which get a node mark instead of an
+ * inline one.
+ *
+ * Only blocks the range covers *entirely*: a range that ends inside a paragraph
+ * strikes that paragraph's words, it does not delete the paragraph.
+ */
+function coveredBlocks(doc: PMNode, from: number, to: number): Array<{ from: number; to: number }> {
+  const blocks: Array<{ from: number; to: number }> = []
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (node.isTextblock) return false
+    if (!node.isBlock) return true
+    const covered = pos >= from && pos + node.nodeSize <= to
+    // A leaf block (a formula, a page break, the table of contents) has no text
+    // to strike, so the block itself carries the mark. It also has nothing to
+    // descend into. Only blocks in the `block` group count: the picture inside
+    // a figure is a leaf too, but it is not the thing the reader selected — the
+    // figure is, and it is the node the mark has to describe.
+    if (node.isLeaf) {
+      if (covered && node.type.spec.group === 'block') blocks.push({ from: pos, to: pos + node.nodeSize })
+      return false
+    }
+    if (!covered) return true
+    blocks.push({ from: pos, to: pos + node.nodeSize })
+    return false
+  })
+  return blocks
 }
 
 /** True when an insertion of this transaction lands inside a struck run. */

@@ -238,14 +238,47 @@ export function buildDecorations(
     state.doc.descendants((node, pos) => {
       const mark = node.marks.find((candidate) => candidate.type === type)
       if (!mark) return true
-      decorations.push(
-        Decoration.inline(pos, pos + node.nodeSize, {
-          class: type === insert ? 'suggestion-insert' : 'suggestion-delete',
-          'data-suggestion': String(mark.attrs.id ?? ''),
-          'data-author': String(mark.attrs.author ?? ''),
-          'data-time': String(mark.attrs.time ?? '')
-        })
-      )
+      const deleted = type === remove
+      const attrs = {
+        class: deleted ? 'suggestion-delete' : 'suggestion-insert',
+        'data-suggestion': String(mark.attrs.id ?? ''),
+        'data-author': String(mark.attrs.author ?? ''),
+        'data-time': String(mark.attrs.time ?? '')
+      }
+      // A mark on a block (a struck figure, a struck table) cannot become an
+      // inline decoration — it wraps nodes, not characters. The block reads as
+      // struck through `.we-block-deleted`; the mark's own `toDOM` is not used,
+      // because wrapping a block in a `<del>` would build a DOM the browser
+      // cannot lay out.
+      if (node.isBlock && !node.isTextblock) {
+        decorations.push(
+          Decoration.node(pos, pos + node.nodeSize, {
+            ...attrs,
+            class: `${attrs.class}${deleted ? ' we-block-deleted' : ' we-block-inserted'}`
+          })
+        )
+        return false
+      }
+      decorations.push(Decoration.inline(pos, pos + node.nodeSize, attrs))
+      return true
+    })
+  }
+
+  // A deleted paragraph mark: the block that carries `suggestion_join` ends
+  // where the next one begins. A widget draws the struck pilcrow at that end —
+  // display only, nothing is added to the document.
+  const join = state.schema.marks.suggestion_join
+  if (join) {
+    state.doc.descendants((node, pos) => {
+      const mark = node.marks.find((candidate) => candidate.type === join)
+      if (!mark || node.isText) return true
+      const pilcrow = document.createElement('span')
+      pilcrow.className = 'we-join-pilcrow'
+      pilcrow.textContent = '¶'
+      pilcrow.setAttribute('data-suggestion', String(mark.attrs.id ?? ''))
+      pilcrow.setAttribute('data-author', String(mark.attrs.author ?? ''))
+      pilcrow.contentEditable = 'false'
+      decorations.push(Decoration.widget(pos + node.nodeSize - 1, pilcrow, { side: 1 }))
       return true
     })
   }

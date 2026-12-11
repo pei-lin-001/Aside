@@ -1,14 +1,15 @@
 /**
  * 修订模式漏记：哪些删除走不到 `extendDeletion`，于是字真的没了。
  *
- * 我们的修订只有两个入口：`recording.ts` 的 `appendTransaction`（只给插入打标记，
- * 纯删除的 step 被 `step.slice.size === 0` 直接跳过）和 keymap 拦下的
- * Backspace/Delete（`commands.extendDeletion`）。凡是既不走这两个键、又只由
- * 「一个 slice 为空的 ReplaceStep」表达的删除，修订开着也会把字删掉、不留划线。
+ * 我们的修订有两个入口：`recording.ts` 的 `suggestTransaction`（在 dispatch 前把
+ * 删除改写成「留在页上、加删除标记」，跨块再补 join 与整块节点标记）和 keymap 拦下的
+ * Backspace/Delete（`commands.extendDeletion`）。这个文件钉的是绕过 keymap 的那些
+ * 入口：⌘X、拖动、工具栏命令、输入法合成、跨块选区——它们都只产生一个 slice 为空的
+ * ReplaceStep，以前会被直接执行、不留划线。
  *
  * 每条用例都从用户真实的那条路进来（ProseMirror 视图 dispatch 的事务形状、
  * 工具栏命令、输入法合成），断言同一件事：修订开着时，被删的东西仍然在文档里、
- * 带着 suggestion_delete。现在会失败的标 `todo`，让全量单测保持绿。
+ * 带着 suggestion_delete。原先漏记、标成 `todo` 的几条现在都是正式断言。
  *
  * 参考（读了实现和测试）：
  * - ~/Dev/aside-refs/handlewithcarecollective_prosemirror-suggest-changes/src/withSuggestChanges.ts
@@ -224,19 +225,19 @@ const picture = () =>
   ])
 
 // 图片的「删除图」菜单行：image/actions.ts:68 的 deleteFigure 就是这一句。
-test('删除整张图（菜单 删除图）：图留在页上并标删除', { todo: '漏记：整块 tr.delete 不留任何标记' }, () => {
+test('删除整张图（菜单 删除图）：图留在页上并标删除', () => {
   let state = recording(editorState([picture(), para(text('正文'))]))
   const range = figureAt(state.doc, 1)
   assert.ok(range, '前置：找到了图的范围')
-  state = transact(state, state.tr.delete(range.from, range.to).scrollIntoView())
+  state = dispatch(state, state.tr.delete(range.from, range.to).scrollIntoView())
 
   assert.equal(state.doc.childCount, 2, '段落之外还有一张图')
   assert.equal(state.doc.child(0).type.name, 'figure', '图还在文档里')
-  assert.equal(only(state).deleted, '图一')
+  assert.equal(only(state).deleted, '[图] 图一', '审阅侧读到的是块的名字')
 })
 
 // 表格的工具栏命令：commands.ts:916 deleteTableBlock 直接 tr.delete 整个块。
-test('删除整个表格（工具栏 删除表格）：表留在页上并标删除', { todo: '漏记：整块 tr.delete 不留任何标记' }, () => {
+test('删除整个表格（工具栏 删除表格）：表留在页上并标删除', () => {
   const cell = (value) => node('table_cell', null, [para(text(value))])
   const tableBlock = node('table_block', null, [
     node('table_caption', null, [text('表一')]),
@@ -253,25 +254,25 @@ test('删除整个表格（工具栏 删除表格）：表留在页上并标删�
   state = state.apply(state.tr.setSelection(TextSelection.near(state.doc.resolve(caret))))
   let applied = null
   assert.equal(deleteTableCommand(state, (tr) => (applied = tr)), true, '前置：命令接管了这次删除')
-  state = transact(state, applied)
+  state = dispatch(state, applied)
 
   assert.equal(state.doc.childCount, 2, '段落之外还有一个表格块')
   assert.equal(state.doc.child(0).type.name, 'table_block', '表还在文档里')
-  assert.equal(only(state).deleted, '表一甲乙')
+  assert.equal(only(state).deleted, '[表] 表一', '审阅侧读到的是块的名字')
 })
 
 // 选中整个公式块（NodeSelection）后按 Delete：keymap 把 non-empty 选区交给
 // extendDeletion → markDeleted，而 mark 只能落在行内内容上，原子块没有可标的字。
-test('选中整个公式块按 Delete：公式块整块记成删除', { todo: '漏记：mark 标不到原子块，键位什么也没删' }, () => {
+test('选中整个公式块按 Delete：公式块整块记成删除', () => {
   let state = recording(editorState([para(text('前')), node('math_display', { latex: 'x^2' }), para(text('后'))]))
   const at = state.doc.child(0).nodeSize
   state = state.apply(state.tr.setSelection(NodeSelection.create(state.doc, at)))
   const pressed = pressKey(state, 'Delete')
   state = pressed.state
 
-  // 原子块没有可加 mark 的字，整块删除只能靠节点级标记表达；无论走哪条路，
-  // 评审侧都必须看得到这件事。
-  assert.equal(pendingSuggestions(state.doc).length, 1, '整块删除要能被评审侧看到')
+  // 原子块没有可加内联 mark 的字，整块删除由节点级标记表达。
+  assert.equal(state.doc.childCount, 3, '公式块还在文档里')
+  assert.equal(only(state).deleted, '[公式]')
 })
 
 // ---------------------------------------------------------------------------
