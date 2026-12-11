@@ -1,6 +1,5 @@
-import { ChevronDownIcon, GitBranchIcon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
 import type { ReactNode } from 'react'
+import { branches } from '@/content'
 
 export function Message({ role, children }: { role: 'user' | 'assistant'; children: ReactNode }) {
   if (role === 'user') {
@@ -29,18 +28,27 @@ type BranchEntryProps = {
   onClick?: () => void
 }
 
-export function BranchEntry({ count, active, onClick }: BranchEntryProps) {
+export function BranchEntry({ onClick }: BranchEntryProps) {
   return (
-    <button type="button" className="branch-entry" data-active={active ? 'true' : 'false'} onClick={onClick}>
-      <span className="flex size-4 items-center justify-center">
-        <HugeiconsIcon icon={GitBranchIcon} />
-      </span>
-      <span>分支 · {count}</span>
-      <span className="flex-1" />
-      <span className="flex size-4 items-center justify-center">
-        <HugeiconsIcon icon={ChevronDownIcon} />
-      </span>
-    </button>
+    <div className="branch-row" aria-label="分支">
+      {branches.map((branch) => {
+        const content = (
+          <>
+            <span className="branch-chip-source">{branch.source}</span>
+            <span className="branch-chip-rounds">{branch.empty ? '空' : `${branch.rounds} 轮`}</span>
+          </>
+        )
+        return branch.empty ? (
+          <span key={branch.id} className="branch-chip" data-empty="true">
+            {content}
+          </span>
+        ) : (
+          <button key={branch.id} type="button" className="branch-chip" onClick={onClick}>
+            {content}
+          </button>
+        )
+      })}
+    </div>
   )
 }
 

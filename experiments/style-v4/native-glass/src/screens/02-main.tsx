@@ -4,13 +4,14 @@ import { branches, currentConversation, notes } from '@/content'
 import { Composer } from '@/shell/Composer'
 import { ControlBar } from '@/shell/ControlBar'
 import { Inspector } from '@/shell/Inspector'
+import { BranchList } from '@/shell/BranchList'
 import { MainConversation } from '@/shell/MainConversation'
 import { Sidebar } from '@/shell/Sidebar'
 import { TitleRow, type InspectorTab } from '@/shell/TitleRow'
 import { Window } from '@/shell/Window'
 import type { ScreenProps } from '@/shell/types'
 
-export const meta = { id: '2', name: '主对话', title: '02 主对话' }
+export const meta = { id: '2', motions: [{ name: '2-inspector-open', delayMs: 620 }, { name: '2-tab-slide', delayMs: 90 }], name: '主对话', title: '02 主对话' }
 
 export default function MainScreen({
   native,
@@ -27,9 +28,11 @@ export default function MainScreen({
 
   useEffect(() => {
     registerMotion({
-      openInspector: () => setInspectorOpen(true),
-      closeInspector: () => setInspectorOpen(false),
-      slideTab: () => setTab((current) => (current === 'branches' ? 'notes' : 'branches')),
+      '2-inspector-open': () => {
+        setInspectorOpen(false)
+        window.setTimeout(() => setInspectorOpen(true), 450)
+      },
+      '2-tab-slide': () => setTab((current) => (current === 'branches' ? 'notes' : 'branches')),
     })
   }, [registerMotion])
 
@@ -74,24 +77,9 @@ export default function MainScreen({
         >
           <div className="inspector-body">
             <div className="inspector-scroll">
-              {tab === 'branches'
-                ? branches.map((branch, index) => (
-                    <button
-                      key={branch.id}
-                      type="button"
-                      className="branch-item"
-                      data-selected={index === 0 ? 'true' : 'false'}
-                      onClick={() => {
-                        if (!branch.empty) onSelectScreen('3')
-                      }}
-                    >
-                      <div className="branch-source">“{branch.source}”</div>
-                      <div className="detail-meta mt-2">
-                        {branch.empty ? '空分支' : `继承 ${branch.inherited} 条消息 · ${branch.rounds} 轮`}
-                      </div>
-                    </button>
-                  ))
-                : notes.map((note) => (
+              {tab === 'branches' ? (
+                <BranchList branches={branches} onOpen={() => onSelectScreen('3')} />
+              )                : notes.map((note) => (
                     <div key={note.id} className="note-item">
                       <div className="note-text">
                         {note.marker ? <span className="marker-text">{note.text}</span> : note.text}

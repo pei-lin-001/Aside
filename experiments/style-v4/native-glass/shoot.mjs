@@ -1,13 +1,11 @@
-// Shoots every screen in light and dark from a hidden window and measures the six budgets.
-// Run: perl -e 'alarm 600; exec @ARGV' ../../../node_modules/.bin/electron shoot.mjs
+// Shoots screens (or ONLY=2,3 of them) in light and dark from a hidden window and measures the six budgets.
+// Run: ONLY=2,3 perl -e 'alarm 600; exec @ARGV' ../../../node_modules/.bin/electron shoot.mjs
 import { app, BrowserWindow } from 'electron'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-// Chromium cannot nest its sandbox inside this environment; keep its profile in /tmp.
-// A runtime failure must exit, never leave an error dialog on the user's screen.
 process.on('uncaughtException', (error) => {
   console.error(error)
   app.exit(1)
@@ -28,6 +26,10 @@ const SHOTS = path.join(ROOT, 'shots')
 const PERF = path.join(ROOT, 'perf.json')
 const WIDTH = 1520
 const HEIGHT = 980
+const ONLY = (process.env.ONLY ?? '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean)
 
 const PRELOAD_SOURCE = String.raw`
 const perf = { drawCalls: 0, webglContexts: 0, longTasks: [] }
@@ -79,12 +81,23 @@ async function waitFor(win, expression, timeout = 10000, label = expression) {
 }
 
 async function capture(win, file) {
-  const image = await withTimeout(win.webContents.capturePage(), 15000, `capture ${path.basename(file)}`)
+  const image = await withTimeout(win.webContents.capturePage(), 20000, `capture ${path.basename(file)}`)
   fs.writeFileSync(file, image.toPNG())
 }
 
-async function loadScreen(win, id, theme) {
-  await win.loadFile(INDEX, { query: { screen: id, theme, bar: '0' } })
+const normalize = (value) => (/^\d+$/.test(value) ? String(Number(value)) : value)
+
+function matchesOnly(meta) {
+  if (!ONLY.length) return true
+  return ONLY.some((value) => value === meta.id || normalize(value) === normalize(meta.id) || value === meta.name)
+}
+
+function suffix(page) {
+  return page ? `${page}-` : ''
+}
+
+async function loadScreen(win, id, theme, page) {
+  await win.loadFile(INDEX, { query: { screen: id, theme, bar: '0', ...(page ? { page } : {}) } })
   await waitFor(win, 'Array.isArray(window.__screens) && window.__screens.length > 0', 15000, 'window.__screens')
   await evaluate(win, 'document.fonts.ready.then(() => true)')
   try {
@@ -126,8 +139,7 @@ async function measure(win) {
     win,
     `(() => {
       const hosts = [...document.querySelectorAll('[data-glass-host]')]
-      const isReady = (host) => host.hasAttribute('data-glass-ready') || !!host.querySelector('canvas')
-      const ready = hosts.filter(isReady).length
+      const ready = hosts.filter((host) => host.hasAttribute('data-glass-ready')).length
       let backdrop = 0
       for (const el of document.querySelectorAll('*')) {
         const style = getComputedStyle(el)
@@ -156,8 +168,6 @@ async function runAction(win, action) {
 async function freezeCursorOn(win) {
   const hasCursor = await evaluate(win, `!!document.querySelector('.stream-cursor')`)
   if (!hasCursor) return
-  // Wait for an off → on edge: the painted frame must already be the on half,
-  // because a hidden window stops painting once the animation is frozen.
   const isOn = `(() => {
     const cursor = document.querySelector('.stream-cursor')
     return !!cursor && Number.parseFloat(getComputedStyle(cursor).opacity) > 0.5
@@ -176,7 +186,6 @@ async function freezeCursorOn(win) {
       }
       cursor.style.opacity = '1'
       cursor.style.visibility = 'visible'
-      // Rebuild the inline box: the opacity animation promoted it to a layer that keeps its old frame.
       cursor.style.display = 'none'
       void cursor.offsetWidth
       cursor.style.display = 'inline-block'
@@ -205,11 +214,40 @@ function summarize(tasks) {
   return { longest: tasks.length ? Math.max(...tasks) : 0, count: tasks.length, durations: tasks }
 }
 
-async function composeOverview(files) {
+function screenShotFiles() {
+  const names = fs.readdirSync(SHOTS)
+  const bases = new Map()
+  for (const name of names) {
+    if (name.startsWith('motion-') || name === 'overview.png') continue
+    const match = /^(.+)-(light|dark)\.png$/.exec(name)
+    if (!match) continue
+    if (!bases.has(match[1])) bases.set(match[1], {})
+    bases.get(match[1])[match[2]] = path.join(SHOTS, name)
+  }
+  const ordered = [...bases.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  const files = []
+  for (const base of ordered) {
+    const pair = bases.get(base)
+    if (pair.light) files.push(pair.light)
+    if (pair.dark) files.push(pair.dark)
+  }
+  return files
+}
+
+async function composeOverview() {
+  const files = screenShotFiles()
+  if (!files.length) return
+  const columns = files.length <= 4 ? 2 : 4
+  const gap = 8
+  const pad = 8
+  const tileWidth = (WIDTH - pad * 2 - gap * (columns - 1)) / columns
+  const tileHeight = Math.round((tileWidth * HEIGHT) / WIDTH)
+  const rows = Math.ceil(files.length / columns)
+  const height = pad * 2 + rows * tileHeight + (rows - 1) * gap
   const html = `<!doctype html><meta charset="utf-8">
 <style>
   html, body { margin: 0; height: 100%; background: #f2f2f5; font: 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; color: #6b6b70; }
-  .grid { box-sizing: border-box; height: 100%; padding: 8px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 8px; }
+  .grid { box-sizing: border-box; height: 100%; padding: ${pad}px; display: grid; grid-template-columns: repeat(${columns}, minmax(0, 1fr)); grid-auto-rows: ${tileHeight}px; gap: ${gap}px; }
   figure { position: relative; margin: 0; border-radius: 10px; overflow: hidden; background: #ddd; box-shadow: 0 0 0 0.5px rgba(0,0,0,.12); }
   img { display: block; width: 100%; height: 100%; object-fit: cover; }
   figcaption { position: absolute; left: 10px; bottom: 8px; padding: 3px 8px; border-radius: 20px; background: rgba(0,0,0,.55); color: #fff; font-size: 11px; }
@@ -217,7 +255,8 @@ async function composeOverview(files) {
 <div class="grid">
   ${files
     .map(
-      (file) => `<figure><img src="${pathToFileURL(file).href}" alt=""><figcaption>${path.basename(file, '.png').replace('-', ' · ')}</figcaption></figure>`,
+      (file) =>
+        `<figure><img src="${pathToFileURL(file).href}" alt=""><figcaption>${path.basename(file, '.png').replace(/-light$|-dark$/, (m) => (m === '-light' ? ' · light' : ' · dark'))}</figcaption></figure>`,
     )
     .join('\n  ')}
 </div>`
@@ -225,9 +264,9 @@ async function composeOverview(files) {
   fs.writeFileSync(htmlPath, html)
   const win = new BrowserWindow({
     width: WIDTH,
-    height: HEIGHT,
-    show: false,
+    height: Math.max(HEIGHT, height),
     frame: false,
+    show: false,
     useContentSize: true,
     paintWhenInitiallyHidden: true,
     webPreferences: { backgroundThrottling: false },
@@ -242,9 +281,19 @@ async function composeOverview(files) {
 
 async function main() {
   fs.mkdirSync(SHOTS, { recursive: true })
-
   const preload = path.join(os.tmpdir(), 'aside-v4-shoot-preload.cjs')
   fs.writeFileSync(preload, PRELOAD_SOURCE)
+
+  let report = { generatedAt: '', size: {}, controls: {}, screens: {} }
+  try {
+    report = JSON.parse(fs.readFileSync(PERF, 'utf8'))
+  } catch {
+    // First run.
+  }
+  report.screens ??= {}
+  report.controls ??= {}
+  report.warnings = []
+  const failures = []
 
   const win = new BrowserWindow({
     width: WIDTH,
@@ -263,21 +312,17 @@ async function main() {
     },
   })
 
-  const report = { generatedAt: new Date().toISOString(), size: {}, controls: {}, screens: {}, pass: true }
-  const failures = []
-  const warnings = []
-  const files = []
-  const light = '2'
-
   try {
-    await win.loadFile(INDEX, { query: { screen: light, theme: 'light', bar: '0' } })
-    await waitFor(win, 'Array.isArray(window.__screens) && window.__screens.length > 0', 15000, 'screen registry')
+    await loadScreen(win, '2', 'light')
     const screens = await evaluate(win, 'window.__screens')
+    const selected = screens.filter(matchesOnly)
+    if (!selected.length) {
+      throw new Error(`ONLY=${ONLY.join(',')} matched no screen (have ${screens.map((screen) => screen.id).join(',')})`)
+    }
 
-    const sizeBytes = fs.statSync(INDEX).size
-    report.size = { distIndexBytes: sizeBytes }
+    report.generatedAt = new Date().toISOString()
+    report.size = { distIndexBytes: fs.statSync(INDEX).size }
 
-    // The long-task budget only means something if the observer reports a task we know is there.
     await evaluate(
       win,
       `(() => {
@@ -290,99 +335,121 @@ async function main() {
     await sleep(350)
     const controlTasks = await evaluate(win, 'window.__perf.longTasks.map((task) => task.duration)')
     report.controls.longTask = { blockMs: 90, observedMax: controlTasks.length ? Math.max(...controlTasks) : 0 }
-    if (report.controls.longTask.observedMax <= 50) {
-      report.pass = false
-      failures.push('longtask observer missed a deliberate 90ms block')
-    }
+    if (report.controls.longTask.observedMax <= 50) failures.push('longtask observer missed a deliberate 90ms block')
 
-    for (const screen of screens) {
-      for (const theme of ['light', 'dark']) {
-        const key = `${screen.id}-${theme}`
-        const loaded = await loadScreen(win, screen.id, theme)
-        if (loaded.glassFallback) {
-          warnings.push(`${key}: glass fallback ${loaded.ready}/${loaded.total} ${JSON.stringify(loaded.unready)}`)
-          console.log(`${key}: unready ${JSON.stringify(loaded.unready)}`)
-        }
+    let drawControlDone = false
+    const shotKeys = new Set()
 
-        const metrics = await measure(win)
-        await freezeCursorOn(win)
-        // The first grab after a frozen animation can return the old frame; discard it, then take the still.
-        await withTimeout(win.webContents.capturePage(), 15000, 'warm capture')
-        await sleep(120)
-        const file = path.join(SHOTS, `${key}.png`)
-        await capture(win, file)
-        files.push(file)
+    for (const screen of selected) {
+      const pages = screen.pages?.length ? screen.pages : [null]
+      const actionName =
+        screen.motions?.find((motion) => motion.name.includes('tab-slide'))?.name ?? screen.motions?.[0]?.name
+      const motionAction = actionName ? `window.__motion[${JSON.stringify(actionName)}]()` : '0'
 
-        // Mid-flight frames: the inspector reveal and the segmented lens, both on 02 light.
-        if (screen.id === light && theme === 'light') {
-          // Close first so the plate enters alone (an exit and an enter at once reads as two plates).
-          await evaluate(win, 'window.__motion.closeInspector()')
-          await sleep(650)
-          await evaluate(win, 'window.__motion.openInspector()')
-          await sleep(160)
-          await capture(win, path.join(SHOTS, 'motion-inspector.png'))
-
-          await sleep(900)
-          await evaluate(win, 'window.__motion.slideTab()')
-          await sleep(70)
-          await capture(win, path.join(SHOTS, 'motion-lens.png'))
-          await sleep(600)
-        }
-
-        // The three actions: preset-menu stand-in, segmented switch, one second of scrolling.
-        const menu = await runAction(win, 'window.__motion.slideTab()')
-        const segmented = await runAction(win, 'window.__motion.slideTab()')
-        const scroll = await runAction(win, scrollAction)
-
-        const actions = {
-          menuStandIn: summarize(menu.tasks),
-          segmented: summarize(segmented.tasks),
-          scroll: summarize(scroll.tasks),
-        }
-        const scrollInfo = typeof scroll.result === 'object' && scroll.result ? scroll.result : null
-        const maxLongTask = Math.max(actions.menuStandIn.longest, actions.segmented.longest, actions.scroll.longest)
-
-        const drawCallsDuringActions = await evaluate(win, 'window.__perf.drawCalls')
-        if (screen.id === light && theme === 'light') {
-          report.controls.draw = { callsDuringActions: drawCallsDuringActions }
-          if (drawCallsDuringActions === 0) {
-            report.pass = false
-            failures.push('draw-call counter saw nothing during the lens motion')
+      for (const page of pages) {
+        for (const theme of ['light', 'dark']) {
+          const key = `${screen.id}-${suffix(page)}${theme}`
+          const loaded = await loadScreen(win, screen.id, theme, page)
+          if (loaded.glassFallback) {
+            report.warnings.push(`${key}: glass fallback ${loaded.ready}/${loaded.total} ${JSON.stringify(loaded.unready)}`)
+            console.log(`${key}: unready ${JSON.stringify(loaded.unready)}`)
           }
-        }
 
-        const screenFailures = []
-        if (metrics.drawCalls !== 0) screenFailures.push(`idle WebGL draw calls ${metrics.drawCalls}`)
-        if (metrics.webglContexts > 1) screenFailures.push(`WebGL contexts ${metrics.webglContexts}`)
-        if (metrics.backdropFilters > 1) screenFailures.push(`backdrop-filter elements ${metrics.backdropFilters}`)
-        if (maxLongTask > 50) screenFailures.push(`long task ${maxLongTask.toFixed(1)}ms`)
-        if (metrics.glassHosts > 14) screenFailures.push(`glass hosts ${metrics.glassHosts}`)
+          const metrics = await measure(win)
+          await freezeCursorOn(win)
+          await withTimeout(win.webContents.capturePage(), 20000, 'warm capture')
+          await sleep(120)
+          const file = path.join(SHOTS, `${screen.id}-${suffix(page)}${theme}.png`)
+          await capture(win, file)
 
-        report.screens[key] = {
-          drawCalls: metrics.drawCalls,
-          webglContexts: metrics.webglContexts,
-          backdropFilters: metrics.backdropFilters,
-          glassHosts: metrics.glassHosts,
-          glassReady: metrics.glassReady,
-          drawCallsDuringActions,
-          longTasks: actions,
-          scroll: scrollInfo,
-          maxLongTaskMs: Number(maxLongTask.toFixed(1)),
-          failures: screenFailures,
-          pass: screenFailures.length === 0,
+          const menu = await runAction(win, motionAction)
+          const segmented = await runAction(win, motionAction)
+          const scroll = await runAction(win, scrollAction)
+          const actions = {
+            menuStandIn: summarize(menu.tasks),
+            segmented: summarize(segmented.tasks),
+            scroll: summarize(scroll.tasks),
+          }
+          const scrollInfo = typeof scroll.result === 'object' && scroll.result ? scroll.result : null
+          const maxLongTask = Math.max(actions.menuStandIn.longest, actions.segmented.longest, actions.scroll.longest)
+          const drawCallsDuringActions = await evaluate(win, 'window.__perf.drawCalls')
+
+          if (!drawControlDone && theme === 'light') {
+            drawControlDone = true
+            if (actionName) {
+              report.controls.draw = { callsDuringActions: drawCallsDuringActions }
+              if (drawCallsDuringActions === 0) failures.push('draw-call counter saw nothing during the motion action')
+            }
+          }
+
+          const screenFailures = []
+          if (metrics.drawCalls !== 0) screenFailures.push(`idle WebGL draw calls ${metrics.drawCalls}`)
+          if (metrics.webglContexts > 2) screenFailures.push(`WebGL contexts ${metrics.webglContexts}`)
+          if (metrics.backdropFilters > 1) screenFailures.push(`backdrop-filter elements ${metrics.backdropFilters}`)
+          if (maxLongTask > 50) screenFailures.push(`long task ${maxLongTask.toFixed(1)}ms`)
+          if (metrics.glassHosts > 14) screenFailures.push(`glass hosts ${metrics.glassHosts}`)
+
+          shotKeys.add(key)
+          report.screens[key] = {
+            page,
+            drawCalls: metrics.drawCalls,
+            webglContexts: metrics.webglContexts,
+            backdropFilters: metrics.backdropFilters,
+            glassHosts: metrics.glassHosts,
+            glassReady: metrics.glassReady,
+            drawCallsDuringActions,
+            longTasks: actions,
+            scroll: scrollInfo,
+            maxLongTaskMs: Number(maxLongTask.toFixed(1)),
+            failures: screenFailures,
+            pass: screenFailures.length === 0,
+          }
+          if (screenFailures.length) failures.push(...screenFailures.map((failure) => `${key}: ${failure}`))
+          console.log(`${key}: draws=${metrics.drawCalls} contexts=${metrics.webglContexts} backdrop=${metrics.backdropFilters} glass=${metrics.glassHosts} longtask=${maxLongTask.toFixed(1)}ms`)
         }
-        if (screenFailures.length) {
-          report.pass = false
-          failures.push(...screenFailures.map((failure) => `${key}: ${failure}`))
+      }
+
+      if (screen.motions?.length) {
+        const page = screen.pages?.[0] ?? null
+        await loadScreen(win, screen.id, 'light', page)
+        for (const motion of screen.motions) {
+          await waitFor(
+            win,
+            `typeof window.__motion?.[${JSON.stringify(motion.name)}] === 'function'`,
+            4000,
+            `motion ${motion.name}`,
+          )
+          await evaluate(win, `window.__motion[${JSON.stringify(motion.name)}]()`)
+          await sleep(motion.delayMs ?? 100)
+          await capture(win, path.join(SHOTS, `motion-${motion.name}.png`))
+          console.log(`motion-${motion.name}.png`)
         }
-        console.log(`${key}: draws=${metrics.drawCalls} contexts=${metrics.webglContexts} backdrop=${metrics.backdropFilters} glass=${metrics.glassHosts} longtask=${maxLongTask.toFixed(1)}ms`)
       }
     }
 
-    await composeOverview(files)
-    if (warnings.length) report.warnings = warnings
+    await composeOverview()
+
+    // The exit code speaks for this run: a parallel worker's stale red key must not block ONLY=2,3.
+    const screensOk = [...shotKeys].every((key) => report.screens[key]?.pass !== false)
+    const controlsOk =
+      report.controls.longTask.observedMax > 50 &&
+      (!report.controls.draw || report.controls.draw.callsDuringActions > 0)
+    const preservedFailures = Object.entries(report.screens)
+      .filter(([key, entry]) => !shotKeys.has(key) && entry.pass === false)
+      .map(([key]) => key)
+    report.pass = screensOk && controlsOk
+    report.lastRun = {
+      only: ONLY,
+      screens: [...shotKeys],
+      pass: report.pass,
+      preservedFailures,
+    }
+    if (!controlsOk && report.controls.longTask.observedMax <= 50) failures.push('longtask control failed')
+    if (report.controls.draw && report.controls.draw.callsDuringActions === 0) failures.push('draw control failed')
+
     fs.writeFileSync(PERF, `${JSON.stringify(report, null, 2)}\n`)
-    console.log(`perf: ${PERF}`)
+    console.log(`perf: ${PERF} (merged ${selected.length} screen${selected.length === 1 ? '' : 's'})`)
+    if (preservedFailures.length) console.log(`preserved red keys (not shot this run): ${preservedFailures.join(', ')}`)
     console.log(report.pass ? 'PASS' : `FAIL\n${failures.join('\n')}`)
   } finally {
     win.destroy()

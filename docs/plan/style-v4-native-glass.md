@@ -115,7 +115,7 @@
 ## 性能预算（拍图脚本要自动测并写进 `perf.json`）
 
 1. **静止**：页面稳定 1 秒后的 2 秒里，WebGL 的 draw 调用数为 0。在 `WebGL2RenderingContext.prototype` 的 `drawArrays` 和 `drawElements` 上计数。
-2. **WebGL 上下文**：每屏只有 1 个（组件库的设计就是共享一个渲染器）。
+2. **WebGL 上下文**：每屏不超过 2 个。组件库有两个共享渲染器：玻璃引擎一个；Switch、Checkbox、RangeSlider 的 controls runtime 一个，所有这类控件共用它的一块画布。
 3. **`backdrop-filter`**：全页计算样式里非 none 的元素不超过 1 个。
 4. **长任务**：打开菜单、切换分段、滚动正文 1 秒，这三个动作里都没有超过 50ms 的长任务（用 PerformanceObserver 的 longtask）。
 5. **玻璃数量**：每屏同时挂载的玻璃（`[data-glass-host]`）不超过 14 个。

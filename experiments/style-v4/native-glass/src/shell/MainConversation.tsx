@@ -15,6 +15,8 @@ type MainConversationProps = {
   selection?: boolean
   /** Phase 1's branch screen marks the sentence the branch came from. */
   markSource?: boolean
+  /** Notes screens: the closing sentence carries the yellow marker and no selection toolbar. */
+  noteMark?: boolean
   showMeta?: boolean
   showBranchEntry?: boolean
   branchesOpen?: boolean
@@ -25,6 +27,7 @@ type MainConversationProps = {
 export function MainConversation({
   selection = false,
   markSource = false,
+  noteMark = false,
   showMeta = false,
   showBranchEntry = false,
   branchesOpen = false,
@@ -35,6 +38,7 @@ export function MainConversation({
   const source = currentRound.branchSource.replace(/。$/, '')
   const [beforeSource, afterSource] = answer.intro.split(source)
   const earlierTail = `${earlierRound.answer.split('。').filter(Boolean).slice(-1)[0]}。`
+  const showToolbar = selection && !noteMark
 
   return (
     <div className="reading-scroll" data-reading="">
@@ -50,7 +54,7 @@ export function MainConversation({
             {markSource && afterSource !== undefined ? (
               <>
                 <RichText text={beforeSource} />
-                <mark className="marker-text">
+                <mark className="source-mark">
                   <RichText text={source} />
                 </mark>
                 <RichText text={afterSource} />
@@ -89,17 +93,19 @@ export function MainConversation({
             <code>{answer.code}</code>
           </pre>
 
-          <div className={selection ? 'selection-wrap' : undefined}>
+          <div className={showToolbar ? 'selection-wrap' : undefined}>
             <p>
               {answer.closing.before}
-              {selection ? (
+              {noteMark ? (
+                <mark className="marker-text">{answer.closing.selected}</mark>
+              ) : selection ? (
                 <span className="selected-text">{answer.closing.selected}</span>
               ) : (
                 answer.closing.selected
               )}
               {answer.closing.after}
             </p>
-            {selection && (
+            {showToolbar && (
               <div className="selection-toolbar">
                 <GlassButtonGroup
                   aria-label="选区操作"
@@ -124,7 +130,7 @@ export function MainConversation({
           </div>
 
           {showMeta && (
-            <div className={selection ? 'mt-12' : 'mt-3'}>
+            <div className={showToolbar ? 'mt-12' : 'mt-3'}>
               <MessageMeta
                 parts={[
                   currentRound.meta.preset,

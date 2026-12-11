@@ -11,8 +11,8 @@
 npm run -s typecheck                              # tsc
 npm run -s build                                  # dist/index.html（单文件）
 ../../../node_modules/.bin/electron run.mjs       # 真实毛玻璃预览（由用户自己跑）
-perl -e 'alarm 600; exec @ARGV' \
-  ../../../node_modules/.bin/electron shoot.mjs   # 隐藏窗口拍图 + 性能，约 2 分钟
+ONLY=2,3 perl -e 'alarm 600; exec @ARGV' \
+  ../../../node_modules/.bin/electron shoot.mjs   # 只拍 2、3；去掉 ONLY 拍全部
 
 node --check shoot.mjs && node --check run.mjs    # 改完两个 .mjs 先做这一步
 ```
@@ -31,10 +31,9 @@ Electron 主进程脚本有语法错误时不会自己退出，还会挂一个�
 | `dist/index.html` | 单文件，双击可开（浏览器基板） |
 | `shots/2-light.png` `shots/2-dark.png` | 02 主对话 |
 | `shots/3-light.png` `shots/3-dark.png` | 03 分支 |
-| `shots/motion-inspector.png` | 检视盘展开约 150 ms 的中段帧 |
-| `shots/motion-lens.png` | 分段透镜滑动中的帧（见「已知限制」） |
-| `shots/overview.png` | 四张截图拼成的总览 |
-| `perf.json` | 六条预算的逐屏结果 + 两条仪表自证 |
+| `shots/motion-<name>.png` | 每屏 `meta.motions` 声明的动效帧（如 `motion-2-inspector-open.png`） |
+| `shots/overview.png` | `shots/` 里全部屏的截图拼成的总览 |
+| `perf.json` | 六条预算的逐屏结果 + 两条仪表自证；按屏合并，`ONLY` 不会删别的屏 |
 
 截图窗口 1520×980，页面内是 40 px 壁纸留白包围的 1440×900 窗口；Retina 下 PNG 是 3040×1960。
 截图统一带 `bar=0`，控制条留给真人试用（见参数表）。
@@ -82,13 +81,13 @@ Electron 主进程脚本有语法错误时不会自己退出，还会挂一个�
 | 组件 | 参数 | 责任 |
 |---|---|---|
 | `Window` | `{ native, children }` | 壁纸、基板、窗口圆角；native 时全部交给系统 |
-| `TitleRow` | `{ title, meta, native, tab, onTabChange, inspectorOpen, onToggleInspector, onNewConversation }` | 52 px 标题行、红绿灯、右侧玻璃组与「分支 · 笔记」分段 |
-| `Sidebar` | `{ selectedConversation, selectedFile? }` | 240 px 侧盘，对话/项目/设置，选中态强调色 12% |
+| `TitleRow` | `{ title, subtitle?, meta?, controls?, trailing?, native, tab, onTabChange, inspectorOpen, onToggleInspector, onNewConversation }` | 52 px 标题行；`subtitle` 是标题后的次要信息（`meta` 是旧名）；`controls:'none'` 隐藏右侧默认控件；`trailing` 放屏幕自定义内容 |
+| `Sidebar` | `{ selectedConversation, selectedFile?, contextRow? }` | 240 px 侧盘；`contextRow` 是右键那一行，强调色 1 px 描边 + 淡底，和选中态区分 |
 | `Plate` | `{ weight: 'main' \| 'side', className, children }` | 通用盘；一个 div，**不是**玻璃，不用 backdrop-filter |
 | `Inspector` | `{ open, heading, count?, reducedMotion, children }` | 340 px 检视盘、开合动画；内容由屏幕给 |
-| `Composer` | `{ placeholder, preset, thinking, context, shortcut, onPresetClick, onSend }` | 浮在正文上的玻璃输入框 |
+| `Composer` | `{ placeholder, preset, thinking, context, shortcut, onPresetClick, onSend, generating?, onStop?, presetSlot?, compact? }` | 唯一的玻璃输入面；`generating` 把发送换成 StopIcon；`presetSlot` 替换默认预设按钮；`compact` 是检视盘追问版 |
 | `Message` | `<Message role="user"\|"assistant">` | 问答版式；另导出 `MessageMeta`、`BranchEntry`、`StreamingCursor` |
-| `MainConversation` | `{ selection?, markSource?, showMeta?, showBranchEntry?, branchesOpen?, onBranchEntry? }` | 02/03 共用的主对话阅读面 |
+| `MainConversation` | `{ selection?, markSource?, noteMark?, showMeta?, showBranchEntry?, branchesOpen?, onBranchEntry? }` | 02/03 共用的主对话阅读面；`noteMark` 把末句变成荧光标记且不渲染选区工具条 |
 | `ControlBar` | `{ screens, currentId, onSelectScreen, theme, onThemeChange, visible }` | 样张控制条；隐藏时**不渲染**（隐藏的 host 永远等不到 glass-ready） |
 | `RichText` | `{ text }` | 行内公式（KaTeX）、粗体、行内代码、链接 |
 
@@ -101,8 +100,25 @@ App 只拥有：主题、当前屏、控制条显隐、URL。
 - `main.tsx` 用 `import.meta.glob('./screens/*.tsx', { eager: true })` 自动注册，没有总表。
   加一屏只要新建文件；拍图脚本也会从页面的 `window.__screens` 读到它。
 - 屏幕收到的 props：`{ native, theme, page, reducedMotion, barVisible, screens, onSelectScreen, onThemeChange, registerMotion }`。
-- 屏幕通过 `registerMotion({ openInspector, closeInspector, slideTab })` 把动效入口交给页面，
-  页面再挂到 `window.__motion` 给 `shoot.mjs` 用。第二阶段的新屏最好也提供同名入口。
+- **动效契约。** `meta.motions?: { name: string; delayMs: number }[]`，`name` 全局唯一、带屏号前缀
+  （如 `5a-preset-open`）。屏幕用 `registerMotion({ [name]: fn })` 注册；`main.tsx` 把
+  `window.__motion` 做成通用转发（它当前就是这一屏注册的对象），`window.__motion[name]()` 调同名函数。
+  shoot 在静止状态载入后调用它、等 `delayMs`、拍 `shots/motion-<name>.png`。02/03 现在是
+  `2-inspector-open`（620 ms）、`2-tab-slide`（90 ms）、`3-inspector-open`（620 ms）、`3-tab-slide`（90 ms）。
+- **`ONLY`。** `ONLY=4,5a electron shoot.mjs` 只拍这些 id/name 的屏和它们的 motions；`perf.json`
+  只更新本次拍到的 `${id}[-page]-${theme}` 键，其他屏的结果原样保留。`pass` 和退出码只算本次
+  `ONLY` 的键（`lastRun` 记下本次拍了哪些）；别的 worker 暂时是红的键列在 `lastRun.preservedFailures`，
+  不阻塞本次，全量运行才算全部。多人同时跑会按最后写入合并，各自的键不会互相删掉。
+  `shots/overview.png` 每次都用 `shots/` 里现有的全部 `<key>-<light|dark>.png`（排除 motion）重拼。
+- **页面分页。** `meta.pages?: string[]`（设置屏用）。有 pages 的屏逐页拍
+  `shots/<id>-<page>-<theme>.png`，地址带 `&page=`，perf 键也带 page；动效帧用第一页。
+- **shell props 只加可选参数**，不许改名或删除；并行 worker 正在用这些组件。
+- **Composer 给菜单留的入口。** 导出 `ComposerTextButton` 和 `composerTextButtonClassName`；预设菜单用
+  `presetSlot={<GlassMenuTrigger asChild><ComposerTextButton>主思考</ComposerTextButton></GlassMenuTrigger>}`
+  就能保持同样的文字按钮样式。默认预设、思考档位、附件都是普通文字按钮（无底色，悬停淡底），
+  输入框是唯一的玻璃面，发送/停止是强调色 tinted 玻璃；上下文圆环和 ⌘↩ 紧挨发送。
+- **TitleRow 的两种右侧。** `controls="conversation"`（默认）是新建、检视盘、分支 · 笔记；
+  `controls="none"` 只剩 `trailing`。`subtitle` 传标题后的次要信息（如 06 的「Transformer 精读」）。
 - 换屏不做动画；换主题只改 `<html data-theme>`；控制条显隐不触发重新挂载。
 
 ### 布局约定，别在第二阶段破坏
@@ -119,10 +135,12 @@ App 只拥有：主题、当前屏、控制条显隐、URL。
 - **02 主对话**：侧栏盘 + 主盘 + 检视盘。主盘里第 1 轮只留答句的末句，第 5 轮是完整问答：
   链接、两段正文、行内 KaTeX、小标题、三行表格、Python 代码块、带选区工具条的末句、当前轮元数据、
   分支入口。底部玻璃输入框：预设「主思考」、思考档位「默认」、附件、上下文 18% 圆环、⌘↩、强调色发送。
-  检视盘里两条分支（一条继承 10 条消息 · 2 轮，一条空分支）。
+  输入框里预设/思考/附件是普通文字按钮，上下文圆环和 ⌘↩ 紧挨 tinted 发送按钮。检视盘里两条分支
+  （一条继承 10 条消息 · 2 轮，一条空分支）。
 - **03 分支**：检视盘切到第一条分支的详情：来源句引用、继承 10 条消息、两轮问答，第 2 轮末字带 1 Hz
   流式光标和「思考中 · 3.1s」过程行，底部追问输入框。主盘里对应的来源句带荧光轻标记。
-  「笔记」分段在 03 也接上了三条笔记，避免分段控件是死的。
+  「笔记」分段在 03 也接上了三条笔记，避免分段控件是死的。追问用同一个 `Composer` 的紧凑版，
+  发送按钮在框内。检视盘头部的返回箭头回到分支列表。
 
 ## 组件库与图标
 
@@ -131,41 +149,52 @@ App 只拥有：主题、当前屏、控制条显隐、URL。
 - `GlassButton`（发送、追问发送）
 - `GlassButtonGroup` / `GlassButtonGroupItem` / `GlassButtonGroupSeparator`（标题行两组、输入框设置组、选区工具条、主题切换）
 - `GlassTabs`（分支 · 笔记；内部 `GlassLens`）
-- `GlassCard`（浮在正文上的输入框底板）
-- `GlassInput`（检视盘底部追问）
+- `GlassCard`（浮在正文上的输入框底板；主盘和检视盘共用一个 `Composer`）
+- `ComposerTextButton` / `composerTextButtonClassName`（Composer 导出的普通文字按钮，供预设菜单复用）
 
 没有改组件库文件。用到的 Hugeicons（Stroke Rounded，免费版）：
 
 `Add01Icon`、`ArrowUp02Icon`、`Attachment01Icon`、`ChevronDownIcon`、`Copy01Icon`、`File01Icon`、
 `Folder01Icon`、`GitBranchIcon`、`HighlighterIcon`、`Moon02Icon`、`NoteEditIcon`、`Settings01Icon`、
-`SidebarRightIcon`、`Sun03Icon`。
+`SidebarRightIcon`、`Sun03Icon`、`StopIcon`（生成中的停止按钮）。
 
-## 自查结论（逐张看过 shots/ 下 7 张图）
+## 自查结论（02/03 静帧逐张看过；动效帧为同一机制）
 
 1. **三层一眼可辨：是。**
-   外层是 CSS 渐变壁纸（浅色冷蓝/粉，深色墨蓝/紫），窗口内是同一张壁纸的柔化版本叠
-   `rgba(246,246,248,.55)` / `rgba(28,28,30,.55)` 基板；三块盘铺在基板上（实测 x 间隔 8 px、
+   外层是 CSS 大色块壁纸（浅色蓝/青/桃，深色海军蓝/靛/梅），窗口内是同一张壁纸的柔化版本叠
+   `rgba(246,246,248,.34)` / `rgba(18,18,26,.38)` 基板；三块盘铺在基板上（实测 x 间隔 8 px、
    圆角 18、标题行 52、盘底距窗口 8）；玻璃只出现在标题行、输入框（主盘与检视盘）和选区工具条。
 2. **主盘是视觉重心：是。** 1440×900 页面里主盘 828×840、纯白 .94、栏宽 680 的正文；
-   侧盘 240、检视盘 340，浅色 .55、深色 .5。对比度顺序是 主盘 > 检视盘 ≈ 侧栏 > 基板。
+   侧盘 240、检视盘 340，浅深都 .62。对比度顺序是 主盘 > 检视盘 ≈ 侧栏 > 基板。
 3. **玻璃没有变成「灰胶囊」：基本成立。**
    标题行的按钮组是 `material="clear"`，压在壁纸上，能看到折射和 0.5 px 边缘光；分段是组件库的
-   滑动透镜；输入框是 `GlassCard`（clear，tint .74、blur 8），正文从它下面滚过；设置组/选区工具条
-   是 tinted，但底色调成 `bg-white/85 / dark:bg-white/15`，深色下不再出现一排白胶囊。
+   滑动透镜；输入框是唯一的玻璃面（`GlassCard`，clear，tint .74、blur 8），里面的预设/思考/附件
+   是普通文字按钮，发送/停止是强调色 tinted 玻璃，深色下 GlassCard 的亮描边已去掉；选区工具条仍是
+   tinted，深色下用暗底。
    需要承认的一点：截图那一刻，输入框背后刚好是正文结束后的空白，clear 玻璃没有可折射的文字，
    主要靠边缘高光和投影读成玻璃；开始滚动后文字会从它下面经过。
-4. **深色下盘的边界看得见：是。** 深色主盘 `rgba(36,36,40,.94)`、侧盘 `rgba(52,52,58,.5)`，
-   叠在 `rgba(28,28,30,.55)` 基板和深色壁纸上，`0.08` 白细线 + `0.06` 顶部内高光把三块盘的边界
-   分开；`2-dark.png`、`3-dark.png` 里侧栏、主盘、检视盘三条竖缝都清楚。
+4. **深色下盘的边界看得见：是。** 深色主盘 `rgba(36,36,40,.94)`、侧盘 `rgba(52,52,58,.62)`，
+   叠在 `rgba(18,18,26,.38)` 基板和深色壁纸上，`0.10` 白细线 + `0.07` 顶部内高光、加深的投影
+   把三块盘的边界分开；`2-dark.png`、`3-dark.png` 里侧栏、主盘、检视盘三条竖缝都清楚。
 5. **没有重复信息：是。** 标题行「5 轮」只出现一次；回答元数据只在 02 的当前轮（03 的焦点在分支，
    所以主盘不重复元数据）；02 的检视盘标题不再重复「2 条」；分支数量只在主盘分支入口出现一次，
    03 的「1 / 2」是位置而不是数量；上下文只保留输入框里的 18% 圆环。
 6. **没有文字/公式被输入框或工具条盖住：是。** 实测（CSS px，02）：选区工具条 639.9–671.9，
-   元数据 679.9–695.3，分支入口 707.3–739.3，玻璃输入框 827.5–916，盘底 932；正文最后一段
-   631.9 结束。03：分支入口 643.9–675.9，追问输入框 867.5–932，流式光标和过程行在 355–396。
+   元数据 679.9–695.3，分支胶囊 707.3–735.3，玻璃输入框 827.5–916，盘底 932；正文最后一段
+   631.9 结束。03：分支胶囊 643.9–671.9，追问输入框在检视盘底部（紧凑版，发送在框内），流式光标和过程行在 355–396。
    第 1 轮不截半个词：只渲染它的最后一句（「重复和套路化不是模型变笨，而是随机性被拿走了。」）。
 
-## 性能（`perf.json`，脚本自测，全绿）
+### 本轮六条视觉（逐张看过 02/03 浅深四张）
+
+1. **壁纸/基板/侧盘。** 浅色蓝、青、桃三块大渐变，深色海军蓝、靛、梅；基板降到 `.34 / .38`；
+   侧栏盘与检视盘 `.62`，细线 `.09 / .10`，投影加深；盘与基板一眼分开。
+2. **来源句标记。** 03 主盘的来源句改用 `--source-mark`（强调色 14%）；黄色 `.marker-text` 只留给笔记荧光。
+3. **回答下分支入口。** 两个普通小胶囊，内容为来源句截断 + 「2 轮」/「空」，无 chevron、无玻璃。
+4. **02 检视盘列表。** 没有选中态、没有引号；来源句最多两行，下面一行 tertiary 元数据（继承 x 条 · n 轮 / 空分支）。
+5. **03 检视盘头部。** 左侧返回箭头 + 「分支 1/2」，来源句引用保留；返回进入分支列表，点第一条回到详情。
+6. **侧栏项目行。** 一律「展开箭头 + 文件夹」，Transformer 精读与推理优化一致；对话行没有图标。
+
+## 性能（`perf.json`；02/03 全绿，其他屏的键按并联进度保留）
 
 | 预算 | 限 | 02 浅/深 | 03 浅/深 |
 |---|---|---|---|
@@ -173,16 +202,16 @@ App 只拥有：主题、当前屏、控制条显隐、URL。
 | WebGL 上下文 | 1 | 1 / 1 | 1 / 1 |
 | 全页 backdrop-filter（非 none） | ≤ 1 | 0 / 0 | 0 / 0 |
 | 三个动作里的最长任务 | ≤ 50 ms | 0 / 0 | 0 / 0 |
-| `[data-glass-host]` 数量 | ≤ 14 | 6 / 6 | 7 / 7 |
-| `dist/index.html` | 只记录 | 2,395,370 B | — |
+| `[data-glass-host]` 数量 | ≤ 14 | 5 / 5 | 6 / 6 |
+| `dist/index.html` | 只记录 | 见 `perf.json`（并联屏增加后会变） | — |
 
 三个动作：切分段（代替第二阶段的预设菜单）、再切分段、把 `[data-reading]` 滚动 1 s
 （02 最大可滚 287 px，实际滚 260 px；03 最大 224 px）。为了证明仪表不是一直报 0：
 
 - 故意在页面里跑 90 ms 忙循环，longtask 观测到 90 ms；
-- 分段透镜切换期间 draw 计数从 0 涨到 315（本轮）。
+- 分段透镜切换期间 draw 计数从 0 涨到数百（`controls.draw`）。
 
-两条自证都写在 `perf.json` 的 `controls` 里。控制条显示时（`bar=1`）玻璃是 8 块，仍在 14 以内；
+两条自证都写在 `perf.json` 的 `controls` 里。控制条显示时（`bar=1`）玻璃是 7 块，仍在 14 以内；
 实测控制条 621–899 px，标题 120–194、右侧控件 1238–1464，三者不重叠。`rm=1` 实测
 `<html data-motion="reduced">`，检视盘 `opacity:1 / transform:none`（只有 150 ms 淡入淡出），
 主盘不做 layout 弹簧。玻璃就绪的判定是
@@ -205,9 +234,9 @@ App 只拥有：主题、当前屏、控制条显隐、URL。
 - `rm=1` 只接管本项目的布局动效（检视盘、主盘）；组件库的动效仍按操作系统的
   `prefers-reduced-motion` 自己降级，样例参数不会伪造系统设置。
 - 03 截图里的流式光标停在亮的一半：拍图时先等到一次「灭 → 亮」边沿再暂停动画；隐藏窗口的第一帧可能还是旧帧，所以先抓一张丢弃、再抓正式图。应用里仍是 1 Hz。
-- `motion-lens.png` 的快门有约 100 ms 的抓帧延迟，透镜已经接近「笔记」一端，但仍是滑动中
-  （「分支」已失去白底、透镜放大并压着未选中的文字）；不能保证停在一半像素。
-  `motion-inspector.png` 的重开流程是先关 650 ms 再开 160 ms，检视盘单独入场，不会出现两块盘叠着。
+- 动效帧：`2-tab-slide` / `3-tab-slide` 的快门有约 100 ms 的抓帧延迟，透镜接近「笔记」一端，
+  但仍是滑动中；`2-inspector-open` / `3-inspector-open` 的 handler 先关 450 ms 再开，
+  `delayMs` 620，检视盘单独入场，不会出现两块盘叠着。
 - `run.mjs` 没有运行（运行会开窗），只做了 `node --check`；`base=native` 的真 vibrancy 效果
   还需要用户亲手跑一次确认。浏览器 `base` 下的基板、盘、玻璃已由截图验收。
 - 截图窗口 1520×980，因 Retina 输出 3040×1960；`perf.json` 的体积是 `dist/index.html` 的字节数。

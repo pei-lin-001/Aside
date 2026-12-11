@@ -1,12 +1,9 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'motion/react'
-import { ArrowUp02Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
-import { GlassButton } from '@/components/liquid-glass'
-import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { branchDetail, branches, currentConversation, notes } from '@/content'
 import { Composer } from '@/shell/Composer'
 import { ControlBar } from '@/shell/ControlBar'
+import { BranchList } from '@/shell/BranchList'
 import { Inspector } from '@/shell/Inspector'
 import { MainConversation } from '@/shell/MainConversation'
 import { StreamingCursor } from '@/shell/Message'
@@ -15,7 +12,7 @@ import { TitleRow, type InspectorTab } from '@/shell/TitleRow'
 import { Window } from '@/shell/Window'
 import type { ScreenProps } from '@/shell/types'
 
-export const meta = { id: '3', name: '分支', title: '03 分支' }
+export const meta = { id: '3', motions: [{ name: '3-inspector-open', delayMs: 620 }, { name: '3-tab-slide', delayMs: 90 }], name: '分支', title: '03 分支' }
 
 export default function BranchScreen({
   native,
@@ -29,12 +26,15 @@ export default function BranchScreen({
 }: ScreenProps) {
   const [tab, setTab] = useState<InspectorTab>('branches')
   const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [mode, setMode] = useState<'detail' | 'list'>('detail')
 
   useEffect(() => {
     registerMotion({
-      openInspector: () => setInspectorOpen(true),
-      closeInspector: () => setInspectorOpen(false),
-      slideTab: () => setTab((current) => (current === 'branches' ? 'notes' : 'branches')),
+      '3-inspector-open': () => {
+        setInspectorOpen(false)
+        window.setTimeout(() => setInspectorOpen(true), 450)
+      },
+      '3-tab-slide': () => setTab((current) => (current === 'branches' ? 'notes' : 'branches')),
     })
   }, [registerMotion])
 
@@ -73,31 +73,48 @@ export default function BranchScreen({
         <Inspector
           open={inspectorOpen}
           heading={tab === 'branches' ? '分支' : '笔记'}
-          count={tab === 'branches' ? `1 / ${branches.length}` : `${notes.length} 条`}
+          count={
+            tab === 'branches'
+              ? mode === 'detail'
+                ? `1/${branches.length}`
+                : undefined
+              : `${notes.length} 条`
+          }
           reducedMotion={reducedMotion}
+          onBack={tab === 'branches' && mode === 'detail' ? () => setMode('list') : undefined}
         >
           <div className="inspector-body">
             <div className="inspector-scroll">
               {tab === 'branches' ? (
-                <>
-                  <blockquote className="detail-source">“{branchDetail.source}”</blockquote>
-                  <div className="detail-meta mt-2">继承 {branchDetail.inherited} 条消息</div>
+                mode === 'detail' ? (
+                  <>
+                    <blockquote className="detail-source">“{branchDetail.source}”</blockquote>
+                    <div className="detail-meta mt-2">继承 {branchDetail.inherited} 条消息</div>
 
-                  <div className="mt-5">
-                    {branchDetail.rounds.map((round) => (
-                      <div key={round.question} className="detail-round">
-                        <p className="q">{round.question}</p>
-                        <p className="a">
-                          {round.answer}
-                          {'streaming' in round && round.streaming && <StreamingCursor />}
-                        </p>
-                        {'streaming' in round && round.streaming && (
-                          <div className="process-row">{branchDetail.process}</div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </>
+                    <div className="mt-5">
+                      {branchDetail.rounds.map((round) => (
+                        <div key={round.question} className="detail-round">
+                          <p className="q">{round.question}</p>
+                          <p className="a">
+                            {round.answer}
+                            {'streaming' in round && round.streaming && <StreamingCursor />}
+                          </p>
+                          {'streaming' in round && round.streaming && (
+                            <div className="process-row">{branchDetail.process}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <BranchList
+                    branches={branches}
+                    onOpen={(id) => {
+                      const branch = branches.find((item) => item.id === id)
+                      if (branch && !branch.empty) setMode('detail')
+                    }}
+                  />
+                )
               ) : (
                 notes.map((note) => (
                   <div key={note.id} className="note-item">
@@ -110,27 +127,9 @@ export default function BranchScreen({
               )}
             </div>
 
-            {tab === 'branches' && (
+            {tab === 'branches' && mode === 'detail' && (
               <div className="inspector-foot">
-                <div className="flex items-center gap-2">
-                  <div className="min-w-0 flex-1">
-                    <GlassInput
-                      size="lg"
-                      material="tinted"
-                      className="w-full bg-[var(--plate-main-bg)]"
-                      placeholder="继续问…"
-                      aria-label="继续问"
-                      clearLabel="清除"
-                    />
-                  </div>
-                  <GlassButton
-                    size="lg"
-                    material="tinted"
-                    aria-label="发送"
-                    className="w-12 shrink-0 !px-0 bg-accent text-[var(--on-accent)]"
-                    icon={<HugeiconsIcon icon={ArrowUp02Icon} />}
-                  />
-                </div>
+                <Composer compact placeholder="继续问…" />
               </div>
             )}
           </div>

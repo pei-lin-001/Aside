@@ -14,6 +14,8 @@
   --warning: #ff9500;
   --marker: rgba(255, 214, 10, 0.35);
   --selection: rgba(0, 122, 255, 0.24);
+  --source-mark: rgba(0, 122, 255, 0.14);
+  --branch-chip-bg: rgba(120, 120, 128, 0.1);
   --on-accent: #ffffff;
   --traffic-close: #ff5f57;
   --traffic-minimize: #febc2e;
@@ -21,24 +23,30 @@
   --traffic-edge: rgba(0, 0, 0, 0.12);
 
   /* Surfaces */
-  --wallpaper: linear-gradient(126deg, #d9e4f5 0%, #ece6f7 34%, #f6e6ea 62%, #e4eef3 100%);
+  --wallpaper:
+    radial-gradient(62% 74% at 12% 14%, #8fbaff 0%, rgba(143, 186, 255, 0) 68%),
+    radial-gradient(54% 66% at 88% 10%, #8fe7ee 0%, rgba(143, 231, 238, 0) 70%),
+    radial-gradient(62% 72% at 80% 90%, #ffc1a3 0%, rgba(255, 193, 163, 0) 72%),
+    radial-gradient(52% 64% at 16% 88%, #c9b5ff 0%, rgba(201, 181, 255, 0) 72%),
+    linear-gradient(128deg, #e7f0ff 0%, #f5eef9 48%, #e6f6f7 100%);
   --wallpaper-soft:
-    radial-gradient(58% 70% at 18% 12%, rgba(164, 196, 243, 0.85) 0%, rgba(164, 196, 243, 0) 70%),
-    radial-gradient(52% 64% at 82% 22%, rgba(214, 184, 234, 0.7) 0%, rgba(214, 184, 234, 0) 72%),
-    radial-gradient(66% 74% at 72% 88%, rgba(250, 205, 199, 0.75) 0%, rgba(250, 205, 199, 0) 70%),
-    radial-gradient(48% 60% at 16% 84%, rgba(178, 219, 219, 0.6) 0%, rgba(178, 219, 219, 0) 72%),
-    linear-gradient(126deg, #e7edf7 0%, #f0ebf8 40%, #f8eef0 70%, #ecf4f6 100%);
-  --substrate: rgba(246, 246, 248, 0.55);
+    radial-gradient(64% 76% at 10% 12%, rgba(133, 178, 255, 0.9) 0%, rgba(133, 178, 255, 0) 70%),
+    radial-gradient(56% 68% at 90% 8%, rgba(133, 231, 238, 0.82) 0%, rgba(133, 231, 238, 0) 72%),
+    radial-gradient(64% 74% at 82% 92%, rgba(255, 187, 155, 0.9) 0%, rgba(255, 187, 155, 0) 74%),
+    radial-gradient(54% 66% at 12% 90%, rgba(195, 172, 255, 0.82) 0%, rgba(195, 172, 255, 0) 74%),
+    linear-gradient(128deg, #edf3ff 0%, #f7f0fb 48%, #ebf8f8 100%);
+  --substrate: rgba(246, 246, 248, 0.34);
   --window-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 18px 60px rgba(0, 0, 0, 0.28), 0 48px 140px rgba(0, 0, 0, 0.18);
 
   --plate-main-bg: rgba(255, 255, 255, 0.94);
-  --plate-side-bg: rgba(255, 255, 255, 0.55);
-  --plate-border: rgba(0, 0, 0, 0.07);
-  --plate-highlight: rgba(255, 255, 255, 0.7);
-  --plate-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 24px rgba(0, 0, 0, 0.06);
+  --plate-side-bg: rgba(255, 255, 255, 0.62);
+  --plate-border: rgba(0, 0, 0, 0.09);
+  --plate-highlight: rgba(255, 255, 255, 0.72);
+  --plate-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 10px 28px rgba(0, 0, 0, 0.09);
 
   --row-selected: rgba(0, 122, 255, 0.12);
   --row-hover: rgba(120, 120, 128, 0.09);
+  --row-context: rgba(0, 122, 255, 0.06);
   --control-track: rgba(120, 120, 128, 0.14);
   --code-bg: rgba(120, 120, 128, 0.08);
 
@@ -102,26 +110,34 @@
   --warning: #ff9f0a;
   --marker: rgba(255, 214, 10, 0.28);
   --selection: rgba(10, 132, 255, 0.36);
+  --source-mark: rgba(10, 132, 255, 0.14);
+  --branch-chip-bg: rgba(235, 235, 245, 0.12);
   --on-accent: #ffffff;
 
-  --wallpaper: linear-gradient(126deg, #121722 0%, #1a1622 36%, #211a1e 66%, #111a1e 100%);
+  --wallpaper:
+    radial-gradient(62% 74% at 10% 14%, #143a7f 0%, rgba(20, 58, 127, 0) 70%),
+    radial-gradient(54% 66% at 86% 10%, #2c2478 0%, rgba(44, 36, 120, 0) 72%),
+    radial-gradient(62% 72% at 82% 90%, #541d58 0%, rgba(84, 29, 88, 0) 72%),
+    radial-gradient(52% 64% at 14% 88%, #0d3d4e 0%, rgba(13, 61, 78, 0) 72%),
+    linear-gradient(128deg, #070d1c 0%, #0d0b22 48%, #0a1420 100%);
   --wallpaper-soft:
-    radial-gradient(58% 70% at 18% 12%, rgba(46, 76, 128, 0.75) 0%, rgba(46, 76, 128, 0) 70%),
-    radial-gradient(52% 64% at 82% 22%, rgba(96, 60, 122, 0.55) 0%, rgba(96, 60, 122, 0) 72%),
-    radial-gradient(66% 74% at 72% 88%, rgba(134, 70, 60, 0.5) 0%, rgba(134, 70, 60, 0) 70%),
-    radial-gradient(48% 60% at 16% 84%, rgba(40, 104, 104, 0.42) 0%, rgba(40, 104, 104, 0) 72%),
-    linear-gradient(126deg, #161b24 0%, #1c1824 40%, #231c1f 70%, #141d21 100%);
-  --substrate: rgba(28, 28, 30, 0.55);
+    radial-gradient(64% 76% at 8% 12%, rgba(23, 58, 127, 0.9) 0%, rgba(23, 58, 127, 0) 72%),
+    radial-gradient(56% 68% at 90% 8%, rgba(52, 42, 140, 0.85) 0%, rgba(52, 42, 140, 0) 74%),
+    radial-gradient(64% 74% at 84% 92%, rgba(94, 32, 98, 0.85) 0%, rgba(94, 32, 98, 0) 74%),
+    radial-gradient(54% 66% at 10% 90%, rgba(12, 66, 82, 0.8) 0%, rgba(12, 66, 82, 0) 74%),
+    linear-gradient(128deg, #080e1d 0%, #0e0c23 48%, #0a1521 100%);
+  --substrate: rgba(18, 18, 26, 0.38);
   --window-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 18px 60px rgba(0, 0, 0, 0.55), 0 48px 140px rgba(0, 0, 0, 0.4);
 
   --plate-main-bg: rgba(36, 36, 40, 0.94);
-  --plate-side-bg: rgba(52, 52, 58, 0.5);
-  --plate-border: rgba(255, 255, 255, 0.08);
-  --plate-highlight: rgba(255, 255, 255, 0.06);
-  --plate-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 8px 24px rgba(0, 0, 0, 0.12);
+  --plate-side-bg: rgba(52, 52, 58, 0.62);
+  --plate-border: rgba(255, 255, 255, 0.1);
+  --plate-highlight: rgba(255, 255, 255, 0.07);
+  --plate-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 10px 30px rgba(0, 0, 0, 0.22);
 
   --row-selected: rgba(10, 132, 255, 0.12);
   --row-hover: rgba(235, 235, 245, 0.08);
+  --row-context: rgba(10, 132, 255, 0.1);
   --control-track: rgba(235, 235, 245, 0.14);
   --code-bg: rgba(235, 235, 245, 0.07);
 }

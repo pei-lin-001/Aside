@@ -2,11 +2,7 @@ import type { ScreenMeta } from '@/content'
 
 export type Theme = 'light' | 'dark'
 
-export type MotionHandlers = {
-  openInspector?: () => void
-  closeInspector?: () => void
-  slideTab?: () => void
-}
+export type MotionHandlers = Record<string, () => void>
 
 export type ScreenProps = {
   native: boolean
@@ -28,10 +24,6 @@ export type ScreenModule = {
 declare global {
   interface Window {
     __screens?: ScreenMeta[]
-    __motion?: {
-      openInspector: () => void
-      closeInspector: () => void
-      slideTab: () => void
-    }
+    __motion?: MotionHandlers
   }
 }

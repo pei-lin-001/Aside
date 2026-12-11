@@ -224,8 +224,23 @@
   background: var(--row-selected);
 }
 
+/* A right-clicked row keeps its accent ring while the menu is out; the selected row keeps the fill. */
+.side-row[data-context='true'] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--row-context);
+}
+
 .side-row--nested {
   padding-left: 26px;
+}
+
+.side-leading {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  margin-left: -2px;
+  color: var(--label-tertiary);
 }
 
 .side-row .side-icon {
@@ -385,6 +400,14 @@
   -webkit-box-decoration-break: clone;
 }
 
+.source-mark {
+  background: var(--source-mark);
+  border-radius: 3px;
+  padding: 0 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
 .marker-text {
   background: var(--marker);
   border-radius: 3px;
@@ -416,6 +439,51 @@
 }
 
 .meta-row .dot {
+  color: var(--label-tertiary);
+}
+
+.branch-row {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.branch-chip {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: calc(50% - 4px);
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: var(--branch-chip-bg);
+  color: var(--label-secondary);
+  font-family: inherit;
+  font-size: var(--text-12);
+  text-align: left;
+  cursor: default;
+  overflow: hidden;
+}
+
+button.branch-chip:hover {
+  background: var(--row-hover);
+  color: var(--label);
+}
+
+.branch-chip-source {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-chip-rounds {
+  flex: none;
+  font-size: var(--text-11);
   color: var(--label-tertiary);
 }
 
@@ -459,6 +527,7 @@
 .composer {
   width: min(100%, var(--reading-width));
   padding: var(--space-3);
+  border-radius: var(--radius-composer);
   pointer-events: auto;
 }
 
@@ -488,6 +557,74 @@
   margin-top: var(--space-2);
 }
 
+.composer-plain-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* Plain text controls inside the one glass surface: no second glass body. */
+.composer-text-button {
+  height: 40px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--label-secondary);
+  font-family: inherit;
+  font-size: var(--text-13);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.composer-text-button:hover {
+  background: var(--row-hover);
+  color: var(--label);
+}
+
+.composer-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--label-secondary);
+  cursor: default;
+}
+
+.composer-icon-button:hover {
+  background: var(--row-hover);
+  color: var(--label);
+}
+
+.composer-tail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.composer--compact {
+  padding: var(--space-3);
+}
+
+.composer-compact-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 40px;
+}
+
+.composer-input--compact {
+  min-height: 24px;
+  height: 40px;
+  padding: 0 var(--space-3);
+  line-height: 1.5;
+}
+
 .context-ring {
   display: inline-flex;
   align-items: center;
@@ -504,6 +641,26 @@
 }
 
 /* ── Inspector content ───────────────────────────────────────────────────── */
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--label-tertiary);
+  cursor: default;
+}
+
+.icon-button:hover {
+  background: var(--row-hover);
+  color: var(--label);
+}
 
 .inspector-head {
   display: flex;
@@ -565,12 +722,19 @@
 
 .branch-source {
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   font-size: var(--text-13);
   line-height: 1.55;
   color: var(--label);
+}
+
+.branch-item-meta {
+  margin-top: 6px;
+  font-size: var(--text-11);
+  line-height: 1.4;
+  color: var(--label-tertiary);
 }
 
 .branch-item + .branch-item {

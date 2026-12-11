@@ -1,3 +1,5 @@
+import { ChevronLeftIcon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { ReactNode } from 'react'
 
@@ -6,11 +8,13 @@ type InspectorProps = {
   heading: string
   count?: string
   reducedMotion?: boolean
+  /** Detail views: the arrow returns to the list. Optional; other screens keep the old header. */
+  onBack?: () => void
   children: ReactNode
 }
 
 /** The side plate that holds branches or notes. Plain surface; only its controls are glass. */
-export function Inspector({ open, heading, count, reducedMotion, children }: InspectorProps) {
+export function Inspector({ open, heading, count, reducedMotion, onBack, children }: InspectorProps) {
   const transition = reducedMotion
     ? { duration: 0.15 }
     : { type: 'spring' as const, duration: 0.38, bounce: 0.12 }
@@ -27,6 +31,11 @@ export function Inspector({ open, heading, count, reducedMotion, children }: Ins
           transition={transition}
         >
           <div className="inspector-head">
+            {onBack && (
+              <button type="button" className="icon-button" aria-label="返回分支列表" onClick={onBack}>
+                <HugeiconsIcon icon={ChevronLeftIcon} />
+              </button>
+            )}
             <span className="inspector-title">{heading}</span>
             {count && <span className="inspector-count">{count}</span>}
           </div>

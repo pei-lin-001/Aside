@@ -1,13 +1,17 @@
-import { ArrowUp02Icon, Attachment01Icon } from '@hugeicons/core-free-icons'
+import { ArrowUp02Icon, Attachment01Icon, StopIcon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
-import {
-  GlassButton,
-  GlassButtonGroup,
-  GlassButtonGroupItem,
-  GlassButtonGroupSeparator,
-  GlassCard,
-} from '@/components/liquid-glass'
+import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { GlassButton, GlassCard } from '@/components/liquid-glass'
 import { composer as composerCopy } from '@/content'
+
+/** The plain text button inside the composer. Export it so menus can reuse the exact look. */
+export const composerTextButtonClassName = 'composer-text-button'
+
+export const ComposerTextButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement>>(
+  function ComposerTextButton({ className = '', type = 'button', ...props }, ref) {
+    return <button ref={ref} type={type} className={`${composerTextButtonClassName} ${className}`} {...props} />
+  },
+)
 
 type ComposerProps = {
   placeholder?: string
@@ -15,9 +19,16 @@ type ComposerProps = {
   thinking?: string
   context?: number
   shortcut?: string
-  /** Kept for phase 2's preset menu; the trigger is the group's first item. */
+  /** Kept for phase 2's preset menu; the trigger is the first text button. */
   onPresetClick?: () => void
   onSend?: () => void
+  /** Streaming: the send button becomes a tinted stop button. */
+  generating?: boolean
+  onStop?: () => void
+  /** Replaces the default preset button, e.g. with GlassMenuTrigger asChild around ComposerTextButton. */
+  presetSlot?: ReactNode
+  /** The inspector's follow-up field: one row, send inside, no preset row. */
+  compact?: boolean
 }
 
 function ContextRing({ value }: { value: number }) {
@@ -53,42 +64,69 @@ export function Composer({
   shortcut = composerCopy.shortcut,
   onPresetClick,
   onSend,
+  generating = false,
+  onStop,
+  presetSlot,
+  compact = false,
 }: ComposerProps) {
+  const send = (
+    <GlassButton
+      material="tinted"
+      aria-label={generating ? '停止' : '发送'}
+      className="w-10 shrink-0 !px-0 bg-accent text-[var(--on-accent)]"
+      icon={<HugeiconsIcon icon={generating ? StopIcon : ArrowUp02Icon} />}
+      onClick={generating ? onStop : onSend}
+    />
+  )
+
   return (
-    <GlassCard className="composer rounded-[var(--radius-composer)]" tint={0.74} blur={8}>
-      <textarea
-        className="composer-input"
-        rows={1}
-        placeholder={placeholder}
-        aria-label="输入"
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) onSend?.()
-        }}
-      />
-      <div className="composer-row">
-        <GlassButtonGroup
-          aria-label="输入设置"
-          className="bg-white/85 text-neutral-900 dark:bg-white/15 dark:text-white"
-        >
-          <GlassButtonGroupItem onClick={onPresetClick}>{preset}</GlassButtonGroupItem>
-          <GlassButtonGroupSeparator />
-          <GlassButtonGroupItem>{thinking}</GlassButtonGroupItem>
-          <GlassButtonGroupSeparator />
-          <GlassButtonGroupItem aria-label="添加附件">
-            <HugeiconsIcon icon={Attachment01Icon} />
-          </GlassButtonGroupItem>
-        </GlassButtonGroup>
-        <ContextRing value={context} />
-        <span className="flex-1" />
-        <span className="shortcut-hint">{shortcut}</span>
-        <GlassButton
-          material="tinted"
-          aria-label="发送"
-          className="w-10 !px-0 bg-accent text-[var(--on-accent)]"
-          icon={<HugeiconsIcon icon={ArrowUp02Icon} />}
-          onClick={onSend}
-        />
-      </div>
+    <GlassCard
+      className={`composer rounded-[var(--radius-composer)]${compact ? ' composer--compact' : ''}`}
+      tint={0.74}
+      blur={8}
+      optics={{ borderAlpha: 0, outlineAlpha: 0, dark: { borderAlpha: 0, outlineAlpha: 0 } }}
+    >
+      {compact ? (
+        <div className="composer-compact-row">
+          <textarea
+            className="composer-input composer-input--compact"
+            rows={1}
+            placeholder={placeholder}
+            aria-label="输入"
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) onSend?.()
+            }}
+          />
+          {send}
+        </div>
+      ) : (
+        <>
+          <textarea
+            className="composer-input"
+            rows={1}
+            placeholder={placeholder}
+            aria-label="输入"
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) onSend?.()
+            }}
+          />
+          <div className="composer-row">
+            <div className="composer-plain-group">
+              {presetSlot ?? <ComposerTextButton onClick={onPresetClick}>{preset}</ComposerTextButton>}
+              <ComposerTextButton>{thinking}</ComposerTextButton>
+              <button type="button" className="composer-icon-button" aria-label="添加附件">
+                <HugeiconsIcon icon={Attachment01Icon} />
+              </button>
+            </div>
+            <span className="flex-1" />
+            <div className="composer-tail">
+              <ContextRing value={context} />
+              <span className="shortcut-hint">{shortcut}</span>
+              {send}
+            </div>
+          </div>
+        </>
+      )}
     </GlassCard>
   )
 }

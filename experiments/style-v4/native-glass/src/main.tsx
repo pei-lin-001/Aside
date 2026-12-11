@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ScreenMeta } from './content'
 import type { MotionHandlers, ScreenModule, ScreenProps, Theme } from './shell/types'
@@ -51,9 +51,9 @@ function App() {
   const [screenId, setScreenId] = useState<string>(readScreen)
   const [barVisible, setBarVisible] = useState(params.get('bar') !== '0')
 
-  const motionRef = useRef<MotionHandlers>({})
   const registerMotion = useCallback((handlers: MotionHandlers) => {
-    motionRef.current = handlers
+    // The page is a generic relay: shoot calls window.__motion[name](), the screen owns the name.
+    window.__motion = handlers
   }, [])
 
   const selectScreen = useCallback((id: string) => {
@@ -73,11 +73,6 @@ function App() {
 
   useEffect(() => {
     window.__screens = screenMeta
-    window.__motion = {
-      openInspector: () => motionRef.current.openInspector?.(),
-      closeInspector: () => motionRef.current.closeInspector?.(),
-      slideTab: () => motionRef.current.slideTab?.(),
-    }
   }, [])
 
   useEffect(() => {
