@@ -1,0 +1,1082 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>旁问 · 书页</title>
+    <link rel="stylesheet" href="../../../node_modules/katex/dist/katex.min.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="../../../node_modules/katex/dist/katex.min.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true">
+      <!-- Phosphor Icons (MIT), light weight — https://phosphoricons.com -->
+      <symbol id="i-chevron" viewBox="0 0 256 256"><path d="M212.24,100.24l-80,80a6,6,0,0,1-8.48,0l-80-80a6,6,0,0,1,8.48-8.48L128,167.51l75.76-75.75a6,6,0,0,1,8.48,8.48Z"/></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 256 256"><path d="M180.24,132.24l-80,80a6,6,0,0,1-8.48-8.48L167.51,128,91.76,52.24a6,6,0,0,1,8.48-8.48l80,80A6,6,0,0,1,180.24,132.24Z"/></symbol>
+      <symbol id="i-send" viewBox="0 0 256 256"><path d="M204.24,116.24a6,6,0,0,1-8.48,0L134,54.49V216a6,6,0,0,1-12,0V54.49L60.24,116.24a6,6,0,0,1-8.48-8.48l72-72a6,6,0,0,1,8.48,0l72,72A6,6,0,0,1,204.24,116.24Z"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 256 256"><path d="M208,34H48A14,14,0,0,0,34,48V208a14,14,0,0,0,14,14H208a14,14,0,0,0,14-14V48A14,14,0,0,0,208,34Zm2,174a2,2,0,0,1-2,2H48a2,2,0,0,1-2-2V48a2,2,0,0,1,2-2H208a2,2,0,0,1,2,2Z"/></symbol>
+      <symbol id="i-clip" viewBox="0 0 256 256"><path d="M208.25,123.76a6,6,0,0,1,0,8.49l-82.06,82a54,54,0,0,1-76.36-76.39L149.1,37.14a38,38,0,1,1,53.77,53.72L103.59,191.54a22,22,0,1,1-31.15-31.09l83.28-84.67a6,6,0,0,1,8.56,8.42L81,168.91a10,10,0,1,0,14.11,14.18L194.35,82.4a26,26,0,1,0-36.74-36.8L58.33,146.28a42,42,0,1,0,59.37,59.44l82.06-82A6,6,0,0,1,208.25,123.76Z"/></symbol>
+      <symbol id="i-check" viewBox="0 0 256 256"><path d="M228.24,76.24l-128,128a6,6,0,0,1-8.48,0l-56-56a6,6,0,0,1,8.48-8.48L96,191.51,219.76,67.76a6,6,0,0,1,8.48,8.48Z"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 256 256"><path d="M222,128a6,6,0,0,1-6,6H134v82a6,6,0,0,1-12,0V134H40a6,6,0,0,1,0-12h82V40a6,6,0,0,1,12,0v82h82A6,6,0,0,1,222,128Z"/></symbol>
+      <symbol id="i-x" viewBox="0 0 256 256"><path d="M204.24,195.76a6,6,0,1,1-8.48,8.48L128,136.49,60.24,204.24a6,6,0,0,1-8.48-8.48L119.51,128,51.76,60.24a6,6,0,0,1,8.48-8.48L128,119.51l67.76-67.75a6,6,0,0,1,8.48,8.48L136.49,128Z"/></symbol>
+      <symbol id="i-file" viewBox="0 0 256 256"><path d="M212.24,83.76l-56-56A6,6,0,0,0,152,26H56A14,14,0,0,0,42,40V216a14,14,0,0,0,14,14H200a14,14,0,0,0,14-14V88A6,6,0,0,0,212.24,83.76ZM158,46.48,193.52,82H158ZM200,218H56a2,2,0,0,1-2-2V40a2,2,0,0,1,2-2h90V88a6,6,0,0,0,6,6h50V216A2,2,0,0,1,200,218Zm-34-82a6,6,0,0,1-6,6H96a6,6,0,0,1,0-12h64A6,6,0,0,1,166,136Zm0,32a6,6,0,0,1-6,6H96a6,6,0,0,1,0-12h64A6,6,0,0,1,166,168Z"/></symbol>
+      <symbol id="i-search" viewBox="0 0 256 256"><path d="M228.24,219.76l-51.38-51.38a86.15,86.15,0,1,0-8.48,8.48l51.38,51.38a6,6,0,0,0,8.48-8.48ZM38,112a74,74,0,1,1,74,74A74.09,74.09,0,0,1,38,112Z"/></symbol>
+    </svg>
+
+    <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+
+    <!-- A tool, never part of the 1440×900 page. -->
+    <div class="control" id="control" aria-label="样张控制">
+      <span class="control-title">书页</span>
+      <label class="control-select"><span class="sr">界面</span>
+        <select id="c-screen">
+          <option value="empty">01 空白启动</option>
+          <option value="conversation">02 主对话</option>
+          <option value="branch">03 分支展开</option>
+          <option value="generating">04 生成中</option>
+          <option value="preset-menu">05a 预设菜单</option>
+          <option value="context-menu">05b 右键菜单</option>
+          <option value="file">06 项目文件</option>
+          <option value="pdf">07 PDF 论文</option>
+          <option value="notes">08 笔记</option>
+          <option value="settings">09 设置</option>
+          <option value="command">10 搜索</option>
+          <option value="controls">11 控件一览</option>
+        </select>
+      </label>
+      <label class="control-select"><span class="sr">设置分页</span>
+        <select id="c-page">
+          <option value="presets">模型预设</option>
+          <option value="providers">供应商</option>
+          <option value="instruction">指令</option>
+          <option value="reading">阅读</option>
+          <option value="usage">用量</option>
+          <option value="data">数据</option>
+        </select>
+      </label>
+      <div class="control-seg" role="group" aria-label="主题">
+        <button type="button" data-theme-set="light">浅色</button>
+        <button type="button" data-theme-set="dark">深色</button>
+      </div>
+      <label class="control-select control-anim"><span class="sr">动效</span>
+        <select id="c-anim">
+          <option value="">播放动效…</option>
+          <option value="annotation">打开批注</option>
+          <option value="preset">打开预设菜单</option>
+          <option value="settings-page">切换设置分页</option>
+          <option value="send">发送到生成中</option>
+          <option value="selection">出现选区工具条</option>
+          <option value="palette">打开命令面板</option>
+        </select>
+      </label>
+      <label class="control-check"><input type="checkbox" id="c-rm" /> 减少动态</label>
+      <button type="button" class="control-close" id="c-hide" aria-label="隐藏控制条">✕</button>
+    </div>
+
+    <main class="stage" id="stage">
+      <!-- 01 ───────────────────────────────────────────── 空白启动 -->
+      <section class="screen" data-screen="empty">
+        <aside class="toc" data-toc="empty"></aside>
+        <div class="paper">
+          <div class="runhead"><span>旁问</span><span>新对话</span></div>
+          <div class="paper-body">
+            <div class="reading empty-page">
+              <p class="dateline">12 月 11 日</p>
+              <div class="empty-write">
+                <div class="empty-line"><span class="caret"></span><span class="write-hint">提问</span></div>
+                <div class="composer-bar">
+                  <button class="preset-trigger" type="button">主思考 <svg><use href="#i-chevron"/></svg></button>
+                  <span class="bar-dot">·</span>
+                  <button class="bar-text" type="button">默认</button>
+                  <span class="bar-space"></span>
+                  <button class="icon-btn attach" type="button" aria-label="添加附件"><svg><use href="#i-clip"/></svg></button>
+                  <button class="send" type="button" aria-label="发送" disabled><svg><use href="#i-send"/></svg></button>
+                </div>
+              </div>
+            </div>
+            <div class="margin"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 02 ───────────────────────────────────────────── 主对话 -->
+      <section class="screen" data-screen="conversation">
+        <aside class="toc" data-toc="chat"></aside>
+        <div class="paper">
+          <div class="runhead"><span>Transformer 精读</span><span>温度与缩放</span></div>
+          <div class="paper-body">
+            <div class="reading scroll" id="reading-conversation">
+              <header class="chapter">
+                <h1>温度与缩放</h1>
+                <p class="chapter-meta">5 轮 · 2 条分支 · 主思考 · e2e-model</p>
+              </header>
+
+              <div class="turn">
+                <div class="ask"><span class="turn-no">05</span><h2>既然缩放能稳定 softmax，为什么一定要除以 √d_k？温度已经能做类似的事。</h2></div>
+                <div class="answer">
+                  <p>缩放和温度作用的位置不同。<span class="src" data-src="temp">温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差</span>：如果不修，softmax 会在高维下饱和，梯度几乎消失。原论文在<a class="link" href="#">第 3.2.1 节</a>给了这个解释。</p>
+                  <p>设 q、k 的每一维独立、均值 0、方差 1，则点积 <span class="math" data-tex="q\cdot k=\sum_{i=1}^{d_k} q_i k_i"></span> 的方差是 <span class="math" data-tex="d_k"></span>。除以 <span class="math" data-tex="\sqrt{d_k}"></span> 后方差回到 1。</p>
+                  <h3>两件事的区别</h3>
+                  <table class="three-line">
+                    <thead><tr><th>手段</th><th>改动</th><th>结果</th></tr></thead>
+                    <tbody>
+                      <tr><td>除以 √d_k</td><td>logits 的方差</td><td>softmax 不饱和</td></tr>
+                      <tr><td>温度 T</td><td>分布的陡峭度</td><td>采样更集中</td></tr>
+                      <tr><td>长度惩罚</td><td>重复的概率</td><td>减少复读</td></tr>
+                    </tbody>
+                  </table>
+                  <div class="code"><span class="code-lang">python</span><pre>scores = q @ k.transpose(-2, -1) / math.sqrt(d_k)
+weights = scores.softmax(dim=-1)
+out = weights @ v</pre></div>
+                  <p class="selection-gap">除以 √d_k 只改 logits 的尺度，<span class="src is-selected" data-src="order" id="sel-order">不改变注意力的排序</span>。</p>
+                  <div class="answer-foot">
+                    <span>主思考 · e2e-model · 用时 6.2s · 1,284 token · 28 tok/s · 缓存 81%</span>
+                    <button class="text-btn branch-count" type="button" data-go="branch">2 条分支</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="margin" id="margin-conversation">
+              <div class="margin-head"><span>旁注</span><span class="margin-count">2</span></div>
+              <article class="note" data-note="temp">
+                <div class="note-label"><span>分支</span><span>01</span></div>
+                <p class="note-quote">温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差。</p>
+                <div class="note-teaser">
+                  <p class="note-q">那温度调到 0 是不是等价于取 argmax？</p>
+                  <p class="note-a">采样时近似是；但实现里通常把 0 换成极小值，避免除以零。训练里的 softmax 不受这个参数影响。</p>
+                  <div class="note-meta"><span>继承 10 条 · 2 轮</span><span class="note-meta-rule"></span><button class="text-btn" type="button" data-go="branch">展开</button></div>
+                </div>
+              </article>
+              <article class="note" data-note="order">
+                <div class="note-label"><span>分支</span><span>02</span></div>
+                <p class="note-quote">不改变注意力的排序</p>
+                <div class="note-empty">
+                  <span>空分支</span>
+                  <span class="note-dot"></span>
+                </div>
+              </article>
+            </div>
+
+            <div class="selection-bar" id="selection-bar">
+              <button type="button" data-go="branch">分支</button>
+              <span class="sel-rule"></span>
+              <button type="button" data-go="notes">存入笔记</button>
+            </div>
+          </div>
+          <div class="composer" data-composer>
+            <div class="write-line"><span class="caret"></span></div>
+            <div class="composer-bar">
+              <button class="preset-trigger" type="button">主思考 <svg><use href="#i-chevron"/></svg></button>
+              <span class="bar-dot">·</span>
+              <button class="bar-text" type="button">默认</button>
+              <span class="bar-space"></span>
+              <button class="icon-btn attach" type="button" aria-label="添加附件"><svg><use href="#i-clip"/></svg></button>
+              <button class="send" type="button" aria-label="发送"><svg><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+          <svg class="connectors" id="connectors-conversation" aria-hidden="true"></svg>
+        </div>
+      </section>
+
+      <!-- 03 ───────────────────────────────────────────── 分支展开 -->
+      <section class="screen" data-screen="branch">
+        <aside class="toc" data-toc="chat"></aside>
+        <div class="paper">
+          <div class="runhead"><span>Transformer 精读</span><span>温度与缩放 · 旁注</span></div>
+          <div class="paper-body">
+            <div class="reading scroll" id="reading-branch">
+              <header class="chapter">
+                <h1>温度与缩放</h1>
+                <p class="chapter-meta">5 轮 · 2 条分支 · 主思考 · e2e-model</p>
+              </header>
+              <div class="turn">
+                <div class="ask"><span class="turn-no">05</span><h2>既然缩放能稳定 softmax，为什么一定要除以 √d_k？温度已经能做类似的事。</h2></div>
+                <div class="answer">
+                  <p>缩放和温度作用的位置不同。<span class="src is-source" data-src="temp">温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差</span>：如果不修，softmax 会在高维下饱和，梯度几乎消失。原论文在<a class="link" href="#">第 3.2.1 节</a>给了这个解释。</p>
+                  <p>设 q、k 的每一维独立、均值 0、方差 1，则点积 <span class="math" data-tex="q\cdot k=\sum_{i=1}^{d_k} q_i k_i"></span> 的方差是 <span class="math" data-tex="d_k"></span>。除以 <span class="math" data-tex="\sqrt{d_k}"></span> 后方差回到 1。</p>
+                  <h3>两件事的区别</h3>
+                  <table class="three-line">
+                    <thead><tr><th>手段</th><th>改动</th><th>结果</th></tr></thead>
+                    <tbody>
+                      <tr><td>除以 √d_k</td><td>logits 的方差</td><td>softmax 不饱和</td></tr>
+                      <tr><td>温度 T</td><td>分布的陡峭度</td><td>采样更集中</td></tr>
+                      <tr><td>长度惩罚</td><td>重复的概率</td><td>减少复读</td></tr>
+                    </tbody>
+                  </table>
+                  <div class="code"><span class="code-lang">python</span><pre>scores = q @ k.transpose(-2, -1) / math.sqrt(d_k)
+weights = scores.softmax(dim=-1)
+out = weights @ v</pre></div>
+                  <p>除以 √d_k 只改 logits 的尺度，<span class="src" data-src="order">不改变注意力的排序</span>。</p>
+                  <div class="answer-foot">
+                    <span>主思考 · e2e-model · 用时 6.2s · 1,284 token · 28 tok/s · 缓存 81%</span>
+                    <button class="text-btn branch-count" type="button">2 条分支</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="margin" id="margin-branch">
+              <div class="margin-head"><span>旁注</span><span class="margin-count">01 / 02</span></div>
+              <article class="note is-expanded" data-note="temp">
+                <div class="note-label"><span>分支</span><span>01</span></div>
+                <p class="note-quote">温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差。</p>
+                <p class="note-inherit">继承 10 条消息</p>
+                <div class="thread">
+                  <div class="thread-turn">
+                    <p class="note-q">那温度调到 0 是不是等价于取 argmax？</p>
+                    <p class="note-a">采样时近似是；但实现里通常把 0 换成极小值，避免除以零。训练里的 softmax 不受这个参数影响。</p>
+                  </div>
+                  <div class="thread-turn">
+                    <p class="note-q">top-p 和温度一起用时，先后顺序有影响吗？</p>
+                    <p class="note-a">有。多数实现先除以温度，再按 top-p 截断，所以温度会改变落进<span class="stream-caret"></span></p>
+                  </div>
+                  <div class="process"><span class="pulse"></span>思考中 · 3.1s</div>
+                </div>
+                <div class="note-compose">
+                  <span class="caret"></span>
+                  <button class="text-btn" type="button">追问</button>
+                </div>
+              </article>
+              <article class="note" data-note="order">
+                <div class="note-label"><span>分支</span><span>02</span></div>
+                <p class="note-quote">不改变注意力的排序</p>
+                <div class="note-empty">
+                  <span>空分支</span>
+                  <span class="note-dot"></span>
+                </div>
+              </article>
+            </div>
+
+          </div>
+          <div class="composer" data-composer>
+            <div class="write-line"><span class="caret"></span></div>
+            <div class="composer-bar">
+              <button class="preset-trigger" type="button">主思考 <svg><use href="#i-chevron"/></svg></button>
+              <span class="bar-dot">·</span>
+              <button class="bar-text" type="button">默认</button>
+              <span class="bar-space"></span>
+              <button class="icon-btn attach" type="button" aria-label="添加附件"><svg><use href="#i-clip"/></svg></button>
+              <button class="send" type="button" aria-label="发送"><svg><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+          <svg class="connectors" id="connectors-branch" aria-hidden="true"></svg>
+        </div>
+      </section>
+
+      <!-- 04 ───────────────────────────────────────────── 生成中 -->
+      <section class="screen" data-screen="generating">
+        <aside class="toc" data-toc="chat"></aside>
+        <div class="paper">
+          <div class="runhead"><span>Transformer 精读</span><span>温度与缩放</span></div>
+          <div class="paper-body">
+            <div class="reading scroll">
+              <header class="chapter">
+                <h1>温度与缩放</h1>
+                <p class="chapter-meta">5 轮 · 2 条分支 · 主思考 · e2e-model</p>
+              </header>
+              <div class="turn is-past">
+                <div class="ask"><span class="turn-no">01</span><h2>温度调低时，为什么输出反而更呆？</h2></div>
+                <div class="answer">
+                  <p>低温度把分布压尖，采样几乎总落在概率最高的一小撮 token 上。重复和套路化不是模型变笨，而是随机性被拿走了。</p>
+                </div>
+              </div>
+              <div class="turn is-past">
+                <div class="ask"><span class="turn-no">05</span><h2>既然缩放能稳定 softmax，为什么一定要除以 √d_k？温度已经能做类似的事。</h2></div>
+                <div class="answer">
+                  <p>除以 √d_k 只改 logits 的尺度，不改变注意力的排序。</p>
+                </div>
+              </div>
+              <div class="turn is-current">
+                <div class="ask"><span class="turn-no">06</span><h2>如果 d_k 很小，比如 8，还需要缩放吗？</h2></div>
+                <div class="answer gen-answer">
+                  <p class="stream-line"><span class="stream-sentence">影响会小很多。</span><span class="stream-sentence">d_k = 8 时点积的标准差约为 2.8，softmax 还不至于</span><span class="stream-caret"></span></p>
+                </div>
+                <div class="process gen-process"><span class="pulse"></span>思考中 · 读取 1 个文件 · 4.7s</div>
+              </div>
+            </div>
+            <div class="margin">
+              <div class="margin-head"><span>过程</span></div>
+              <ol class="steps">
+                <li class="is-done"><span class="step-mark"></span><span class="step-label">读取 notes.md</span><span class="step-time">0.4s</span></li>
+                <li class="is-running"><span class="step-mark"></span><span class="step-label">思考</span><span class="step-time">4.3s</span></li>
+                <li class="is-pending"><span class="step-mark"></span><span class="step-label">组织回答</span><span class="step-time">—</span></li>
+              </ol>
+              <div class="context-file">
+                <div class="note-label"><span>已读</span><span>notes.md</span></div>
+                <p>缩放点积：scores / √d_k，防止 softmax 饱和</p>
+                <p>因果掩码：上三角置 −∞</p>
+              </div>
+              <div class="margin-foot">主思考 · e2e-model</div>
+            </div>
+          </div>
+          <div class="composer is-gen" data-composer>
+            <div class="write-line"><span class="caret"></span></div>
+            <div class="composer-bar">
+              <button class="preset-trigger" type="button">主思考 <svg><use href="#i-chevron"/></svg></button>
+              <span class="bar-dot">·</span>
+              <button class="bar-text" type="button">默认</button>
+              <span class="bar-space"></span>
+              <button class="icon-btn attach" type="button" aria-label="添加附件"><svg><use href="#i-clip"/></svg></button>
+              <button class="send is-stop" type="button" aria-label="停止生成"><svg class="ic-send"><use href="#i-send"/></svg><svg class="ic-stop"><use href="#i-stop"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 05a ──────────────────────────────────────────── 预设菜单 -->
+      <section class="screen" data-screen="preset-menu">
+        <aside class="toc" data-toc="chat"></aside>
+        <div class="paper">
+          <div class="runhead"><span>Transformer 精读</span><span>温度与缩放</span></div>
+          <div class="paper-body">
+            <div class="reading scroll">
+              <header class="chapter">
+                <h1>温度与缩放</h1>
+                <p class="chapter-meta">5 轮 · 2 条分支 · 主思考 · e2e-model</p>
+              </header>
+              <div class="turn">
+                <div class="ask"><span class="turn-no">05</span><h2>既然缩放能稳定 softmax，为什么一定要除以 √d_k？温度已经能做类似的事。</h2></div>
+                <div class="answer">
+                  <p>缩放和温度作用的位置不同。<span class="src" data-src="temp">温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差</span>：如果不修，softmax 会在高维下饱和，梯度几乎消失。原论文在<a class="link" href="#">第 3.2.1 节</a>给了这个解释。</p>
+                  <p>设 q、k 的每一维独立、均值 0、方差 1，则点积 <span class="math" data-tex="q\cdot k=\sum_{i=1}^{d_k} q_i k_i"></span> 的方差是 <span class="math" data-tex="d_k"></span>。除以 <span class="math" data-tex="\sqrt{d_k}"></span> 后方差回到 1。</p>
+                  <h3>两件事的区别</h3>
+                  <table class="three-line">
+                    <thead><tr><th>手段</th><th>改动</th><th>结果</th></tr></thead>
+                    <tbody>
+                      <tr><td>除以 √d_k</td><td>logits 的方差</td><td>softmax 不饱和</td></tr>
+                      <tr><td>温度 T</td><td>分布的陡峭度</td><td>采样更集中</td></tr>
+                      <tr><td>长度惩罚</td><td>重复的概率</td><td>减少复读</td></tr>
+                    </tbody>
+                  </table>
+                  <div class="code"><span class="code-lang">python</span><pre>scores = q @ k.transpose(-2, -1) / math.sqrt(d_k)
+weights = scores.softmax(dim=-1)
+out = weights @ v</pre></div>
+                  <p>除以 √d_k 只改 logits 的尺度，<span class="src" data-src="order">不改变注意力的排序</span>。</p>
+                  <div class="answer-foot">
+                    <span>主思考 · e2e-model · 用时 6.2s · 1,284 token · 28 tok/s · 缓存 81%</span>
+                    <button class="text-btn branch-count" type="button">2 条分支</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="margin">
+              <div class="margin-head"><span>旁注</span><span class="margin-count">2</span></div>
+              <article class="note" data-note="temp">
+                <div class="note-label"><span>分支</span><span>01</span></div>
+                <p class="note-quote">温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差。</p>
+                <div class="note-teaser">
+                  <p class="note-q">那温度调到 0 是不是等价于取 argmax？</p>
+                  <p class="note-a">采样时近似是；但实现里通常把 0 换成极小值，避免除以零。训练里的 softmax 不受这个参数影响。</p>
+                  <div class="note-meta"><span>继承 10 条 · 2 轮</span><span class="note-link">展开</span></div>
+                </div>
+              </article>
+              <article class="note" data-note="order">
+                <div class="note-label"><span>分支</span><span>02</span></div>
+                <p class="note-quote">不改变注意力的排序</p>
+                <div class="note-empty">
+                  <span>空分支</span>
+                  <span class="note-dot"></span>
+                </div>
+              </article>
+            </div>
+          </div>
+          <div class="composer is-menu-open" data-composer>
+            <div class="write-line"><span class="caret"></span></div>
+            <div class="composer-bar">
+              <button class="preset-trigger is-pressed" type="button" aria-expanded="true">主思考 <svg><use href="#i-chevron"/></svg></button>
+              <span class="bar-dot">·</span>
+              <button class="bar-text" type="button">默认</button>
+              <span class="bar-space"></span>
+              <button class="icon-btn attach" type="button" aria-label="添加附件"><svg><use href="#i-clip"/></svg></button>
+              <button class="send" type="button" aria-label="发送"><svg><use href="#i-send"/></svg></button>
+            </div>
+            <div class="menu preset-menu" id="preset-menu">
+              <div class="menu-head">预设</div>
+              <button class="menu-item is-current" type="button"><span class="menu-name">主思考</span><span class="menu-meta">Anthropic · opus</span><span class="menu-check"><svg><use href="#i-check"/></svg></span></button>
+              <button class="menu-item" type="button"><span class="menu-name">快速回答</span><span class="menu-meta">DeepSeek · chat</span></button>
+              <button class="menu-item" type="button"><span class="menu-name">精读</span><span class="menu-meta">Anthropic · sonnet</span></button>
+              <button class="menu-item" type="button"><span class="menu-name">数学</span><span class="menu-meta">温度 0.2</span></button>
+              <div class="menu-rule"></div>
+              <button class="menu-item" type="button"><span class="menu-name">自定义…</span></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 05b ──────────────────────────────────────────── 右键菜单 -->
+      <section class="screen" data-screen="context-menu">
+        <aside class="toc" data-toc="context"></aside>
+        <div class="paper">
+          <div class="runhead"><span>Transformer 精读</span><span>温度与缩放</span></div>
+          <div class="paper-body">
+            <div class="reading scroll">
+              <header class="chapter">
+                <h1>温度与缩放</h1>
+                <p class="chapter-meta">5 轮 · 2 条分支 · 主思考 · e2e-model</p>
+              </header>
+              <div class="turn">
+                <div class="ask"><span class="turn-no">05</span><h2>既然缩放能稳定 softmax，为什么一定要除以 √d_k？温度已经能做类似的事。</h2></div>
+                <div class="answer">
+                  <p>缩放和温度作用的位置不同。<span class="src" data-src="temp">温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差</span>：如果不修，softmax 会在高维下饱和，梯度几乎消失。原论文在<a class="link" href="#">第 3.2.1 节</a>给了这个解释。</p>
+                  <p>设 q、k 的每一维独立、均值 0、方差 1，则点积 <span class="math" data-tex="q\cdot k=\sum_{i=1}^{d_k} q_i k_i"></span> 的方差是 <span class="math" data-tex="d_k"></span>。除以 <span class="math" data-tex="\sqrt{d_k}"></span> 后方差回到 1。</p>
+                  <h3>两件事的区别</h3>
+                  <table class="three-line">
+                    <thead><tr><th>手段</th><th>改动</th><th>结果</th></tr></thead>
+                    <tbody>
+                      <tr><td>除以 √d_k</td><td>logits 的方差</td><td>softmax 不饱和</td></tr>
+                      <tr><td>温度 T</td><td>分布的陡峭度</td><td>采样更集中</td></tr>
+                      <tr><td>长度惩罚</td><td>重复的概率</td><td>减少复读</td></tr>
+                    </tbody>
+                  </table>
+                  <div class="code"><span class="code-lang">python</span><pre>scores = q @ k.transpose(-2, -1) / math.sqrt(d_k)
+weights = scores.softmax(dim=-1)
+out = weights @ v</pre></div>
+                  <p>除以 √d_k 只改 logits 的尺度，<span class="src" data-src="order">不改变注意力的排序</span>。</p>
+                  <div class="answer-foot">
+                    <span>主思考 · e2e-model · 用时 6.2s · 1,284 token · 28 tok/s · 缓存 81%</span>
+                    <button class="text-btn branch-count" type="button">2 条分支</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="margin">
+              <div class="margin-head"><span>旁注</span><span class="margin-count">2</span></div>
+              <article class="note" data-note="temp">
+                <div class="note-label"><span>分支</span><span>01</span></div>
+                <p class="note-quote">温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差。</p>
+                <div class="note-teaser">
+                  <p class="note-q">那温度调到 0 是不是等价于取 argmax？</p>
+                  <p class="note-a">采样时近似是；但实现里通常把 0 换成极小值，避免除以零。训练里的 softmax 不受这个参数影响。</p>
+                  <div class="note-meta"><span>继承 10 条 · 2 轮</span><span class="note-link">展开</span></div>
+                </div>
+              </article>
+              <article class="note" data-note="order">
+                <div class="note-label"><span>分支</span><span>02</span></div>
+                <p class="note-quote">不改变注意力的排序</p>
+                <div class="note-empty">
+                  <span>空分支</span>
+                  <span class="note-dot"></span>
+                </div>
+              </article>
+            </div>
+          </div>
+          <div class="composer" data-composer>
+            <div class="write-line"><span class="caret"></span></div>
+            <div class="composer-bar">
+              <button class="preset-trigger" type="button">主思考 <svg><use href="#i-chevron"/></svg></button>
+              <span class="bar-dot">·</span>
+              <button class="bar-text" type="button">默认</button>
+              <span class="bar-space"></span>
+              <button class="icon-btn attach" type="button" aria-label="添加附件"><svg><use href="#i-clip"/></svg></button>
+              <button class="send" type="button" aria-label="发送"><svg><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+          <div class="menu context-menu" id="context-menu">
+            <button class="menu-item" type="button">重命名</button>
+            <button class="menu-item is-open" type="button">移到项目 <svg class="menu-arrow"><use href="#i-chevron-right"/></svg></button>
+            <button class="menu-item" type="button">导出为 Markdown</button>
+            <div class="menu-rule"></div>
+            <button class="menu-item is-danger" type="button">删除</button>
+          </div>
+          <div class="submenu" id="submenu">
+            <button class="menu-item is-current" type="button">Transformer 精读</button>
+            <button class="menu-item" type="button">推理优化</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 06 ───────────────────────────────────────────── 项目文件 -->
+      <section class="screen" data-screen="file">
+        <aside class="toc" data-toc="file"></aside>
+        <div class="doc-stage">
+          <article class="doc is-file">
+            <div class="doc-head">
+              <span><svg class="doc-icon"><use href="#i-file"/></svg>notes.md</span>
+              <span class="doc-head-meta">Transformer 精读 · 修改于 12 月 11 日 09:41</span>
+            </div>
+            <div class="doc-body">
+              <h1>Transformer 精读笔记</h1>
+              <h2>注意力</h2>
+              <ul>
+                <li>缩放点积：<code>scores / √d_k</code>，防止 softmax 饱和</li>
+                <li>多头 = 多组投影并行，再拼接</li>
+                <li>因果掩码：上三角置 <code>−∞</code></li>
+              </ul>
+              <h2>待查</h2>
+              <ul class="tasks">
+                <li><span class="task"></span>ALiBi 与 RoPE 的外推对比</li>
+                <li><span class="task is-done"><svg><use href="#i-check"/></svg></span>Pre-LN 为什么更稳</li>
+                <li><span class="task"></span>FlashAttention 的分块方式</li>
+              </ul>
+              <blockquote>读第 3.2 节时的疑问：缩放因子能不能学出来？</blockquote>
+            </div>
+            <div class="doc-foot"><span>Transformer 精读 / notes.md</span><span>14 行 · 286 字</span></div>
+          </article>
+          <aside class="thread-col">
+            <div class="thread-head">
+              <span class="overline">主对话</span>
+              <h1>Transformer 精读</h1>
+              <p class="chapter-meta">12 轮 · 4 个文件 · 主思考</p>
+              <p class="thread-file-top">notes.md · 1.2 KB · 3 条笔记 · 2 条分支</p>
+            </div>
+            <div class="thread-body">
+              <div class="mini-turn">
+                <p class="note-q">这份笔记里，哪一条最值得先弄清楚？</p>
+                <p class="mini-a">因果掩码。它解释了训练和推理为什么能用同一套权重；其他几条都是它的推论。</p>
+              </div>
+              <div class="mini-turn">
+                <p class="note-q">缩放因子能不能学出来？</p>
+                <p class="mini-a">可以，但一般不这么做。学一个标量温度 τ 和学 1/√d_k 只差一个重参数化；论文把尺度固定，是为了让不同层、不同头的 logits 落在同一量级。真要学，通常学温度而不是维度除数。</p>
+                <div class="mini-meta">主思考 · 用时 4.1s · 缓存 78%</div>
+              </div>
+              <div class="mini-turn">
+                <p class="note-q">ALiBi 和 RoPE 的外推，哪个更适合长上下文？</p>
+                <p class="mini-a">看训练长度之外还要走多远。RoPE 靠旋转频率外推，直接拉长会掉；ALiBi 用距离惩罚，外推更平滑，但训练内不一定更强。</p>
+                <div class="mini-meta">主思考 · 用时 3.2s · 缓存 74%</div>
+              </div>
+              <div class="mini-turn">
+                <p class="note-q">FlashAttention 的分块方式，主要省的是哪一段？</p>
+                <p class="mini-a">省的是把整张注意力矩阵写回显存的往返。它按 tile 分块，在片上做 softmax 的在线归约，只把输出和归一化因子写回；代价是反向时重算。</p>
+                <div class="mini-meta">主思考 · 用时 5.7s · 缓存 71%</div>
+              </div>
+            </div>
+            <div class="composer is-thread" data-composer>
+              <div class="write-line"><span class="caret"></span></div>
+              <div class="composer-bar">
+                <button class="preset-trigger" type="button">主思考 <svg><use href="#i-chevron"/></svg></button>
+                <span class="bar-dot">·</span>
+                <button class="bar-text" type="button">默认</button>
+                <span class="bar-space"></span>
+                <button class="icon-btn attach" type="button" aria-label="添加附件"><svg><use href="#i-clip"/></svg></button>
+                <button class="send" type="button" aria-label="发送"><svg><use href="#i-send"/></svg></button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 07 ───────────────────────────────────────────── PDF 论文 -->
+      <section class="screen" data-screen="pdf">
+        <aside class="toc" data-toc="pdf"></aside>
+        <div class="doc-stage pdf-stage">
+          <article class="doc pdf">
+            <div class="doc-head">
+              <span><svg class="doc-icon"><use href="#i-file"/></svg>attention.pdf</span>
+              <span class="doc-head-meta">17 页 · 第 3 页</span>
+            </div>
+            <div class="pdf-body">
+              <h1>Attention Is All You Need</h1>
+              <p class="authors">Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser, Illia Polosukhin</p>
+              <div class="abstract">
+                <h2>Abstract</h2>
+                <p>The dominant sequence transduction models are based on complex recurrent or convolutional neural networks that include an encoder and a decoder. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.</p>
+              </div>
+              <h2 class="sec-title">3.2.1 &nbsp; Scaled Dot-Product Attention</h2>
+              <div class="pdf-cols">
+                <div>
+                  <p>We call our particular attention “Scaled Dot-Product Attention” (Figure 2). The input consists of queries and keys of dimension <i>d<sub>k</sub></i>, and values of dimension <i>d<sub>v</sub></i>. We compute the dot products of the query with all keys, divide each by √<i>d<sub>k</sub></i>, and apply a softmax function to obtain the weights on the values.</p>
+                  <p>In practice, we compute the attention function on a set of queries simultaneously, packed together into a matrix <i>Q</i>. The keys and values are also packed together into matrices <i>K</i> and <i>V</i>. We compute the matrix of outputs as:</p>
+                  <div class="paper-formula">Attention(<i>Q</i>, <i>K</i>, <i>V</i>) = softmax(<i>QK</i><sup>T</sup> / √<i>d<sub>k</sub></i>)<i>V</i></div>
+                  <p>The two most commonly used attention functions are additive attention, and dot-product (multiplicative) attention. Dot-product attention is identical to our algorithm, except for the scaling factor of 1/√<i>d<sub>k</sub></i>.</p>
+                </div>
+                <div>
+                  <p>While for small values of <i>d<sub>k</sub></i> the two mechanisms perform similarly, additive attention outperforms dot product attention without scaling for larger values of <i>d<sub>k</sub></i>. <mark class="pdf-sel">We suspect that for large values of <i>d<sub>k</sub></i>, the dot products grow large in magnitude, pushing the softmax function into regions where it has extremely small gradients.</mark> To counteract this effect, we scale the dot products by 1/√<i>d<sub>k</sub></i>.</p>
+                  <figure class="figure">
+                    <svg viewBox="0 0 300 214" role="img" aria-label="Scaled Dot-Product Attention 结构图">
+                      <defs>
+                        <marker id="fig-arrow" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                          <path d="M0 0 L6 3 L0 6 Z" class="fig-arrowhead" />
+                        </marker>
+                      </defs>
+                      <g class="fig-line">
+                        <rect x="68" y="2" width="52" height="18" /><text x="94" y="14">Q</text>
+                        <rect x="180" y="2" width="52" height="18" /><text x="206" y="14">K</text>
+                        <rect x="95" y="42" width="110" height="18" /><text x="150" y="54">MatMul</text>
+                        <rect x="95" y="76" width="110" height="18" /><text x="150" y="88">Scale</text>
+                        <rect x="95" y="110" width="110" height="18" /><text x="150" y="122">Mask (opt.)</text>
+                        <rect x="95" y="144" width="110" height="18" /><text x="150" y="156">SoftMax</text>
+                        <rect x="95" y="178" width="110" height="18" /><text x="150" y="190">MatMul</text>
+                        <rect x="230" y="178" width="52" height="18" /><text x="256" y="190">V</text>
+                        <path d="M94 20 V31 H206 V20" />
+                        <path d="M150 31 V42" marker-end="url(#fig-arrow)" />
+                        <path d="M150 60 V76" marker-end="url(#fig-arrow)" />
+                        <path d="M150 94 V110" marker-end="url(#fig-arrow)" />
+                        <path d="M150 128 V144" marker-end="url(#fig-arrow)" />
+                        <path d="M150 162 V178" marker-end="url(#fig-arrow)" />
+                        <path d="M230 187 H205" marker-end="url(#fig-arrow)" />
+                        <path d="M150 196 V208" marker-end="url(#fig-arrow)" />
+                      </g>
+                      <g class="fig-text"><text x="214" y="89">× 1/√d<tspan class="sub">k</tspan></text></g>
+                    </svg>
+                    <figcaption>Figure 2: Scaled Dot-Product Attention.</figcaption>
+                  </figure>
+                </div>
+              </div>
+              <h2 class="sec-title pdf-next">3.2.2 &nbsp; Multi-Head Attention</h2>
+              <div class="pdf-cols pdf-cols-second">
+                <div>
+                  <p>Instead of performing a single attention function with <i>d</i><sub>model</sub>-dimensional keys, values and queries, we found it beneficial to linearly project the queries, keys and values <i>h</i> times with different, learned linear projections to <i>d<sub>k</sub></i>, <i>d<sub>k</sub></i> and <i>d<sub>v</sub></i> dimensions, respectively.</p>
+                  <p>On each of these projected versions of queries, keys and values we then perform the attention function in parallel, yielding <i>d</i><sub>v</sub>-dimensional output values. These are concatenated and once again projected, resulting in the final values.</p>
+                  <div class="paper-formula">MultiHead(<i>Q</i>, <i>K</i>, <i>V</i>) = Concat(head<sub>1</sub>, …, head<sub>h</sub>)<i>W</i><sup>O</sup></div>
+                </div>
+                <div>
+                  <p>Multi-head attention allows the model to jointly attend to information from different representation subspaces at different positions. With a single attention head, averaging inhibits this.</p>
+                  <p>In this work we employ <i>h</i> = 8 parallel attention layers, or heads. For each of these we use <i>d<sub>k</sub></i> = <i>d<sub>v</sub></i> = <i>d</i><sub>model</sub>/<i>h</i> = 64. Due to the reduced dimension of each head, the total computational cost is similar to that of single-head attention with full dimensionality.</p>
+                </div>
+              </div>
+            </div>
+          </article>
+          <aside class="thread-col">
+            <div class="thread-head">
+              <span class="overline">主对话 · attention.pdf</span>
+              <h1>第 3.2.1 节</h1>
+              <p class="chapter-meta">第 3 页 · 2 条分支</p>
+            </div>
+            <div class="thread-body">
+              <blockquote class="thread-quote">We suspect that for large values of d_k, the dot products grow large in magnitude, pushing the softmax function into regions where it has extremely small gradients.</blockquote>
+              <div class="mini-turn">
+                <p class="note-q">这句话里的 “extremely small gradients” 是怎么来的？</p>
+                <p class="mini-a">来自点积的方差增长。d_k 越大，logits 的绝对值越大；softmax 的输入一大，输出就接近 one-hot，概率对 logits 的导数趋近 0，所以梯度消失。除以 √d_k 把方差拉回 1。</p>
+                <div class="mini-meta">主思考 · 用时 3.8s · 缓存 84%</div>
+              </div>
+              <div class="mini-turn">
+                <p class="note-q">那为什么偏偏是 1/√d_k，不是别的常数？</p>
+                <p class="mini-a">因为点积的方差恰好随 d_k 线性增长，除以 √d_k 把标准差拉回 1；常数项做不到这一点，它只会在某一个维度上对齐，换个维度或换层就又偏了。</p>
+                <div class="mini-meta">主思考 · 用时 2.9s · 缓存 81%</div>
+                <div class="branch-line"><span>2 条分支</span><span class="note-dot"></span></div>
+              </div>
+            </div>
+            <div class="composer is-thread" data-composer>
+              <div class="write-line"><span class="caret"></span></div>
+              <div class="composer-bar">
+                <button class="preset-trigger" type="button">主思考 <svg><use href="#i-chevron"/></svg></button>
+                <span class="bar-dot">·</span>
+                <button class="bar-text" type="button">默认</button>
+                <span class="bar-space"></span>
+                <button class="icon-btn attach" type="button" aria-label="添加附件"><svg><use href="#i-clip"/></svg></button>
+                <button class="send" type="button" aria-label="发送"><svg><use href="#i-send"/></svg></button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 08 ───────────────────────────────────────────── 笔记 -->
+      <section class="screen" data-screen="notes">
+        <aside class="toc" data-toc="notes"></aside>
+        <div class="paper">
+          <div class="runhead"><span>Transformer 精读</span><span>温度与缩放</span></div>
+          <div class="paper-body">
+            <div class="reading scroll">
+              <header class="chapter"><h1>温度与缩放</h1><p class="chapter-meta">5 轮 · 2 条分支 · 主思考 · e2e-model</p></header>
+              <div class="turn">
+                <div class="ask"><span class="turn-no">05</span><h2>既然缩放能稳定 softmax，为什么一定要除以 √d_k？温度已经能做类似的事。</h2></div>
+                <div class="answer">
+                  <p>缩放和温度作用的位置不同。<span class="src">温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差</span>：如果不修，softmax 会在高维下饱和，梯度几乎消失。原论文在<a class="link" href="#">第 3.2.1 节</a>给了这个解释。</p>
+                  <p>设 q、k 的每一维独立、均值 0、方差 1，则点积 <span class="math" data-tex="q\cdot k=\sum_{i=1}^{d_k} q_i k_i"></span> 的方差是 <span class="math" data-tex="d_k"></span>。除以 <span class="math" data-tex="\sqrt{d_k}"></span> 后方差回到 1。</p>
+                  <h3>两件事的区别</h3>
+                  <table class="three-line">
+                    <thead><tr><th>手段</th><th>改动</th><th>结果</th></tr></thead>
+                    <tbody>
+                      <tr><td>除以 √d_k</td><td>logits 的方差</td><td>softmax 不饱和</td></tr>
+                      <tr><td>温度 T</td><td>分布的陡峭度</td><td>采样更集中</td></tr>
+                      <tr><td>长度惩罚</td><td>重复的概率</td><td>减少复读</td></tr>
+                    </tbody>
+                  </table>
+                  <div class="code"><span class="code-lang">python</span><pre>scores = q @ k.transpose(-2, -1) / math.sqrt(d_k)
+weights = scores.softmax(dim=-1)
+out = weights @ v</pre></div>
+                  <p>除以 √d_k 只改 logits 的尺度，<span class="src">不改变注意力的排序</span>。</p>
+                  <div class="answer-foot">
+                    <span>主思考 · e2e-model · 用时 6.2s · 1,284 token · 28 tok/s · 缓存 81%</span>
+                    <span class="branch-count">2 条分支</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="margin margin-notes">
+              <div class="margin-head">
+                <span class="margin-label"><span class="margin-label-aside">旁注</span><span class="margin-label-notes">笔记</span></span>
+                <span class="margin-count">3</span>
+              </div>
+              <div class="notes-margin" id="notes-margin">
+                <article class="note-card is-marked">
+                  <p class="note-card-text"><mark>除以 √d_k 只改尺度，不改排序</mark></p>
+                  <footer><span>温度与缩放</span><span>12 月 11 日 10:24</span></footer>
+                </article>
+                <article class="note-card">
+                  <p class="note-card-text">温度 0 在实现里是极小值，不是真的 0</p>
+                  <footer><span>分支 · 温度与缩放</span><span>12 月 11 日 10:31</span></footer>
+                </article>
+                <article class="note-card">
+                  <p class="note-card-text">Pre-LN：残差路径上没有归一化，梯度直通</p>
+                  <footer><span>LayerNorm 的位置</span><span>12 月 10 日 22:06</span></footer>
+                </article>
+              </div>
+              <div class="notes-compose"><span class="caret"></span><button class="text-btn" type="button">记一笔</button></div>
+            </div>
+          </div>
+          <div class="composer" data-composer>
+            <div class="write-line"><span class="caret"></span></div>
+            <div class="composer-bar">
+              <button class="preset-trigger" type="button">主思考 <svg><use href="#i-chevron"/></svg></button>
+              <span class="bar-dot">·</span>
+              <button class="bar-text" type="button">默认</button>
+              <span class="bar-space"></span>
+              <button class="icon-btn attach" type="button" aria-label="添加附件"><svg><use href="#i-clip"/></svg></button>
+              <button class="send" type="button" aria-label="发送"><svg><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 09 ───────────────────────────────────────────── 设置 -->
+      <section class="screen" data-screen="settings">
+        <aside class="toc settings-toc" data-toc="settings"></aside>
+        <div class="paper wide">
+          <div class="runhead"><span>旁问 · 设置</span><span id="settings-runhead">模型预设</span></div>
+          <div class="sheet-page" id="sheet-page">
+            <header class="set-title">
+              <div>
+                <p class="overline">设置 · <span id="set-index">01</span></p>
+                <h1 id="set-heading">模型预设</h1>
+              </div>
+            </header>
+
+            <!-- presets -->
+            <div class="set-page" data-page="presets">
+              <section class="set-section">
+                <h2>默认</h2>
+                <div class="set-row"><span class="set-label">主对话</span><button class="select" type="button"><span>主思考</span><span class="select-sub">claude-opus</span><svg><use href="#i-chevron"/></svg></button></div>
+                <div class="set-row"><span class="set-label">分支与命名</span><button class="select" type="button"><span>速答</span><span class="select-sub">deepseek-chat</span><svg><use href="#i-chevron"/></svg></button></div>
+                <div class="set-row"><span class="set-label">权限模式</span><button class="select" type="button"><span>工作区可改</span><svg><use href="#i-chevron"/></svg></button></div>
+              </section>
+              <section class="set-section">
+                <h2>预设</h2>
+                <div class="preset">
+                  <div class="preset-head"><span class="preset-name">主思考</span><span class="current-dot"></span><span class="preset-state">当前</span><span class="preset-actions"><button class="text-btn" type="button">编辑</button></span></div>
+                  <div class="preset-specs">
+                    <div><span>供应商</span><span>Anthropic</span></div>
+                    <div><span>模型</span><span>claude-opus</span></div>
+                    <div><span>温度</span><span class="num">1</span></div>
+                    <div><span>思考</span><span>高</span></div>
+                    <div><span>上下文</span><span>按模型</span></div>
+                  </div>
+                </div>
+                <div class="preset">
+                  <div class="preset-head"><span class="preset-name">速答</span><span class="preset-actions"><button class="text-btn" type="button">编辑</button></span></div>
+                  <div class="preset-specs">
+                    <div><span>供应商</span><span>DeepSeek</span></div>
+                    <div><span>模型</span><span>deepseek-chat</span></div>
+                    <div><span>温度</span><span class="num">0.7</span></div>
+                    <div><span>思考</span><span>关</span></div>
+                    <div><span>上下文</span><span class="num">32k</span></div>
+                  </div>
+                </div>
+                <div class="preset">
+                  <div class="preset-head"><span class="preset-name">精读</span><span class="preset-actions"><button class="text-btn" type="button">编辑</button></span></div>
+                  <div class="preset-specs">
+                    <div><span>供应商</span><span>Anthropic</span></div>
+                    <div><span>模型</span><span>claude-sonnet</span></div>
+                    <div><span>温度</span><span class="num">0.3</span></div>
+                    <div><span>思考</span><span>中</span></div>
+                    <div><span>上下文</span><span>按模型</span></div>
+                  </div>
+                </div>
+                <button class="add-row" type="button"><svg><use href="#i-plus"/></svg>添加预设</button>
+              </section>
+            </div>
+
+            <!-- providers -->
+            <div class="set-page" data-page="providers" hidden>
+              <section class="set-section">
+                <h2>连接</h2>
+                <article class="provider">
+                  <div class="provider-head"><h3>Anthropic</h3><span class="state-ok"><span class="ok-dot"></span>已连接 · 3 个模型</span></div>
+                  <div class="set-row"><span class="set-label">协议</span><span class="set-value">Anthropic</span></div>
+                  <div class="set-row"><span class="set-label">地址</span><span class="set-value mono">api.anthropic.com</span></div>
+                  <div class="set-row"><span class="set-label">API Key</span><span class="set-value mono">sk-ant-••••••••9f2c</span></div>
+                  <div class="set-row"><span class="set-label">零数据保留</span><button class="switch is-on" type="button" aria-pressed="true"><span></span></button><span class="set-state">开</span></div>
+                </article>
+                <article class="provider">
+                  <div class="provider-head"><h3>DeepSeek</h3><span class="state-ok"><span class="ok-dot"></span>已连接 · 2 个模型</span></div>
+                  <div class="set-row"><span class="set-label">协议</span><span class="set-value">OpenAI 兼容</span></div>
+                  <div class="set-row"><span class="set-label">地址</span><span class="set-value mono">api.deepseek.com</span></div>
+                  <div class="set-row"><span class="set-label">API Key</span><span class="set-value mono">sk-••••••••4a71</span></div>
+                  <div class="set-row"><span class="set-label">零数据保留</span><button class="switch" type="button" aria-pressed="false"><span></span></button><span class="set-state">关</span></div>
+                </article>
+                <article class="provider is-error">
+                  <div class="provider-head"><h3>OpenRouter</h3><span class="state-error">Key 不可用 · 401</span></div>
+                  <div class="set-row"><span class="set-label">协议</span><span class="set-value">OpenAI 兼容</span></div>
+                  <div class="set-row"><span class="set-label">地址</span><span class="set-value mono">openrouter.ai/api/v1</span></div>
+                  <div class="set-row"><span class="set-label">API Key</span><span class="set-value mono is-invalid">sk-or-••••••••0b3e</span><button class="text-btn is-danger" type="button">更换 Key</button></div>
+                </article>
+                <button class="add-row" type="button"><svg><use href="#i-plus"/></svg>添加供应商</button>
+              </section>
+            </div>
+
+            <!-- instruction -->
+            <div class="set-page" data-page="instruction" hidden>
+              <section class="set-section">
+                <h2>提示词</h2>
+                <article class="prompt">
+                  <div class="prompt-head"><h3>主对话</h3><span class="state-quiet">内置</span><span class="prompt-count">约 780 token</span><button class="text-btn" type="button">编辑</button></div>
+                  <p class="prompt-text">你是旁问里的主对话。读者正在读论文，回答要短、要准，先给结论再给依据；公式用 LaTeX，代码不加解释；不确定的地方直接说不确定。引用原文时保留英文原句，不要改写术语。</p>
+                </article>
+                <article class="prompt is-modified">
+                  <div class="prompt-head"><h3>分支</h3><span class="state-modified"><span class="pencil-dot"></span>已修改</span><span class="prompt-count">约 212 token</span><button class="text-btn" type="button">编辑</button></div>
+                  <p class="prompt-text">这是从主线某一句分出去的旁问。保持主线上下文，但只回答被选中的那句话；不要复述整段，不要提出新的阅读任务。读者追问时，沿用分支里的术语。</p>
+                </article>
+                <article class="prompt">
+                  <div class="prompt-head"><h3>命名</h3><span class="state-quiet">内置</span><span class="prompt-count">约 96 token</span><button class="text-btn" type="button">编辑</button></div>
+                  <p class="prompt-text">给这段对话起一个 2 到 6 个字的中文标题。只输出标题，不加引号，不加句号；标题要能让读者在目录里一眼认出来。</p>
+                </article>
+                <article class="prompt has-update">
+                  <div class="prompt-head"><h3>翻译</h3><span class="state-update">有新的内置版本</span><span class="prompt-count">约 340 token</span><button class="text-btn" type="button">更新</button></div>
+                  <p class="prompt-text">把论文段落译成中文，保留术语的英文原文和所有公式编号。不要概括，不要补全原文没有的句子；图表标题单独一行。</p>
+                </article>
+              </section>
+              <section class="set-section">
+                <h2>项目</h2>
+                <article class="prompt">
+                  <div class="prompt-head"><h3>Transformer 精读</h3><span class="state-quiet">内置</span><span class="prompt-count">约 168 token</span><button class="text-btn" type="button">编辑</button></div>
+                  <p class="prompt-text">这个项目读的是 Transformer 原论文与实现笔记。回答优先引用第 3 节；涉及公式时给出维度；不确定的实现细节先查 notes.md。</p>
+                </article>
+              </section>
+            </div>
+
+            <!-- reading -->
+            <div class="set-page" data-page="reading" hidden>
+              <section class="set-section">
+                <h2>正文</h2>
+                <div class="set-row"><span class="set-label">外观</span><div class="text-seg" role="group" aria-label="外观"><button type="button" class="is-on">跟随系统</button><button type="button">浅色</button><button type="button">深色</button></div></div>
+                <div class="set-row"><span class="set-label">字体</span><div class="text-seg" role="group" aria-label="字体"><button type="button">系统字体</button><button type="button">霞鹜文楷</button><button type="button" class="is-on">思源宋体</button><button type="button">思源黑体</button></div></div>
+                <div class="set-row"><span class="set-label">字号</span><div class="text-seg" role="group" aria-label="字号"><button type="button">小</button><button type="button" class="is-on">标准</button><button type="button">大</button><button type="button">更大</button></div></div>
+                <div class="set-row"><span class="set-label">行距</span><div class="text-seg" role="group" aria-label="行距"><button type="button">紧</button><button type="button" class="is-on">标准</button><button type="button">松</button></div></div>
+                <div class="set-row"><span class="set-label">栏宽</span><div class="text-seg" role="group" aria-label="栏宽"><button type="button">窄 620</button><button type="button" class="is-on">标准 700</button><button type="button">宽 780</button><button type="button">更宽 860</button></div></div>
+              </section>
+              <section class="set-section">
+                <h2>预览</h2>
+                <div class="preview">
+                  <p>缩放和温度作用的位置不同。温度改的是分布的陡峭程度，<span class="math" data-tex="\sqrt{d_k}"></span> 修的是点积随维度增长的方差；如果不修，softmax 会在高维下饱和，梯度几乎消失。</p>
+                  <p><span class="math" data-tex="\mathrm{Attention}(Q,K,V)=\mathrm{softmax}(QK^\top/\sqrt{d_k})V"></span>，实现里写 <code>scores.softmax(dim=-1)</code>。</p>
+                </div>
+              </section>
+              <section class="set-section">
+                <h2>论文</h2>
+                <div class="set-row"><span class="set-label">MinerU key</span><span class="set-value mono">sk-mineru-••••••3c7e</span><span class="set-state">已保存</span><button class="text-btn" type="button">替换</button></div>
+                <div class="set-row"><span class="set-label">供应商</span><button class="select" type="button"><span>DeepSeek</span><svg><use href="#i-chevron"/></svg></button></div>
+                <div class="set-row"><span class="set-label">翻译模型</span><button class="select" type="button"><span class="mono">deepseek-chat</span><svg><use href="#i-chevron"/></svg></button></div>
+              </section>
+            </div>
+
+            <!-- usage -->
+            <div class="set-page" data-page="usage" hidden>
+              <section class="set-section">
+                <div class="usage-top">
+                  <h2>概览</h2>
+                  <div class="text-seg" role="group" aria-label="统计范围"><button type="button">近 7 天</button><button type="button" class="is-on">近 30 天</button><button type="button">全部</button></div>
+                </div>
+                <dl class="stats">
+                  <div><dt>总输入</dt><dd>2.41M</dd></div>
+                  <div><dt>总输出</dt><dd>318K</dd></div>
+                  <div><dt>缓存命中率</dt><dd>81<span>%</span></dd></div>
+                  <div><dt>回答次数</dt><dd>412</dd></div>
+                </dl>
+                <div class="chart-block">
+                  <div class="chart-head"><h3>每日输入 token</h3><div class="legend"><span class="lg lg-cached">缓存读</span><span class="lg lg-write">缓存写</span><span class="lg lg-fresh">新输入</span><span class="lg lg-rate">命中率</span></div></div>
+                  <div class="chart-wrap">
+                    <svg id="usage-chart" viewBox="0 0 976 236" preserveAspectRatio="none" role="img" aria-label="近 30 天每日输入 token 与缓存命中率"></svg>
+                    <div class="chart-tip" id="chart-tip">
+                      <div class="tip-day">12-06</div>
+                      <div class="tip-row"><span>缓存读</span><span>118.4K</span></div>
+                      <div class="tip-row"><span>写入</span><span>9.7K</span></div>
+                      <div class="tip-row"><span>新输入</span><span>21.9K</span></div>
+                      <div class="tip-row"><span>命中率</span><span>82%</span></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="model-table">
+                  <div class="model-head"><span>按模型</span><span>占比</span><span>输入</span><span>输出</span><span>命中率</span><span>回答</span></div>
+                  <div class="model-row"><span class="model-name">claude-opus</span><span class="share"><span style="width:61%"></span><em>61%</em></span><span>1.47M</span><span>194K</span><span>84%</span><span>251</span></div>
+                  <div class="model-row"><span class="model-name">deepseek-chat</span><span class="share"><span style="width:32%"></span><em>32%</em></span><span>772K</span><span>101K</span><span>76%</span><span>132</span></div>
+                  <div class="model-row"><span class="model-name">claude-sonnet</span><span class="share"><span style="width:7%"></span><em>7%</em></span><span>169K</span><span>23K</span><span>79%</span><span>29</span></div>
+                </div>
+              </section>
+            </div>
+
+            <!-- data -->
+            <div class="set-page" data-page="data" hidden>
+              <section class="set-section">
+                <h2>存储</h2>
+                <div class="set-row"><span class="set-label">数据文件夹</span><span class="set-value mono">~/Library/Application Support/旁问</span><button class="text-btn" type="button">打开文件夹</button></div>
+                <div class="set-row"><span class="set-label">会话文件</span><span class="set-value"><span class="num">128</span> 场 · <span class="num">14.2 MB</span></span><button class="text-btn" type="button">导出全部</button></div>
+                <div class="set-row"><span class="set-label">附件</span><span class="set-value"><span class="num">37</span> 个 · <span class="num">82 MB</span></span><span class="set-state">只读</span></div>
+                <div class="set-row"><span class="set-label">模型能力缓存</span><span class="set-value"><span class="num">12</span> 条 · <span class="num">4 KB</span></span><button class="text-btn" type="button">清除缓存</button></div>
+                <div class="set-row"><span class="set-label">日志</span><span class="set-value"><span class="num">3</span> 个 · <span class="num">184 KB</span></span><button class="text-btn" type="button">打开日志文件夹</button></div>
+              </section>
+              <section class="set-section">
+                <h2>危险</h2>
+                <div class="set-row danger-row"><span class="set-label">删除全部数据</span><span class="danger-note">包含 128 场对话与 37 个附件</span><button class="text-btn is-danger" type="button">删除</button></div>
+              </section>
+              <section class="set-section about">
+                <h2>关于</h2>
+                <div class="set-row"><span class="set-label">旁问</span><span class="set-value mono">0.1.3</span><span class="set-state">已是最新</span></div>
+                <div class="set-row"><span class="set-label">Electron</span><span class="set-value mono">38.2.0</span></div>
+                <div class="set-row"><span class="set-label">检查更新</span><span class="set-value">12 月 10 日</span><button class="text-btn" type="button">检查</button></div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10 ───────────────────────────────────────────── 搜索 / 命令面板 -->
+      <section class="screen" data-screen="command">
+        <aside class="toc" data-toc="chat"></aside>
+        <div class="paper">
+          <div class="runhead"><span>Transformer 精读</span><span>温度与缩放</span></div>
+          <div class="paper-body">
+            <div class="reading scroll">
+              <header class="chapter"><h1>温度与缩放</h1><p class="chapter-meta">5 轮 · 2 条分支 · 主思考 · e2e-model</p></header>
+              <div class="turn">
+                <div class="ask"><span class="turn-no">05</span><h2>既然缩放能稳定 softmax，为什么一定要除以 √d_k？温度已经能做类似的事。</h2></div>
+                <div class="answer">
+                  <p>缩放和温度作用的位置不同。<span class="src">温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差</span>：如果不修，softmax 会在高维下饱和，梯度几乎消失。原论文在<a class="link" href="#">第 3.2.1 节</a>给了这个解释。</p>
+                </div>
+              </div>
+            </div>
+            <div class="margin"></div>
+          </div>
+          <div class="composer" data-composer>
+            <div class="write-line"><span class="caret"></span></div>
+            <div class="composer-bar">
+              <button class="preset-trigger" type="button">主思考 <svg><use href="#i-chevron"/></svg></button>
+              <span class="bar-dot">·</span>
+              <button class="bar-text" type="button">默认</button>
+              <span class="bar-space"></span>
+              <button class="icon-btn attach" type="button" aria-label="添加附件"><svg><use href="#i-clip"/></svg></button>
+              <button class="send" type="button" aria-label="发送"><svg><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+        </div>
+        <div class="palette-veil" id="palette-veil"></div>
+        <div class="palette" id="palette">
+          <div class="palette-head">
+            <svg class="palette-icon"><use href="#i-search"/></svg>
+            <span class="palette-query">温度</span>
+            <span class="palette-caret"></span>
+            <span class="palette-kbd">⌘K</span>
+          </div>
+          <div class="palette-body">
+            <div class="palette-group">对话</div>
+            <button class="result is-current" type="button">
+              <span class="result-main"><span class="result-title">温度与缩放</span><span class="result-sub">命中标题</span></span>
+              <span class="result-hint">↵</span>
+            </button>
+            <button class="result" type="button">
+              <span class="result-main"><span class="result-title">为什么除以 √d_k</span><span class="result-sub">命中正文：温度改的是分布的陡峭程度……</span></span>
+            </button>
+            <div class="palette-group">项目文件</div>
+            <button class="result" type="button">
+              <span class="result-main"><span class="result-title">notes.md</span><span class="result-sub">Transformer 精读</span></span>
+            </button>
+            <div class="palette-group">命令</div>
+            <button class="result" type="button"><span class="result-main"><span class="result-title">新建对话</span></span><span class="palette-kbd">⌘N</span></button>
+            <button class="result" type="button"><span class="result-main"><span class="result-title">切换主题</span></span><span class="result-sub">浅色 → 深色</span></button>
+            <button class="result" type="button"><span class="result-main"><span class="result-title">打开设置</span></span><span class="palette-kbd">⌘,</span></button>
+          </div>
+          <div class="palette-foot"><span>↑↓ 选择</span><span>↵ 打开</span><span>esc 关闭</span></div>
+        </div>
+      </section>
+
+      <!-- 11 ───────────────────────────────────────────── 控件一览 -->
+      <section class="screen" data-screen="controls">
+        <aside class="toc" data-toc="controls"></aside>
+        <div class="paper">
+          <div class="runhead"><span>旁问 · 样本</span><span>控件</span></div>
+          <div class="paper-body">
+            <div class="reading wide-reading scroll">
+              <header class="chapter"><p class="overline">样本 · 01</p><h1>控件</h1><p class="chapter-meta">8 组 · 状态样本</p></header>
+              <div class="specimen">
+                <section class="spec">
+                  <h3>文字按钮</h3>
+                  <div class="spec-row"><span class="state">默认</span><button class="text-btn" type="button">分支</button></div>
+                  <div class="spec-row"><span class="state">悬停</span><button class="text-btn is-hover" type="button">存入笔记</button></div>
+                  <div class="spec-row"><span class="state">按下</span><button class="text-btn is-pressed" type="button">展开</button></div>
+                  <div class="spec-row"><span class="state">焦点</span><button class="text-btn is-focus" type="button">编辑</button></div>
+                  <div class="spec-row"><span class="state">禁用</span><button class="text-btn" type="button" disabled>删除</button></div>
+                </section>
+                <section class="spec">
+                  <h3>实心按钮</h3>
+                  <div class="state-grid">
+                    <div><span class="state">默认</span><button class="send" type="button"><svg><use href="#i-send"/></svg></button></div>
+                    <div><span class="state">悬停</span><button class="send is-hover" type="button"><svg><use href="#i-send"/></svg></button></div>
+                    <div><span class="state">按下</span><button class="send is-pressed" type="button"><svg><use href="#i-send"/></svg></button></div>
+                    <div><span class="state">焦点</span><button class="send is-focus" type="button"><svg><use href="#i-send"/></svg></button></div>
+                    <div><span class="state">禁用</span><button class="send" type="button" disabled><svg><use href="#i-send"/></svg></button></div>
+                    <div><span class="state">停止</span><button class="send is-stop" type="button"><svg class="ic-send"><use href="#i-send"/></svg><svg class="ic-stop"><use href="#i-stop"/></svg></button></div>
+                  </div>
+                </section>
+                <section class="spec">
+                  <h3>输入</h3>
+                  <div class="spec-row"><span class="state">默认</span><span class="input-line">e^(iπ) + 1 = 0</span></div>
+                  <div class="spec-row"><span class="state">悬停</span><span class="input-line is-hover">为什么除以 √d_k？</span></div>
+                  <div class="spec-row"><span class="state">焦点</span><span class="input-line is-focus">温度与缩放<span class="caret"></span></span></div>
+                  <div class="spec-row"><span class="state">禁用</span><span class="input-line is-disabled">已停止生成</span></div>
+                </section>
+                <section class="spec">
+                  <h3>选择</h3>
+                  <div class="spec-row"><span class="state">默认</span><button class="select" type="button"><span>主思考</span><svg><use href="#i-chevron"/></svg></button></div>
+                  <div class="spec-row"><span class="state">悬停</span><button class="select is-hover" type="button"><span>速答</span><svg><use href="#i-chevron"/></svg></button></div>
+                  <div class="spec-row"><span class="state">焦点</span><button class="select is-focus" type="button"><span>精读</span><svg><use href="#i-chevron"/></svg></button></div>
+                  <div class="spec-row"><span class="state">禁用</span><button class="select" type="button" disabled><span>自定义…</span><svg><use href="#i-chevron"/></svg></button></div>
+                </section>
+                <section class="spec">
+                  <h3>分段</h3>
+                  <div class="spec-row"><span class="state">选中 / 悬停</span><div class="text-seg is-wide"><button type="button" class="is-on">近 30 天</button><button type="button" class="is-hover">近 7 天</button><button type="button">全部</button></div></div>
+                  <div class="spec-row"><span class="state">按下</span><div class="text-seg is-wide"><button type="button" class="is-pressed">跟随系统</button><button type="button">浅色</button><button type="button">深色</button></div></div>
+                  <div class="spec-row"><span class="state">焦点 / 禁用</span><div class="text-seg is-wide"><button type="button" class="is-focus">浅色</button><button type="button" disabled>深色</button></div></div>
+                </section>
+                <section class="spec">
+                  <h3>勾选与开关</h3>
+                  <div class="state-grid compact">
+                    <div><span class="state">勾选</span><button class="check is-on" type="button"><svg><use href="#i-check"/></svg></button></div>
+                    <div><span class="state">悬停</span><button class="check is-hover" type="button"></button></div>
+                    <div><span class="state">焦点</span><button class="check is-focus" type="button"></button></div>
+                    <div><span class="state">禁用</span><button class="check" type="button" disabled></button></div>
+                    <div><span class="state">开关开</span><button class="switch is-on" type="button"><span></span></button></div>
+                    <div><span class="state">开关关</span><button class="switch" type="button"><span></span></button></div>
+                    <div><span class="state">焦点</span><button class="switch is-focus" type="button"><span></span></button></div>
+                    <div><span class="state">禁用</span><button class="switch" type="button" disabled><span></span></button></div>
+                  </div>
+                </section>
+                <section class="spec">
+                  <h3>步进</h3>
+                  <div class="spec-row"><span class="state">默认</span><span class="stepper"><button type="button">−</button><span class="num">1.0</span><button type="button">+</button></span></div>
+                  <div class="spec-row"><span class="state">悬停</span><span class="stepper"><button type="button" class="is-hover">−</button><span class="num">0.7</span><button type="button">+</button></span></div>
+                  <div class="spec-row"><span class="state">按下</span><span class="stepper"><button type="button" class="is-pressed">−</button><span class="num">0.3</span><button type="button">+</button></span></div>
+                  <div class="spec-row"><span class="state">焦点</span><span class="stepper"><button type="button" class="is-focus">−</button><span class="num">1.0</span><button type="button">+</button></span></div>
+                  <div class="spec-row"><span class="state">禁用</span><span class="stepper"><button type="button" disabled>−</button><span class="num">32k</span><button type="button" disabled>+</button></span></div>
+                </section>
+                <section class="spec">
+                  <h3>菜单项与链接</h3>
+                  <p class="link-sample"><a class="link is-focus" href="#">第 3.2.1 节</a> · <span class="src is-selected">不改变注意力的排序</span></p>
+                  <div class="spec-menu">
+                    <button class="menu-item is-hover" type="button"><span class="menu-name">重命名</span></button>
+                    <button class="menu-item is-pressed" type="button"><span class="menu-name">移到项目</span><svg class="menu-arrow"><use href="#i-chevron-right"/></svg></button>
+                    <button class="menu-item" type="button" disabled><span class="menu-name">导出为 Markdown</span></button>
+                    <button class="menu-item is-focus" type="button"><span class="menu-name">复制链接</span></button>
+                    <button class="menu-item is-danger" type="button"><span class="menu-name">删除</span></button>
+                  </div>
+                </section>
+              </div>
+            </div>
+            <div class="margin"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

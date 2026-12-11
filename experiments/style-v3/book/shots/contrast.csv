@@ -1,0 +1,13 @@
+theme,pair,ratio,required,pass
+light,正文 / 纸,17.17,4.5,true
+light,次要 / 纸,8.36,4.5,true
+light,弱 / 纸,3.85,3,true
+light,正文 / 桌,14.45,4.5,true
+light,次要 / 桌,7.03,4.5,true
+light,弱 / 桌,3.24,3,true
+dark,正文 / 纸,13.04,4.5,true
+dark,次要 / 纸,7.25,4.5,true
+dark,弱 / 纸,4.62,3,true
+dark,正文 / 桌,14.61,4.5,true
+dark,次要 / 桌,8.12,4.5,true
+dark,弱 / 桌,5.17,3,true

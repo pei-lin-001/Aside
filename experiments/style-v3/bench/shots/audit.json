@@ -1,0 +1,633 @@
+{
+  "contrast": [
+    {
+      "theme": "dark",
+      "role": "body",
+      "surface": "panel-2",
+      "value": 15.17,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "body",
+      "surface": "panel",
+      "value": 15.95,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "body",
+      "surface": "raise",
+      "value": 14.18,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "body",
+      "surface": "popover",
+      "value": 13.54,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "secondary",
+      "surface": "panel-2",
+      "value": 7.59,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "secondary",
+      "surface": "panel",
+      "value": 7.98,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "secondary",
+      "surface": "raise",
+      "value": 7.09,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "secondary",
+      "surface": "popover",
+      "value": 6.78,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "weak",
+      "surface": "panel-2",
+      "value": 4.56,
+      "required": 3,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "weak",
+      "surface": "panel",
+      "value": 4.79,
+      "required": 3,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "weak",
+      "surface": "raise",
+      "value": 4.26,
+      "required": 3,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "weak",
+      "surface": "popover",
+      "value": 4.07,
+      "required": 3,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "accent",
+      "surface": "panel-2",
+      "value": 7.78,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "accent",
+      "surface": "panel",
+      "value": 8.18,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "accent",
+      "surface": "raise",
+      "value": 7.27,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "accent",
+      "surface": "popover",
+      "value": 6.94,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "danger",
+      "surface": "panel-2",
+      "value": 7.27,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "danger",
+      "surface": "panel",
+      "value": 7.64,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "danger",
+      "surface": "raise",
+      "value": 6.79,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "danger",
+      "surface": "popover",
+      "value": 6.48,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "dark",
+      "role": "body",
+      "surface": "pdf-page",
+      "value": 15.11,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "body",
+      "surface": "panel-2",
+      "value": 17.58,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "body",
+      "surface": "panel",
+      "value": 16.55,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "body",
+      "surface": "raise",
+      "value": 15.99,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "body",
+      "surface": "popover",
+      "value": 17.58,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "secondary",
+      "surface": "panel-2",
+      "value": 6.8,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "secondary",
+      "surface": "panel",
+      "value": 6.4,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "secondary",
+      "surface": "raise",
+      "value": 6.18,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "secondary",
+      "surface": "popover",
+      "value": 6.8,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "weak",
+      "surface": "panel-2",
+      "value": 4.24,
+      "required": 3,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "weak",
+      "surface": "panel",
+      "value": 3.99,
+      "required": 3,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "weak",
+      "surface": "raise",
+      "value": 3.85,
+      "required": 3,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "weak",
+      "surface": "popover",
+      "value": 4.24,
+      "required": 3,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "accent",
+      "surface": "panel-2",
+      "value": 6.97,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "accent",
+      "surface": "panel",
+      "value": 6.55,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "accent",
+      "surface": "raise",
+      "value": 6.33,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "accent",
+      "surface": "popover",
+      "value": 6.97,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "danger",
+      "surface": "panel-2",
+      "value": 5.56,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "danger",
+      "surface": "panel",
+      "value": 5.24,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "danger",
+      "surface": "raise",
+      "value": 5.06,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "danger",
+      "surface": "popover",
+      "value": 5.56,
+      "required": 4.5,
+      "pass": true
+    },
+    {
+      "theme": "light",
+      "role": "body",
+      "surface": "pdf-page",
+      "value": 16.49,
+      "required": 4.5,
+      "pass": true
+    }
+  ],
+  "screens": {
+    "start-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "main-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "branch-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "generating-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "menu-preset-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "menu-side-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "file-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "pdf-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "notes-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "palette-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "controls-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "start-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "main-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "branch-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "generating-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "menu-preset-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "menu-side-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "file-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "pdf-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "notes-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "palette-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "controls-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-presets-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-providers-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-instruction-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-reading-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-usage-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-data-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-keys-dark": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-presets-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-providers-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-instruction-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-reading-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-usage-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-data-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "settings-keys-light": {
+      "overflow": [],
+      "trunc": []
+    },
+    "anim-branch": {
+      "name": "branch",
+      "frames": [
+        {
+          "key": "transform",
+          "opacity": 0.560321,
+          "transform": "matrix(1, 0, 0, 1, 24.622, 0)",
+          "scale": 1,
+          "tx": 24.622
+        },
+        {
+          "key": "opacity",
+          "opacity": 0.938445,
+          "transform": "none",
+          "scale": 1,
+          "tx": 0
+        }
+      ]
+    },
+    "anim-preset": {
+      "name": "preset",
+      "frames": [
+        {
+          "key": "transform",
+          "opacity": 0.780161,
+          "transform": "matrix(0.744986, 0, 0, 0.613083, 0, 0)",
+          "scale": 0.744986,
+          "tx": 0
+        },
+        {
+          "key": "transform",
+          "opacity": 0.648257,
+          "transform": "matrix(0.744986, 0, 0, 0.613083, 0, 0)",
+          "scale": 0.744986,
+          "tx": 0
+        }
+      ]
+    },
+    "anim-page": {
+      "name": "page",
+      "frames": [
+        {
+          "key": "transform",
+          "opacity": 0.560321,
+          "transform": "matrix(1, 0, 0, 1, 3.51743, 0)",
+          "scale": 1,
+          "tx": 3.51743
+        }
+      ]
+    },
+    "anim-send": {
+      "name": "send",
+      "frames": [
+        {
+          "key": "transform",
+          "opacity": 0.560321,
+          "transform": "matrix(1, 0, 0, 1, 0, 3.51743)",
+          "scale": 1,
+          "tx": 0
+        },
+        {
+          "key": "transform",
+          "opacity": 0.560321,
+          "transform": "matrix(0.938445, 0, 0, 0.938445, 0, 0)",
+          "scale": 0.938445,
+          "tx": 0
+        }
+      ]
+    },
+    "anim-selection": {
+      "name": "selection",
+      "frames": [
+        {
+          "key": "transform",
+          "opacity": 0.560321,
+          "transform": "matrix(0.956032, 0, 0, 0.956032, 0, 1.68139)",
+          "scale": 0.956032,
+          "tx": 0
+        }
+      ]
+    },
+    "anim-palette": {
+      "name": "palette",
+      "frames": [
+        {
+          "key": "transform",
+          "opacity": 0.560321,
+          "transform": "matrix(0.991206, 0, 0, 0.991206, -320, 0)",
+          "scale": 0.991206,
+          "tx": -320
+        },
+        {
+          "key": "opacity",
+          "opacity": 0.560321,
+          "transform": "none",
+          "scale": 1,
+          "tx": 0
+        }
+      ]
+    }
+  },
+  "problems": [],
+  "shots": [
+    "start-dark.png",
+    "main-dark.png",
+    "branch-dark.png",
+    "generating-dark.png",
+    "menu-preset-dark.png",
+    "menu-side-dark.png",
+    "file-dark.png",
+    "pdf-dark.png",
+    "notes-dark.png",
+    "palette-dark.png",
+    "controls-dark.png",
+    "start-light.png",
+    "main-light.png",
+    "branch-light.png",
+    "generating-light.png",
+    "menu-preset-light.png",
+    "menu-side-light.png",
+    "file-light.png",
+    "pdf-light.png",
+    "notes-light.png",
+    "palette-light.png",
+    "controls-light.png",
+    "settings-presets-dark.png",
+    "settings-providers-dark.png",
+    "settings-instruction-dark.png",
+    "settings-reading-dark.png",
+    "settings-usage-dark.png",
+    "settings-data-dark.png",
+    "settings-keys-dark.png",
+    "settings-presets-light.png",
+    "settings-providers-light.png",
+    "settings-instruction-light.png",
+    "settings-reading-light.png",
+    "settings-usage-light.png",
+    "settings-data-light.png",
+    "settings-keys-light.png",
+    "anim-branch-mid.png",
+    "anim-preset-mid.png",
+    "anim-page-mid.png",
+    "anim-send-mid.png",
+    "anim-selection-mid.png",
+    "anim-palette-mid.png",
+    "branch-rm-dark.png",
+    "overview.png"
+  ]
+}

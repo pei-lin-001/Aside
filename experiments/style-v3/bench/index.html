@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>旁问 · 工作台样张</title>
+    <link rel="stylesheet" href="../../../node_modules/katex/dist/katex.min.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="bar" class="ctrl" aria-label="样张控制条">
+      <span class="ctrl-title">工作台</span>
+      <label class="ctrl-field"
+        >屏
+        <select id="ctrl-screen">
+          <option value="start">01 空白启动</option>
+          <option value="main">02 主对话</option>
+          <option value="branch">03 分支展开</option>
+          <option value="generating">04 生成中</option>
+          <option value="menu-preset">05a 预设菜单</option>
+          <option value="menu-side">05b 右键菜单</option>
+          <option value="file">06 项目文件</option>
+          <option value="pdf">07 PDF 论文</option>
+          <option value="notes">08 笔记</option>
+          <option value="settings">09 设置</option>
+          <option value="palette">10 命令面板</option>
+          <option value="controls">11 控件一览</option>
+        </select>
+      </label>
+      <label class="ctrl-field"
+        >页
+        <select id="ctrl-page">
+          <option value="presets">模型预设</option>
+          <option value="providers">供应商</option>
+          <option value="instruction">指令</option>
+          <option value="reading">阅读</option>
+          <option value="usage">用量</option>
+          <option value="data">数据</option>
+          <option value="keys">快捷键</option>
+        </select>
+      </label>
+      <span class="ctrl-group">
+        <button class="ctrl-btn" data-theme-toggle="dark" type="button">深</button>
+        <button class="ctrl-btn" data-theme-toggle="light" type="button">浅</button>
+      </span>
+      <span class="ctrl-group">
+        <button class="ctrl-btn" data-play="branch" type="button">分支</button>
+        <button class="ctrl-btn" data-play="preset" type="button">预设</button>
+        <button class="ctrl-btn" data-play="page" type="button">分页</button>
+        <button class="ctrl-btn" data-play="send" type="button">发送</button>
+        <button class="ctrl-btn" data-play="selection" type="button">选区</button>
+        <button class="ctrl-btn" data-play="palette" type="button">命令</button>
+        <button class="ctrl-btn" data-play="number" type="button">数字</button>
+      </span>
+      <span class="ctrl-hint">H 隐藏</span>
+    </div>
+
+    <script src="../../../node_modules/katex/dist/katex.min.js"></script>
+    <script src="../../../node_modules/katex/dist/contrib/auto-render.min.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
