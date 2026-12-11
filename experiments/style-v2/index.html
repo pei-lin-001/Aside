@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>旁问 · 视觉方向样张 v2</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body data-view="single">
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-panel" viewBox="0 0 16 16">
+        <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.4" />
+        <path d="M6.25 3.4v9.2" />
+      </symbol>
+      <symbol id="i-search" viewBox="0 0 16 16">
+        <circle cx="7" cy="7" r="4.25" />
+        <path d="m10.2 10.2 3.1 3.1" />
+      </symbol>
+      <symbol id="i-compose" viewBox="0 0 16 16">
+        <path d="M13.25 7.6v4.2a2 2 0 0 1-2 2h-7.5a2 2 0 0 1-2-2V4.3a2 2 0 0 1 2-2h4.2" />
+        <path d="m8 9.2.5-2.4 4.6-4.6a1.15 1.15 0 0 1 1.6 1.6L10.2 8.4 8 9.2Z" />
+      </symbol>
+      <symbol id="i-chat" viewBox="0 0 16 16">
+        <path d="M13.4 8.1c0 2.85-2.4 5.15-5.4 5.15-.66 0-1.3-.11-1.88-.32L3.1 13.6l.68-2.8A4.98 4.98 0 0 1 2.6 8.1c0-2.85 2.4-5.15 5.4-5.15s5.4 2.3 5.4 5.15Z" />
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 16 16">
+        <path d="M2 4.3a1.8 1.8 0 0 1 1.8-1.8h2.5l1.45 1.6h4.45A1.8 1.8 0 0 1 14 5.9v5.4a1.8 1.8 0 0 1-1.8 1.8H3.8A1.8 1.8 0 0 1 2 11.3V4.3Z" />
+      </symbol>
+      <symbol id="i-settings" viewBox="0 0 16 16">
+        <path d="M2.25 4.75h4.1M9.65 4.75h4.1M2.25 11.25h3.1M8.65 11.25h5.1" />
+        <circle cx="8" cy="4.75" r="1.65" />
+        <circle cx="7" cy="11.25" r="1.65" />
+      </symbol>
+      <symbol id="i-branch" viewBox="0 0 16 16">
+        <circle cx="3.6" cy="3.5" r="1.7" />
+        <circle cx="12.4" cy="12.5" r="1.7" />
+        <path d="M3.6 5.2v2.4a2.3 2.3 0 0 0 2.3 2.3h4.7a1.8 1.8 0 0 1 1.8 1.8v.1" />
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 16 16">
+        <rect x="5.4" y="5.4" width="8.2" height="8.2" rx="1.8" />
+        <path d="M10.6 5.2V4a1.8 1.8 0 0 0-1.8-1.8H4A1.8 1.8 0 0 0 2.2 4v4.8A1.8 1.8 0 0 0 4 10.6h1.2" />
+      </symbol>
+      <symbol id="i-note" viewBox="0 0 16 16">
+        <path d="M9.2 1.9H4.5a1.8 1.8 0 0 0-1.8 1.8v8.6a1.8 1.8 0 0 0 1.8 1.8h7a1.8 1.8 0 0 0 1.8-1.8V6.1L9.2 1.9Z" />
+        <path d="M9 2.3v3.5h3.6M5.6 9h4.8M5.6 11.4h3.2" />
+      </symbol>
+      <symbol id="i-retry" viewBox="0 0 16 16">
+        <path d="M13.4 8a5.4 5.4 0 1 1-1.6-3.85" />
+        <path d="M13.5 2.2v3.2h-3.2" />
+      </symbol>
+      <symbol id="i-clip" viewBox="0 0 16 16">
+        <path d="m12.2 7.3-4.7 4.7a3.1 3.1 0 0 1-4.4-4.4l5-5a2.15 2.15 0 0 1 3 3l-5 5a1.15 1.15 0 0 1-1.6-1.6l4.5-4.5" />
+      </symbol>
+      <symbol id="i-send" viewBox="0 0 16 16">
+        <path d="M8 12.6V3.4M4.2 7.1 8 3.3l3.8 3.8" />
+      </symbol>
+      <symbol id="i-stop" viewBox="0 0 16 16">
+        <rect x="4.6" y="4.6" width="6.8" height="6.8" rx="1.2" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 16 16">
+        <path d="m3.3 8.4 3 3 6.4-6.8" />
+      </symbol>
+      <symbol id="i-chevron" viewBox="0 0 16 16">
+        <path d="m4.4 6.2 3.6 3.6 3.6-3.6" />
+      </symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 16 16">
+        <path d="m6.2 4.4 3.6 3.6-3.6 3.6" />
+      </symbol>
+    </svg>
+
+    <!-- Control strip — a tool, outside the 1440×900 canvas. -->
+    <header class="lab-bar" aria-label="样张控制">
+      <span class="lab-title">旁问 · 样张</span>
+      <div class="lab-seg" data-key="dir" role="group" aria-label="方向">
+        <button type="button" data-value="a">方向 A</button>
+        <button type="button" data-value="b">方向 B</button>
+      </div>
+      <div class="lab-seg" data-key="theme" role="group" aria-label="主题">
+        <button type="button" data-value="light">浅色</button>
+        <button type="button" data-value="dark">深色</button>
+      </div>
+      <button type="button" class="lab-btn" data-key="play">播放动效</button>
+      <button type="button" class="lab-btn" data-key="compare">并排</button>
+      <button type="button" class="lab-btn" data-key="rm">减少动态效果</button>
+    </header>
+
+    <main class="page">
+      <section class="screen" data-screen="conversation">
+        <div class="win" data-dir="a" data-theme="light">
+          <aside class="sidebar">
+            <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="sidebar-top">
+              <div class="side-tools">
+                <button type="button" class="icon-btn" title="收起侧栏"><svg><use href="#i-panel" /></svg></button>
+                <button type="button" class="icon-btn" title="搜索"><svg><use href="#i-search" /></svg></button>
+                <button type="button" class="icon-btn" title="新对话"><svg><use href="#i-compose" /></svg></button>
+              </div>
+            </div>
+            <div class="sidebar-scroll">
+              <div class="search-box">
+                <svg><use href="#i-search" /></svg>
+                <span>搜索</span>
+                <span class="search-key">⌘K</span>
+              </div>
+
+              <div class="side-group">
+                <div class="group-title">对话</div>
+                <button type="button" class="side-row is-selected">
+                  <svg><use href="#i-chat" /></svg><span class="row-label">温度与缩放</span>
+                </button>
+                <button type="button" class="side-row">
+                  <svg><use href="#i-chat" /></svg><span class="row-label">为什么除以 √d_k</span>
+                </button>
+                <button type="button" class="side-row">
+                  <svg><use href="#i-chat" /></svg><span class="row-label">长上下文的代价</span>
+                </button>
+                <button type="button" class="side-row">
+                  <svg><use href="#i-chat" /></svg><span class="row-label">位置编码的两种写法</span>
+                </button>
+                <button type="button" class="side-row">
+                  <svg><use href="#i-chat" /></svg><span class="row-label">稀疏注意力笔记</span>
+                </button>
+                <button type="button" class="side-row">
+                  <svg><use href="#i-chat" /></svg><span class="row-label">重参数化与秩</span>
+                </button>
+              </div>
+
+              <div class="side-group">
+                <div class="group-title">项目</div>
+                <button type="button" class="side-row proj-row is-open" aria-expanded="true">
+                  <svg class="chev"><use href="#i-chevron" /></svg>
+                  <svg><use href="#i-folder" /></svg><span class="row-label">Transformer 精读</span>
+                </button>
+                <button type="button" class="side-row sub-row">
+                  <svg><use href="#i-chat" /></svg><span class="row-label">多头到底在学什么</span>
+                </button>
+                <button type="button" class="side-row sub-row">
+                  <svg><use href="#i-chat" /></svg><span class="row-label">残差流的加法</span>
+                </button>
+                <button type="button" class="side-row sub-row">
+                  <svg><use href="#i-chat" /></svg><span class="row-label">LayerNorm 的位置</span>
+                </button>
+                <button type="button" class="side-row proj-row" aria-expanded="false">
+                  <svg class="chev"><use href="#i-chevron" /></svg>
+                  <svg><use href="#i-folder" /></svg><span class="row-label">推理优化</span>
+                </button>
+              </div>
+            </div>
+            <div class="sidebar-bottom">
+              <button type="button" class="side-row">
+                <svg><use href="#i-settings" /></svg><span class="row-label">设置</span>
+              </button>
+            </div>
+          </aside>
+
+          <div class="cards">
+            <div class="main-card">
+              <header class="main-head">
+                <div class="head-title">温度与缩放</div>
+                <button type="button" class="branch-count" title="分支数">
+                  <svg><use href="#i-branch" /></svg><span>2</span>
+                </button>
+              </header>
+              <div class="paper-scroll">
+                <article class="paper">
+                  <div class="turn turn-old">
+                    <div class="q"><div class="bubble">温度调低时，为什么输出反而更呆？</div></div>
+                    <div class="a">
+                      <p>
+                        低温度把分布压尖，采样几乎总落在概率最高的一小撮 token 上。重复和套路化不是模型变笨，而是随机性被拿走了。
+                      </p>
+                      <div class="actions is-hidden" aria-hidden="true">
+                        <button type="button" class="act-btn"><svg><use href="#i-copy" /></svg></button>
+                        <button type="button" class="act-btn"><svg><use href="#i-note" /></svg></button>
+                        <button type="button" class="act-btn"><svg><use href="#i-branch" /></svg></button>
+                        <button type="button" class="act-btn"><svg><use href="#i-retry" /></svg></button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="turn">
+                    <div class="q">
+                      <div class="bubble">既然缩放能稳定 softmax，为什么一定要除以 √d_k？温度已经能做类似的事。</div>
+                    </div>
+                    <div class="a">
+                      <p>
+                        缩放和温度作用的位置不同。温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差——如果不修，softmax 会在高维下饱和，梯度几乎消失。原论文在
+                        <a href="#" class="link">第 3.2.1 节</a> 给了这个解释。
+                      </p>
+                      <h3>两件事的区别</h3>
+                      <table class="data-table">
+                        <thead>
+                          <tr><th>手段</th><th>改动</th><th>结果</th></tr>
+                        </thead>
+                        <tbody>
+                          <tr><td>除以 √d_k</td><td>logits 的方差</td><td>softmax 不饱和</td></tr>
+                          <tr><td>温度 T</td><td>分布的陡峭度</td><td>采样更集中</td></tr>
+                          <tr><td>长度惩罚</td><td>重复的概率</td><td>减少复读</td></tr>
+                        </tbody>
+                      </table>
+                      <pre class="code"><code>scores = q @ k.transpose(-2, -1) / math.sqrt(d_k)
+weights = scores.softmax(dim=-1)
+out = weights @ v</code></pre>
+                      <div class="selection">
+                        <div class="sel-toolbar" role="toolbar" aria-label="选区操作">
+                          <button type="button" class="sel-primary">分支</button>
+                          <button type="button" class="sel-secondary">存入笔记</button>
+                        </div>
+                        <p>除以 √d_k 只改 logits 的尺度，<mark>不改变注意力的排序</mark>。</p>
+                      </div>
+                      <div class="actions">
+                        <button type="button" class="act-btn" title="复制"><svg><use href="#i-copy" /></svg></button>
+                        <button type="button" class="act-btn" title="存入笔记"><svg><use href="#i-note" /></svg></button>
+                        <button type="button" class="act-btn" title="分支"><svg><use href="#i-branch" /></svg></button>
+                        <button type="button" class="act-btn" title="重试"><svg><use href="#i-retry" /></svg></button>
+                      </div>
+                      <div class="branch-pill">
+                        <svg><use href="#i-branch" /></svg>
+                        <span>温度与缩放</span>
+                        <i class="dot"></i>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              </div>
+
+              <div class="fade-top" aria-hidden="true"></div>
+
+              <div class="composer-wrap">
+                <div class="composer">
+                  <div class="preset-menu is-open" role="menu" aria-label="预设">
+                    <button type="button" class="menu-item is-checked" role="menuitem">
+                      <svg class="check"><use href="#i-check" /></svg><span>主思考</span>
+                    </button>
+                    <button type="button" class="menu-item" role="menuitem"><span>快速回答</span></button>
+                    <button type="button" class="menu-item" role="menuitem"><span>精读</span></button>
+                    <button type="button" class="menu-item" role="menuitem"><span>数学</span></button>
+                    <button type="button" class="menu-item" role="menuitem"><span>自定义</span></button>
+                  </div>
+                  <div class="composer-placeholder">问点什么…</div>
+                  <div class="composer-tools">
+                    <button type="button" class="tool-btn" title="附件"><svg><use href="#i-clip" /></svg></button>
+                    <button type="button" class="preset-btn">主思考 <svg><use href="#i-chevron" /></svg></button>
+                    <button type="button" class="preset-btn">默认 <svg><use href="#i-chevron" /></svg></button>
+                    <span class="composer-gap"></span>
+                    <button type="button" class="send-btn" title="发送">
+                      <svg class="send-icon"><use href="#i-send" /></svg>
+                      <svg class="stop-icon"><use href="#i-stop" /></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="stats">5 轮 · <span class="tok" aria-label="28"><span class="digit" aria-hidden="true"><span class="digit-strip" data-digit="0"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span></span></span><span class="digit" aria-hidden="true"><span class="digit-strip" data-digit="1"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span></span></span></span> tok/s</div>
+              </div>
+
+            </div>
+
+            <div class="branch-slot">
+              <aside class="branch-card" aria-label="分支：温度与缩放">
+                <div class="branch-head">
+                  <span class="crumb-muted">主对话</span>
+                  <svg class="crumb-chev"><use href="#i-chevron-right" /></svg>
+                  <span class="crumb-current">温度与缩放</span>
+                </div>
+                <div class="branch-scroll">
+                  <blockquote class="quote-block">
+                    温度改的是分布的陡峭程度，√d_k 修的是点积随维度增长的方差。
+                  </blockquote>
+                  <div class="inherit">继承 10 条</div>
+                  <div class="branch-turn">
+                    <div class="q"><div class="bubble bubble-small">那温度调到 0 是不是等价于取 argmax？</div></div>
+                    <div class="a">
+                      <p>
+                        采样时近似是；但实现里通常把 0 换成极小值，避免除以零。训练里的 softmax 不受这个参数影响。
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div class="branch-composer">
+                  <span>追问…</span>
+                  <button type="button" class="send-btn send-btn-small" title="发送">
+                    <svg><use href="#i-send" /></svg>
+                  </button>
+                </div>
+              </aside>
+            </div>
+          </div>
+          <div class="toast">
+            <svg><use href="#i-check" /></svg><span>已保存</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="screen" data-screen="settings">
+        <div class="win" data-dir="a" data-theme="light">
+          <div class="underlay" aria-hidden="true"></div>
+          <div class="scrim"></div>
+          <div class="dialog" role="dialog" aria-modal="true" aria-label="设置">
+            <nav class="dialog-nav">
+              <div class="nav-title">设置</div>
+              <button type="button" class="nav-row">模型预设</button>
+              <button type="button" class="nav-row">供应商</button>
+              <button type="button" class="nav-row">指令</button>
+              <button type="button" class="nav-row is-current">阅读</button>
+              <button type="button" class="nav-row">用量</button>
+              <button type="button" class="nav-row">数据</button>
+            </nav>
+            <div class="dialog-content">
+              <h2 class="dialog-title">阅读</h2>
+              <div class="settings-rows">
+                <div class="setting-row">
+                  <span class="setting-label">外观</span>
+                  <div class="seg-ctl" data-appearance>
+                    <span class="seg-thumb"></span>
+                    <button type="button" class="seg-opt is-on">跟随系统</button>
+                    <button type="button" class="seg-opt">浅色</button>
+                    <button type="button" class="seg-opt">深色</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="setting-label">字体</span>
+                  <button type="button" class="select-ctl">苹方 <svg><use href="#i-chevron" /></svg></button>
+                </div>
+                <div class="setting-row">
+                  <span class="setting-label">字号</span>
+                  <button type="button" class="select-ctl">15 px <svg><use href="#i-chevron" /></svg></button>
+                </div>
+                <div class="setting-row">
+                  <span class="setting-label">MinerU key</span>
+                  <div class="key-field">
+                    <span class="key-value">未配置</span>
+                    <button type="button" class="key-save">保存</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="compare" aria-label="四种组合并排"></section>
+    </main>
+  </body>
+</html>

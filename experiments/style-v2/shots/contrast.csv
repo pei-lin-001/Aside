@@ -1,0 +1,25 @@
+dir,theme,surface,pair,ratio,required,pass
+a,light,sheet,text-1 / sheet,16.83,4.5,true
+a,light,sheet,text-2 / sheet,5.54,4.5,true
+a,light,sheet,text-3 / sheet,3.77,3,true
+a,light,win,text-1 / win,13.89,4.5,true
+a,light,win,text-2 / win,4.57,4.5,true
+a,light,win,text-3 / win,3.11,3,true
+a,dark,sheet,text-1 / sheet,13.87,4.5,true
+a,dark,sheet,text-2 / sheet,5.87,4.5,true
+a,dark,sheet,text-3 / sheet,3.11,3,true
+a,dark,win,text-1 / win,15.63,4.5,true
+a,dark,win,text-2 / win,6.61,4.5,true
+a,dark,win,text-3 / win,3.5,3,true
+b,light,sheet,text-1 / sheet,18.72,4.5,true
+b,light,sheet,text-2 / sheet,6.2,4.5,true
+b,light,sheet,text-3 / sheet,3.45,3,true
+b,light,win,text-1 / win,17.01,4.5,true
+b,light,win,text-2 / win,5.63,4.5,true
+b,light,win,text-3 / win,3.13,3,true
+b,dark,sheet,text-1 / sheet,15.43,4.5,true
+b,dark,sheet,text-2 / sheet,6.99,4.5,true
+b,dark,sheet,text-3 / sheet,3.09,3,true
+b,dark,win,text-1 / win,16.49,4.5,true
+b,dark,win,text-2 / win,7.47,4.5,true
+b,dark,win,text-3 / win,3.31,3,true
