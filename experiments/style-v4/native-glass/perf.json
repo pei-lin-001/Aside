@@ -1,0 +1,146 @@
+{
+  "generatedAt": "2026-12-11T09:56:33.922Z",
+  "size": {
+    "distIndexBytes": 2395370
+  },
+  "controls": {
+    "longTask": {
+      "blockMs": 90,
+      "observedMax": 90
+    },
+    "draw": {
+      "callsDuringActions": 315
+    }
+  },
+  "screens": {
+    "2-light": {
+      "drawCalls": 0,
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 6,
+      "glassReady": 6,
+      "drawCallsDuringActions": 315,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 287,
+        "distance": 260
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "2-dark": {
+      "drawCalls": 0,
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 6,
+      "glassReady": 6,
+      "drawCallsDuringActions": 197,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 287,
+        "distance": 260
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "3-light": {
+      "drawCalls": 0,
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 7,
+      "glassReady": 7,
+      "drawCallsDuringActions": 199,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 224,
+        "distance": 224
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "3-dark": {
+      "drawCalls": 0,
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 7,
+      "glassReady": 7,
+      "drawCallsDuringActions": 200,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 224,
+        "distance": 224
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    }
+  },
+  "pass": true
+}

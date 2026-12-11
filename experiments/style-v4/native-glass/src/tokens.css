@@ -1,0 +1,133 @@
+/* Design tokens — every colour, radius, space and type size lives here, twice. */
+
+:root {
+  color-scheme: light;
+
+  /* Palette (Apple HIG) */
+  --accent: #007aff;
+  --label: rgba(0, 0, 0, 0.85);
+  --label-secondary: rgba(60, 60, 67, 0.6);
+  --label-tertiary: rgba(60, 60, 67, 0.3);
+  --separator: rgba(60, 60, 67, 0.12);
+  --danger: #ff3b30;
+  --success: #34c759;
+  --warning: #ff9500;
+  --marker: rgba(255, 214, 10, 0.35);
+  --selection: rgba(0, 122, 255, 0.24);
+  --on-accent: #ffffff;
+  --traffic-close: #ff5f57;
+  --traffic-minimize: #febc2e;
+  --traffic-zoom: #28c840;
+  --traffic-edge: rgba(0, 0, 0, 0.12);
+
+  /* Surfaces */
+  --wallpaper: linear-gradient(126deg, #d9e4f5 0%, #ece6f7 34%, #f6e6ea 62%, #e4eef3 100%);
+  --wallpaper-soft:
+    radial-gradient(58% 70% at 18% 12%, rgba(164, 196, 243, 0.85) 0%, rgba(164, 196, 243, 0) 70%),
+    radial-gradient(52% 64% at 82% 22%, rgba(214, 184, 234, 0.7) 0%, rgba(214, 184, 234, 0) 72%),
+    radial-gradient(66% 74% at 72% 88%, rgba(250, 205, 199, 0.75) 0%, rgba(250, 205, 199, 0) 70%),
+    radial-gradient(48% 60% at 16% 84%, rgba(178, 219, 219, 0.6) 0%, rgba(178, 219, 219, 0) 72%),
+    linear-gradient(126deg, #e7edf7 0%, #f0ebf8 40%, #f8eef0 70%, #ecf4f6 100%);
+  --substrate: rgba(246, 246, 248, 0.55);
+  --window-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 18px 60px rgba(0, 0, 0, 0.28), 0 48px 140px rgba(0, 0, 0, 0.18);
+
+  --plate-main-bg: rgba(255, 255, 255, 0.94);
+  --plate-side-bg: rgba(255, 255, 255, 0.55);
+  --plate-border: rgba(0, 0, 0, 0.07);
+  --plate-highlight: rgba(255, 255, 255, 0.7);
+  --plate-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 24px rgba(0, 0, 0, 0.06);
+
+  --row-selected: rgba(0, 122, 255, 0.12);
+  --row-hover: rgba(120, 120, 128, 0.09);
+  --control-track: rgba(120, 120, 128, 0.14);
+  --code-bg: rgba(120, 120, 128, 0.08);
+
+  /* Type */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --text-11: 11px;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-15: 15px;
+  --text-17: 17px;
+  --leading-ui: 1.45;
+  --leading-read: 1.7;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --reading-width: 680px;
+
+  /* Space */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 20px;
+  --space-7: 24px;
+  --space-8: 32px;
+  --space-9: 40px;
+
+  /* Radius: concentric — plate 18 = window 26 − gap 8 */
+  --radius-window: 26px;
+  --radius-plate: 18px;
+  --radius-composer: 22px;
+  --radius-row: 8px;
+  --radius-control: 12px;
+  --radius-chip: 999px;
+
+  /* Chrome */
+  --title-row-height: 52px;
+  --stage-gutter: 40px;
+  --plate-gap: 8px;
+  --sidebar-width: 240px;
+  --inspector-width: 340px;
+  --traffic-light-safe: 84px;
+
+  /* Motion */
+  --motion-spring-duration: 0.38s;
+  --motion-fade: 150ms;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --accent: #0a84ff;
+  --label: rgba(255, 255, 255, 0.85);
+  --label-secondary: rgba(235, 235, 245, 0.6);
+  --label-tertiary: rgba(235, 235, 245, 0.3);
+  --separator: rgba(255, 255, 255, 0.1);
+  --danger: #ff453a;
+  --success: #30d158;
+  --warning: #ff9f0a;
+  --marker: rgba(255, 214, 10, 0.28);
+  --selection: rgba(10, 132, 255, 0.36);
+  --on-accent: #ffffff;
+
+  --wallpaper: linear-gradient(126deg, #121722 0%, #1a1622 36%, #211a1e 66%, #111a1e 100%);
+  --wallpaper-soft:
+    radial-gradient(58% 70% at 18% 12%, rgba(46, 76, 128, 0.75) 0%, rgba(46, 76, 128, 0) 70%),
+    radial-gradient(52% 64% at 82% 22%, rgba(96, 60, 122, 0.55) 0%, rgba(96, 60, 122, 0) 72%),
+    radial-gradient(66% 74% at 72% 88%, rgba(134, 70, 60, 0.5) 0%, rgba(134, 70, 60, 0) 70%),
+    radial-gradient(48% 60% at 16% 84%, rgba(40, 104, 104, 0.42) 0%, rgba(40, 104, 104, 0) 72%),
+    linear-gradient(126deg, #161b24 0%, #1c1824 40%, #231c1f 70%, #141d21 100%);
+  --substrate: rgba(28, 28, 30, 0.55);
+  --window-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 18px 60px rgba(0, 0, 0, 0.55), 0 48px 140px rgba(0, 0, 0, 0.4);
+
+  --plate-main-bg: rgba(36, 36, 40, 0.94);
+  --plate-side-bg: rgba(52, 52, 58, 0.5);
+  --plate-border: rgba(255, 255, 255, 0.08);
+  --plate-highlight: rgba(255, 255, 255, 0.06);
+  --plate-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 8px 24px rgba(0, 0, 0, 0.12);
+
+  --row-selected: rgba(10, 132, 255, 0.12);
+  --row-hover: rgba(235, 235, 245, 0.08);
+  --control-track: rgba(235, 235, 245, 0.14);
+  --code-bg: rgba(235, 235, 245, 0.07);
+}
+
+/* In the native runner the system window supplies the blur and the wallpaper. */
+[data-base='native'] {
+  --substrate: transparent;
+  --window-shadow: none;
+}
