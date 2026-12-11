@@ -136,3 +136,19 @@
 - 自动检查只是最低门槛：对比度、溢出、几何。
 - 真正的验收是我逐屏对照该方向的参考挑毛病，每个界面要回答四个问题：这一屏最显眼的是什么，对不对？有没有半空的区域？控件是否贴着触发点？三个方向放在一起看，是否一眼就能分出来？
 - 不合格就打回，改完再交给用户。
+
+## 现成素材（都在 `~/Dev/aside-refs/`，许可证随包附带）
+
+| 素材 | 路径 | 许可 | 给谁用 |
+|---|---|---|---|
+| Phosphor 图标（thin / light / regular / fill） | `icons/phosphor/package/assets/` | MIT | 书页（thin/light）、原生（regular/fill） |
+| Lucide 图标 | `icons/lucide/package/icons/` | ISC | 工作台（stroke 1.5） |
+| DESIGN.md 合集 | `design/VoltAgent_awesome-design-md/design-md/<brand>/` | MIT | 书页：notion、ghost、wired、gitbook；原生：apple、arc；工作台：linear.app、raycast、warp、superhuman、cursor |
+| DESIGN.md 示例和截图 | `design/byadityaraj_designmd/examples/`、`design/dimabraven_design-md/examples/` | MIT | notion、linear |
+| 动效组件 | `design/ibelick_motion-primitives/components/core/` | MIT | 三个方向都用（思路照搬，用原生 JS 实现） |
+| 技能 | `~/.pi-skills/`：ui-design-patterns（Refactoring UI / Practical UI）、web-design-guidelines、review-animations、impeccable、emil-design-eng、animate、apple-design | 各自附带 | 三个方向都用 |
+
+不用的：
+- AnayDhawan/Components：展示型炫技组件，要联网，依赖 React 和 Tailwind。
+- liquidglass：WebGL 加 React，作者要求原样拷贝，不许改写，放不进原生 HTML 样张。
+- Magic UI、Aceternity、React Bits：效果偏营销页。
