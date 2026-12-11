@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-11T09:56:33.922Z",
+  "generatedAt": "2026-12-11T11:46:05.928Z",
   "size": {
-    "distIndexBytes": 2395370
+    "distIndexBytes": 2815327
   },
   "controls": {
     "longTask": {
@@ -9,17 +9,18 @@
       "observedMax": 90
     },
     "draw": {
-      "callsDuringActions": 315
+      "callsDuringActions": 37
     }
   },
   "screens": {
     "2-light": {
+      "page": null,
       "drawCalls": 0,
       "webglContexts": 1,
       "backdropFilters": 0,
-      "glassHosts": 6,
-      "glassReady": 6,
-      "drawCallsDuringActions": 315,
+      "glassHosts": 5,
+      "glassReady": 4,
+      "drawCallsDuringActions": 201,
       "longTasks": {
         "menuStandIn": {
           "longest": 0,
@@ -38,7 +39,7 @@
         }
       },
       "scroll": {
-        "max": 287,
+        "max": 283,
         "distance": 260
       },
       "maxLongTaskMs": 0,
@@ -46,12 +47,13 @@
       "pass": true
     },
     "2-dark": {
+      "page": null,
       "drawCalls": 0,
       "webglContexts": 1,
       "backdropFilters": 0,
-      "glassHosts": 6,
-      "glassReady": 6,
-      "drawCallsDuringActions": 197,
+      "glassHosts": 5,
+      "glassReady": 4,
+      "drawCallsDuringActions": 201,
       "longTasks": {
         "menuStandIn": {
           "longest": 0,
@@ -70,7 +72,7 @@
         }
       },
       "scroll": {
-        "max": 287,
+        "max": 283,
         "distance": 260
       },
       "maxLongTaskMs": 0,
@@ -78,12 +80,13 @@
       "pass": true
     },
     "3-light": {
+      "page": null,
       "drawCalls": 0,
       "webglContexts": 1,
       "backdropFilters": 0,
-      "glassHosts": 7,
-      "glassReady": 7,
-      "drawCallsDuringActions": 199,
+      "glassHosts": 6,
+      "glassReady": 5,
+      "drawCallsDuringActions": 203,
       "longTasks": {
         "menuStandIn": {
           "longest": 0,
@@ -102,19 +105,997 @@
         }
       },
       "scroll": {
-        "max": 224,
-        "distance": 224
+        "max": 220,
+        "distance": 220
       },
       "maxLongTaskMs": 0,
       "failures": [],
       "pass": true
     },
     "3-dark": {
+      "page": null,
       "drawCalls": 0,
       "webglContexts": 1,
       "backdropFilters": 0,
-      "glassHosts": 7,
-      "glassReady": 7,
+      "glassHosts": 6,
+      "glassReady": 5,
+      "drawCallsDuringActions": 203,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 220,
+        "distance": 220
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "1-light": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 4,
+      "glassReady": 3,
+      "drawCallsDuringActions": 6,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": null,
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "1-dark": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 4,
+      "glassReady": 3,
+      "drawCallsDuringActions": 6,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": null,
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "4-light": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 4,
+      "glassReady": 3,
+      "drawCallsDuringActions": 14,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 0,
+        "distance": 0
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "4-dark": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 4,
+      "glassReady": 3,
+      "drawCallsDuringActions": 14,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 0,
+        "distance": 0
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "5a-light": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 5,
+      "glassReady": 4,
+      "drawCallsDuringActions": 40,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "5a-dark": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 5,
+      "glassReady": 4,
+      "drawCallsDuringActions": 40,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "5b-light": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 6,
+      "glassReady": 5,
+      "drawCallsDuringActions": 31,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "5b-dark": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 6,
+      "glassReady": 5,
+      "drawCallsDuringActions": 31,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "8-light": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 4,
+      "glassReady": 3,
+      "drawCallsDuringActions": 218,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 192,
+        "distance": 192
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "8-dark": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 4,
+      "glassReady": 3,
+      "drawCallsDuringActions": 219,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 192,
+        "distance": 192
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "6-light": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 2,
+      "glassReady": 2,
+      "drawCallsDuringActions": 0,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 0,
+        "distance": 0
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "6-dark": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 2,
+      "glassReady": 2,
+      "drawCallsDuringActions": 0,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 0,
+        "distance": 0
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "7-light": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 3,
+      "glassReady": 3,
+      "drawCallsDuringActions": 0,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": null,
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "7-dark": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 3,
+      "glassReady": 3,
+      "drawCallsDuringActions": 0,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": null,
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "10-light": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 5,
+      "glassReady": 4,
+      "drawCallsDuringActions": 32,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "10-dark": {
+      "page": null,
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 5,
+      "glassReady": 4,
+      "drawCallsDuringActions": 32,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-presets-light": {
+      "page": "presets",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 2,
+      "backdropFilters": 0,
+      "glassHosts": 5,
+      "glassReady": 3,
+      "drawCallsDuringActions": 172,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-presets-dark": {
+      "page": "presets",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 2,
+      "backdropFilters": 0,
+      "glassHosts": 5,
+      "glassReady": 3,
+      "drawCallsDuringActions": 233,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-providers-light": {
+      "page": "providers",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 2,
+      "backdropFilters": 0,
+      "glassHosts": 1,
+      "glassReady": 0,
+      "drawCallsDuringActions": 237,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-providers-dark": {
+      "page": "providers",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 2,
+      "backdropFilters": 0,
+      "glassHosts": 1,
+      "glassReady": 0,
+      "drawCallsDuringActions": 171,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-instructions-light": {
+      "page": "instructions",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 1,
+      "glassReady": 0,
+      "drawCallsDuringActions": 9,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-instructions-dark": {
+      "page": "instructions",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 1,
+      "glassReady": 0,
+      "drawCallsDuringActions": 9,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-reading-light": {
+      "page": "reading",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 6,
+      "glassReady": 4,
+      "drawCallsDuringActions": 234,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-reading-dark": {
+      "page": "reading",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 6,
+      "glassReady": 4,
+      "drawCallsDuringActions": 168,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-usage-light": {
+      "page": "usage",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 2,
+      "glassReady": 0,
+      "drawCallsDuringActions": 243,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-usage-dark": {
+      "page": "usage",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 2,
+      "glassReady": 0,
+      "drawCallsDuringActions": 172,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-data-light": {
+      "page": "data",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 1,
+      "glassReady": 0,
+      "drawCallsDuringActions": 231,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "9-data-dark": {
+      "page": "data",
+      "drawCalls": 0,
+      "idleDrawAtMs": [],
+      "webglContexts": 1,
+      "backdropFilters": 0,
+      "glassHosts": 1,
+      "glassReady": 0,
+      "drawCallsDuringActions": 230,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": {
+        "max": 247,
+        "distance": 247
+      },
+      "maxLongTaskMs": 0,
+      "failures": [],
+      "pass": true
+    },
+    "11-light": {
+      "page": null,
+      "drawCalls": 2,
+      "idleDrawAtMs": [
+        668,
+        1674
+      ],
+      "webglContexts": 2,
+      "backdropFilters": 0,
+      "glassHosts": 11,
+      "glassReady": 10,
       "drawCallsDuringActions": 200,
       "longTasks": {
         "menuStandIn": {
@@ -133,14 +1114,74 @@
           "durations": []
         }
       },
-      "scroll": {
-        "max": 224,
-        "distance": 224
-      },
+      "scroll": null,
       "maxLongTaskMs": 0,
-      "failures": [],
-      "pass": true
+      "failures": [
+        "idle WebGL draw calls 2"
+      ],
+      "pass": false
+    },
+    "11-dark": {
+      "page": null,
+      "drawCalls": 2,
+      "idleDrawAtMs": [
+        676,
+        1688
+      ],
+      "webglContexts": 2,
+      "backdropFilters": 0,
+      "glassHosts": 11,
+      "glassReady": 10,
+      "drawCallsDuringActions": 196,
+      "longTasks": {
+        "menuStandIn": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "segmented": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        },
+        "scroll": {
+          "longest": 0,
+          "count": 0,
+          "durations": []
+        }
+      },
+      "scroll": null,
+      "maxLongTaskMs": 0,
+      "failures": [
+        "idle WebGL draw calls 2"
+      ],
+      "pass": false
     }
   },
-  "pass": true
+  "pass": false,
+  "warnings": [],
+  "lastRun": {
+    "only": [
+      "9",
+      "11"
+    ],
+    "screens": [
+      "9-presets-light",
+      "9-presets-dark",
+      "9-providers-light",
+      "9-providers-dark",
+      "9-instructions-light",
+      "9-instructions-dark",
+      "9-reading-light",
+      "9-reading-dark",
+      "9-usage-light",
+      "9-usage-dark",
+      "9-data-light",
+      "9-data-dark",
+      "11-light",
+      "11-dark"
+    ],
+    "pass": false,
+    "preservedFailures": []
+  }
 }

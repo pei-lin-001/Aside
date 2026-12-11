@@ -281,4 +281,5 @@ export const settings = {
   },
 } as const
 
-export type ScreenMeta = { id: string; name: string; title: string }
+export type MotionSpec = { name: string; delayMs: number }
+export type ScreenMeta = { id: string; name: string; title: string; motions?: MotionSpec[]; pages?: string[] }

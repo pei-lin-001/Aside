@@ -1,0 +1,116 @@
+/* Small layout pieces shared by the conversation screens. Colours stay in tokens.css. */
+
+/* 01: the composer's centre sits at 40% of the main plate; the recent list hangs under it. */
+.conv-empty-stack {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(40% - 44px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 var(--space-7);
+}
+
+.conv-recent {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+.conv-recent-label {
+  font-size: var(--text-11);
+  color: var(--label-tertiary);
+}
+
+.conv-recent-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.conv-recent-pill {
+  height: 30px;
+  max-width: 200px;
+  padding: 0 var(--space-4);
+  overflow: hidden;
+  border: 0.5px solid var(--separator);
+  border-radius: var(--radius-chip);
+  background: var(--row-hover);
+  color: var(--label);
+  font-size: var(--text-13);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.conv-recent-pill:hover {
+  background: var(--row-selected);
+  color: var(--label);
+}
+
+/* 04: the process line sits above the streamed answer, so the text grows away from it. */
+.conv-process {
+  margin: 0 0 var(--space-3);
+}
+
+/* 05b: a zero-size trigger at the pointer; the menu is placed against it. */
+.conv-menu-anchor {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 80;
+}
+
+/* 08: both note and branch bodies stay mounted for the crossfade; only transform and opacity move. */
+.conv-tab-stack {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.conv-tab-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.conv-tab-panel--overlay {
+  position: absolute;
+  inset: 0;
+}
+
+.conv-notes-foot {
+  flex: none;
+  padding: var(--space-3) var(--space-5);
+  border-top: 0.5px solid var(--separator);
+  font-size: var(--text-11);
+  color: var(--label-tertiary);
+}
+
+/* 05a/05b: a menu of glass growing from its trigger's corner (transform and opacity only). */
+.conv-menu-surface {
+  transform-origin: var(--conv-menu-origin, bottom left);
+  transition:
+    opacity 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.conv-menu-from-top {
+  --conv-menu-origin: bottom left;
+}
+
+.conv-menu-from-bottom {
+  --conv-menu-origin: top left;
+}

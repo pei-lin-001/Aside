@@ -18,6 +18,11 @@ process.on('unhandledRejection', (error) => {
 app.commandLine.appendSwitch('no-sandbox')
 app.commandLine.appendSwitch('disable-gpu-sandbox')
 app.commandLine.appendSwitch('use-mock-keychain')
+// Hidden windows still get their frames throttled to ~1 Hz on macOS, which stretches the glass
+// springs' settle over seconds. A visible window runs at full rate, so measure like one.
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+app.commandLine.appendSwitch('disable-background-timer-throttling')
 app.setPath('userData', path.join(os.tmpdir(), 'aside-v4-shoot-profile'))
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
@@ -32,7 +37,7 @@ const ONLY = (process.env.ONLY ?? '')
   .filter(Boolean)
 
 const PRELOAD_SOURCE = String.raw`
-const perf = { drawCalls: 0, webglContexts: 0, longTasks: [] }
+const perf = { drawCalls: 0, drawTimes: [], webglContexts: 0, longTasks: [] }
 window.__perf = perf
 const getContext = HTMLCanvasElement.prototype.getContext
 HTMLCanvasElement.prototype.getContext = function patched(type, ...rest) {
@@ -45,6 +50,7 @@ for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawEl
   const original = proto[name]
   proto[name] = function counted(...args) {
     perf.drawCalls += 1
+    if (perf.drawTimes.length < 200) perf.drawTimes.push(Math.round(performance.now()))
     return original.apply(this, args)
   }
 }
@@ -132,8 +138,9 @@ async function loadScreen(win, id, theme, page) {
 }
 
 // The kit's glass settles once after load (a short burst of draws, then it stops). Wait until
-// the draw counter has been quiet for 400 ms (at most 5 s), then measure the 2 s idle window.
-async function waitForQuiet(win, quietMs = 400, maxMs = 5000) {
+// the draw counter has been quiet for 1.3 s (longer than the ~1 Hz frame rate macOS still gives a
+// hidden window; at most 6 s), then measure the 2 s idle window.
+async function waitForQuiet(win, quietMs = 1300, maxMs = 6000) {
   const start = Date.now()
   let last = await evaluate(win, 'window.__perf.drawCalls')
   let quietSince = Date.now()
@@ -151,10 +158,12 @@ async function waitForQuiet(win, quietMs = 400, maxMs = 5000) {
 
 async function measure(win) {
   await sleep(300)
-  await waitForQuiet(win)
-  await evaluate(win, 'window.__perf.drawCalls = 0')
+  await waitForQuiet(win, 1300, Number(process.env.QUIET_MAX_MS) || 6000)
+  await evaluate(win, 'window.__perf.drawCalls = 0; window.__perf.drawTimes = []; window.__perf.idleStart = Math.round(performance.now())')
   await sleep(2000)
-  return evaluate(
+  // Read the idle draw count first, in its own evaluate, before the style scan below.
+  const idle = await evaluate(win, '({ drawCalls: window.__perf.drawCalls, drawAt: window.__perf.drawTimes.map((t) => t - window.__perf.idleStart) })')
+  const rest = await evaluate(
     win,
     `(() => {
       const hosts = [...document.querySelectorAll('[data-glass-host]')]
@@ -166,7 +175,6 @@ async function measure(win) {
         if (filter && filter !== 'none') backdrop += 1
       }
       return {
-        drawCalls: window.__perf.drawCalls,
         webglContexts: window.__perf.webglContexts,
         backdropFilters: backdrop,
         glassHosts: hosts.length,
@@ -174,6 +182,7 @@ async function measure(win) {
       }
     })()`,
   )
+  return { ...rest, drawCalls: idle.drawCalls, idleDrawAtMs: idle.drawAt }
 }
 
 async function runAction(win, action) {
@@ -393,7 +402,7 @@ async function main() {
           const maxLongTask = Math.max(actions.menuStandIn.longest, actions.segmented.longest, actions.scroll.longest)
           const drawCallsDuringActions = await evaluate(win, 'window.__perf.drawCalls')
 
-          if (!drawControlDone && theme === 'light') {
+          if (!drawControlDone && theme === 'light' && screen.motions?.some((motion) => motion.name.includes('tab-slide'))) {
             drawControlDone = true
             if (actionName) {
               report.controls.draw = { callsDuringActions: drawCallsDuringActions }
@@ -412,6 +421,7 @@ async function main() {
           report.screens[key] = {
             page,
             drawCalls: metrics.drawCalls,
+            idleDrawAtMs: metrics.idleDrawAtMs,
             webglContexts: metrics.webglContexts,
             backdropFilters: metrics.backdropFilters,
             glassHosts: metrics.glassHosts,
