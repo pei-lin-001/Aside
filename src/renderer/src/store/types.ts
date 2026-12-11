@@ -5,6 +5,19 @@ import type { TrailMap } from '../fileTrail'
 import type { PermissionMode } from '../../../shared/permissions'
 import type { ForkExtras } from '../session'
 import type { StreamRun } from '../streamRuns'
+import type { ManuscriptFilter } from '../../../shared/writing/manuscripts'
+import type {
+  ManuscriptDocumentFile,
+  ManuscriptImportResult,
+  ImportPlaceholder,
+  ManuscriptRecord,
+  ManuscriptRow,
+  ManuscriptSnapshot,
+  ManuscriptSnapshotContent,
+  ManuscriptSnapshotReason
+} from '../../../shared/types'
+import type { SaveState } from '../writing/autosave'
+import type { ManuscriptLive } from '../writing/manuscriptAsk'
 import type {
   AttachmentRef,
   CloudAccount,
@@ -27,7 +40,34 @@ import type {
  * opened over it. A file is not a session of its own, so this never follows
  * the session and is never persisted.
  */
-type View = { kind: 'conversation' } | { kind: 'file'; doc: DocRef }
+type View =
+  | { kind: 'conversation' }
+  | { kind: 'file'; doc: DocRef }
+  /** 文稿: the list, and one manuscript open in the editor. */
+  | { kind: 'manuscripts' }
+  | { kind: 'manuscript'; doc: ManuscriptRef }
+
+/** One manuscript's address: its project and its folder name. */
+export interface ManuscriptRef {
+  projectId: string
+  folder: string
+}
+
+/** The manuscript the middle column is showing; null outside that view. */
+export interface OpenManuscript {
+  /** `${projectId}:${folder}`; a read for another manuscript is dropped. */
+  key: string
+  ref: ManuscriptRef
+  status: 'loading' | 'ready' | 'missing' | 'version' | 'invalid' | 'error'
+  /** Present for every status that has a readable file behind it. */
+  record?: ManuscriptRecord
+  /** `version`: the number the file carries. */
+  found?: unknown
+  /** `invalid`: what the validator found; the editor opens so it can be fixed. */
+  problems?: Array<{ path: string; message: string }>
+  /** `error`: the translated reason. */
+  error?: string
+}
 
 /** The file the file view is showing; null outside that view. */
 interface OpenDoc {
@@ -37,6 +77,12 @@ interface OpenDoc {
   status: 'loading' | 'ready' | 'missing' | 'error'
   /** Present only when status is 'ready'. */
   file?: DocFile
+  /**
+   * A manuscript's live document, present when the manuscript is the open one.
+   * The editor writes it on every change, so a question sent between two
+   * autosaves carries what is on screen rather than what was last saved.
+   */
+  manuscript?: ManuscriptLive
   /** The translated reason for status 'error'. */
   error?: string
 }
@@ -87,6 +133,11 @@ interface Store {
   /** The aside the right column is showing; null when it shows the conversation. */
   focusThreadId: string | null
   view: View
+  /**
+   * The conversation the screen showed before a manuscript took it. A document
+   * is not a project, so leaving it is coming back to exactly this one.
+   */
+  ownerReturn: { id: string } | null
   /** The open file's snapshot; null outside the file view. */
   openDoc: OpenDoc | null
   /** A quote's click waiting for the file view to take the reader there. */
@@ -140,16 +191,36 @@ interface Store {
   cacheVersion: number
   /** Set when startup itself failed, so the splash cannot hang forever. */
   bootError: string | null
+  /** Every manuscript, newest write first, before the filter. */
+  manuscripts: ManuscriptRow[]
+  /** The first read of the list has answered (successfully or not). */
+  manuscriptsReady: boolean
+  /** Which project's manuscripts the list shows. */
+  manuscriptFilter: ManuscriptFilter
+  /** The manuscript the view is showing; null outside it. */
+  manuscriptDoc: OpenManuscript | null
+  /** The head's save line: 已保存 / 保存中 / 保存失败. */
+  manuscriptSave: SaveState
+  /**
+   * The draft being imported, while the list is on screen: a placeholder row
+   * that runs, then either goes away into a real row or stays with its reason.
+   */
+  manuscriptImport: ImportPlaceholder | null
 
   boot(): Promise<void>
-  newSession(projectId?: string): Promise<void>
+  /**
+   * Starts a conversation. `keepMiddle`: the caller puts its own document in
+   * the middle column right after, so the switch must not show the project's
+   * last file there on the way.
+   */
+  newSession(projectId?: string, options?: { keepMiddle?: boolean }): Promise<void>
   addProject(): Promise<void>
   removeProject(id: string): Promise<void>
   /** Saves one project's instructions; blank removes them from the project. */
   saveProjectInstructions(id: string, instructions: string): Promise<void>
   approveTool(callId: string, allow: boolean): void
   /** Resolves false when the file could not be opened; `quiet` skips the notice. */
-  openSession(id: string, options?: { quiet?: boolean }): Promise<boolean>
+  openSession(id: string, options?: { quiet?: boolean; keepMiddle?: boolean }): Promise<boolean>
   removeSession(id: string): Promise<void>
   /** Takes back the deletion the current notice names, if there still is one. */
   undoLast(): Promise<void>
@@ -228,6 +299,50 @@ interface Store {
   syncProjectFile(projectId?: string): Promise<void>
   /** Probes a path, then opens it as a file (after reading it) or as a folder. */
   openProjectPath(projectId: string, path: string): Promise<void>
+  /** Reads every manuscript (or one project's) for the list. */
+  loadManuscripts(): Promise<void>
+  setManuscriptFilter(filter: ManuscriptFilter): Promise<void>
+  /** Shows the list in the middle column. */
+  showManuscripts(): void
+  /** 新建文稿 in the filter's project (else the conversation's, else the first). */
+  createManuscript(): Promise<void>
+  /** Opens one manuscript in the middle column, and its own conversation beside it. */
+  openManuscript(ref: ManuscriptRef, record?: ManuscriptRecord): Promise<void>
+  /** Reads the open manuscript again; the snapshot stays until it arrives. */
+  readManuscript(ref: ManuscriptRef): Promise<void>
+  /** Leaves the manuscript; a queued save is written first. */
+  closeManuscript(): void
+  /** Writes whatever the editor has queued, now. */
+  flushManuscript(): Promise<void>
+  /** Records the head's save state (the autosave owns the writes). */
+  setManuscriptSave(save: SaveState): void
+  /**
+   * Records what the editor is holding, for the next question to the right
+   * column. Written on every change, so the conversation never reads a draft
+   * the debounce has not saved yet.
+   */
+  setManuscriptLive(live: ManuscriptLive | null): void
+  /** Moves the folder to the trash, drops the row, and deletes its conversation. */
+  removeManuscript(row: ManuscriptRow): Promise<void>
+  /** Shows the manuscript's folder in Finder. */
+  revealManuscript(row: ManuscriptRow): void
+  /** Reads one `.docx` into the list's project; null when it did not arrive. */
+  importDraft(path: string, others?: number): Promise<ManuscriptImportResult | null>
+  /** 导入 Word: the native picker, then the same import a drop takes. */
+  pickAndImportDraft(): Promise<ManuscriptImportResult | null>
+  /** Drops a failed import's row. */
+  dismissImport(): void
+  /** One manuscript's versions, newest first. */
+  listHistory(ref: ManuscriptRef): Promise<ManuscriptSnapshot[]>
+  /** One version read back; null when it could not be read. */
+  readHistory(ref: ManuscriptRef, id: string): Promise<ManuscriptSnapshotContent | null>
+  /** Takes a version of what the editor holds, before it is replaced. */
+  snapshotHistory(
+    ref: ManuscriptRef,
+    document: ManuscriptDocumentFile,
+    references: import('../../../shared/writing/schema/json').Reference[] | undefined,
+    reason: ManuscriptSnapshotReason
+  ): Promise<boolean>
   /** Reads the open file if the snapshot is not already for it. */
   ensureDoc(doc: DocRef): Promise<void>
   /** Reads the open file again; the snapshot stays until the new one arrives. */
@@ -350,6 +465,28 @@ export type FileSlice = Pick<
   | 'goBackFile'
   | 'goForwardFile'
   | 'openTrailFile'
+>
+
+export type ManuscriptSlice = Pick<
+  Store,
+  | 'loadManuscripts'
+  | 'setManuscriptFilter'
+  | 'showManuscripts'
+  | 'createManuscript'
+  | 'openManuscript'
+  | 'readManuscript'
+  | 'closeManuscript'
+  | 'flushManuscript'
+  | 'setManuscriptSave'
+  | 'setManuscriptLive'
+  | 'removeManuscript'
+  | 'revealManuscript'
+  | 'importDraft'
+  | 'pickAndImportDraft'
+  | 'dismissImport'
+  | 'listHistory'
+  | 'readHistory'
+  | 'snapshotHistory'
 >
 
 export type BrowseSlice = Pick<

@@ -46,6 +46,12 @@ export const noticeSlice: SliceCreator<NoticeSlice> = (set, get) => ({
   },
 
   runNoticeAction(action) {
+    // An exported file: the action is the Finder, not a page in this window.
+    if (action.target.kind === 'reveal-file') {
+      void window.api.writing.revealFile(action.target.path).catch(() => undefined)
+      set({ notice: null })
+      return
+    }
     if (action.target.kind === 'undo') {
       // Read the pending deletion before closing the line: `undoLast` clears
       // it once it has the snapshot in hand.

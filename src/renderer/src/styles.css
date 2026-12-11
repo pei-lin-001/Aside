@@ -175,6 +175,11 @@
      clear of it by the same size and gap, plus one 4px step of air. */
   --note-dock-gap: 10px;
   --note-dock-size: calc(var(--ctl) + 2px);
+  /* The writing page's paper keeps this strip clear beside it: the pen's inset,
+     its size and one 8px gap (see writing/pageLayout.ts). */
+  --note-dock-inset: 42px;
+  --note-slot: calc(var(--note-dock-inset) + var(--note-dock-size) + 8px);
+  --note-slot-edge: max(0px, calc(var(--note-slot) - var(--page-pad)));
   --note-dock-clear: calc(var(--note-dock-size) + var(--note-dock-gap) + 4px);
   /* The lane the pen floats in, beside the composer and outside the sheet. The
      column gives this width up on its right, so the pen can never sit over a
@@ -1281,6 +1286,77 @@
 .ghost-icon:hover svg {
   color: var(--ink-2);
 }
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 8px 0;
+}
+
+.rail-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  min-height: var(--ctl);
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.rail-entry:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.rail-entry:active {
+  background: var(--fill-active);
+}
+.rail-entry:focus-visible {
+  color: var(--ink);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.rail-entry > .icon {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  transition: color var(--motion-instant) var(--ease-out);
+}
+.rail-entry:hover > .icon {
+  color: var(--ink-2);
+}
+
+/* The one solid "here" in the rail: the thing the middle column is showing
+   (the library, the manuscripts list, or the conversation open in the middle).
+   A conversation the right column is using is `is-active` instead — bold words,
+   no fill — so the rail never holds two places that both read as current (U16). */
+.rail-entry.is-here {
+  background: var(--margin-raise);
+  color: var(--ink);
+  font-weight: 500;
+}
+.rail-entry.is-here > .icon {
+  color: var(--ink-2);
+}
+
+.rail-entry-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rail-entry-count {
+  flex: 0 0 auto;
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
 
 /* --- page ----------------------------------------------------------------- */
 
@@ -8604,6 +8680,15 @@ button.crumb:hover {
   }
 }
 
+/* On the writing page the pen ends on the paper's own right edge instead of the
+   pane's strip: the page's bottom row is one line — the count, then the pen — and
+   nothing on it runs past the paper (`--we-paper-inset` is the room between the
+   paper's right edge and the scroller's, written by `nav/zoom.ts`). */
+.page:has(> .manuscript-body) .note-dock:not(.is-free) {
+  right: var(--we-paper-inset, var(--note-dock-inset));
+  bottom: 0;
+}
+
 /* --- calm ----------------------------------------------------------------
    The one place reduced motion is decided, declared last so nothing above can
    out-order it. Calm is not stillness: travel, scale, height and every loop
@@ -8624,4 +8709,1769 @@ button.crumb:hover {
     transition-duration: var(--motion-content) !important;
     transition-timing-function: var(--ease-out) !important;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   论文库：中栏的一张纸，一行一篇。
+
+   The head is the page band's own paper: the title, the count, the way in, and
+   the project filter. The rows sit on one sheet — the same raised paper a file
+   is drawn on — with a hairline between rows rather than a card each: a library
+   is a list on a page, not a wall of tiles.
+--------------------------------------------------------------------------- */
+
+/* The head, the filter row and the sheet share one column and one inner edge:
+   16px is the row's own padding, so the title, the first filter word and the
+   first row's text stand on the same line down the page. */
+.library-head-row {
+  display: flex;
+  align-items: flex-end;
+  /* 8px between the head's controls: the title's own gap to the count is set on
+     the count instead, so the two buttons at the right end sit as one pair. */
+  gap: 8px;
+  max-width: calc(var(--col) + 64px);
+  padding-inline: 16px;
+  margin-inline: auto;
+  -webkit-app-region: no-drag;
+}
+
+.library-title {
+  flex: 0 0 auto;
+  margin: 0;
+  font-family: var(--read);
+  font-size: var(--fs-title);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.library-count {
+  flex: 1;
+  min-width: 0;
+  /* The count belongs to the title, not to the pair of buttons: its own step
+     from 文稿 is the title's, while the row's gap is the buttons'. */
+  margin-right: 4px;
+  padding-bottom: 3px;
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+.library-import {
+  flex: 0 0 auto;
+}
+
+/* The filter is a row of words, not a select: a handful of places, each one
+   press away, is faster to scan than a menu. The chosen one is the raised tone
+   the rail uses for "here". */
+.library-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: calc(var(--col) + 64px);
+  margin: 10px auto 0;
+  /* The row runs 8px into the page's own margin, so the button's fill can bleed
+     out of the column while the words still stand on the title's line: 8 + 8
+     takes each label to the same 16px the head and the rows use. A fill that
+     stopped at the column looked inset next to a title it is meant to line up
+     with (optically, the two read as one column only when the ink lines up). */
+  padding-inline: 8px;
+}
+
+.library-filter button {
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.library-filter button:hover {
+  color: var(--ink-2);
+}
+.library-filter button.is-on {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.library-scroll {
+  padding-top: 16px;
+  /* The paper stops at its last row; the dock's clearance lives here, where it
+     costs no blank sheet. */
+  padding-bottom: var(--note-dock-clear);
+}
+
+.library-sheet {
+  max-width: calc(var(--col) + 64px);
+  /* The paper is as tall as its rows: one manuscript must not leave a blank
+     sheet under it. The notebook's dock clear stays on the scroller instead. */
+  min-height: 0;
+  margin-inline: auto;
+  /* One inset on all four sides (`--sheet-gutter`): the rows' hover fill has to
+     be the same distance from the card's edge everywhere, or the fill shows the
+     card's white corner above and below itself while reaching its left and
+     right edges. The row's own corners are the card's radius minus this inset
+     (see `.library-row`); 8px vertically is what keeps two rows' fills apart. */
+  --sheet-gutter: 4px;
+  padding: var(--sheet-gutter);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+  transition: background var(--motion-instant) var(--ease-out);
+}
+
+/* A drop lights the sheet's edge in the accent and deepens its shadow, the way
+   the composer's box answers a dragged file: no dashed frame, no copy. A tone
+   one step deeper alone was invisible on paper. */
+.library-scroll.is-dropping .library-sheet {
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper-raise));
+  box-shadow: var(--shadow-sheet), 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 22px 48px -22px color-mix(in srgb, var(--shade) 32%, transparent);
+  transition: background var(--motion-instant) var(--ease-out),
+    box-shadow var(--motion-instant) var(--ease-out);
+}
+
+/* An empty library: one control on the sheet, the same 导入 the head carries,
+   large enough to be the obvious thing to press. */
+.library-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 220px;
+  padding: 24px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.library-drop:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.library-drop > .icon {
+  color: var(--ink-3);
+  transition: color var(--motion-instant) var(--ease-out);
+}
+.library-drop:hover > .icon {
+  color: var(--ink-2);
+}
+
+/* One paper: title and byline on the left, where it is filed and how far its
+   work has got on the right, the row's actions on hover.
+
+   The hover fill has to sit inside the sheet the way a card inside a card does:
+   the sheet is `--r-md` and the row is inset by the sheet's own 8px padding, so
+   the row's corners are `--r-md` minus that inset and its fill never cuts the
+   sheet's curve (`docs/design.md` §五, 同心圆角). */
+.library-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: calc(var(--ctl) + 10px);
+  /* 12px in from the card at the sides, so the row's text keeps the column the
+     head's own 16px gutter gives it (4px gutter + 12px), and 4px above and
+     below, which is the gutter the row's fill is inset by on every side. */
+  padding: 4px 12px;
+  /* Concentric with the sheet it sits in: the card's radius minus the gutter
+     between them, so the fill's curve follows the card's and never cuts it. */
+  border-radius: calc(var(--r-md) - var(--sheet-gutter, 4px));
+  cursor: default;
+  transition: background var(--motion-instant) var(--ease-out);
+}
+.library-row:hover {
+  background: var(--fill-hover);
+}
+/* One paper's title and byline, together, are the row's door. */
+.library-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 2px 0;
+  text-align: left;
+}
+.library-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--r-xs);
+}
+
+.library-paper-title {
+  max-width: 100%;
+  font-family: var(--read);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.library-byline {
+  max-width: 100%;
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.library-projects {
+  flex: 0 0 auto;
+  max-width: 120px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.library-projects:empty {
+  display: none;
+}
+
+/* A stage in progress is data with its count; a failure is the reason, in the
+   danger ink the retry beside it belongs to. */
+.library-status {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 72px;
+  justify-content: flex-end;
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  text-align: right;
+}
+.library-status[data-state='failed'] {
+  max-width: 220px;
+  color: var(--danger);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The row's right end is one slot, not two things laid over each other.
+
+   At rest it holds the status (`1 段未译`, the stage and its count, the reason a
+   paper failed, a manuscript's own data); while the row is looked at it holds
+   the actions, which need room the words cannot give them — a failed paper has
+   three buttons, and a status free to be up to 220px wide would always sit
+   under the last of them. So the two share one grid cell: the cell is as wide
+   as the wider of them, and exactly one of them is opaque at a time. Nothing is
+   measured at runtime, and the cell can never be narrower than the actions,
+   which is what keeps a three-button row from crossing into the status. */
+.library-tail {
+  display: grid;
+  flex: 0 0 auto;
+  justify-items: end;
+}
+/* Every child in the one cell: the resting data and the actions. */
+.library-tail > * {
+  grid-area: 1 / 1;
+}
+/* The resting data is never pressed, and the actions are always the top layer
+   of the cell. Both are needed: while the idle side fades, its opacity below 1
+   makes it a stacking context, which paints — and hit-tests — above the
+   actions' plain flow even at opacity 0, so a visible button under invisible
+   words took no clicks (12-02). */
+.library-tail > .library-tail-idle {
+  pointer-events: none;
+}
+.library-tail > .library-row-acts {
+  position: relative;
+  z-index: 1;
+}
+
+/* One idle, one looked at: the two fade through the same place, so the right
+   end of the row never changes width and nothing overlaps at any point of the
+   crossfade. */
+.library-tail > .library-tail-idle,
+.library-tail > .library-row-acts {
+  transition: opacity var(--motion-instant) var(--ease-out);
+}
+.library-row:hover > .library-tail > .library-tail-idle,
+.library-row:focus-within > .library-tail > .library-tail-idle {
+  opacity: 0;
+}
+
+/* The actions keep their place in the slot whether or not they are seen: a
+   hidden action that still held width would be the same squeeze the fixed
+   offset caused, only invisible. */
+.library-row-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  opacity: 0;
+}
+.library-row:hover > .library-tail > .library-row-acts,
+.library-row:focus-within > .library-tail > .library-row-acts {
+  opacity: 1;
+}
+/* A row that keeps its actions out of the slot (a failed import, whose × is the
+   only way to clear it) says so on the row itself. */
+.library-row[data-acts='shown'] > .library-tail > .library-row-acts {
+  opacity: 1;
+}
+.library-row[data-acts='shown'] > .library-tail > .library-tail-idle {
+  opacity: 0;
+}
+
+/* Nothing in the slot is pressable while it is invisible. */
+.library-row:not(:hover):not(:focus-within):not([data-acts='shown'])
+  > .library-tail
+  > .library-row-acts {
+  pointer-events: none;
+}
+
+.library-act {
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.library-act:hover {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+.library-act[aria-label='删除论文']:hover {
+  color: var(--danger);
+}
+
+/* 所属项目: a small checked list, an overlay rather than a sheet. */
+.library-menu {
+  position: fixed;
+  z-index: 60;
+  width: max-content;
+  min-width: 160px;
+  max-width: 260px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+}
+
+.library-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--ctl-sm);
+  padding: 0 8px;
+  /* `--r-md` less the menu's 4px padding: the same concentric rule as the
+     library's rows in their sheet. */
+  border-radius: calc(var(--r-md) - 4px);
+  text-align: left;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.library-menu-row:hover,
+.library-menu-row:focus-visible {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.library-menu-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.library-menu-check {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  visibility: hidden;
+}
+.library-menu-check[data-on='true'] {
+  visibility: visible;
+}
+
+.library-menu-empty {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
+/* ---------------------------------------------------------------------------
+   文稿：写作列表与文稿视图。
+
+   The list reuses the library's page grammar on purpose: both answer "which of
+   these do I open next". The row's second line carries the manuscript's own
+   data (project · 字数 · last write), never a hint about what a manuscript is.
+
+   The view's head is one line: title, save state, 导出. The editor owns the
+   sheet below it (`writing/editor/editor.css`); this file only places the head
+   and the three states the document can be in.
+--------------------------------------------------------------------------- */
+
+.manuscript-head {
+  /* A block, not the flex band the other pages use: the zoom cuts the head row
+     to the paper and moves it with a margin, and a flex parent would then
+     shrink that row back to the space left after the margin. The row's own
+     width is the paper's. */
+  display: block;
+  /* The floating unfold button reaches below the band, over the toolbar; the head
+     must paint over the toolbar's own layer for that button to be pressable. */
+  z-index: 4;
+  /* The head itself is not the container (see `.manuscript-head-row`): the row is
+     what the zoom engine cuts to the paper, so the row is the box the controls
+     are collapsed by. */
+  /* The pen's strip is taken on the head as the body takes it, so the head row
+     is read against the paper's own box: its side margin and its centring then
+     resolve to the prose's column at every width, including the frames in which
+     the columns are still handing their width over.
+     The second term is the ceiling: the room beside the paper on screen
+     (`--we-desk`, written by the zoom as a length — a percentage here would
+     resolve against the pane, not the head). Once the paper is fitted to a
+     narrow pane there is less room beside it than the pen's strip asks for, and
+     the strip has already given way: the paper's own desk is what keeps the pen
+     off the words there. So the row is either centred with the strip reserved (a
+     wide pane) or flush and exactly as wide as the paper (a narrow one). */
+  padding-inline: min(calc(var(--page-pad) + var(--note-slot-edge)), var(--we-desk, 100vw));
+}
+
+/* The page band places the unfold button itself, over the head's own left
+   margin. The head row is cut and positioned by the zoom engine, so a button
+   left in the flex flow would sit under that row at the paper's edge and could
+   not be pressed. Scoped to this head: every other page keeps the button in its
+   band (`rail-folded-acts`). */
+.manuscript-head > .rail-unfold {
+  position: absolute;
+  left: var(--rail-unfold-left);
+  /* Below the band, in the paper's left margin: the traffic lights already take
+     the corner, and the head row starts at the paper's edge, so the band itself
+     has no room for this one control. */
+  top: calc(var(--band-h) - 6px);
+  z-index: 1;
+}
+
+/* With the rail folded the unfold button keeps its room on the left; the pen's
+   strip is taken on both sides the same way, under the same ceiling. */
+.shell.rail-folded .manuscript-head {
+  padding-inline: min(
+    max(calc(var(--page-pad) + var(--note-slot-edge)), var(--rail-unfold-clear)),
+    var(--we-desk, 100vw)
+  );
+}
+
+/* The band the selection layer draws in is part of the head's paper: it sits
+   between the head and the sheet with no surface of its own (styles.css: the
+   selection band). */
+
+.manuscript-head-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  /* The row is the measured box: `nav/zoom.ts` cuts it to the paper ∩ the
+     visible slice, so "how much room does the head have" is exactly this row's
+     own width — at a wide pane, at a narrow one, and in the comparison view
+     (where the row is cut to the comparison's paper but the head around it is
+     not). A `@container` on the head would answer a different question there and
+     leave the row's controls overflowing it. */
+  container-type: inline-size;
+  /* The paper's own edges and inner margin, so the head, the toolbar, the band
+     and the paper share one column. The paper is A4 at every pane width and the
+     zoom paints it (`nav/zoom.ts`), so the two numbers come from the zoom when
+     a sheet has measured one — `--we-paper` is its painted width, `--we-pad`
+     its painted margin. Before that (a head drawn for a manuscript whose editor
+     has not been built yet) they fall back to the printed A4 and the margin
+     `pageLayout.ts` gives the head: the paper's own, narrowing with the pane
+     down to 24px. The head's padding has already taken the pen's strip (U4). */
+  width: var(--we-paper, min(100%, var(--sheet-w, 21cm)));
+  /* A scale the reader chose can paint the paper wider than the column it sits
+     in, and the head is not the thing that scrolls — its buttons would go off
+     the window with the paper's right edge. So the row is the paper while the
+     paper fits, and the column once it does not: every control stays reachable,
+     and in `auto` (the fit) the two are the same number anyway. */
+  max-width: 100%;
+  /* One inset for the page's two bands: the head row and the toolbar's two
+     segments (`nav/nav.css`, `--we-band-pad`). It is interface spacing in screen
+     px, not the printed margin, so it does not scale with the paper — the head's
+     first control starts on the toolbar's first control, and its last ends where
+     the toolbar's right segment ends. The row's outer edges are still the
+     paper's, which is what the width above says. */
+  padding-inline: var(--we-band-pad, 12px);
+  margin-inline: auto;
+  -webkit-app-region: no-drag;
+}
+
+/* The head's icon buttons are one shape: 28×28, one radius, no fill and no
+   border at rest, `--fill-hover` under the pointer, and one pressed tone for a
+   control that is open or on (the outline's `aria-pressed`, the history panel's
+   `aria-expanded`). The way back, the zoom's two steps, the outline, 历史 and
+   导出 are all of them — a row of controls that only differ by what they do,
+   not by how they are drawn. */
+.manuscript-back,
+.manuscript-head .file-zoom-step,
+.manuscript-head .manuscript-outline,
+.manuscript-head .manuscript-history,
+.manuscript-head .manuscript-export {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+
+.manuscript-back:hover,
+.manuscript-head .file-zoom-step:hover:not(:disabled),
+.manuscript-head .manuscript-outline:hover:not(:disabled),
+.manuscript-head .manuscript-history:hover:not(:disabled),
+.manuscript-head .manuscript-export:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.manuscript-head .manuscript-outline[aria-pressed='true'],
+.manuscript-head .manuscript-history[aria-expanded='true'],
+.manuscript-head .manuscript-export[aria-expanded='true'] {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.manuscript-back:disabled,
+.manuscript-head .manuscript-outline:disabled,
+.manuscript-head .manuscript-history:disabled,
+.manuscript-head .manuscript-export:disabled {
+  opacity: 0.4;
+}
+
+.manuscript-head-title {
+  /* The title takes every pixel the controls beside it do not: it is the row's
+     only elastic thing, so the room it is given is what decides between its own
+     words and an ellipsis — never a fixed slack. The floor keeps a title from
+     being squeezed into a box too narrow to read at all. */
+  flex: 1 1 auto;
+  /* Four characters, and not one less: at the narrowest head the title is the
+     only thing that gives way, and a floor written in `em` follows the title's
+     own size instead of a number that stops matching it. */
+  min-width: 4em;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--read);
+  font-size: var(--fs-title-sm);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+/* 已保存 / 保存中 / 保存失败: a state line, so it never shifts the title. */
+.manuscript-save {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 64px;
+  justify-content: flex-end;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+/* The state as a dot, for the width where the words step out: 已保存 is the
+   steady state and needs no reading, 保存中 keeps its spinner, 保存失败 keeps
+   its 重试. */
+.manuscript-save-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+.manuscript-save.is-failed {
+  color: var(--danger);
+}
+
+/* 历史 and 导出 are glyphs at every width, with their names in the hover name
+   (`data-name`): a head of six buttons reads as one row of controls rather than
+   two chips beside four icons, and the word costs the title room at exactly the
+   widths where the title needs it. */
+.manuscript-act-label {
+  display: none;
+}
+
+/* --- the head row gives way, in this order -------------------------------
+   `docs/design.md`「文稿页：一张 A4 与三条带」: the head is one line at every
+   width, and the four buttons the reader needs to get around (返回、大纲、历史、
+   导出) never fold. What goes first is what can be said another way:
+   1. 已保存 becomes its dot — the state name stays on the element's own hover
+      name (`title` / `aria-label`), and 保存失败 keeps its words and 重试.
+   2. The zoom's − and + fold: the percentage stays, and ⌘= / ⌘- still zoom.
+   3. The title keeps at least four characters and then shows an ellipsis.
+   The container is the row, not the window (`container-type` above): the row is
+   what the zoom engine cuts to the paper's visible slice, so the controls give
+   way to exactly the width they are drawn in. */
+
+/* (1) 已保存 becomes the dot. The room it frees is what (2) and the title need.
+   The breakpoints are the row's own width (the row is the container), which is
+   the paper's width: 455px is where the full row — every control, the words and
+   both zoom steps — stops fitting inside its own 12px insets. */
+@container (max-width: 455px) {
+  .manuscript-save:not(.is-failed) .manuscript-save-text {
+    display: none;
+  }
+  .manuscript-save:not(.is-failed) {
+    min-width: 0;
+  }
+}
+
+/* (2) The zoom's two steps fold; the percentage — the thing the reader is
+   reading — stays, and the keys are the editor's, not this row's. 400px is the
+   width at which the row still fits once the words are gone; below it the steps
+   are what has to go. */
+@container (max-width: 400px) {
+  .manuscript-head .file-zoom-step {
+    display: none;
+  }
+}
+
+.manuscript-retry {
+  font-size: var(--fs-2xs);
+  color: var(--danger);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.manuscript-export {
+  flex: 0 0 auto;
+}
+
+.manuscript-export-menu {
+  min-width: 168px;
+}
+
+.manuscript-export-ext {
+  flex: 0 0 auto;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The count of unaccepted suggestions sits under the formats, past a hairline:
+   it is about the file's content, not one more format to pick. The way in —
+   先审阅 — keeps the count on one line. */
+.manuscript-export-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 7px 8px 0;
+  border-top: 1px solid var(--hair);
+}
+.manuscript-export-pending {
+  flex: 1;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+/* A quiet button, not a link: the menu's footer carries the same control as the
+   band's 审阅, and the app has one shape for that (its padding is the menu's
+   step, so it does not read as a 30px button inside a 24px row). */
+.manuscript-export-review {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 4px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-2);
+}
+.manuscript-export-review:hover {
+  color: var(--ink);
+}
+
+/* The editor is a column of its own (`writing/editor/editor.css`): the view
+   gives it everything below the head and never wraps it in a scroller. */
+.manuscript-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* The head row, the selection band and the paper all take their width from
+     this box, so the pen's strip is reserved here once: every one of them is
+     narrower than the pane by the same amount on both sides, and the paper
+     stays centred (U4). */
+  padding-inline: var(--note-slot-edge);
+}
+
+.manuscript-mount {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  /* The scroller spans the whole pane, as a file's does; the pen's strip is
+     reserved inside it (padding below), not by narrowing it. A scroller inset
+     by the strip clipped the sheet's shadow at its own edges, and the cut drew
+     a faint hard-edged panel down the middle of the pane. No tone either: the
+     sheet lies on the pane's --paper. */
+  margin-inline: calc(-1 * var(--note-slot-edge));
+}
+
+.manuscript-mount .we-scroll {
+  padding-inline: var(--note-slot-edge);
+}
+
+/* A comparison takes the page: the editor stays mounted underneath (so 返回
+   restores its place and undo history) but must not also be on screen. The
+   flex display above would otherwise beat the `hidden` attribute. */
+.manuscript-mount[hidden] {
+  display: none;
+}
+
+.manuscript-scroll {
+  display: flex;
+  flex-direction: column;
+  padding-top: 12px;
+}
+
+/* 文稿文件夹不在了 / 版本打不开 / 读不了: what happened, then the way back. */
+.manuscript-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(var(--col) + 64px);
+  margin: 16px auto;
+  padding: 32px 24px;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  text-align: center;
+}
+.manuscript-state p {
+  margin: 0;
+}
+.manuscript-state[data-state='missing'] p,
+.manuscript-state[data-state='version'] p,
+.manuscript-state[data-state='error'] p {
+  color: var(--danger);
+}
+
+/* The validator's findings, above the sheet: one line each, quiet. */
+.manuscript-problems {
+  flex: 0 0 auto;
+  max-width: calc(var(--col) + 64px);
+  margin: 8px auto;
+  padding: 8px 16px;
+  border-radius: var(--r-sm);
+  background: var(--danger-wash);
+  color: var(--danger);
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+}
+.manuscript-problems p {
+  margin: 0;
+}
+
+/* 引用: the picker is a small sheet over the page, not a page of its own. */
+.reference-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 48px 24px;
+  background: var(--scrim);
+}
+
+.reference-sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 48px));
+  max-height: min(640px, calc(100vh - 96px));
+  padding: 18px 18px 16px;
+  border-radius: var(--r-lg);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+}
+
+.reference-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 4px;
+  color: var(--ink-3);
+}
+
+.reference-title {
+  flex: 1;
+  margin: 0;
+  font-family: var(--read);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.reference-close {
+  display: grid;
+  place-items: center;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.reference-close:hover {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.reference-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 4px 8px;
+  padding: 0 10px;
+  height: var(--ctl);
+  border-radius: var(--r-sm);
+  background: var(--margin-raise);
+  color: var(--ink-3);
+}
+
+.reference-input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  outline: none;
+}
+
+.reference-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  /* The rows start where the search box above them does: the sheet's 18px
+     padding is the list's, so a row's fill never reaches the sheet's edge and
+     its corner needs no subtraction. */
+  padding: 2px 0;
+}
+
+.reference-imported {
+  flex: 0 0 auto;
+  max-height: 200px;
+  margin-top: 8px;
+  border-top: 1px solid var(--hair);
+}
+
+.reference-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  /* The row is inset by the sheet's padding, so its corner can be a step
+     tighter than the sheet's without cutting it. */
+  border-radius: calc(var(--r-lg) - 8px);
+  text-align: left;
+  transition: background var(--motion-instant) var(--ease-out);
+}
+.reference-row:hover,
+.reference-row:focus-visible {
+  background: var(--fill-hover);
+}
+
+.reference-row-title {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+
+.reference-row-byline {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+
+.reference-empty {
+  margin: 0;
+  padding: 8px 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
+.reference-foot {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px 0;
+  border-top: 1px solid var(--hair);
+}
+
+.reference-error {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  color: var(--danger);
+}
+
+/* --- the bibliography's editable rows and its two reference sheets --------- */
+
+/* An entry under the page is a door, not a paragraph: it hovers as a row and
+   carries the missing-fields tag on the right, where the eye looks for what is
+   left to do. The tag is editor chrome only; no exporter reads it. */
+.we-bib-item {
+  align-items: baseline;
+  padding: 2px 8px;
+  margin-inline: -8px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: background var(--motion-instant) var(--ease-out);
+}
+.we-bib-item:hover,
+.we-bib-item:focus-visible {
+  background: var(--fill-hover);
+  outline: none;
+}
+.we-bib-text {
+  flex: 1;
+}
+.we-bib-missing {
+  flex: none;
+  color: var(--ink-3);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+}
+
+/* The reference editor: same paper surface, radius and shadow as every popup,
+   laid beside the entry it belongs to. The field area scrolls; the preview and
+   the two buttons stay at the bottom, so 完成 is never behind a scroll. */
+.reference-edit {
+  position: fixed;
+  z-index: 74;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100vw - 24px));
+  min-height: 0;
+  overflow: hidden;
+  padding: 14px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+  font-family: var(--ui);
+  transform-origin: var(--origin-x, 0) var(--origin-y, 0);
+}
+
+/* Every row of the sheet shares one two-column grid: a label column that ends
+   on one line, and an input column that begins on one line. The DOI row and
+   the 年·卷·期·页码 row are no exception — a row that starts its input
+   anywhere else breaks the column the eye reads down. */
+.reference-edit-top {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  flex: none;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.reference-edit-top.is-washed {
+  border-radius: var(--r-sm);
+  animation: reference-wash var(--motion-wash-hold) linear both;
+}
+.reference-edit-lookup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.reference-edit-doi {
+  flex: 1;
+  min-width: 0;
+}
+.reference-edit-find,
+.reference-edit-search {
+  flex: none;
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  font-size: var(--fs-2xs);
+}
+
+/* The one input shape in both sheets, following ui-polish's field rule: one
+   hairline at rest, the accent line on focus, no outline and no inner shadow. */
+.reference-edit-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--ctl);
+  padding: 0 8px;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--fill-hover);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  outline: none;
+}
+.reference-edit-input:focus-visible {
+  border-color: var(--accent);
+}
+.reference-edit-input.is-washed {
+  animation: reference-wash var(--motion-wash-hold) linear both;
+}
+.reference-edit-authors {
+  height: auto;
+  min-height: 64px;
+  padding: 7px 8px;
+  resize: none;
+  line-height: 1.5;
+}
+
+.reference-edit-error {
+  flex: none;
+  margin: 6px 0 0;
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  color: var(--danger);
+}
+
+.reference-candidates {
+  flex: none;
+  max-height: 168px;
+  margin-top: 6px;
+  padding: 3px;
+  overflow-y: auto;
+  border-radius: var(--r-sm);
+  background: var(--margin-raise);
+}
+.reference-candidate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 5px 7px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  transition: background var(--motion-instant) var(--ease-out);
+}
+.reference-candidate:hover,
+.reference-candidate:focus-visible {
+  background: var(--fill-hover);
+}
+.reference-candidate-title {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+.reference-candidate-meta {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+
+.reference-edit-fields {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  margin-top: 8px;
+  /* The last row is not left cut in half at the scroll edge: the gap the rows
+     keep between themselves is also kept below the last one. */
+  padding-bottom: 6px;
+  overflow-y: auto;
+}
+.reference-field {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.reference-field.is-washed {
+  border-radius: var(--r-sm);
+  animation: reference-wash var(--motion-wash-hold) linear both;
+}
+.reference-field-line {
+  align-items: start;
+}
+/* The fields on the year line start on the input column and share it: the row
+   is one track, wrapping only when the sheet is too narrow to hold it. */
+.reference-edit-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.reference-edit-line .reference-edit-input {
+  width: auto;
+  flex: 1 1 0;
+  min-width: 46px;
+}
+.reference-edit-line .reference-edit-year {
+  flex-grow: 1.3;
+}
+.reference-edit-line .reference-label {
+  flex: none;
+  text-align: left;
+}
+.reference-label {
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  line-height: var(--ctl);
+  text-align: right;
+  white-space: nowrap;
+}
+.reference-label.is-washed {
+  border-radius: var(--r-xs);
+  animation: reference-wash var(--motion-wash-hold) linear both;
+}
+
+.reference-edit-foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+}
+.reference-edit-preview {
+  max-height: 3.2em;
+  margin: 0;
+  overflow-y: auto;
+  font-family: var(--read);
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+}
+.reference-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The locator sheet is a two-line popup, same grammar as a menu. */
+.citation-sheet {
+  position: fixed;
+  z-index: 74;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: min(280px, calc(100vw - 20px));
+  padding: 10px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--ui);
+  transform-origin: var(--origin-x, 0) var(--origin-y, 0);
+}
+.citation-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.citation-sheet-input {
+  flex: 1;
+  width: auto;
+}
+.citation-sheet-text {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.citation-sheet-label {
+  margin-right: 4px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.citation-sheet-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@keyframes reference-wash {
+  from {
+    background-color: var(--accent-wash);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reference-field.is-washed,
+  .reference-edit-top.is-washed,
+  .reference-label.is-washed,
+  .reference-edit-input.is-washed {
+    animation: none;
+    background-color: var(--accent-wash);
+  }
+}
+
+.manuscript-menu-danger:hover {
+  color: var(--danger);
+}
+
+.manuscript-meta {
+  max-width: 260px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A draft being read: a row with no manuscript behind it yet. Same row grammar
+   as any other — the file's name, then the project — with a spinner while it
+   runs and the reason in the second line when it stopped. */
+/* A draft being read is a row the list is working on: a 2px edge on its left,
+   the same mark a changed block wears. Failure takes the danger tone; the row
+   itself never re-enters, so only the colour changes. */
+.manuscript-importing {
+  position: relative;
+}
+.manuscript-importing::before {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  content: '';
+  transition: background var(--motion-instant) var(--ease-out);
+}
+.manuscript-importing[data-import-state='failed']::before {
+  background: var(--danger);
+}
+.manuscript-importing-main {
+  min-width: 0;
+}
+
+/* 正在读取 sits after the file's name, not under it: it is a state of this row,
+   and the row's second line is reserved for what went wrong. */
+.manuscript-importing-state {
+  flex: 0 0 auto;
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.manuscript-importing-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The reason is the row's second line, so a long error is one ellipsised line
+   under the name rather than a sentence across the sheet. */
+.manuscript-importing-reason {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  color: var(--danger);
+}
+.manuscript-importing-reason:empty {
+  display: none;
+}
+
+/* A failed import is the only row whose × must be visible without hovering:
+   the reason is on this row, so the way to clear it is too. It wears
+   `data-acts="shown"`, which the row's own slot reads (`data-acts`), so the ×
+   and the project name occupy the same cell instead of one moving aside for
+   the other. */
+
+/* ---------------------------------------------------------------------------
+   文稿的历史：版本列表与只读比较。
+
+   The list borrows the export menu's language — a raised sheet, `--shadow-pop`,
+   right-aligned to the 历史 button — because it is the same kind of thing: a
+   small surface hanging off a control. The comparison is not a surface: it takes
+   the editor's place on the same paper, so the reader keeps the page geometry
+   they were reading. Additions and deletions use the editor's own suggestion
+   colours (`--accent` tint for inserted text, `--danger` wash and a strike for
+   removed), so "a change, not the text" reads the same in both places.
+--------------------------------------------------------------------------- */
+
+.manuscript-history {
+  flex: 0 0 auto;
+}
+
+/* 导入 Word sits beside 新建文稿; both are quiet until looked at. */
+.manuscript-import-button {
+  flex: 0 0 auto;
+  /* Quiet, but the same width whether it shows a glyph or the spinner: a
+     control that resizes while it works moves the row under the pointer. */
+  min-width: 114px;
+  color: var(--ink-2);
+  /* The same box as 新建文稿 beside it: the two are one pair, and a quiet button
+     with a narrower padding reads as a link that happens to be next to a
+     button. Only the fill differs — that is what makes it secondary. */
+  padding: 0 12px;
+  /* One step off the page's paper and the same edge as 新建文稿: two buttons in
+     one row used to be one outlined box and one bare word, which read as a
+     button and a link (U15). Shape, height, padding and edge are the pair's;
+     only the fill says which one is the main action. */
+  border: 1px solid var(--rule);
+}
+
+.history-panel {
+  position: fixed;
+  z-index: 60;
+  width: max-content;
+  min-width: 208px;
+  max-width: 300px;
+  max-height: min(420px, calc(100vh - 120px));
+  overflow-y: auto;
+  /* 4px, like every other menu: the rows are already 8px in from their own box. */
+  padding: 4px;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+}
+
+.history-waiting,
+.history-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 72px;
+  padding: 12px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+
+/* One set of columns for every row of every day (a day and each of its rows are
+   `subgrid`s of this one), so the word count and the change line line up down
+   the whole panel and not only down one day. Each column is as wide as its
+   widest item: `+1125 字` gets its room and stays on one line, and the two
+   numbers end on the same right edge in every row. */
+.history-days {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  column-gap: 12px;
+  row-gap: 4px;
+  /* The rows' words sit 8px in from the panel; their hover fill takes the same
+     8px back as a negative margin, so it stays full-bleed. */
+  padding: 0 8px;
+}
+
+.history-day {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+/* 今天 / 昨天 is a heading over its rows, not another data line: weighted and
+   spaced as one, 4px off the grid. */
+.history-day-label {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 8px 0 4px;
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+}
+
+/* One version, on the day's own columns and one line tall: a row whose change
+   folded onto a second line made the list read as two different sizes. */
+.history-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  margin: 0 -8px;
+  min-height: var(--ctl-sm);
+  padding: 4px 8px;
+  white-space: nowrap;
+  /* `--r-md` less the panel's 4px padding, like every other menu row. */
+  border-radius: calc(var(--r-md) - 4px);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  color: var(--ink-2);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.history-row:hover,
+.history-row:focus-visible {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.history-row-when {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.history-row-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.history-row-words {
+  /* A number in a column: the right edge is what lines up. */
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The change since the version below: data, and only the direction carries
+   meaning, so the colour is the smallest possible signal. */
+.history-row-delta {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--ink-3);
+}
+.history-row-delta[data-delta='up'] {
+  color: var(--accent);
+}
+.history-row-delta[data-delta='down'] {
+  color: var(--ink-2);
+}
+
+/* Most rows are automatic, and 自动 says nothing; only a hand-made version
+   or one taken before a restore names itself. */
+.history-row-reason {
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.history-row-reason:empty {
+  display: none;
+}
+
+/* --- the comparison ------------------------------------------------------ */
+
+.history-compare {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  /* The same desk the editor's page lies on: the pane's `--paper`, no second
+     tone. A darker band behind the comparison read as a panel of its own, with
+     an edge down each side of a page that is supposed to be the same page. */
+  background: var(--paper);
+  /* The pen's strip is the mount's, not the comparison's. The editor cancels
+     `.manuscript-body`'s padding with a negative margin and puts the strip back
+     *inside* its scroller, so the paper's scroller spans the whole column and the
+     sheet's shadow is never cut. The comparison is the same page read another
+     way, so its scroller has to be the same box: without this it drew a narrower
+     panel (the column less two strips) with a hard edge down each side of the
+     paper. */
+  margin-inline: calc(-1 * var(--note-slot-edge));
+  /* The page replaces the editor, so it arrives like a change of content — one
+     fade, not a slide: 返回 gives the editor straight back, with no reverse. */
+  animation: content-in var(--motion-content) var(--ease-out);
+}
+
+/* The strip the negative margin above gave back, reserved inside the scroller the
+   way `.manuscript-mount .we-scroll` reserves it for the editor. */
+.history-compare .we-scroll {
+  padding-inline: var(--note-slot-edge);
+}
+
+.history-compare-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  /* 比较条 takes the toolbar's place, so it is the same band: the shared box the
+     zoom engine cuts for the page (paper rect ∩ the scroller's visible slice) and
+     the same inset the head and the toolbar use. 返回 starts 12px inside the
+     paper's left edge and 恢复此版本 ends 12px inside its right edge, which is
+     what one `--we-band-pad` on both sides gives. The stylesheet's own width is
+     the fallback for a comparison drawn before the engine has measured anything
+     (and the box the bar keeps while the page is not on screen). */
+  width: var(--we-band-w, min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)));
+  margin: 0 auto;
+  max-width: none;
+  padding: 8px var(--we-band-pad, 12px) 4px;
+}
+
+.history-back {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  height: var(--ctl-sm);
+  padding: 0 8px 0 4px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-2xs);
+  color: var(--ink-2);
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.history-back:hover {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.history-compare-when {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: var(--ui);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+.history-compare-reason {
+  color: var(--ink-3);
+}
+
+.history-restore {
+  flex: 0 0 auto;
+}
+
+/* The paper is the editor's (`--page-pad`, `--sheet-w`, `--sheet-pad`), so a
+   restored paragraph lands where the reader was reading it. */
+.history-ins {
+  background: var(--accent-wash);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.history-del {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  background: var(--danger-wash);
+}
+
+.history-block-ins {
+  background: var(--accent-wash);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  padding-left: 8px;
+}
+
+.history-block-del {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  background: var(--danger-wash);
+  padding-left: 8px;
+}
+
+.history-same {
+  margin: 0;
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  text-indent: 0;
+}
+
+/* --- the selection band ---------------------------------------------------
+   The row for a selection's request, its state and its result lives in the
+   page's band, between the head and the sheet, instead of floating over the
+   passage. It takes its height from the editor's viewport, and the editor
+   compensates the scroll by the same number, so the passage the reader selected
+   does not move and no line is covered — at any window width, which no
+   floating placement could promise. The preset chips are labels — 润色 / 精简 /
+   译成英文 / 译成中文 — and the row is where the reader is already looking. */
+.manuscript-band {
+  /* Zero height while empty: the band is a slot in the page's column. */
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.we-actions {
+  display: flex;
+  flex-direction: column;
+  /* The toolbar's own box, so the row's first control starts where the bar's
+     first control and the paper's prose do. The band's box is set inline from
+     the manuscript page (`ManuscriptView.tsx`), which is where the zoom's two
+     numbers arrive; these are the fallbacks for a band drawn outside that page,
+     and they are the rule `editor.css` gives the bar (the pane less its padding,
+     capped at A4). */
+  width: var(--we-paper, min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)));
+  /* The same cap as the head row: the band is a row of controls, not a surface
+     the reader scrolls, so a paper painted wider than the column cannot take it
+     off the window. */
+  max-width: 100%;
+  margin-inline: auto;
+  padding-inline: var(
+    --we-pad,
+    clamp(
+      24px,
+      calc(
+        (min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)) - var(--sheet-text, 16cm)) / 2
+      ),
+      var(--sheet-margin, 2.5cm)
+    )
+  );
+}
+
+/* A fixed minimum, one value for both rows: the scroll compensation is exact
+   for the common case, and a row that has to take a second line (a narrow
+   sheet, a longer message) reports its own height through the band's observer. */
+.we-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 4px;
+  min-width: 0;
+  min-height: 46px;
+  padding-block: 10px;
+}
+
+.rewrite-preset {
+  flex: 0 0 auto;
+  height: var(--ctl-sm);
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+.rewrite-preset:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.rewrite-input {
+  /* Grows to fill whatever the presets leave, gives way down to 64, and takes a
+     line of its own when the sheet is narrower than the presets beside it: at a
+     normal column the row is one line; at a narrow one the field reads better
+     full width than squeezed to its placeholder. */
+  flex: 1 1 300px;
+  max-width: 100%;
+  min-width: 64px;
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--fill-hover);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  /* One hairline at rest, the accent on it while focused: the same 1px line in
+     both themes, and the field keeps the band's own tone. Without this the UA's
+     own field border stacks under the focus ring and reads as two. */
+  border: 1px solid var(--hair);
+}
+.rewrite-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* The same anchor the chips hang off, laid into the band: it no longer places
+   itself, and whatever is inside it is already in the page's flow. */
+.chip-anchor.chip-inline {
+  position: static;
+  left: auto;
+  top: auto;
+  z-index: auto;
+}
+
+.rewrite-status-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+/* The buttons of a state are in the page's flow here, not chips: 取消 and 重试
+   are quiet words next to the state that needs them. `fixed` is the chip's own
+   default and would lift them out of the row. */
+.rewrite-status-row .fork-pick {
+  position: static;
+  height: var(--ctl-sm);
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+.rewrite-status-row .fork-pick:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.rewrite-status-row .fork-pick.quote-pick {
+  color: var(--ink);
+}
+.rewrite-input::placeholder {
+  color: var(--ink-3);
+}
+
+/* 取消 on a running request: a quiet button in the band, not a chip. */
+.rewrite-run {
+  box-shadow: none;
+}
+
+/* A result or a failure, in the band: a label with data in it, never a sentence
+   about what happened next. */
+.rewrite-state {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rewrite-state.is-failed {
+  color: var(--danger);
 }

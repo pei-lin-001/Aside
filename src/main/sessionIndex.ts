@@ -21,7 +21,7 @@ export const INDEX_FILE = 'index.json'
 // `pinnedAt`: an entry is re-parsed only when its file's mtime or size changes,
 // so an old row would otherwise never grow the field. A new number is one full
 // rebuild at start.
-export const INDEX_VERSION = 3
+export const INDEX_VERSION = 4
 /** The suffix a session file carries; the index file itself is not a session. */
 const SESSION_SUFFIX = '.json'
 const SESSION_ID = /^[A-Za-z0-9_-]+$/
@@ -40,6 +40,10 @@ export interface IndexedSession {
   projectId?: string
   /** The document this session is an aside about, when it has one. */
   doc?: DocRef
+  /** Set on a paper's own conversation, which the rail does not list. */
+  paper?: { paperId: string }
+  /** Set on a manuscript's own conversation, which the rail does not list either. */
+  manuscript?: { projectId: string; folder: string }
   usage?: Usage
   /**
    * Node id → that answer's usage. Keyed by node, not appended, so a retried
@@ -67,6 +71,24 @@ export interface IndexedRead {
 const finite = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value)
 
+/** `{ paper }` when the value names a paper, else undefined; junk drops out. */
+function paperOf(raw: unknown): { paper: { paperId: string } } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const paperId = (raw as Record<string, unknown>).paperId
+  return typeof paperId === 'string' && paperId ? { paper: { paperId } } : undefined
+}
+
+/** `{ manuscript }` when the value names a manuscript, else undefined. */
+function manuscriptOf(
+  raw: unknown
+): { manuscript: { projectId: string; folder: string } } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const { projectId, folder } = raw as Record<string, unknown>
+  return typeof projectId === 'string' && projectId && typeof folder === 'string' && folder
+    ? { manuscript: { projectId, folder } }
+    : undefined
+}
+
 /** The entry a saved session produces, computed from the object already in hand. */
 export function indexEntry(
   session: Session,
@@ -90,6 +112,8 @@ export function indexEntry(
     ...(finite(session.pinnedAt) ? { pinnedAt: session.pinnedAt } : {}),
     ...(projectId ? { projectId } : {}),
     ...(doc ? { doc } : {}),
+    ...(paperOf(session.paper) ?? {}),
+    ...(manuscriptOf(session.manuscript) ?? {}),
     ...(session.usage ? { usage: session.usage } : {}),
     usageRecords,
     attachmentIds: [...referencedAttachmentIds(session)],
@@ -107,6 +131,8 @@ export function sessionMeta(entry: IndexedSession): SessionMeta {
     ...(entry.pinnedAt !== undefined ? { pinnedAt: entry.pinnedAt } : {}),
     ...(entry.projectId ? { projectId: entry.projectId } : {}),
     ...(entry.doc ? { doc: entry.doc } : {}),
+    ...(entry.paper ? { paper: entry.paper } : {}),
+    ...(entry.manuscript ? { manuscript: entry.manuscript } : {}),
     ...(entry.usage ? { usage: entry.usage } : {})
   }
 }
@@ -160,6 +186,8 @@ function cleanEntry(id: string, raw: unknown): IndexedSession | null {
       ? { projectId: value.projectId }
       : {}),
     ...(doc ? { doc } : {}),
+    ...(paperOf(value.paper) ?? {}),
+    ...(manuscriptOf(value.manuscript) ?? {}),
     ...(value.usage && typeof value.usage === 'object' ? { usage: value.usage as Usage } : {}),
     usageRecords,
     attachmentIds: value.attachmentIds.filter(

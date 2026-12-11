@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { PaperApi, PaperEvent } from '../shared/paper'
 import type {
   Api,
@@ -10,7 +10,8 @@ import type {
   Provider,
   Session,
   Settings,
-  ShortcutAction
+  ShortcutAction,
+  WritingApi
 } from '../shared/types'
 
 /**
@@ -47,8 +48,50 @@ const papers: PaperApi = {
   setMineruKey: (key: string) => ipcRenderer.invoke('paper:mineru-key', key)
 }
 
+/**
+ * The manuscript half of `window.api`.
+ *
+ * An asset URL is built here rather than in the view so the renderer never
+ * concatenates a project-relative path into an address: each segment is
+ * encoded, and the main process reads the project id and the manuscript folder
+ * back out of it.
+ */
+const writing: WritingApi = {
+  list: (filter) => ipcRenderer.invoke('writing:list', filter),
+  create: (projectId) => ipcRenderer.invoke('writing:create', projectId),
+  read: (request) => ipcRenderer.invoke('writing:read', request),
+  save: (request) => ipcRenderer.invoke('writing:save', request),
+  saveAsset: (request) => ipcRenderer.invoke('writing:asset', request),
+  assetUrl: (projectId, folder, src) =>
+    `aside://manuscript/${encodeURIComponent(projectId)}/${encodeURIComponent(folder)}/${String(src)
+      .split('/')
+      .map((part) => encodeURIComponent(part))
+      .join('/')}`,
+  probe: (request) => ipcRenderer.invoke('writing:probe', request),
+  reveal: (request) => ipcRenderer.invoke('writing:reveal', request),
+  trash: (request) => ipcRenderer.invoke('writing:trash', request),
+  revealFile: (path: string) => ipcRenderer.invoke('writing:reveal-file', path),
+  pickReferenceFile: () => ipcRenderer.invoke('writing:reference-file'),
+  export: (request) => ipcRenderer.invoke('writing:export', request),
+
+  rewrite: (request) => ipcRenderer.invoke('writing:rewrite', request),
+  cancelRewrite: (requestId: string) => ipcRenderer.send('writing:rewrite-cancel', requestId),
+
+  lookupReference: (request) => ipcRenderer.invoke('writing:reference-doi', request),
+  searchReferences: (request) => ipcRenderer.invoke('writing:reference-search', request),
+  fillReference: (request) => ipcRenderer.invoke('writing:reference-fill', request),
+  cancelReference: (requestId: string) => ipcRenderer.send('writing:reference-cancel', requestId),
+
+  pickDraft: () => ipcRenderer.invoke('writing:import-pick'),
+  importDraft: (request) => ipcRenderer.invoke('writing:import', request),
+  listHistory: (request) => ipcRenderer.invoke('writing:history-list', request),
+  readHistory: (request) => ipcRenderer.invoke('writing:history-read', request),
+  snapshotHistory: (request) => ipcRenderer.invoke('writing:history-snapshot', request)
+}
+
 const api: Api = {
   platform: process.platform,
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings: Settings) => ipcRenderer.invoke('settings:save', settings),
   keyStatus: (providers: Provider[]) => ipcRenderer.invoke('key:status', providers),
@@ -149,9 +192,30 @@ const api: Api = {
     return () => ipcRenderer.off('chat:event', handler)
   },
   papers,
+  writing,
+  onLeaving: (listener) => {
+    const handler = () => {
+      void Promise.resolve(listener()).finally(() => ipcRenderer.send('writing:left'))
+    }
+    ipcRenderer.removeAllListeners('writing:leaving')
+    ipcRenderer.on('writing:leaving', handler)
+    return () => ipcRenderer.off('writing:leaving', handler)
+  },
   // Only the e2e build gets this flag: the renderer then installs a hook that
   // raises a real uncaught error, and the scenario checks it reached the log.
-  ...(process.env.ASIDE_E2E === '1' ? { e2e: true } : {})
+  ...(process.env.ASIDE_E2E === '1'
+    ? {
+        e2e: {
+          readFile: (path: string) => ipcRenderer.invoke('e2e:readFile', path),
+          dir: (path: string) => ipcRenderer.invoke('e2e:dir', path),
+          remove: (path: string) => ipcRenderer.invoke('e2e:remove', path),
+          trash: () => ipcRenderer.invoke('e2e:trash'),
+          slow: (ms: number) => ipcRenderer.invoke('e2e:slow', ms),
+          dialog: (answer: { filePath?: string; paths?: string[] }) =>
+            ipcRenderer.invoke('e2e:dialog', answer)
+        }
+      }
+    : {})
 }
 
 contextBridge.exposeInMainWorld('api', api)

@@ -19,6 +19,8 @@ export type ErrorTarget =
   | { kind: 'settings' }
   /** Run the renderer's one pending undo, then close the notice. */
   | { kind: 'undo' }
+  /** Show a file in Finder; used by the export notice. */
+  | { kind: 'reveal-file'; path: string }
 
 export interface ErrorAction {
   /** A short label button, e.g. 去设置. */
@@ -311,6 +313,13 @@ function fallbackText(context: ErrorContext): string {
   return `${what}${/[A-Za-z0-9]$/.test(what) ? ' ' : ''}失败，稍后再试`
 }
 
+/** A 5xx line names its status: without it an outage and a dropped stream read alike. */
+function unavailableText(name: string, status?: number): string {
+  return status !== undefined && status >= 500
+    ? `${name} ${status} 暂时不可用，稍后再试`
+    : `${name} 暂时不可用，稍后再试`
+}
+
 function withDetail(described: DescribedError, detail: string | undefined): DescribedError {
   const raw = detail?.trim()
   return raw && raw !== described.text ? { ...described, detail: raw } : described
@@ -368,7 +377,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Descr
   // A stream error carries no status: `overloaded_error` mid-answer is still
   // an outage, not a failed request the reader can fix.
   if (UNAVAILABLE.test(text))
-    return withDetail({ text: `${name} 暂时不可用，稍后再试` }, detail)
+    return withDetail({ text: unavailableText(name, detected.status) }, detail)
 
   const status = detected.status
   if (status === 401 || status === 403)
@@ -393,7 +402,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Descr
   if (status === 429 || (status === undefined && RATE.test(text)))
     return withDetail({ text: `${name} 限流了，稍后再试` }, detail)
   if (status !== undefined && status >= 500)
-    return withDetail({ text: `${name} 暂时不可用，稍后再试` }, detail)
+    return withDetail({ text: unavailableText(name, status) }, detail)
   if (status === 400 || status === 422)
     return withDetail({ text: `${name} 拒绝了请求，检查设置` }, detail)
 

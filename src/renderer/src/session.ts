@@ -11,6 +11,7 @@ import {
 import { excerptText, type DocumentExcerpt } from '../../shared/docExcerpt.ts'
 import { withQuotes } from '../../shared/messageQuotes.ts'
 import { emptyAnswer } from '../../shared/answerVersions.ts'
+import { manuscriptAskNote } from '../../shared/writingPrompts.ts'
 import { docKey } from '../../shared/docRef.ts'
 import { TOOL_SCHEMA_TOKENS, estimateTokens } from '../../shared/tokens.ts'
 import { stripInlineMarkdown } from './inlineText.ts'
@@ -22,6 +23,7 @@ import type {
   ChatMessage,
   DocLocator,
   DocRef,
+  MessageManuscript,
   MessageNode,
   Provider,
   Session,
@@ -228,11 +230,15 @@ export function withQuote(
   content: string,
   quote?: string,
   note?: string,
-  file?: DocumentExcerpt
+  file?: DocumentExcerpt,
+  manuscript?: MessageManuscript
 ): string {
   const head: string[] = []
   if (note?.trim()) head.push(note.trim())
   if (file) head.push(excerptText(file))
+  // The draft goes in before the passage it contains: the model reads the
+  // chapter, then the words the question is about, marked inside it.
+  if (manuscript?.text.trim()) head.push(manuscript.text.trim())
   if (quote?.trim()) {
     const quoted = quote
       .trim()
@@ -302,7 +308,16 @@ function nodeMessages(entry: Entry): ChatMessage[] {
         role: 'user',
         // The reader's words, with the file passages they quoted above them;
         // a branch's own note, excerpt and passage still open the question.
-        content: withQuote(withQuotes(node.content, node.quotes), entry.quote, entry.note, entry.file),
+        content: withQuote(
+          withQuotes(node.content, node.quotes),
+          entry.quote,
+          // The writing-adviser note belongs to the message that carries
+          // manuscript material, not to the system prompt: the prompt stays
+          // byte-identical for the cache.
+          entry.note ?? (node.manuscript ? manuscriptAskNote() : undefined),
+          entry.file,
+          node.manuscript
+        ),
         // Refs only: the main process reads the bytes and the protocol expands
         // them. A text file's blocks are added there in a fixed order.
         ...(node.attachments?.length ? { attachments: node.attachments } : {})
@@ -365,6 +380,10 @@ export function nodeCost(node: MessageNode): number {
       cost += estimateTokens(INTERRUPTED_NOTE) + 4
   } else cost = estimateTokens(withQuotes(node.content, node.quotes)) + 4
   cost += attachmentsTokens(node.attachments)
+  // Manuscript material is paid for by the message that carries it, so the
+  // reserve a request builds includes the excerpt it will actually attach.
+  if (node.manuscript)
+    cost += estimateTokens(node.manuscript.text) + estimateTokens(manuscriptAskNote()) + 8
   nodeCosts.set(node, cost)
   return cost
 }
@@ -512,6 +531,23 @@ function contextNotes(options?: ContextOptions): ThreadNotes {
     documentNote: options?.documentNote,
     captureNote: options?.captureNote ?? captureNote()
   }
+}
+
+/**
+ * The newest manuscript material already sent in this thread's history, cuts
+ * included: what a question may rely on without attaching the draft again.
+ */
+export function lastManuscript(
+  session: Session,
+  threadId: string,
+  folder: string
+): MessageManuscript | undefined {
+  let found: MessageManuscript | undefined
+  for (const entry of walk(session, threadId, true)) {
+    const material = entry.node.manuscript
+    if (material && material.folder === folder) found = material
+  }
+  return found
 }
 
 /** Tokens the next request would actually send, system prompt included. */

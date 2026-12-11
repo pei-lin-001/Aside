@@ -20,7 +20,7 @@ export interface PaneThread {
 }
 
 export function rightPane(input: {
-  view: { kind: 'conversation' | 'file' }
+  view: { kind: 'conversation' | 'file' | 'manuscript' | 'manuscripts' }
   focusThreadId: string | null
   mainThreadId: string
   /** The reader opened the conversation layer beside the file. */
@@ -31,7 +31,7 @@ export function rightPane(input: {
   if (input.focusThreadId) return { threadId: input.focusThreadId, layer: 'aside' }
   // Nothing focused beside a file: the layer is the conversation itself, and
   // only while the reader has it open.
-  if (input.view.kind === 'file' && input.convoOpen)
+  if ((input.view.kind === 'file' || input.view.kind === 'manuscript') && input.convoOpen)
     return { threadId: input.mainThreadId, layer: 'conversation' }
   // A conversation with nothing focused is already in the middle column.
   return null

@@ -131,6 +131,22 @@ export function releasePick(): void {
 }
 
 /**
+ * The pane at `root` is showing a chip again, drawn by its owner rather than by
+ * this module's `read()`.
+ *
+ * A layer that borrows the chip's place for something else (the manuscript's
+ * request row) hides the chip itself; when it gives the chips back, this is how
+ * they become this module's again — so the next press, scroll, Esc or blur takes
+ * them away as it would any other chip. Does nothing when another pane is the
+ * one showing: two chips on screen is not a state to invent.
+ */
+export function keepPick(root: Element): void {
+  if (showing) return
+  const watcher = watchers.get(root)
+  if (watcher) showing = watcher
+}
+
+/**
  * Reads the live selection once, deferred by a frame.
  *
  * The chip is shown from `selectionchange` and `pointerup`, both of which can

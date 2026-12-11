@@ -1354,14 +1354,20 @@ export function Notebook() {
         style={
           free
             ? { left: free.x, top: free.y }
-            : {
-                // Beside the composer, centred on its centre line: the pen
-                // rides with the box as the reader writes and never sits over
-                // a line of text (the column keeps the lane free above).
-                bottom: composerHeight
-                  ? `calc(${composerHeight}px - var(--note-dock-size) / 2)`
-                  : 'var(--note-dock-gap)'
-              }
+            : viewKind === 'manuscript'
+              ? // The writing page has no composer under the sheet: the pen
+                // stands in the count's own bottom row, and the stylesheet
+                // places it there (`bottom: 0`). An inline bottom would win
+                // over that rule and lift the pen one 10px gap off the line.
+                {}
+              : {
+                  // Beside the composer, centred on its centre line: the pen
+                  // rides with the box as the reader writes and never sits over
+                  // a line of text (the column keeps the lane free above).
+                  bottom: composerHeight
+                    ? `calc(${composerHeight}px - var(--note-dock-size) / 2)`
+                    : 'var(--note-dock-gap)'
+                }
         }
       >
         <button

@@ -18,6 +18,12 @@ export function normalizeDocRef(value: unknown): DocRef | undefined {
         : undefined
     case 'paper':
       return filled(doc.paperId) ? { kind: 'paper', paperId: doc.paperId } : undefined
+    case 'manuscript':
+      // A manuscript is a folder inside a project (`文稿/<folder>/document.json`),
+      // so it is named the way every writing channel names one.
+      return filled(doc.projectId) && filled(doc.folder)
+        ? { kind: 'manuscript', projectId: doc.projectId, folder: doc.folder }
+        : undefined
     case 'draft':
       return filled(doc.draftId) ? { kind: 'draft', draftId: doc.draftId } : undefined
     default:
@@ -46,6 +52,8 @@ export function docKey(doc: DocRef): string {
       return `file:${doc.projectId}:${normalizeDocPath(doc.path)}`
     case 'paper':
       return `paper:${doc.paperId}`
+    case 'manuscript':
+      return `manuscript:${doc.projectId}:${doc.folder}`
     case 'draft':
       return `draft:${doc.draftId}`
   }
@@ -59,6 +67,9 @@ export function docKey(doc: DocRef): string {
 export function docLabel(doc: DocRef): string {
   if (doc.kind === 'paper') return doc.paperId
   if (doc.kind === 'draft') return doc.draftId
+  // A manuscript's folder is its name on disk; its title can change, the folder
+  // cannot, and a quote has to point at something stable.
+  if (doc.kind === 'manuscript') return doc.folder
   const path = normalizeDocPath(doc.path)
   const name = path.slice(path.lastIndexOf('/') + 1)
   const dot = name.lastIndexOf('.')

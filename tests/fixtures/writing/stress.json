@@ -1,0 +1,912 @@
+{
+ "schemaVersion": 1,
+ "doc": {
+  "type": "doc",
+  "attrs": {
+   "lang": "zh",
+   "headingNumbering": true
+  },
+  "content": [
+   {
+    "type": "title",
+    "content": [
+     {
+      "type": "text",
+      "text": "全元素压力样例"
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 1,
+     "id": "st-h1-all"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "全部元素"
+     }
+    ]
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "加粗",
+      "marks": [
+       {
+        "type": "strong"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "、"
+     },
+     {
+      "type": "text",
+      "text": "斜体",
+      "marks": [
+       {
+        "type": "em"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "、"
+     },
+     {
+      "type": "text",
+      "text": "上标",
+      "marks": [
+       {
+        "type": "sup"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "、"
+     },
+     {
+      "type": "text",
+      "text": "下标",
+      "marks": [
+       {
+        "type": "sub"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "、"
+     },
+     {
+      "type": "text",
+      "text": "行内代码",
+      "marks": [
+       {
+        "type": "code"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "、"
+     },
+     {
+      "type": "text",
+      "text": "链接",
+      "marks": [
+       {
+        "type": "link",
+        "attrs": {
+         "href": "https://example.org/manuscript",
+         "title": null
+        }
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "，以及"
+     },
+     {
+      "type": "text",
+      "text": "加粗斜体",
+      "marks": [
+       {
+        "type": "strong"
+       },
+       {
+        "type": "em"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "行内公式 "
+     },
+     {
+      "type": "math_inline",
+      "attrs": {
+       "latex": "\\alpha^2+\\beta_3=\\gamma"
+      }
+     },
+     {
+      "type": "text",
+      "text": " 混排；希腊字母与运算符都要能转成 OMML。"
+     }
+    ]
+   },
+   {
+    "type": "math_display",
+    "attrs": {
+     "id": "st-eq-1",
+     "latex": "\\int_{0}^{\\infty} e^{-x^2}\\,dx=\\frac{\\sqrt{\\pi}}{2}"
+    }
+   },
+   {
+    "type": "math_display",
+    "attrs": {
+     "id": "st-eq-2",
+     "latex": "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}^{-1}=\\frac{1}{ad-bc}\\begin{pmatrix} d & -b \\\\ -c & a \\end{pmatrix}"
+    }
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 2,
+     "id": "st-h2-lists"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "列表"
+     }
+    ]
+   },
+   {
+    "type": "bullet_list",
+    "content": [
+     {
+      "type": "list_item",
+      "content": [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "一级项"
+         }
+        ]
+       },
+       {
+        "type": "bullet_list",
+        "content": [
+         {
+          "type": "list_item",
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "二级项"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "list_item",
+      "content": [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "一级项二"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "ordered_list",
+    "attrs": {
+     "order": 3
+    },
+    "content": [
+     {
+      "type": "list_item",
+      "content": [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "从 3 开始的有序列表"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "list_item",
+      "content": [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "第二项"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 2,
+     "id": "st-h2-quote"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "引文"
+     }
+    ]
+   },
+   {
+    "type": "blockquote",
+    "content": [
+     {
+      "type": "paragraph",
+      "content": [
+       {
+        "type": "text",
+        "text": "引文块里也能有 "
+       },
+       {
+        "type": "math_inline",
+        "attrs": {
+         "latex": "x"
+        }
+       },
+       {
+        "type": "text",
+        "text": " 行内公式。"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 2,
+     "id": "st-h2-code"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "代码"
+     }
+    ]
+   },
+   {
+    "type": "code_block",
+    "attrs": {
+     "lang": "ts"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "function exportDoc(doc: PMNode) {\n  return doc.toJSON()\n}"
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 2,
+     "id": "st-h2-figures"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "图片与表格"
+     }
+    ]
+   },
+   {
+    "type": "figure",
+    "attrs": {
+     "id": "st-fig-1"
+    },
+    "content": [
+     {
+      "type": "image",
+      "attrs": {
+       "src": "assets/photo.png",
+       "alt": "示例照片",
+       "width": 400,
+       "height": 300
+      }
+     },
+     {
+      "type": "figure_caption",
+      "content": [
+       {
+        "type": "text",
+        "text": "第一张图，"
+       },
+       {
+        "type": "text",
+        "text": "含",
+        "marks": [
+         {
+          "type": "em"
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "text": "斜体图题"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "figure",
+    "attrs": {
+     "id": "st-fig-2"
+    },
+    "content": [
+     {
+      "type": "image",
+      "attrs": {
+       "src": "assets/wide.png",
+       "alt": "",
+       "width": 640,
+       "height": 120
+      }
+     }
+    ]
+   },
+   {
+    "type": "table_block",
+    "attrs": {
+     "id": "st-tbl-merged"
+    },
+    "content": [
+     {
+      "type": "table_caption",
+      "content": [
+       {
+        "type": "text",
+        "text": "合并单元格的表格"
+       }
+      ]
+     },
+     {
+      "type": "table",
+      "attrs": {
+       "grid": [
+        110,
+        110,
+        110,
+        110
+       ]
+      },
+      "content": [
+       {
+        "type": "table_row",
+        "content": [
+         {
+          "type": "table_header",
+          "attrs": {
+           "colspan": 2,
+           "rowspan": 1,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "横向合并"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_header",
+          "attrs": {
+           "colspan": 1,
+           "rowspan": 1,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "列三"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_header",
+          "attrs": {
+           "colspan": 1,
+           "rowspan": 1,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "列四"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "table_row",
+        "content": [
+         {
+          "type": "table_cell",
+          "attrs": {
+           "colspan": 1,
+           "rowspan": 2,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "纵向合并"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_cell",
+          "attrs": {
+           "colspan": 1,
+           "rowspan": 1,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "b1"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_cell",
+          "attrs": {
+           "colspan": 1,
+           "rowspan": 1,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "c1"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_cell",
+          "attrs": {
+           "colspan": 1,
+           "rowspan": 1,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "d1"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "table_row",
+        "content": [
+         {
+          "type": "table_cell",
+          "attrs": {
+           "colspan": 1,
+           "rowspan": 1,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "b2"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_cell",
+          "attrs": {
+           "colspan": 1,
+           "rowspan": 1,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "c2"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_cell",
+          "attrs": {
+           "colspan": 1,
+           "rowspan": 1,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "d2"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "table_row",
+        "content": [
+         {
+          "type": "table_cell",
+          "attrs": {
+           "colspan": 4,
+           "rowspan": 1,
+           "colwidth": null
+          },
+          "content": [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "跨四列，且单元格里有两段："
+             }
+            ]
+           },
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "第二段带 "
+             },
+             {
+              "type": "math_inline",
+              "attrs": {
+               "latex": "y=mx+b"
+              }
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 2,
+     "id": "st-h2-refs"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "引用与脚注"
+     }
+    ]
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "单条引用"
+     },
+     {
+      "type": "citation",
+      "attrs": {
+       "ids": [
+        "li2020"
+       ]
+      }
+     },
+     {
+      "type": "text",
+      "text": "，多条引用"
+     },
+     {
+      "type": "citation",
+      "attrs": {
+       "ids": [
+        "zhang2021",
+        "chen2022"
+       ]
+      }
+     },
+     {
+      "type": "text",
+      "text": "，带页码"
+     },
+     {
+      "type": "citation",
+      "attrs": {
+       "ids": [
+        "smith2019"
+       ],
+       "locator": "42",
+       "label": "page"
+      }
+     },
+     {
+      "type": "text",
+      "text": "，脚注"
+     },
+     {
+      "type": "footnote",
+      "attrs": {
+       "id": "st-fn-1"
+      },
+      "content": [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "脚注正文，可以有多段。"
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "第二段脚注，含公式 "
+         },
+         {
+          "type": "math_inline",
+          "attrs": {
+           "latex": "\\pi r^2"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": " 结束。"
+     }
+    ]
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "交叉引用全部形态：图 "
+     },
+     {
+      "type": "cross_ref",
+      "attrs": {
+       "target": "st-fig-1",
+       "form": "number"
+      }
+     },
+     {
+      "type": "text",
+      "text": "、表 "
+     },
+     {
+      "type": "cross_ref",
+      "attrs": {
+       "target": "st-tbl-merged",
+       "form": "number"
+      }
+     },
+     {
+      "type": "text",
+      "text": "、式 "
+     },
+     {
+      "type": "cross_ref",
+      "attrs": {
+       "target": "st-eq-2",
+       "form": "number"
+      }
+     },
+     {
+      "type": "text",
+      "text": "、"
+     },
+     {
+      "type": "cross_ref",
+      "attrs": {
+       "target": "st-h2-refs",
+       "form": "label"
+      }
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 2,
+     "id": "st-h2-suggest"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "建议模式"
+     }
+    ]
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "模型把「"
+     },
+     {
+      "type": "text",
+      "text": "旧的措辞",
+      "marks": [
+       {
+        "type": "suggestion_delete",
+        "attrs": {
+         "id": "st-sg-1",
+         "author": "模型",
+         "time": "2026-11-30T10:00:00Z"
+        }
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "」改成「"
+     },
+     {
+      "type": "text",
+      "text": "新的措辞",
+      "marks": [
+       {
+        "type": "suggestion_insert",
+        "attrs": {
+         "id": "st-sg-1",
+         "author": "模型",
+         "time": "2026-11-30T10:00:00Z"
+        }
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "」，两条建议共用一个 id。"
+     }
+    ]
+   },
+   {
+    "type": "paragraph",
+    "content": [
+     {
+      "type": "text",
+      "text": "单独一条插入建议："
+     },
+     {
+      "type": "text",
+      "text": "插入的整句。",
+      "marks": [
+       {
+        "type": "suggestion_insert",
+        "attrs": {
+         "id": "st-sg-2",
+         "author": "模型",
+         "time": "2026-11-30T10:01:00Z"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "heading",
+    "attrs": {
+     "level": 1,
+     "id": "st-h1-references"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "参考文献"
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -45,6 +45,12 @@ export interface PaperMeta {
   id: PaperId
   /** The parsed title; empty until MinerU has answered. */
   title: string
+  /**
+   * The PDF's own file name at import, extension included. The row shows it
+   * while `title` is still empty: an id says nothing to a reader, and this is
+   * the one thing about the paper the import already knew.
+   */
+  fileName?: string
   /** Author lines as MinerU extracted them, one string per line. */
   authors: string[]
   year: number | null
@@ -61,6 +67,77 @@ export interface PaperMeta {
   failedUnits?: number
   /** Units still pending, for the same line. */
   pendingUnits?: number
+}
+
+/**
+ * A name as MinerU left it, with the affiliation and footnote marks taken out.
+ *
+ * Authors arrive from the PDF's own layout, so every name may carry what the
+ * page used to point at a footnote: `Yunliang Qi<sup>a,1</sup>`, `Jane Doe*`,
+ * `李 明†`. A name is a person, not markup: the reading page, the library row,
+ * the picker and the bibliography all print it, and none of them has anywhere
+ * to put a superscript. The marks are dropped here, once, so every surface
+ * agrees — and so a citation exported to Word or LaTeX never carries an HTML
+ * tag into a `.docx` or a `.tex`.
+ *
+ * `∗` is the asterisk U+2217 some PDFs print instead of `*`; `†`, `‡`, `§`,
+ * `¶` and `#` are the other marks a footnote line uses. Digits are only taken
+ * where they are glued to a name or trail the whole line: `Zhen Yang2` and
+ * `…, Zhen Yang` + `2` are the two shapes MinerU produces, and a year or a
+ * title never reaches this function.
+ *
+ * Idempotent: cleaning a cleaned name changes nothing, so a row written before
+ * this function existed can be cleaned on every read without a migration.
+ */
+export function cleanAuthorName(raw: string): string {
+  let text = typeof raw === 'string' ? raw : ''
+  if (!text) return ''
+  // The superscript/subscript element and its content: `a,1`, `b,1`, `∗`. What
+  // the mark said is an affiliation number, which the library never shows.
+  text = text.replace(/<\s*(sup|sub)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, ' ')
+  // Any other tag: `<i>`, `<strong>`, a stray closing tag. Nothing inside one is
+  // ever a name.
+  text = text.replace(/<\/?[a-z][^>]*>/gi, '')
+  text = text.replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/gi, (entity) => {
+    const name = entity.slice(1, -1).toLowerCase()
+    if (name === 'amp') return '&'
+    if (name === 'lt') return '<'
+    if (name === 'gt') return '>'
+    if (name === 'nbsp') return ' '
+    return name === 'apos' ? "'" : '"'
+  })
+  // The footnote marks themselves, wherever they sit: a name never contains one.
+  text = text.replace(/[*\u2020\u2021\u00a7\u00b6\u2217\u204e#]/g, '')
+  // `Zhen Yang2`: an affiliation number glued to the name it belongs to.
+  text = text.replace(/([\p{L}])\d+(?=[\s,;·、]|$)/gu, '$1')
+  // `Qia,1` / `Qi a, 1`: the letter-number pair a superscript left behind, glued
+  // to a lower-case letter (so a name that ends in `Li` or `Yang` is not a
+  // marker) or standing as its own short word.
+  text = text.replace(/(?:^|[\s,;·、])(?:[a-z]{1,2}\s*,\s*\d+(?:\s*,\s*\d+)*)\s*$/i, '')
+  // A trailing count or superscript digit the line carried on its own.
+  text = text.replace(/[\s,;·、]*[\d\u00b9\u00b2\u00b3\u2070-\u2079]+\s*$/, '')
+  // A `<sup>` that sat before a comma leaves the space it was written with:
+  // `Qi ,` is the same name as `Qi,`, and the row must not print the gap.
+  text = text.replace(/\s+([,;·、])/g, '$1')
+  text = text.replace(/([,;·、])(?:\s*[,;·、])+/g, '$1')
+  // Punctuation and space at either end, a cut-off trailing `…` included: a name
+  // begins and ends with a letter. MinerU truncates the last author in its own
+  // line, and `Zhen Y…` is not a name.
+  text = text
+    .replace(/^[\s,;·、…]+/, '')
+    .replace(/[\s,;·、…]+$/, '')
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * One author line's names, cleaned. A line may hold several names separated by
+ * commas — MinerU writes a whole author row as one string — so the cleaning is
+ * per line and the separators are left where they are; `byline` and the
+ * reference parser read the result the same way they read the raw lines.
+ */
+export function cleanAuthorLines(lines: readonly string[] | undefined): string[] {
+  if (!Array.isArray(lines)) return []
+  return lines.map(cleanAuthorName).filter((line) => line.length > 0)
 }
 
 /**

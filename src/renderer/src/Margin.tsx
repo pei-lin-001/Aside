@@ -318,6 +318,7 @@ export function Margin() {
       gutter={width}
       as="aside"
       className="margin"
+      data-landmark="right-pane"
       style={{ width }}
     >
       {pane && (

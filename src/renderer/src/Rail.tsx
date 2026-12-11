@@ -404,6 +404,9 @@ function ProjectMenu({
 
 export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }) {
   const sessions = useChat((s) => s.sessions)
+  const manuscripts = useChat((s) => s.manuscripts)
+  const showManuscripts = useChat((s) => s.showManuscripts)
+  const viewKind = useChat((s) => s.view.kind)
   const projects = useChat((s) => s.projects)
   // Only the ids matter to this list, and the run map changes when one starts
   // or ends (and once when the first token arrives), never per delta.
@@ -523,17 +526,21 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
     }
   }
 
+  // A chat whose project is gone is still readable; it falls back to the top list.
+  // A manuscript's conversation belongs to it, not to the rail.
+  const listed = useMemo(() => sessions.filter((session) => !session.manuscript), [sessions])
+
   // ⌥⌘↑/↓ move through exactly the rows this render draws. Publishing the
   // flattened order keeps the fold state in one place instead of making the
   // shortcut re-derive which groups are shut.
   const visibleOrder = useMemo(
     () =>
       visibleSessionIds({
-        sessions,
+        sessions: listed,
         projects,
         fold: { chats: chatsOpen, projects: projectsOpen, groups: foldedProjects }
       }),
-    [sessions, projects, chatsOpen, projectsOpen, foldedProjects]
+    [listed, projects, chatsOpen, projectsOpen, foldedProjects]
   )
   useEffect(() => publishRailOrder(visibleOrder), [visibleOrder])
 
@@ -557,8 +564,7 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
     }
   }
 
-  // A chat whose project is gone is still readable; it falls back to the top list.
-  const ordered = useMemo(() => orderSessionRows(sessions), [sessions])
+  const ordered = useMemo(() => orderSessionRows(listed), [listed])
   // While a title is being edited the list keeps the order it had when the
   // edit began: a turn finishing in another conversation changes `updatedAt`
   // and would otherwise re-sort the rows, moving the field from under the
@@ -832,6 +838,20 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           </button>
         </div>
       </div>
+      <nav className="rail-nav" aria-label="入口">
+        <button
+          type="button"
+          className={`rail-entry${viewKind === 'manuscripts' || viewKind === 'manuscript' ? ' is-here' : ''}`}
+          data-landmark="rail-entry"
+          aria-label="文稿"
+          aria-current={viewKind === 'manuscripts' || viewKind === 'manuscript' ? 'page' : undefined}
+          onClick={showManuscripts}
+        >
+          <Icon name="book" size="sm" />
+          <span className="rail-entry-label">文稿</span>
+          <span className="rail-entry-count">{manuscripts.length}</span>
+        </button>
+      </nav>
       <div className="rail-list">
         {loose.length > 0 && (
           <>

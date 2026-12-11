@@ -1,0 +1,153 @@
+/* The pagination group's own styles: the paper each page is drawn on, the seam
+   between two sheets, the page number, and the page break node.
+
+   The paper is not the text column's background: the column keeps the page's
+   width, padding and measure, and paints nothing. One rounded block per page is
+   drawn behind it (`.pg-sheets`, filled in by `pagination/index.ts` from
+   `sheets.ts`), so the sheets are separated by the desk the way the file and PDF
+   papers are, instead of one long strip with a grey band in it. A break widget is
+   only a spacer; its height is set by the plugin from the page's measured
+   geometry, and the gap it opens is exactly the ground between two sheets. */
+
+/* --- the sheets ---------------------------------------------------------- */
+
+.we-page.is-paged {
+  /* The sheet layer draws the paper, its shadow and its corners; the column is
+     only the holder the text flows in. Its printed bottom padding goes too: the
+     sheet's own bottom margin is drawn by the layer, and what is under the last
+     sheet is the pane's desk. */
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding-bottom: 0;
+  /* The page's own height, not the pane's width: a narrow pane narrows the
+     measure, the page stays the size of a page (pagination/geometry.ts reads
+     this same height back off the sheet). */
+  min-height: var(--sheet-h, 297mm);
+  /* One stacking context for the paper and the text, so the layer below cannot
+     end up behind the pane's own surface. */
+  z-index: 0;
+}
+
+/* Every sheet's paper sits under the text. It takes no pointer: a press, a drag
+   and a caret all belong to the words, never to the sheet they are printed on. */
+.pg-sheets {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* One page. The paper language of `docs/design.md` §纸面: a surface a step above
+   the desk, the same corners, the same wide soft shadow — so two sheets read as
+   two sheets. */
+.pg-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+}
+
+/* The page number: centred in the printed bottom margin, in the small quiet rank,
+   tabular so 9 and 10 sit on the same axis. Never selectable and never part of
+   the document — it is the sheet's, not the manuscript's. */
+.pg-num {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--sheet-margin, 2.5cm) / 2 - 0.5em);
+  left: 0;
+  color: var(--ink-3);
+  font-family: var(--stack-sans);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* The rest of the last page, so the manuscript ends on a whole sheet. Height is
+   set by the plugin; it is the last sheet's own paper, not a spacer between
+   pages. */
+.pg-tail {
+  height: 0;
+  pointer-events: none;
+}
+
+/* --- the break widget ---------------------------------------------------- */
+
+.we-prose .pg-break {
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  /* The break is page furniture: a press or a drag never lands on it, and a
+     caret never sits inside it. */
+  cursor: default;
+}
+
+/* A page break inside a table is a row of that table, not a block: a block-level
+   spacer would be laid out outside the table's grid and pull the columns apart.
+   The row above it (`pagination/measure.ts`) counts what pushes the rows below
+   it down. */
+.we-prose .pg-break.pg-table-break {
+  display: table-row;
+}
+
+/* The spacer cell draws nothing: no cell grid, no padding, no line box — only the
+   height the plugin set, which is the rest of the page. */
+.we-prose .pg-table-break > * {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0;
+  line-height: 0;
+}
+
+/* The head a table break repeats: a copy of the table's own head row, so it keeps
+   the head's padding and its rule under it (the cells' own borders), and only
+   the rule above is added — painted, not laid out, so the row is exactly as tall
+   as the head it repeats and the page grid below it stays honest. */
+.we-prose .pg-table-head {
+  /* Page furniture: nothing here can be typed into, selected or pressed. */
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.we-prose .pg-table-head > * {
+  box-shadow: inset 0 1.5px 0 var(--ink);
+}
+
+/* A page break node: the reader sees where the next page starts, and that the
+   thing between the words can be selected and deleted like any other block. */
+.we-prose .page-break {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  min-height: 2.2em;
+  padding: 0.4em 0;
+  color: var(--ink-3);
+  font-family: var(--stack-sans);
+  font-size: var(--fs-2xs);
+  line-height: 1;
+  /* The rule belongs to the text column, not to the paper's edge. */
+  border-top: 1px dashed var(--hair);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.we-prose .page-break::after {
+  content: '分页符';
+}
+
+.we-prose .page-break.ProseMirror-selectednode {
+  border-top-color: var(--accent);
+  color: var(--accent);
+}
+
+.we-prose .page-break.ProseMirror-selectednode::after {
+  color: var(--accent);
+}

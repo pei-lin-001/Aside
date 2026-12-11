@@ -75,6 +75,8 @@ export const bootSlice: SliceCreator<BootSlice> = (set, get) => ({
     // its first paint shows, not something that arrives after a blank frame.
     loadDrafts(drafts)
     set({ settings, keyStatus, sessions, projects, ready: true, bootError: null })
+    // The rail's 文稿 count is data before the list is ever opened.
+    void get().loadManuscripts()
 
     window.api.onChatEvent((event) => {
       const state = get()
@@ -176,10 +178,15 @@ export const bootSlice: SliceCreator<BootSlice> = (set, get) => ({
 
     // The remembered conversation may be gone; falling back here is what keeps
     // the splash from waiting on a session that will never arrive.
-    const ids = tree.startupCandidates(
-      settings.activeSessionId,
-      sessions.map((meta) => meta.id)
-    )
+    // A manuscript's conversation is never a starting point: without its
+    // manuscript open it has nothing to show.
+    const listed = sessions.filter((meta) => !meta.manuscript).map((meta) => meta.id)
+    // The remembered conversation may itself be a manuscript's (the reader quit
+    // while writing): it is not a starting point without its manuscript open.
+    const remembered = listed.includes(settings.activeSessionId ?? '')
+      ? settings.activeSessionId
+      : undefined
+    const ids = tree.startupCandidates(remembered, listed)
     if (!(await openFirst(get, ids))) await get().newSession()
   }
 })

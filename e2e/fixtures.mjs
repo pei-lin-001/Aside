@@ -114,7 +114,10 @@ export async function writeSettings(userData, settings) {
 /** A project row, with the folder it points at. */
 export async function writeProject(userData, project) {
   await mkdir(userData, { recursive: true })
-  await writeFile(join(userData, 'projects.json'), JSON.stringify([project], null, 2))
+  // A scenario that needs more than one project writes them together: the file
+  // is the whole list, so a second call would replace the first.
+  const projects = Array.isArray(project) ? project : [project]
+  await writeFile(join(userData, 'projects.json'), JSON.stringify(projects, null, 2))
 }
 
 export const mainThread = (id) => ({
@@ -192,4 +195,31 @@ export async function makeProjectFolder(label = 'project') {
 
 export function projectRow({ id = 'p1', name = 'e2e', root, createdAt = Date.now() }) {
   return { id, name, root, createdAt }
+}
+
+/** One paper's own folder, written the way the library reads it. */
+export async function writePaper(userData, paper, source) {
+  const dir = join(userData, 'library', paper.id)
+  await mkdir(dir, { recursive: true })
+  const meta = {
+    title: '',
+    authors: [],
+    year: null,
+    status: 'ready',
+    projectIds: [],
+    addedAt: Date.now(),
+    ...paper
+  }
+  await writeFile(join(dir, 'meta.json'), JSON.stringify(meta, null, 2))
+  if (source) await writeFile(join(dir, 'source.pdf'), source)
+  return meta
+}
+
+/** The library index after all rows are written; the store treats it as truth. */
+export async function writePaperIndex(userData, papers) {
+  await mkdir(join(userData, 'library'), { recursive: true })
+  await writeFile(
+    join(userData, 'library', 'index.json'),
+    JSON.stringify({ version: 1, papers }, null, 2)
+  )
 }

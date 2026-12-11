@@ -1,0 +1,1351 @@
+/* ---------------------------------------------------------------------------
+   The writing editor's own sheet.
+
+   Everything here reads the app's tokens from `styles.css` — the palette, the
+   radius scale, the shadows, the motion lengths, the three type roles. Nothing
+   is hard-coded except the geometry of paper: A4's ratio, the margin a printed
+   manuscript uses, and the leading the exporters also use. Those are the
+   document's own numbers, not the interface's, so they belong here.
+
+   Layers, the same as a file or a PDF in the middle column: the pane's own
+   --paper, the sheet raised on it by its shadow, and the bar, which is the
+   pane's chrome (the page head's tone) pinned above the sheet. The editor paints
+   no desk of its own: a tone of its own stopped at the editor's box and drew a
+   second, hard-edged panel inside the pane.
+--------------------------------------------------------------------------- */
+
+.we {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  color: var(--ink);
+  font-family: var(--ui);
+}
+
+/* --- the bar ------------------------------------------------------------ */
+
+.we-bar {
+  /* Never part of the window's drag strip, whatever hangs over it from the
+     head: a press here is always a press on a button (performance.md §十). */
+  -webkit-app-region: no-drag;
+  /* The bar's tone (--paper), one level below the sheet, bleeds across the
+     whole pane: a full-bleed shadow paints the band and the clip keeps it to
+     this row plus a short fade below, so no edge of the band shows left or
+     right. Its width and padding stay the sheet's, so the controls still start
+     on the paper's own text column. A shadow is paint, not a box: it never
+     enlarges the scroller's scrollWidth, and it lets the band reach the pane's
+     edges while the bar's own box stays the sheet's — the box the row's widths
+     and the e2e measurements of the toolbar are written against. */
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  /* One row, always: the groups that do not fit are folded into `更多` rather
+     than wrapped onto a second line above the paper. */
+  flex-wrap: nowrap;
+  /* Between groups only — buttons inside a group touch. Two pixels plus the
+     separator's own margin is one boundary of a hairline and two grid steps; the
+     old 4px spent width the row needs for a group at a narrow pane. */
+  gap: 2px;
+  width: min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm));
+  margin: 0 auto;
+  /* The bar is a band of the sheet, so its controls start on the page's own text
+     edge, not on a padding of its own: the first glyph of the bar, of the head
+     and of the prose share one column. The margin is written out from the bar's
+     own width instead of read from `--sheet-pad`: a percentage inside that token
+     resolves against the parent (the page column), while the bar itself is the
+     paper's width — a scrollbar and two side pads narrower. */
+  padding: 8px 12px 8px
+    clamp(
+      24px,
+      calc(
+        (min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm)) - var(--sheet-text, 16cm)) /
+          2
+      ),
+      var(--sheet-margin, 2.5cm)
+    );
+  /* The trailing pad is only width the row can use: the controls are packed from
+     the left, so nothing ever sits against the right edge, and a group that fits
+     by 12px should not fold into 更多. */
+  background: var(--paper);
+  /* The full-bleed band: 100vmax of shadow is wider than any pane, and the clip
+     cuts it to the bar's row, full width, plus 24px below for the fade. The
+     background and the shadow are both --paper, so the row and the band read as
+     one surface. */
+  box-shadow: 0 0 0 100vmax var(--paper);
+  clip-path: inset(0 -100vmax -24px -100vmax);
+}
+
+.we-bar::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  /* Inside the bar's own box. Reaching -100vmax each way made this a real box
+     far wider than the pane, and the scroller counted it as scrollable
+     overflow (1255px at a 1280 window with the right column open) even though
+     it is clipped: focus, `scrollIntoView` and a selection could then push the
+     whole column sideways. The band is the bar's shadow, which paints outside
+     the box without being part of it — so the full-bleed tone costs no layout. */
+  right: 0;
+  left: 0;
+  height: 20px;
+  background: linear-gradient(to bottom, var(--paper) 25%, transparent);
+  pointer-events: none;
+}
+
+.we-bar-group {
+  display: flex;
+  align-items: center;
+  /* Natural width: a squeezed group would report a width it does not need, and
+     the fold would stop too early. */
+  flex: 0 0 auto;
+}
+
+/* A folded group keeps its buttons in the DOM — the 更多 menu clicks the real
+   ones — and gives its place to the button that holds them. */
+.we-bar-group.is-folded {
+  display: none;
+}
+
+/* A separator belongs to the group after it; with that group gone, the next
+   one starts the run instead of leading with a hairline. */
+.we-bar-group.is-folded + .we-bar-group,
+.we-bar-group.is-folded + .we-table-bar {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+/* Groups are separated by a hairline and one grid step on each side. Buttons
+   inside a group touch: a toolbar is a run of glyphs, not a row of cards. */
+.we-bar-group + .we-bar-group {
+  margin-left: 3px;
+  padding-left: 7px;
+  border-left: 1px solid var(--hair);
+}
+
+.we-bar-button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background var(--motion-instant) linear, color var(--motion-instant) linear;
+}
+
+.we-bar-button:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+
+.we-bar-button:active {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.we-bar-button.is-active {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.we-bar-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: transparent;
+}
+
+.we-bar-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.we-bar-button.is-danger:hover {
+  color: var(--danger);
+  background: var(--danger-wash);
+}
+
+.we-icon {
+  width: var(--icon-md, 16px);
+  height: var(--icon-md, 16px);
+  display: block;
+}
+
+/* The paragraph style control: a button that reads the current style, plus a
+   chevron. A fixed width, because a bar whose controls move as the caret moves
+   makes the author chase the button they want. */
+.we-bar-style {
+  position: relative;
+}
+
+.we-bar-style-button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 84px;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  transition: background var(--motion-instant) linear, color var(--motion-instant) linear;
+}
+
+.we-bar-style-button:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+
+.we-bar-style.is-heading .we-bar-style-button {
+  color: var(--ink);
+}
+
+.we-bar-style-label {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The chevron is the same glyph the rest of the app uses, at the size a menu
+   hint is rather than a button's own icon. */
+.we-bar-style-button .we-icon {
+  flex: 0 0 auto;
+  width: var(--icon-sm, 14px);
+  height: var(--icon-sm, 14px);
+  color: var(--ink-3);
+}
+
+.we-bar-style-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The count on the review button: how many suggestions wait, on the control
+   that opens them. A number, not a sentence. */
+.we-bar-badge {
+  position: absolute;
+  /* Centred on the icon box's top-right corner (21, 5) inside a 26px button;
+     the ring of paper keeps it off the glyph's strokes. */
+  top: -2.5px;
+  right: -2.5px;
+  box-shadow: 0 0 0 1.5px var(--paper);
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: var(--r-xl);
+  background: var(--accent);
+  color: var(--paper-raise);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.we-bar-badge:empty {
+  display: none;
+}
+
+.we-bar-button {
+  position: relative;
+}
+
+/* --- a menu: the app's one floating surface ----------------------------- */
+
+/* Every surface the editor opens from the bar — the style list, the
+   cross-reference list, the review list — is this box, the same one the library
+   menu and the export menu use: --paper-raise on --shadow-pop, --r-md inside
+   the bar's --r-lg, a 4px inset for its rows. */
+.we-menu {
+  position: fixed;
+  z-index: 30;
+  min-width: 150px;
+  max-width: 300px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+  font-family: var(--ui);
+  /* Grows out of the button that opened it, not out of its own middle: the
+     corner is set from the two rects when the panel is shown. */
+  transform-origin: var(--origin-x, 50%) var(--origin-y, 0);
+}
+
+/* Taking `hidden` off is the entrance: `display: none` restarts the animation,
+   so this costs the panel no state of its own. */
+.we-menu:not([hidden]) {
+  animation: overlay-in var(--motion-pop-in) var(--ease-spring-pop);
+}
+
+.we-menu-group {
+  padding: 7px 8px 3px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: var(--ctl-xs);
+  color: var(--ink-3);
+}
+
+.we-menu[hidden] {
+  display: none;
+}
+
+.we-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--ctl-sm);
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+
+/* A row that does not apply is hidden; `display: flex` above would otherwise
+   beat the `hidden` attribute's own `display: none`. */
+.we-menu-item[hidden],
+.we-menu-sep[hidden] {
+  display: none;
+}
+
+.we-menu-item:hover,
+.we-menu-item:focus-visible {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+/* A list of plain labels has no mark column; it is inset to match. */
+.we-menu-list .we-menu-item,
+.we-menu-review .we-menu-item {
+  padding-left: 8px;
+}
+
+.we-menu-item.is-checked {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Every row of the style menu reserves the mark's column; only a ticked one
+   paints it. */
+.we-menu-style .we-menu-item::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+}
+
+.we-menu-item.is-checked::before {
+  /* The mark takes a slot of its own at the start of the row, so the labels stay
+     on one line whether or not they are chosen — and it never lands on the text,
+     which is what a negative margin does once the row is narrow. */
+  content: '';
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 26%, 86% 12%, 38% 72%);
+}
+
+.we-menu-text {
+  flex: 1;
+}
+
+.we-menu-hint {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.we-menu-empty {
+  padding: 7px 8px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+/* The review list is the one menu that is a dialog: it is wider, its rows are
+   the suggestions themselves, and it scrolls inside itself. */
+.we-menu-review {
+  width: min(320px, calc(100vw - 32px));
+  padding: 0;
+}
+
+.we-menu-list {
+  min-width: 190px;
+  max-width: 320px;
+}
+
+/* --- the suggestion bubble ---------------------------------------------- */
+
+/* Two glyphs over the words they are about. The same box as a menu, one row
+   tall: a button's height, because that is what its contents are. */
+.we-bubble {
+  position: fixed;
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop), 0 0 0 1px var(--hair);
+}
+
+.we-bubble[hidden] {
+  display: none;
+}
+
+.we-bubble-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.we-bubble-button:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.we-bubble-button.is-accept:hover {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.we-bubble-button.is-reject:hover {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+.we-bubble-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.we-bubble .we-icon {
+  width: var(--icon-sm, 14px);
+  height: var(--icon-sm, 14px);
+}
+
+/* --- the table strip ---------------------------------------------------- */
+
+.we-table-bar {
+  display: none;
+  align-items: center;
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--hair);
+}
+
+.we-table-bar.is-visible {
+  display: flex;
+}
+
+/* Folded because the row is too narrow: its buttons live in the More menu. */
+.we-table-bar.is-visible.is-folded {
+  display: none;
+}
+
+.we-bar-more {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  margin-left: 4px;
+}
+
+.we-bar-more[hidden] {
+  display: none;
+}
+
+.we-menu-more .we-menu-item .we-icon {
+  color: var(--ink-3);
+}
+
+.we-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hair);
+}
+
+/* --- the sheet ---------------------------------------------------------- */
+
+.we-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  /* The paper is A4 at every window width (`editor.css` below), so a pane
+     narrower than 210mm scrolls sideways instead of cropping the page: the
+     reader can always reach the paper's right edge. Both axes are written out,
+     because `overflow-y: auto` alone leaves the sideways axis to the browser's
+     own default and a later `overflow: hidden` would silently turn a scroll into
+     a crop. The bar's band is the bar's shadow, which paints outside the box
+     without being part of it, so it adds no sideways range of its own. */
+  overflow-x: auto;
+  overflow-y: auto;
+  scroll-behavior: smooth;
+}
+
+.we-sheet {
+  /* The paper's width is read against this box, and 100cqw is the same number
+     for the page's own min-height: one geometry for width, ratio and margin. */
+  container-type: inline-size;
+  display: flex;
+  /* `safe center`: centred while the row can hold the paper, and aligned to the
+     row's content start when it cannot. A plain `center` overflows on *both*
+     sides, and the left edge of a page wider than the pane would then be
+     unreachable — no scroll position shows it. The paper also carries auto
+     margins for its own centring (`.we-page`), so a zoom wrapper beside it
+     keeps its own alignment. */
+  justify-content: safe center;
+  min-width: 0;
+  padding: 32px var(--page-pad) 96px;
+}
+
+/* A4's own geometry, whatever the pane is: the paper is 210mm wide, its measure
+   16cm less its margins, its height A4's ratio — so a line breaks, and a page
+   ends, where the exporters print it, at every window width (`pageLayout.ts`,
+   mirrored from the exporters and tested). A pane narrower than A4 does not
+   narrow the paper; the navigation group's fit-to-width zoom makes it fit on
+   screen, and until that lands a narrow pane scrolls sideways.
+
+   Shown page by page, this element is only the holder the text flows in: the
+   papers are drawn behind it, one per page, and its background, shadow and
+   printed bottom padding go with them (`pagination/pagination.css`). Its
+   `min-height` is then the page's own height (`--sheet-h`), not the width's
+   ratio. */
+.we-page {
+  --paper-w: var(--sheet-w, 21cm);
+  position: relative;
+  width: var(--paper-w);
+  /* A flex item shrinks by default; the paper is a page and does not. */
+  flex: 0 0 auto;
+  /* Centred in a pane that can hold it, flush with the scroll box's content
+     start in one that cannot (`justify-content: flex-start` above). */
+  margin-inline: auto;
+  min-height: calc(var(--paper-w) * var(--sheet-ratio, 1.4142857));
+  /* The printed margin, always: it is what makes the text column 16cm, which is
+     the measure the export line-breaks against (`--sheet-pad` narrows with the
+     pane for the head row's words, not for the paper). */
+  padding: var(--sheet-margin, 2.5cm);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-sheet);
+}
+
+.we-doc {
+  min-height: 4em;
+}
+
+/* --- the manuscript ----------------------------------------------------- */
+
+.we-prose {
+  font-family: var(--stack-serif);
+  /* Body size and leading are the exported page's, so the screen's measure is
+     the paper's. */
+  font-size: var(--sheet-body, 12pt);
+  line-height: var(--sheet-leading, 1.5);
+  color: var(--ink);
+  outline: none;
+  counter-reset: we-figure we-table;
+}
+
+.we-prose > * {
+  margin: 0;
+}
+
+.we-prose > * + * {
+  margin-top: 0.55em;
+}
+
+/* `content-visibility: auto` on the page's blocks is deliberately not on.
+
+   The rule would be `.we-prose > * { content-visibility: auto;
+   contain-intrinsic-size: auto 10em; }`: a block outside the viewport skipped by
+   style and layout, `auto` remembering the height it had, the intrinsic size
+   standing in only for one never seen. It was measured and it is not safe yet:
+   with it on, typing into a paragraph next to a skipped one scrambles the text —
+   ProseMirror's DOM observer reads the DOM around the caret to learn what was
+   typed, a skipped block has no boxes to read, and every keystroke re-lays the
+   block out and reads back the first character. It also bought nothing on the
+   harness (software raster): 36 000 px of scrolling, frames p50 8.3 / p95
+   9.6–9.7 both ways. Numbering and reproduction: docs/plan/performance.md §8. */
+
+.we-prose p {
+  text-align: justify;
+  text-indent: 2em;
+  hanging-punctuation: allow-end;
+}
+
+.we-prose .manuscript-title {
+  margin: 0.2em 0 1.4em;
+  font-family: var(--stack-sans);
+  font-size: 20pt;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  text-indent: 0;
+}
+
+/* The placeholder of a title line that has no text yet. A `::before`, not a
+   node: nothing goes into the document, so an empty title exports as no title
+   at all (and the manuscript keeps its folder's name).
+   
+   `:empty` never matches an editor block — ProseMirror keeps an empty one as a
+   trailing `<br>` so the caret has a line — so the test is that break being the
+   only child. The break is then hidden: with the placeholder in front of it,
+   the caret already has a line, and the break would add a second one. */
+.we-prose .manuscript-title:has(> br.ProseMirror-trailingBreak:only-child)::before {
+  content: '标题';
+  /* A label, not a watermark: `--ink-3` is already the quiet step, and the 55%
+     on top of it put the one thing that says "write here" below the readable
+     contrast. */
+  color: var(--ink-3);
+  pointer-events: none;
+}
+
+.we-prose .manuscript-title:has(> br.ProseMirror-trailingBreak:only-child) > br.ProseMirror-trailingBreak {
+  display: none;
+}
+
+/* Headings carry their number as an attribute so the number never enters the
+   text: deleting a section renumbers the rest, and nothing has to be edited. */
+.we-prose h2,
+.we-prose h3,
+.we-prose h4 {
+  font-family: var(--stack-sans);
+  font-weight: 700;
+  line-height: 1.4;
+  text-indent: 0;
+  scroll-margin-top: 24px;
+}
+
+.we-prose h2 {
+  margin-top: 1.5em;
+  font-size: 16pt;
+}
+
+.we-prose h3 {
+  margin-top: 1.1em;
+  font-size: 14pt;
+}
+
+.we-prose h4 {
+  margin-top: 0.9em;
+  font-size: 12.5pt;
+}
+
+.we-prose h2[data-number]::before,
+.we-prose h3[data-number]::before,
+.we-prose h4[data-number]::before {
+  content: attr(data-number) '\00a0\00a0';
+  font-variant-numeric: tabular-nums;
+}
+
+.we-prose blockquote {
+  margin: 0.8em 0 0.8em 2em;
+  padding-left: 0.9em;
+  border-left: 2px solid var(--rule-2);
+  color: var(--ink-2);
+}
+
+.we-prose blockquote p {
+  text-indent: 0;
+}
+
+.we-prose ul,
+.we-prose ol {
+  margin: 0.5em 0;
+  padding-left: 2em;
+}
+
+.we-prose li {
+  margin: 0.2em 0;
+}
+
+.we-prose li p {
+  text-indent: 0;
+}
+
+.we-prose li > ul,
+.we-prose li > ol {
+  margin: 0.2em 0;
+}
+
+.we-prose code {
+  padding: 0.05em 0.28em;
+  border-radius: var(--r-xs);
+  background: var(--code-wash);
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+.we-prose pre {
+  margin: 0.7em 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  font-family: var(--mono);
+  font-size: 10.5pt;
+  line-height: 1.5;
+}
+
+.we-prose pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.we-prose a {
+  color: var(--accent-ink);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* --- figures and tables -------------------------------------------------- */
+
+.we-prose figure {
+  margin: 1em 0;
+  text-align: center;
+}
+
+.we-prose figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 1px;
+}
+
+.we-prose figcaption {
+  margin-top: 0.5em;
+  color: var(--ink-2);
+  font-size: 10.5pt;
+  text-indent: 0;
+  text-align: center;
+}
+
+.we-prose [data-table-block] {
+  margin: 1em 0;
+  /* A table wider than the measure scrolls on its own line rather than drawing
+     the sheet past its column; the bars are hidden app-wide, so the reader
+     swipes it, as they do a table in an answer. */
+  overflow-x: auto;
+}
+
+/* The caption sits above its table, as it prints. */
+.we-prose [data-table-block] figcaption {
+  margin: 0 0 0.4em;
+}
+
+.we-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11pt;
+}
+
+/* An academic table is dense: the row height is the body's own leading plus a
+   few pixels, not a comfortable control's padding. A table that needs 60px a row
+   pushes the paragraph it belongs to off the page. */
+.we-prose th,
+.we-prose td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--rule);
+  line-height: 1.45;
+  vertical-align: top;
+}
+
+.we-prose th p,
+.we-prose td p {
+  margin: 0;
+}
+
+.we-prose th p + p,
+.we-prose td p + p {
+  margin-top: 0.35em;
+}
+
+.we-prose th {
+  border-bottom: 1px solid var(--rule-2);
+  font-family: var(--stack-sans);
+  font-weight: 600;
+  text-align: left;
+}
+
+.we-prose td p,
+.we-prose th p {
+  text-indent: 0;
+  text-align: left;
+}
+
+/* Three rules, like the printed table: above the head, under the head, and
+   under the last row. */
+.we-prose [data-table-block] table {
+  border-top: 1.2px solid var(--ink-2);
+}
+
+.we-prose [data-table-block] tr:last-child td {
+  border-bottom: 1.2px solid var(--ink-2);
+}
+
+.we-prose .selectedCell::after {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  content: '';
+  pointer-events: none;
+}
+
+/* --- the table of contents ---------------------------------------------- */
+
+/* A printed table of contents, not a card: no fill, no radius, set in the same
+   serif as the page and indented with the text. The list is derived, so the
+   entries sit one step quieter than the words the author wrote — through ink
+   and size, not through a grey box behind them. */
+.we-prose .toc-atom {
+  margin: 1.4em 0 1.55em;
+  padding: 0;
+  color: var(--ink-2);
+  font-family: var(--stack-serif);
+  font-size: 11pt;
+  line-height: 1.6;
+  text-indent: 0;
+}
+
+/* A selected block is still a selection: the wash is the only thing that marks
+   it, as on every other atom. */
+.we-prose .toc-atom.ProseMirror-selectednode {
+  border-radius: var(--r-sm);
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.we-prose .toc-label {
+  margin-bottom: 0.45em;
+  font-family: var(--stack-sans);
+  font-size: 10.5pt;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+}
+
+.we-prose .toc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.we-prose .toc-entry {
+  padding-left: calc((var(--toc-level, 1) - 1) * 1.4em);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background var(--motion-instant) linear, color var(--motion-instant) linear;
+}
+
+/* The row is a way to its section, so it answers the pointer with the app's own
+   hover fill and takes the page's ink — not with an underline under a printed
+   list. The fill starts where the row does, which is the text column: the
+   indent is the row's own padding, not a margin on the words. */
+.we-prose .toc-entry:hover {
+  border-radius: var(--r-xs);
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.we-prose .toc-empty {
+  color: var(--ink-3);
+}
+
+/* The "图 1" / "表 2" an editor adds to a caption is derived, and quieter than
+   the words the author wrote. */
+.we-prose .caption-prefix {
+  color: var(--ink-3);
+}
+
+/* --- formulas ------------------------------------------------------------ */
+
+.we-prose .math-display-row {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  margin: 0.9em 0;
+}
+
+/* The number is an attribute, so it is drawn by the block itself and cannot end
+   up outside the page. `equationNumber` already includes the parentheses. */
+.we-prose .math-display-row[data-equation]::after {
+  content: attr(data-equation);
+  position: absolute;
+  right: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.we-prose .math-atom {
+  padding: 1px 2px;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+}
+
+.we-prose .math-atom:hover {
+  background: var(--accent-wash);
+}
+
+.we-prose .math-atom.is-selected {
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.we-prose .math-render.is-broken {
+  color: var(--danger);
+}
+
+/* --- inline objects ------------------------------------------------------ */
+
+/* Citation and cross reference nodes are atoms with no text of their own; the
+   marker is drawn from a data attribute so it can never be edited or copied as
+   literal text. */
+.we-prose .citation-run,
+.we-prose .cross-ref-run {
+  position: relative;
+  display: inline;
+}
+
+.we-prose .citation-run::after {
+  content: attr(data-marker);
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: super;
+  color: var(--ink-2);
+}
+
+.we-prose .citation-run:hover::after,
+.we-prose .cross-ref-run:hover::after {
+  color: var(--accent-ink);
+}
+
+.we-prose .cross-ref-run::after {
+  content: attr(data-text);
+}
+
+.we-prose .cross-ref-run.is-broken::after {
+  content: '??';
+  color: var(--danger);
+}
+
+/* --- footnotes ----------------------------------------------------------- */
+
+/* The note is written in place: its number sits where the reference is, and the
+   note's own text follows in a quieter voice, so the author never leaves the
+   sentence to go and write it somewhere else. */
+.we-prose .footnote-node {
+  display: inline;
+}
+
+/* The body is quieter than the sentence around it, and has no box of its own:
+   a note read inline is still the author's prose, and a border down the middle
+   of a sentence reads as a stray character. The faint wash appears only while
+   the caret is in the note, which is when it needs to be seen as one object. */
+.we-prose .footnote-node > .footnote-body {
+  margin: 0 0.1em;
+  padding: 0 0.15em;
+  border-radius: var(--r-xs);
+  color: var(--ink-2);
+  font-size: 0.82em;
+  line-height: 1.45;
+}
+
+/* The caret is in the editor root, an ancestor of the note, so `:focus-within`
+   here never matched; the note holding the caret is named by a decoration
+   instead (`decorations.ts`, `is-caret`). */
+.we-prose .footnote-node.is-caret > .footnote-body,
+.we-prose .footnote-node:hover > .footnote-body {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.we-prose .footnote-node[data-number]::before {
+  content: attr(data-number);
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: super;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.we-prose .footnote-body p {
+  display: inline;
+  text-indent: 0;
+}
+
+/* An empty note has no text for the caret to sit in, so Chromium puts the caret
+   at the nearest text it can find — the sentence before the marker — and the
+   first character typed lands there instead of in the note. A one-character
+   box of its own gives the caret somewhere to be.
+
+   The box is 0.3lh tall and shifts itself down by 0.7lh through padding that a
+   negative margin takes back, so it adds 0.3lh to the line instead of a whole
+   line-height: inserting an empty note must not make the paragraph one line
+   taller, and the note's top stays on its line. */
+.we-prose .footnote-body p:has(> br.ProseMirror-trailingBreak:only-child) {
+  display: inline-block;
+  box-sizing: content-box;
+  min-width: 1ch;
+  height: 0.3lh;
+  padding-top: 0.7lh;
+  margin-top: -0.7lh;
+  vertical-align: baseline;
+}
+
+/* The break ProseMirror leaves in an empty block would be a second line box
+   inside the box above; the box itself is what holds the caret now. */
+.we-prose .footnote-body p:has(> br.ProseMirror-trailingBreak:only-child) > br.ProseMirror-trailingBreak {
+  display: none;
+}
+
+.we-prose .footnote-body p + p::before {
+  content: ' ';
+}
+
+/* --- suggestions --------------------------------------------------------- */
+
+/* Inserted text reads as an addition (a tint and a rule under it); deleted text
+   stays readable and struck through, because the point of a suggestion is that
+   nothing has been decided yet. */
+.we-prose .suggestion-insert {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  /* An insertion is underlined in the accent, thicker than a hairline: at 12pt
+     on paper a 1px rule under Han characters reads as an underline the author
+     typed rather than as "this part is new". */
+  box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.we-prose .suggestion-delete {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  /* A 1px strike in --ink-3 disappears on the dark sheet; mixing in the
+     danger tone keeps it legible in both themes. */
+  text-decoration-color: color-mix(in srgb, var(--danger) 65%, var(--ink-3));
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+/* The gap cursor and the drop cursor both have to be visible on paper. */
+.we-prose .ProseMirror-gapcursor::after {
+  border-top-color: var(--accent);
+}
+
+/* --- the bibliography ---------------------------------------------------- */
+
+.we-bib {
+  display: none;
+  margin-top: 1.6em;
+}
+
+.we-bib.is-visible {
+  display: block;
+}
+
+.we-bib-heading {
+  margin: 0 0 0.6em;
+  font-family: var(--stack-sans);
+  font-size: 16pt;
+  font-weight: 700;
+}
+
+.we-bib-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.we-bib-item {
+  display: flex;
+  gap: 0.6em;
+  margin: 0.35em 0;
+  font-family: var(--stack-serif);
+  font-size: 10.5pt;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.we-bib-label {
+  flex: none;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.we-bib-text {
+  min-width: 0;
+}
+
+/* --- the review surface -------------------------------------------------- */
+
+/* The review list, inside the menu the bar drops from its 审阅 button. The menu
+   owns the surface; this owns the rows. */
+.we-review {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.we-review-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px 8px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.we-review-count {
+  flex: 1;
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+}
+
+.we-review-action {
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  transition: background var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out);
+}
+
+.we-review-action:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.we-review-action.is-accept:hover {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.we-review-action.is-reject:hover {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+.we-review-list {
+  min-height: 0;
+  padding: 4px;
+}
+
+.we-review-card {
+  padding: 7px 8px;
+  border-radius: var(--r-sm);
+}
+
+.we-review-card + .we-review-card {
+  margin-top: 2px;
+}
+
+.we-review-card:hover {
+  background: var(--fill-hover);
+}
+
+.we-review-text {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  line-height: 1.55;
+  text-align: left;
+  cursor: pointer;
+}
+
+.we-review-removed {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.we-review-added {
+  color: var(--accent-ink);
+}
+
+/* The two decisions sit on one line, the same height as the menu's own rows. */
+.we-review-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+/* --- the formula panel --------------------------------------------------- */
+
+/* Placed by `floating.ts` (top/left set inline, above or below the formula it
+   edits), so this rule only gives it its size and its surface. */
+.we-math {
+  position: fixed;
+  z-index: 40;
+  width: min(400px, calc(100vw - 32px));
+  padding: 10px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-md);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+  font-family: var(--ui);
+}
+
+.we-math-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 2px 6px;
+}
+
+.we-math-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.we-math-mode {
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+}
+
+.we-math-preview {
+  display: grid;
+  place-items: center;
+  min-height: 46px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  overflow-x: auto;
+}
+
+.we-math-preview .we-math-katex {
+  color: var(--ink);
+}
+
+.we-math-field {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  background: transparent;
+  border: 1px solid var(--rule);
+  font-size: 15px;
+}
+
+.we-math-field:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.we-math-foot {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.we-math-latex {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+}
+
+.we-math-latex:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.we-math-done,
+.we-math-remove {
+  display: grid;
+  place-items: center;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--paper-raise);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.we-math-remove {
+  padding: 0 8px;
+  background: transparent;
+  color: var(--ink-3);
+}
+
+.we-math-remove:hover {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+/* --- motion and contrast ------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  .we-scroll {
+    scroll-behavior: auto;
+  }
+
+  .we-bar-button {
+    transition: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .we-prose .caption-prefix {
+    color: var(--ink-2);
+  }
+
+  .we-prose td,
+  .we-prose th {
+    border-bottom-color: var(--rule-2);
+  }
+}

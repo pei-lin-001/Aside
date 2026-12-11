@@ -774,8 +774,13 @@ const SentQuotes = memo(function SentQuotes({
   return (
     <div className="msg-quotes">
       {quotes.map((quote, index) => {
+        // A file opens inside the conversation's project; a manuscript is
+        // opened by its own folder, so it needs no project check — and the
+        // click is the reader's way back from a quoted passage to the page.
         const openable =
-          quote.doc.kind === 'file' && canOpenProjectFile(session, quote.doc.projectId)
+          quote.doc.kind === 'manuscript'
+            ? true
+            : quote.doc.kind === 'file' && canOpenProjectFile(session, quote.doc.projectId)
         return (
           <QuoteCard
             key={index}

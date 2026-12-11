@@ -313,7 +313,13 @@ export async function streamChat(
    * Called once per pause before a retry, so the renderer can say
    * 「重试 1/2」 where it would otherwise still say 思考中.
    */
-  onRetry?: (retry: { attempt: number; max: number; delayMs: number }) => void
+  onRetry?: (retry: { attempt: number; max: number; delayMs: number }) => void,
+  /**
+   * Whether a failed request may be sent again. A turn that the renderer can
+   * retry from its own button (改写) turns this off: an automatic retry would
+   * spend the reader's plan changes and hide the failure they asked to see.
+   */
+  retry = true
 ): Promise<StreamResult> {
   const provider = normalizeProvider(req.provider)
   const { model, temperature, messages, think } = req
@@ -577,7 +583,7 @@ export async function streamChat(
     try {
       return await run()
     } catch (error) {
-      if (signal.aborted) throw error
+      if (signal.aborted || !retry) throw error
       const failure = error as Error & {
         status?: number
         retryAfter?: string | null

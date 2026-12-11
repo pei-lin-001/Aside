@@ -2,6 +2,8 @@ import { useEffect, useMemo } from 'react'
 import { ConfirmHost } from './Confirm'
 import { ConversationView } from './ConversationView'
 import { FileView } from './FileView'
+import { ManuscriptView } from './ManuscriptView'
+import { ManuscriptsView } from './ManuscriptsView'
 import { FindBar } from './FindBar'
 import { Margin } from './Margin'
 import { Notebook } from './Notebook'
@@ -58,6 +60,17 @@ export function App() {
     void boot()
   }, [boot])
 
+  // Quitting or closing the window waits for the manuscript being written: the
+  // editor debounces its saves, and the last sentence may still be in that
+  // window. The main process closes only after this answers.
+  useEffect(
+    () =>
+      window.api.onLeaving(async () => {
+        await useChat.getState().flushManuscript()
+      }),
+    []
+  )
+
   // The menu's accelerators arrive through the preload; the keydown fallback
   // covers a non-mac menu and a press the menu never sees.
   useEffect(() => installShortcuts(), [])
@@ -101,8 +114,12 @@ export function App() {
     <div className={`shell ${rail ? '' : 'rail-folded'}`}>
       <Rail onFold={toggleRail} folded={!rail} />
       <ProjectPathsContext.Provider value={paths}>
-        <main className="page">
-          {view.kind === 'file' ? (
+        <main className="page" data-landmark="middle">
+          {view.kind === 'manuscripts' ? (
+            <ManuscriptsView rail={rail} onToggleRail={toggleRail} />
+          ) : view.kind === 'manuscript' ? (
+            <ManuscriptView manuscript={view.doc} rail={rail} onToggleRail={toggleRail} />
+          ) : view.kind === 'file' ? (
             <FileView doc={view.doc} rail={rail} onToggleRail={toggleRail} />
           ) : (
             <ConversationView
@@ -112,7 +129,10 @@ export function App() {
             />
           )}
           <Notebook />
-          <FindBar />
+          {/* On a manuscript the editor owns ⌘F: its find bar searches the page
+              and draws the matches in the sheet. The page's own bar would take
+              the key, the focus and the text, and count nothing. */}
+          {view.kind !== 'manuscript' && view.kind !== 'manuscripts' && <FindBar />}
         </main>
         <Margin />
         <RailBrowser />

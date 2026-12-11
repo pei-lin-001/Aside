@@ -1,0 +1,205 @@
+/* The nav group's own styles.
+ *
+ * The bar itself is `editor.css`'s (`../editor.css`); this file only adds what
+ * the paragraph-format controls need and what the group's menus draw. Selectors
+ * here are never more specific than they have to be, and they do not restate a
+ * rule `editor.css` already makes — the bar's geometry, its band, its separators
+ * and the menu box are all the editor's, so a change there still reaches these
+ * controls.
+ */
+
+/* The zoomed sheet's box (`zoom.ts`): the sheet is painted at the reader's
+   scale by `transform`, and this box is the size it is painted at, so the
+   scroller can reach the bottom of a zoomed-in page. Its width is the paper
+   plus the desk beside it, which at a pane narrower than A4 is narrower than
+   the pane: the auto margins are what centres it, and `zoom.ts`'s `anchorScroll`
+   keeps the reader's own point under their eye. */
+.we-zoom {
+  margin-inline: auto;
+}
+
+/* --- the paper's column ---------------------------------------------------
+   The head, the toolbar, the selection band and the paper are one column: the
+   same left edge, the same right edge, at every pane width and every zoom.
+   Only the paper is a fixed A4 and only the two toolbars are `editor.css`'s, so
+   the numbers travel as custom properties the zoom writes (`nav/zoom.ts`):
+   `--we-paper` is the paper's painted width and `--we-pad` its painted inner
+   margin. Without a sheet (a head shown before the editor exists) neither is
+   set, and the rule here falls back to the width `editor.css` already gives the
+   bar — the pane less its padding, capped at A4. */
+
+/* The toolbar is the paper's band: the paper's painted width, so its two edges
+   are the paper's at every zoom.
+ *
+ * Its padding is left to `editor.css`: that rule is a `clamp` between the
+ * printed margin and a 24px floor, and the floor is what keeps the row's
+ * controls having room — the controls are the interface's own size and are not
+ * scaled with the paper, so at a fitted 70% the printed margin (66px of a 552px
+ * bar) would spend a quarter of the row on a margin and fold groups that fit. */
+.we-bar {
+  /* At a zoom past the pane the sheet scrolls sideways under the bar, and the bar
+     stays over the pane where the reader is reading. Keeping it there is the
+     zoom engine's job, not a horizontal sticky box: all three bands are cut to
+     one box — the paper's rect ∩ the scroller's visible slice — and the engine
+     re-places them on every scroll frame (`nav/zoom.ts` → `bands`). A sticky
+     `left: 0` could only ever hold one of the two edges, and inside a containing
+     block narrower than the paper it could not move the bar back onto the paper's
+     left edge either. `top: 0` (the bar's own vertical stick, `editor.css`) is
+     untouched. */
+  width: var(--we-band-w, var(--we-paper, min(calc(100% - 2 * var(--page-pad)), var(--sheet-w, 21cm))));
+  /* The paper at a chosen scale can be wider than the column; the bar's controls
+     stay on it rather than going off the right edge. In `auto` the paper is
+     inside the column, so this never binds. */
+  max-width: 100%;
+}
+
+/* --- one band, two segments ---------------------------------------------
+   The bar's left segment starts where the head's first control does; its right
+   segment (建议模式 / 审阅) ends where the head's last control does. The two
+   edges are the same number in both bands — `--we-band-pad` — so the page's
+   chrome reads as one frame around the paper instead of two rows that happen to
+   be centred on it. */
+.we-bar {
+  /* The two bands' shared horizontal inset, in screen px: it is interface
+     spacing, not the printed margin, so it does not scale with the paper. The
+     head reads the same variable (`styles.css`). */
+  --we-band-pad: 12px;
+  justify-content: space-between;
+  padding-inline: var(--we-band-pad);
+}
+
+.we-bar-left {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  /* 更多 stands at this segment's end, past the group it folds. */
+  gap: 0;
+}
+
+/* The mode switches, flush with the paper's right edge. Never folded, so they
+   are never behind 更多: a mode the reader can only reach through a menu is a
+   mode they do not know is on. The padding is the gap the two segments keep
+   between them, so the row never runs its two halves together. */
+.we-bar-right {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-left: 8px;
+}
+
+/* The selection band's row is `styles.css`'s and reads the same two numbers
+   there, so this file has nothing to add for it. */
+
+/* The 上标 / 下标 leave the row before their group does (see `fold.ts`): they are
+   the trailing marks of the marks group, so the group stays and its last two
+   buttons go. `display: none` rather than `visibility`: a hidden control still
+   takes a slot, and a slot is the thing this is spending. */
+.we-bar-button.is-folded {
+  display: none;
+}
+
+/* The separator between two groups, one grid step tighter than `editor.css`
+ * draws it.
+ *
+ * The row has to hold seven groups at a 1280 window, where the paper leaves it
+ * 500px: 样式, 加粗 斜体, 对齐, 缩进, 列表 引文, 插入, 建议模式 审阅. At the
+ * editor's 3 + 7 + 1px boundary the seven come to 500 exactly, and a row that
+ * fits by zero pixels is a row that folds on the next keystroke. Two pixels of
+ * margin and five of padding keep the hairline where it was and give the row 24
+ * pixels to breathe — one boundary is 10px instead of 13.
+ *
+ * More specific than `editor.css`'s `.we-bar-group + .we-bar-group` on purpose:
+ * this file does not edit the editor's stylesheet, it only pays less for the
+ * same rule.
+ */
+.we-bar .we-bar-group + .we-bar-group {
+  margin-left: 2px;
+  padding-left: 5px;
+}
+
+/* The groups live inside the left segment now, so the first one starts the
+   segment instead of leading with a separator margin. */
+.we-bar-left > .we-bar-group:first-child,
+.we-bar-left > .we-table-bar:first-child {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+/* 更多 sits at the left segment's end, after whatever it holds. */
+.we-bar-left > .we-bar-more {
+  margin-left: 2px;
+  padding-left: 5px;
+  border-left: 1px solid var(--hair);
+}
+.we-bar-left > .we-bar-more[hidden] {
+  display: none;
+}
+
+/* The 插入 menu and the 对齐 menu are the app's menu box; their rows are one
+   step narrower than the style menu's because they carry a glyph and a shortcut,
+   not a mark column. */
+.we-menu-align,
+.we-menu-insert {
+  min-width: 168px;
+}
+
+/* The tick column of the four alignments and the 首行缩进 switch.
+ *
+ * The style menu reserves this column for every row (`editor.css`), so a tick
+ * appearing does not move the labels. The align menu has the same problem in the
+ * other direction: the ticked row carries a mark of its own and the others do
+ * not, so without a reservation the chosen alignment — and only it — would shift
+ * its glyph and label 20px right. Written as `:not(.is-checked)` so this rule
+ * never meets the tick itself, whatever order the two stylesheets end up in.
+ */
+.we-menu-align .we-menu-item:not(.is-checked)::before,
+.we-menu-more .we-menu-item[data-align]:not(.is-checked)::before,
+.we-menu-more .we-menu-item[data-indent-first]:not(.is-checked)::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+}
+
+/* The glyph of a row that stands for an action — the same tone the 更多 menu
+   gives its rows (`editor.css`), so one menu does not look different from
+   another. */
+.we-menu-align .we-menu-item .we-icon,
+.we-menu-insert .we-menu-item .we-icon {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+}
+
+/* The right-click menu (`contextMenu.ts`): the same box as the bar's menus
+   (`editor.css`'s `.we-menu`) with room for a label and its shortcut on one
+   line. It is placed at the pointer rather than under a button, so its width is
+   its content's and never the bar's.
+
+   The menu takes the keyboard, so the row a reader is about to run is drawn the
+   way hover draws the row under the pointer: one highlight, two ways to reach
+   it. The panel's own focus ring is suppressed — it is not a control, and a ring
+   around the box would read as one. */
+.we-menu-context {
+  min-width: 176px;
+}
+
+.we-menu-context:focus,
+.we-menu-context:focus-visible {
+  outline: none;
+}
+
+.we-menu-context .we-menu-item.is-active {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+/* A command that does not apply is drawn quieter, not hidden: the reader learns
+   that 剪切 exists and why it is not available here. */
+.we-menu-context .we-menu-item:disabled {
+  background: transparent;
+  color: var(--ink-3);
+  cursor: default;
+}

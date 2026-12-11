@@ -3,6 +3,8 @@ import { bootSlice } from './boot'
 import { browseSlice, initialRailOpen } from './browse'
 import { clampRailWidth, readRailWidth } from '../railWidth'
 import { fileSlice } from './file'
+import { manuscriptSlice } from './manuscripts'
+import { ALL_MANUSCRIPTS } from '../../../shared/writing/manuscripts'
 import { modelsSlice } from './models'
 import { bindNoticeSink, noticeSlice } from './notice'
 import { projectsSlice } from './projects'
@@ -19,6 +21,7 @@ const initialState = {
   sessions: [],
   projects: [],
   session: null,
+  ownerReturn: null,
   focusThreadId: null,
   view: { kind: 'conversation' } as const,
   openDoc: null,
@@ -47,7 +50,13 @@ const initialState = {
   catalogError: {},
   accounts: {},
   cacheVersion: 0,
-  bootError: null
+  bootError: null,
+  manuscripts: [],
+  manuscriptsReady: false,
+  manuscriptFilter: ALL_MANUSCRIPTS,
+  manuscriptDoc: null,
+  manuscriptSave: { state: 'idle' } as const,
+  manuscriptImport: null
 }
 
 export const useChat = create<Store>()((set, get, api) => ({
@@ -61,7 +70,8 @@ export const useChat = create<Store>()((set, get, api) => ({
   ...threadsSlice(set, get, api),
   ...settingsSlice(set, get, api),
   ...modelsSlice(set, get, api),
-  ...projectsSlice(set, get, api)
+  ...projectsSlice(set, get, api),
+  ...manuscriptSlice(set, get, api)
 }))
 
 // `reportError` lives in notice.ts and slices import it, so it cannot import

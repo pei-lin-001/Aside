@@ -267,6 +267,18 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
         get().notify('文件不在了')
         return
       }
+      if (probe.kind === 'dir' || relative.endsWith('document.json')) {
+        // 文稿: a folder holding a `document.json`, or that file, is a
+        // manuscript, not a directory to browse. Asking first keeps every other
+        // folder on the browse path.
+        const manuscript = await window.api.writing
+          .probe({ projectId, path: relative })
+          .catch(() => ({ kind: 'none' as const }))
+        if (manuscript.kind === 'manuscript') {
+          await get().openManuscript({ projectId, folder: manuscript.folder })
+          return
+        }
+      }
       if (probe.kind === 'dir') {
         // A folder path is a browse step: the popover opens on that folder.
         get().openBrowser(projectId, relative)
@@ -416,7 +428,7 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // The composer has to be on screen to take the keyboard. While a file is
       // open the main conversation is the right column's conversation layer, so
       // show that layer; a focused aside stays in the tree, only the view moves.
-      if (view.kind === 'file' && (!get().convoOpen || focusThreadId))
+      if ((view.kind === 'file' || view.kind === 'manuscript') && (!get().convoOpen || focusThreadId))
         set({ convoOpen: true, focusThreadId: null })
       requestQuoteFocus(key)
     },
@@ -425,6 +437,16 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       const key = docKey(doc)
       const { view } = get()
       set({ docJump: { key, locator } })
+      // A manuscript is opened, not read: `openManuscript` follows its project
+      // and mounts the editor, and the view resolves the anchor on the page it
+      // builds. Jumping to the manuscript already open keeps the editor, its
+      // selection and its undo history.
+      if (doc.kind === 'manuscript') {
+        const open = view.kind === 'manuscript' ? view.doc : null
+        if (!open || open.projectId !== doc.projectId || open.folder !== doc.folder)
+          void get().openManuscript({ projectId: doc.projectId, folder: doc.folder })
+        return
+      }
       // Already on the file (or opening it again is a no-op): the view reads
       // the jump itself. Otherwise the file is read before the jump can land.
       if (view.kind !== 'file' || docKey(view.doc) !== key) void get().openFile(doc)

@@ -18,6 +18,7 @@ import type {
   Settings
 } from '../../../shared/types'
 import { requestPlan } from '../documentContext'
+import { manuscriptForSend } from '../writing/manuscriptAsk'
 import { permissionFor, permissionSource } from '../permission'
 import { resolvePreset, resolveThinking, sendBlocker } from '../presets'
 import * as tree from '../session'
@@ -377,11 +378,21 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
 
     const userId = uid()
     const nodeId = uid()
+    // The manuscript on screen is part of the question, not of the prompt: the
+    // draft travels with the message that needs it, and `manuscriptForSend`
+    // decides whether this question is the one that has to carry it.
+    const manuscript = manuscriptForSend({
+      openDoc: live.openDoc,
+      session: base,
+      threadId,
+      ...(quotes?.length ? { quotes } : {})
+    })
     let next = tree.appendNode(base, threadId, {
       id: userId,
       role: 'user',
       content: text.trim(),
       ...(quotes?.length ? { quotes } : {}),
+      ...(manuscript ? { manuscript } : {}),
       ...(attachments?.length ? { attachments } : {}),
       createdAt: Date.now()
     })

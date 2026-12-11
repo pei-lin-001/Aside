@@ -54,13 +54,14 @@ test('额度、限流、5xx、413、400 各有各的话', () => {
     '中转 503: {"error":{"message":"Service temporarily unavailable","type":"api_error"}}',
     { provider: zh }
   )
-  assert.equal(outage.text, '中转 暂时不可用，稍后再试')
+  // The status is part of the line: an outage and a dropped stream read alike without it.
+  assert.equal(outage.text, '中转 503 暂时不可用，稍后再试')
   assert.equal(outage.detail, 'Service temporarily unavailable')
   assert.equal(
     describeError('Anthropic 529: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', {
       provider: { id: 'p', name: 'Anthropic' }
     }).text,
-    'Anthropic 暂时不可用，稍后再试'
+    'Anthropic 529 暂时不可用，稍后再试'
   )
   assert.equal(describeError('中转 413: too large', { provider: zh }).text, '请求太大，去掉一些附件')
   assert.equal(
@@ -75,7 +76,7 @@ test('探测包在外面的 503 也认得出：状态优先于整段中文', () 
     '无法确定 中转 的思考档位（503）：{"error":{"message":"Service temporarily unavailable","type":"api_error"}}',
     { provider: zh }
   )
-  assert.equal(probe.text, '中转 暂时不可用，稍后再试')
+  assert.equal(probe.text, '中转 503 暂时不可用，稍后再试')
   assert.equal(probe.detail, 'Service temporarily unavailable')
   assert.equal(probe.action, undefined)
 })
@@ -208,7 +209,7 @@ test('供应商信封：OpenAI / Anthropic / Gemini / Ollama', () => {
     describeError(
       'https://relay 500: {"error":{"message":"upstream exploded","type":"api_error","code":500}}'
     ).text,
-    'https://relay 暂时不可用，稍后再试'
+    'https://relay 500 暂时不可用，稍后再试'
   )
   // Anthropic: type/error nested, message inside.
   assert.equal(
@@ -298,7 +299,7 @@ test('同一种失败，五种协议信封、三个供应商名，说法只随�
       code: 'server_error',
       gemini: 'UNAVAILABLE',
       message: 'Service temporarily unavailable',
-      text: (name) => `${name} 暂时不可用，稍后再试`
+      text: (name) => `${name} 503 暂时不可用，稍后再试`
     },
     context: {
       status: 400,

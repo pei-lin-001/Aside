@@ -13,6 +13,7 @@ import {
 } from './fixtures.mjs'
 import { startFakeModel } from './fakeModel.mjs'
 import { startFakeMineru } from './fakeMineru.mjs'
+import { startFakeDoi } from './fakeDoi.mjs'
 
 /**
  * Launching the app the harness drives.
@@ -119,6 +120,10 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
   // must never reach the real service, and the address is only honoured under
   // ASIDE_E2E anyway.
   const mineruServer = mineru ? await startFakeMineru() : null
+  // DOI and Crossref are stood in by one local server: a reference lookup in a
+  // test must never reach doi.org, and the app honours these addresses only
+  // under ASIDE_E2E.
+  const doiServer = await startFakeDoi()
   const root = await tempRoot(label)
   // A scenario that relaunches the app passes the first run's folder: the
   // point of the second launch is what the first one left on disk.
@@ -167,6 +172,8 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
               ASIDE_MINERU_POLL_MS: '40'
             }
           : {}),
+        ASIDE_DOI_BASE: doiServer.baseUrl,
+        ASIDE_CROSSREF_BASE: doiServer.baseUrl,
         ...env
       }
     })
@@ -179,6 +186,7 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
     await child?.close().catch(() => undefined)
     await fake.close().catch(() => undefined)
     await mineruServer?.close().catch(() => undefined)
+    await doiServer.close().catch(() => undefined)
     throw error
   }
 
@@ -187,6 +195,7 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
     page,
     fake,
     mineru: mineruServer,
+    doi: doiServer,
     userData,
     folder,
     seed: seeded,
@@ -211,6 +220,7 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
       await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000))])
       await fake.close().catch(() => undefined)
       await mineruServer?.close().catch(() => undefined)
+      await doiServer.close().catch(() => undefined)
     },
     /**
      * Closes the app first, then the server: a request in flight while the
@@ -220,6 +230,7 @@ export async function launchApp({ seed, env = {}, label = 'app', mineru = true, 
       await child.close().catch(() => undefined)
       await fake.close().catch(() => undefined)
       await mineruServer?.close().catch(() => undefined)
+      await doiServer.close().catch(() => undefined)
     },
     /** A screenshot into /tmp/aside-e2e/shots, for a failure's evidence. */
     async screenshot(name) {
@@ -398,4 +409,146 @@ export async function copyWith(app, page, action, timeout = 5000) {
 /** Whether the given CSS highlight (the jump wash) is currently registered. */
 export async function hasJumpWash(page) {
   return page.evaluate(() => Boolean(window.CSS?.highlights?.get('jump-wash')))
+}
+
+// --- writing scenarios' small helpers --------------------------------------
+//
+// The writing scenarios came from a branch whose harness planned every press on
+// a debug bridge. These are the same few steps in this harness's own terms:
+// Playwright finds the landmark, sends the real pointer input, and the wait is
+// on the page (fonts, two frames, a short quiet) rather than on a bridge.
+
+/** Waits until `check` answers truthy; rejects with `what` after the timeout. */
+export async function waitUntil(
+  check,
+  { timeoutMs = 5000, intervalMs = 50, what = 'condition' } = {}
+) {
+  const started = Date.now()
+  let last
+  for (;;) {
+    try {
+      last = await check()
+      if (last) return last
+    } catch (error) {
+      last = error
+    }
+    if (Date.now() - started > timeoutMs) {
+      throw new Error(`等待「${what}」超时（${timeoutMs}ms），最后一次是：${String(last)}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs))
+  }
+}
+
+/**
+ * Waits for the page to be still: fonts settled (briefly, so a slow webfont
+ * cannot hold a scenario), two frames painted, and one short quiet beat. The
+ * writing scenarios came from a branch whose bridge reported quiet signals;
+ * this is the same intent in the harness this repository has.
+ */
+export async function settle(page, { timeoutMs = 3000 } = {}) {
+  await page.evaluate(
+    () =>
+      Promise.race([
+        document.fonts?.ready ?? Promise.resolve(),
+        new Promise((resolve) => setTimeout(resolve, 1000))
+      ])
+  )
+  // A spinner is work the page says is still arriving. A stuck one (a failed
+  // row keeps none, but a stray one must not hang a scenario) is capped.
+  await page
+    .waitForFunction(() => !document.querySelector('.spinner'), undefined, { timeout: 3000 })
+    .catch(() => undefined)
+  // A column folding, a page taking its place: the writing page is laid out by
+  // transitions, and a rect read mid-flight is a layout the reader never sees.
+  // Only finite animations count; a caret or spinner loop never ends.
+  await page
+    .waitForFunction(
+      () =>
+        document.getAnimations().every((animation) => {
+          if (animation.playState !== 'running') return true
+          const end = animation.effect?.getComputedTiming?.().endTime
+          return !Number.isFinite(end)
+        }),
+      undefined,
+      { timeout: 3000 }
+    )
+    .catch(() => undefined)
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined)))
+      )
+  )
+  await page.waitForTimeout(120)
+  return { ok: true, waitedMs: 0, pending: [] }
+}
+
+/** Clicks a rail entry by its accessible name (文稿, 论文库, …). */
+export async function pressRailEntry(page, label) {
+  await page.locator(`.rail-entry[aria-label="${label}"]`).click({ timeout: 10000 })
+}
+
+/**
+ * Goes to a place the writing scenarios name: the list, or one manuscript by
+ * folder. The row is the same door the reader's click takes.
+ */
+export async function goto(page, place) {
+  if (place === 'manuscripts') {
+    await pressRailEntry(page, '文稿')
+    await page.waitForSelector('.library-sheet', { timeout: 10000 })
+    await settle(page)
+    return
+  }
+  if (place && typeof place === 'object' && place.kind === 'manuscript') {
+    if (!(await page.locator('.library-sheet').count())) {
+      await pressRailEntry(page, '文稿')
+      await page.waitForSelector('.library-sheet', { timeout: 10000 })
+    }
+    const row = page.locator(
+      `.manuscript-row[data-manuscript-folder="${place.folder}"] .library-main`
+    )
+    await row.click({ timeout: 10000 })
+    await page.waitForSelector('.we-page', { timeout: 15000 })
+    await settle(page)
+    return
+  }
+  throw new Error(`不认识的地方 ${JSON.stringify(place)}`)
+}
+
+/** One writing action: click / hover a landmark, optionally a labelled control. */
+export async function act(page, spec) {
+  if (typeof spec === 'string') {
+    const colon = spec.indexOf(':')
+    const kind = spec.slice(0, colon)
+    const rest = spec.slice(colon + 1).trim()
+    if (kind === 'key') return act(page, { kind: 'key', keys: rest })
+    if (kind === 'type') {
+      await page.keyboard.type(rest)
+      await settle(page)
+      return { ok: true }
+    }
+    const marker = ' control='
+    const at = rest.indexOf(marker)
+    const target = at < 0 ? rest : rest.slice(0, at).trim()
+    const control = at < 0 ? undefined : rest.slice(at + marker.length).trim()
+    return act(page, { kind, landmark: target, ...(control ? { control } : {}) })
+  }
+  if (spec.kind === 'key') {
+    await page.keyboard.press(spec.keys)
+    await settle(page)
+    return { ok: true }
+  }
+  // The rail's entry is inside the column; the writing scenarios name the
+  // column itself, so one alias keeps their actions readable.
+  const selector = spec.landmark === 'rail' ? '.rail' : `[data-landmark="${spec.landmark}"]`
+  const root = page.locator(selector).nth(spec.index ?? 0)
+  const target = spec.control
+    ? root.locator(
+        `[aria-label="${spec.control.replace(/"/g, '\\"')}"], [data-name="${spec.control.replace(/"/g, '\\"')}"]`
+      ).first()
+    : root
+  if (spec.kind === 'hover') await target.hover({ timeout: 10000 })
+  else await target.click({ timeout: 10000 })
+  await settle(page)
+  return { ok: true }
 }

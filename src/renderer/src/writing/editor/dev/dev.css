@@ -1,0 +1,28 @@
+/* The development page's own frame: the app's tokens, a middle column the width
+   of the draft view, and nothing else. The editor brings its own sheet. */
+
+/* The real token sheet: the dev page must show the same palette the app does,
+   in both themes, or a colour that only works here ships. */
+@import '../../../styles.css';
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  overflow: hidden;
+}
+
+#app {
+  /* The draft view's middle column in the app is about this wide; the editor has
+     to look right at that width, not on a wide empty page. */
+  width: min(760px, 100vw);
+  height: 100%;
+  margin: 0 auto;
+  border-left: 1px solid var(--hair);
+  border-right: 1px solid var(--hair);
+}

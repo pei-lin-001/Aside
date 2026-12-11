@@ -41,7 +41,7 @@
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 自绘图标 | 在用 | `src/renderer/src/icons/icons.ts`（48 个）和 `Icon.tsx`：24 格，描边 1.6，圆头。三档尺寸 `--icon-sm/md/lg` = 16/18/22px。对话行菜单新增 `more`（三点）与 `pin`（图钉）；左栏顶栏的搜索钮复用已有的 `search`（放大镜），没有新增图标；回答动作行的 `编辑` 与版本翻页复用已有的 `edit` / `chevron-left` / `chevron-right` |
+| 自绘图标 | 在用 | `src/renderer/src/icons/icons.ts`（71 个）和 `Icon.tsx`：24 格，描边 1.6，圆头。三档尺寸 `--icon-sm/md/lg` = 16/18/22px。文稿的 23 个字形在文件末尾（格式、块、表格结构、脚注、引文、目录、审阅）；其余界面沿用已有名字，不重复画。 |
 | Lucide | 候选 | ISC。样张页 `experiments/style-tiles/icons/lucide/` |
 | Phosphor thin / light / regular | 候选 | MIT。`icons/phosphor-*/` |
 | Tabler outline | 候选 | MIT。`icons/tabler/` |
