@@ -131,8 +131,27 @@ async function loadScreen(win, id, theme, page) {
   return { glassFallback: false }
 }
 
+// The kit's glass settles once after load (a short burst of draws, then it stops). Wait until
+// the draw counter has been quiet for 400 ms (at most 5 s), then measure the 2 s idle window.
+async function waitForQuiet(win, quietMs = 400, maxMs = 5000) {
+  const start = Date.now()
+  let last = await evaluate(win, 'window.__perf.drawCalls')
+  let quietSince = Date.now()
+  while (Date.now() - start < maxMs) {
+    await sleep(100)
+    const now = await evaluate(win, 'window.__perf.drawCalls')
+    if (now !== last) {
+      last = now
+      quietSince = Date.now()
+    } else if (Date.now() - quietSince >= quietMs) {
+      return
+    }
+  }
+}
+
 async function measure(win) {
-  await sleep(1000)
+  await sleep(300)
+  await waitForQuiet(win)
   await evaluate(win, 'window.__perf.drawCalls = 0')
   await sleep(2000)
   return evaluate(

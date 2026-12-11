@@ -119,6 +119,12 @@
   white-space: nowrap;
 }
 
+/* Clear glass picks up black on a dark page and reads as a near-black capsule. Give the
+   title-row actions the same translucent grey body as the segmented control. */
+[data-theme='dark'] .title-actions {
+  --glass-tint: #5a5a64;
+}
+
 .title-meta {
   font-size: var(--text-12);
   color: var(--label-tertiary);

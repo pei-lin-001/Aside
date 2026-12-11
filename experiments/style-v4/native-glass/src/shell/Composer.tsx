@@ -115,7 +115,7 @@ export function Composer({
               {presetSlot ?? <ComposerTextButton onClick={onPresetClick}>{preset}</ComposerTextButton>}
               <ComposerTextButton>{thinking}</ComposerTextButton>
               <button type="button" className="composer-icon-button" aria-label="添加附件">
-                <HugeiconsIcon icon={Attachment01Icon} />
+                <HugeiconsIcon icon={Attachment01Icon} size={16} />
               </button>
             </div>
             <span className="flex-1" />

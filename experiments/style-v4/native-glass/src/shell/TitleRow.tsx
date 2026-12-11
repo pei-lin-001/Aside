@@ -50,7 +50,7 @@ export function TitleRow({
       <div className="flex-1" />
       {controls !== 'none' && (
         <>
-          <GlassButtonGroup aria-label="对话操作" material="clear">
+          <GlassButtonGroup aria-label="对话操作" material="clear" className="title-actions">
             <GlassButtonGroupItem aria-label="新建对话" onClick={onNewConversation}>
               <HugeiconsIcon icon={Add01Icon} />
             </GlassButtonGroupItem>
