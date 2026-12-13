@@ -102,32 +102,38 @@ export function InstructionPage() {
         const newer = hasNewerBuiltin(key, prompt, basis)
         return (
           <section className="sheet-section prompt-slot" key={key}>
-            <div className="slot-head">
-              <h3>{label}</h3>
-              <span className={`slot-tag${modified ? ' is-modified' : ''}`}>
-                {newer ? '有新的内置版本' : modified ? '已修改' : '内置'}
-              </span>
-              <span className="slot-count">约 {fmtExact(estimateTokens(text))} token</span>
-              <button
-                type="button"
-                className="btn btn-quiet"
-                disabled={stored === undefined}
-                onClick={() => clear(key)}
-              >
-                <Icon name="restore" size="sm" />
-                {newer ? '改用内置' : '恢复内置'}
-              </button>
+            <div className="set-row prompt-row">
+              <h3 className="set-label">{label}</h3>
+              <div className="set-control">
+                <div className="prompt-field">
+                  <div className="slot-head">
+                    <span className={`slot-tag${modified ? ' is-modified' : ''}`}>
+                      {newer ? '有新的内置版本' : modified ? '已修改' : '内置'}
+                    </span>
+                    <span className="slot-count">约 {fmtExact(estimateTokens(text))} token</span>
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      disabled={stored === undefined}
+                      onClick={() => clear(key)}
+                    >
+                      <Icon name="restore" size="sm" />
+                      {newer ? '改用内置' : '恢复内置'}
+                    </button>
+                  </div>
+                  <GrowBox
+                    label={`${label}的提示词`}
+                    value={text}
+                    onChange={(value) => write(key, value)}
+                    // A box emptied on purpose falls back to the built-in text,
+                    // and says so by refilling rather than sitting there blank.
+                    onBlur={(value) => {
+                      if (!value.trim()) clear(key)
+                    }}
+                  />
+                </div>
+              </div>
             </div>
-            <GrowBox
-              label={`${label}的提示词`}
-              value={text}
-              onChange={(value) => write(key, value)}
-              // A box emptied on purpose falls back to the built-in text, and
-              // says so by refilling rather than sitting there blank.
-              onBlur={(value) => {
-                if (!value.trim()) clear(key)
-              }}
-            />
           </section>
         )
       })}
@@ -167,29 +173,35 @@ function ProjectPrompts() {
         const set = Boolean(text.trim())
         return (
           <section className="sheet-section prompt-slot" key={project.id}>
-            <div className="slot-head">
-              <h3>项目 · {project.name}</h3>
-              <span className={`slot-tag${set ? ' is-modified' : ''}`}>
-                {set ? '已设置' : '未设置'}
-              </span>
-              <span className="slot-count">约 {fmtExact(estimateTokens(text))} token</span>
-              <button
-                type="button"
-                className="btn btn-quiet"
-                disabled={!set}
-                onClick={() => void save(project.id, '')}
-              >
-                <Icon name="restore" size="sm" />
-                清除
-              </button>
+            <div className="set-row prompt-row">
+              <h3 className="set-label">项目 · {project.name}</h3>
+              <div className="set-control">
+                <div className="prompt-field">
+                  <div className="slot-head">
+                    <span className={`slot-tag${set ? ' is-modified' : ''}`}>
+                      {set ? '已设置' : '未设置'}
+                    </span>
+                    <span className="slot-count">约 {fmtExact(estimateTokens(text))} token</span>
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      disabled={!set}
+                      onClick={() => void save(project.id, '')}
+                    >
+                      <Icon name="restore" size="sm" />
+                      清除
+                    </button>
+                  </div>
+                  <GrowBox
+                    id={`project-prompt-${project.id}`}
+                    label={`${project.name}的项目指令`}
+                    value={text}
+                    maxLength={PROJECT_INSTRUCTIONS_MAX}
+                    onChange={(value) => void save(project.id, value)}
+                  />
+                </div>
+              </div>
             </div>
-            <GrowBox
-              id={`project-prompt-${project.id}`}
-              label={`${project.name}的项目指令`}
-              value={text}
-              maxLength={PROJECT_INSTRUCTIONS_MAX}
-              onChange={(value) => void save(project.id, value)}
-            />
           </section>
         )
       })}

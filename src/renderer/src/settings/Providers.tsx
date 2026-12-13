@@ -184,7 +184,6 @@ export function ProvidersPage() {
   return (
     <>
       <section className="sheet-section">
-        <h3>供应商</h3>
         {!secretAvailable && (
           <p className="settings-warning">
             系统安全存储不可用，当前不能保存 API key。请启用钥匙串或系统凭据存储。
@@ -219,7 +218,7 @@ export function ProvidersPage() {
                   </>
                 }
               >
-                <div className="form-grid">
+                <div className="set-rows">
                   <Field label="名称">
                     <input
                       className="in"

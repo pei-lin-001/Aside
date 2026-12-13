@@ -92,7 +92,7 @@ export function App() {
     if (reading.font === 'wenkai') loadWenkai()
   }, [reading.fontScale, reading.leading, reading.col, reading.font])
 
-  if (!ready) return <div className="boot">正在打开笔记…</div>
+  if (!ready) return <div className="boot" />
 
   if (bootError) {
     const failure = describeError(bootError, { what: '打开对话文件' })
@@ -108,7 +108,7 @@ export function App() {
     )
   }
 
-  if (!sessionId || !mainThreadId) return <div className="boot">正在打开笔记…</div>
+  if (!sessionId || !mainThreadId) return <div className="boot" />
 
   return (
     <div className={`shell ${rail ? '' : 'rail-folded'}`}>

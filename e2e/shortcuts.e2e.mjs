@@ -190,19 +190,21 @@ test('⌥⌘↓/↑ 走可见顺序，折叠的项目组被跳过，两端不绕
   // The rail publishes the new visible order in its passive effect.
   await page.waitForTimeout(300)
 
-  await page.keyboard.press('Meta+Alt+ArrowDown')
-  await waitActive(page, 'B1')
-  await page.keyboard.press('Meta+Alt+ArrowUp')
-  await waitActive(page, 'L3')
-
-  // Up to the top: the third press has nowhere to go.
+  // Up runs back through the loose list, then into the projects that are still
+  // open (p1's two rows stay out of the order).
   await page.keyboard.press('Meta+Alt+ArrowUp')
   await waitActive(page, 'L2')
   await page.keyboard.press('Meta+Alt+ArrowUp')
   await waitActive(page, 'L1')
   await page.keyboard.press('Meta+Alt+ArrowUp')
+  await waitActive(page, 'FIND')
+  await page.keyboard.press('Meta+Alt+ArrowUp')
+  await waitActive(page, 'B1')
+
+  // The first visible row is the top: one more press has nowhere to go.
+  await page.keyboard.press('Meta+Alt+ArrowUp')
   await page.waitForTimeout(400)
-  assert.equal(await activeId(page), 'L1')
+  assert.equal(await activeId(page), 'B1')
 })
 
 test('⌘W 依次关分支、关文件，窗口留着', { timeout: 60_000 }, async (t) => {

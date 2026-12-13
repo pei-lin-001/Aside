@@ -208,6 +208,8 @@ export function QuickOpen() {
         <div className="quick-list" ref={list}>
           {failed ? (
             <p className="doc-error">项目文件夹不在了</p>
+          ) : rows.length === 0 ? (
+            <p className="doc-empty">{query.trim() ? '无结果' : docIndex ? '无最近文件' : '正在读取'}</p>
           ) : (
             rows.map((path, index) => (
               <button

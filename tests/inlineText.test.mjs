@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   inlinePieces,
   inlinePlain,
+  inlineSource,
   looksLikeMath,
   messagePieces,
   stripInlineMarkdown
@@ -96,4 +97,28 @@ test('价格、未闭合的公式、代码里的 $ 都原样留着', () => {
   assert.equal(message('这个 $5 和 $6 都不贵'), '这个 $5 和 $6 都不贵')
   assert.equal(message('公式 $x^2 没有闭合'), '公式 $x^2 没有闭合')
   assert.equal(message('用 `$HOME` 这个变量'), '用 `$HOME` 这个变量')
+})
+
+test('长公式标题按片段截断，公式整段保留，结尾没有悬空反斜杠', () => {
+  // A title whose 80th character would fall inside `\sqrt{d}`: the old
+  // character cap left the backslash in the rail's last visible slot.
+  const title =
+    '注意力机制：为什么除以 $\\sqrt{d_k}$，以及 $QK^{\\mathsf T}/\\sqrt{d}$ 的方差推导，再补一句很长很长的说明，把缩放、温度、位置编码和长上下文外推都放进来，直到这一行确实需要被截断为止'
+  const source = inlineSource(title)
+  // The source is not cut by character: both formulas survive whole.
+  assert.ok(source.includes('$QK^{\\mathsf T}/\\sqrt{d}$'))
+  const pieces = inlinePieces(source, 80)
+  const text = pieces
+    .filter((piece) => piece.kind === 'text')
+    .map((piece) => piece.text)
+    .join('')
+  assert.ok(text.endsWith('…'), `cut text ends with an ellipsis: ${JSON.stringify(text)}`)
+  assert.ok(!text.trimEnd().endsWith('\\'), `no dangling backslash: ${JSON.stringify(text)}`)
+  for (const piece of pieces) {
+    if (piece.kind !== 'math') continue
+    assert.ok(
+      piece.tex === '\\sqrt{d_k}' || piece.tex === 'QK^{\\mathsf T}/\\sqrt{d}',
+      `a formula is kept whole: ${JSON.stringify(piece.tex)}`
+    )
+  }
 })

@@ -22,6 +22,15 @@ import type { FileSlice, SliceCreator, Store } from './types'
 /** A document made of one file of a project; the only kind that can be read. */
 type FileRef = Extract<DocRef, { kind: 'file' }>
 
+/**
+ * The project browser that was open when a file took the page.
+ *
+ * A file owns the middle column, so the popover steps aside; closing the file
+ * puts the same folder back where it was, which is what lets a reader walk
+ * through several files without reopening the project each time.
+ */
+let browserForFile: { projectId: string; path: string } | null = null
+
 /** Opening a file is where the reader's project history learns about it. */
 function remember(target: DocRef): void {
   if (target.kind !== 'file') return
@@ -168,6 +177,9 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       // must not close the aside they were reading beside it.
       release(doc)
       set({ view: { kind: 'conversation' }, openDoc: null, docJump: null })
+      const browsing = browserForFile
+      browserForFile = null
+      if (browsing) get().openBrowser(browsing.projectId, browsing.path)
     },
 
     goBackFile() {
@@ -292,6 +304,11 @@ export const fileSlice: SliceCreator<FileSlice> = (set, get) => {
       } catch (error) {
         get().notifyError(error, { what: '打开文件' })
         return
+      }
+      const browsing = get().browser
+      if (browsing) {
+        browserForFile = { projectId: browsing.projectId, path: browsing.path }
+        set({ browser: null })
       }
       await get().openFile({ kind: 'file', projectId, path: relative }, file)
     },

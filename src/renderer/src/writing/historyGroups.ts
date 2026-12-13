@@ -14,8 +14,7 @@
  * Pure: no Node, DOM or Electron APIs.
  */
 import type { SnapshotMeta, SnapshotReason } from '../../../main/writing/history/index.ts'
-
-const DAY_MS = 24 * 60 * 60 * 1000
+import { DAY_MS, dayKey, startOfDay } from '../../../shared/day.ts'
 
 /** One snapshot as the panel lists it: metadata plus the change line. */
 export interface HistoryEntry {
@@ -75,18 +74,6 @@ export function groupHistory(
     days.push({ key, label: dayLabel(at, today), entries: [entry] })
   }
   return days
-}
-
-/** Midnight local time of the day `ms` falls in. */
-function startOfDay(ms: number): number {
-  const at = new Date(ms)
-  return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime()
-}
-
-function dayKey(at: Date): string {
-  const month = String(at.getMonth() + 1).padStart(2, '0')
-  const day = String(at.getDate()).padStart(2, '0')
-  return `${at.getFullYear()}-${month}-${day}`
 }
 
 function dayLabel(at: Date, today: number): string {

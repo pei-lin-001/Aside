@@ -74,7 +74,7 @@ export function DataPage() {
       <section className="sheet-section">
         <h3>存储</h3>
         <div className="set-rows">
-          <div className="set-row">
+          <div className="set-row set-row-path">
             <div className="set-label">
               数据文件夹
               <code className="data-path">{info?.dataDir ?? '…'}</code>

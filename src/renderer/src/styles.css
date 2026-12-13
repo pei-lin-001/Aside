@@ -802,9 +802,10 @@
 .rail-label {
   margin: 14px 0 4px;
   padding: 0 8px;
+  /* A group heading, not a row: 12px and medium, the top of §一's label band. */
   font-size: var(--fs-2xs);
-  font-weight: 400;
-  letter-spacing: 0.04em;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--ink-3);
 }
 
@@ -828,6 +829,18 @@
 /* A disclosure chevron follows macOS: it points right while the group is shut
    and down while it is open, one quarter turn. Two rules would be two drawings;
    this is the same glyph turned, so the shape never redraws mid-rotation. */
+/* The group's own disclosure: not a state to read at rest, an action that
+   appears when the row is reached. It keeps its box so the label never moves. */
+.rail-label-chevron {
+  opacity: 0;
+  transition: opacity var(--motion-instant) var(--ease-out),
+    transform var(--motion-quick) var(--ease-spring-quick);
+}
+.rail-label-toggle:hover .rail-label-chevron,
+.rail-label-toggle:focus-visible .rail-label-chevron {
+  opacity: 1;
+}
+
 .rail-chevron {
   transform: rotate(-90deg);
   transition: transform var(--motion-quick) var(--ease-spring-quick);
@@ -999,8 +1012,17 @@
   place-items: center;
   border-radius: var(--r-sm);
   color: var(--ink-3);
-  transition: background var(--motion-instant) var(--ease-out),
+  opacity: 0;
+  transition: opacity var(--motion-instant) var(--ease-out),
+    background var(--motion-instant) var(--ease-out),
     color var(--motion-instant) var(--ease-out);
+}
+/* The add action appears with the group row, and stays for the keyboard that
+   has reached it. Its width is reserved either way, so the label does not move. */
+.rail-section:hover .rail-section-add,
+.rail-section:focus-within .rail-section-add,
+.rail-section-add:focus-visible {
+  opacity: 1;
 }
 .rail-section-add:hover {
   background: var(--fill-hover);
@@ -1033,7 +1055,9 @@
   background: var(--fill-hover);
 }
 .rail-item.is-active {
-  background: var(--margin-raise);
+  /* The row the reader is on is darker than the one they are merely over;
+     the two must stay distinguishable (design.md §一.8). */
+  background: var(--fill-active);
 }
 
 .rail-open {
@@ -1496,6 +1520,11 @@
 .inline-wrap .inline-math {
   white-space: normal;
   overflow: visible;
+  text-overflow: clip;
+}
+/* The measured cut already prints its own ellipsis after a prefix that fits;
+   a second, native ellipsis would sit on top of it. */
+.inline-text.is-cut {
   text-overflow: clip;
 }
 .inline-wrap {
@@ -4792,28 +4821,43 @@ button.crumb:hover {
    is no CSS state to keep in step with it. */
 
 .sheet {
+  --set-control-w: 320px;
   display: flex;
-  flex-direction: column;
   width: min(900px, 100%);
   /* One height for every page. A sheet that grows and shrinks per page reads as
      a flash on every click, and the frame is the one thing that should not move. */
   height: min(86vh, 700px);
   overflow: hidden;
-  border: 1px solid var(--rule-2);
   border-radius: var(--r-lg);
   background: var(--paper);
   box-shadow: var(--shadow-sheet);
 }
 
-/* Title and close stay put; only the settings themselves scroll. */
+/* Navigation is the sheet's own margin, not a box beside it: one full-height
+   column in --margin, clipped by the sheet's corners, with no edge line. The
+   page is the paper it sits on. */
+.sheet-nav {
+  flex: 0 0 164px;
+  padding: 14px 10px;
+  background: var(--margin);
+}
+
+.sheet-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The current page's name is the content title; only it and the close button
+   stay put while the settings scroll. */
 .sheet-head {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 16px 12px 20px;
-  border-bottom: 1px solid var(--rule);
+  padding: 16px 16px 8px 28px;
 }
 
 .sheet-head h2 {
@@ -4822,20 +4866,6 @@ button.crumb:hover {
   font-size: var(--fs-title);
   font-weight: 500;
   letter-spacing: -0.01em;
-}
-
-/* Nav and page side by side; only the page scrolls. */
-.sheet-body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-
-.sheet-nav {
-  flex: 0 0 148px;
-  padding: 12px 10px;
-  border-right: 1px solid var(--rule);
-  background: var(--paper);
 }
 
 .sheet-nav-item {
@@ -4873,11 +4903,9 @@ button.crumb:hover {
   padding: 0 28px 32px;
 }
 
-/* A page swap: the new page fades in, the old one is replaced outright — the
-   frame (head, nav, scroller) is what stays, so the reader reads a change of
-   page rather than a change of window. `key={page}` in Sheet.tsx restarts the
-   animation for every page, and the scroller is new too, so it starts at the
-   top without being told. */
+/* A page swap: the new page fades in over the frame that stays (nav, title,
+   scroller). The scroller is not remounted, so its remembered position is in
+   place before this fade's first frame. */
 .sheet-page-in {
   animation: content-in var(--motion-content) var(--ease-out);
 }
@@ -4916,8 +4944,9 @@ button.crumb:hover {
   background: var(--margin-raise);
 }
 
-/* A labelled row: name on the left, the figure it holds beneath it, control on
-   the right. The second line is data (a count, a size), never a sentence. */
+/* A labelled row: name on the left, the control it holds on the right. Every
+   settings page uses this one shape. The second line under a name is data (a
+   count, a size), never a sentence. */
 .set-rows {
   display: flex;
   flex-direction: column;
@@ -4927,7 +4956,7 @@ button.crumb:hover {
   display: flex;
   align-items: center;
   gap: 16px;
-  min-height: 46px;
+  min-height: 48px;
   padding: 8px 0;
 }
 
@@ -4936,7 +4965,7 @@ button.crumb:hover {
 }
 
 .set-label {
-  flex: 1;
+  flex: 0 0 148px;
   min-width: 0;
   font-size: var(--fs-sm);
   color: var(--ink);
@@ -4947,6 +4976,7 @@ button.crumb:hover {
   margin-top: 2px;
   overflow: hidden;
   font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
   line-height: 1.5;
   color: var(--ink-3);
   text-overflow: ellipsis;
@@ -4954,45 +4984,124 @@ button.crumb:hover {
 }
 
 .set-control {
-  flex: 0 0 auto;
+  flex: 1;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--icon-gap);
+  min-width: 0;
 }
 
-.set-control .select {
-  width: 226px;
+/* Selects and segmented pickers share one column, so a page never has two
+   dropdown widths. A long input may take the rest of the row instead. */
+.set-control .select,
+.set-control > .seg-picks {
+  width: var(--set-control-w);
+}
+
+.set-field {
+  display: flex;
+  flex: 0 0 var(--set-control-w);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  width: var(--set-control-w);
+  min-width: 0;
+}
+
+.set-row.is-wide .set-field {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.set-field > .in,
+.set-field .select,
+.set-field .model-fallback,
+.set-field .key-row,
+.set-field .think-control,
+.set-field > .prompt-box,
+.set-field .prompt-field {
+  width: 100%;
+}
+
+/* A wide row leaves more room for text, not for the pickers: a dropdown keeps
+   the one control width, and right-aligns against the row like the rest. */
+.set-row.is-wide .set-field > .select {
+  width: var(--set-control-w);
+}
+
+.set-row.is-wide .set-field .think-control {
+  justify-content: flex-end;
+}
+
+.set-row.is-wide .set-field .think-control .select {
+  flex: 0 0 var(--set-control-w);
+  width: var(--set-control-w);
+}
+
+/* A committed number is short; the row still ends at the same edge. */
+.set-field > .in.in-num {
+  width: 160px;
+}
+
+.set-field .in-num {
+  text-align: left;
 }
 
 /* A segmented choice is chosen by looking at it, so every label carries its
-   own sample rather than being described in prose. 字体 and 外观 share the row. */
+   own sample rather than being described in prose. The plate under the chosen
+   option is one fixed share of the track and slides by translateX only: never
+   by width or scale, which would stretch the glyphs sitting on it. */
 .seg-picks {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 4px;
+  height: var(--ctl);
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--margin);
+}
+
+.seg-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--seg-count));
+  border-radius: 999px;
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-1);
+  transform: translateX(calc(var(--seg-index) * 100%));
+  transition: transform var(--motion-quick) var(--ease-spring-quick);
 }
 
 .seg-pick {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
+  flex: 1;
   align-items: center;
+  justify-content: center;
   gap: var(--icon-gap);
-  height: var(--ctl-sm);
-  padding: 0 10px;
+  height: 100%;
+  padding: 0 6px;
   border-radius: 999px;
   font-size: var(--fs-sm);
-  color: var(--ink-2);
-  transition: background var(--motion-instant) var(--ease-out),
-    color var(--motion-instant) var(--ease-out);
+  color: var(--ink-3);
+  white-space: nowrap;
+  transition: color var(--motion-instant) var(--ease-out);
 }
 .seg-pick:hover {
-  background: var(--fill-hover);
   color: var(--ink);
 }
 .seg-pick[data-on='true'] {
-  background: var(--fill-active);
   color: var(--ink);
   font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seg-thumb {
+    transition: none;
+  }
 }
 
 .seg-pick[data-font='wenkai'] {
@@ -5179,6 +5288,8 @@ button.crumb:hover {
 .model-error:active:not(:disabled),
 .select-button:active:not(:disabled),
 .select-option:active:not(:disabled),
+.sheet-nav-item:active:not(:disabled),
+.seg-pick:active:not(:disabled),
 .fork-pick:active:not(:disabled),
 .note-pick:active:not(:disabled),
 .note-format-btn:active:not(:disabled),
@@ -6265,6 +6376,15 @@ button.crumb:hover {
   box-shadow: 0 0 0 3px var(--ring);
 }
 
+/* The data folder is a full path, not a label: this row gives it the width
+   instead of the fixed 148px label column. */
+.set-row-path .set-label {
+  flex: 1 1 auto;
+}
+.set-row-path .set-control {
+  flex: 0 0 auto;
+}
+
 .data-path {
   display: block;
   overflow: hidden;
@@ -6415,33 +6535,6 @@ button.crumb:hover {
   border-top: 1px solid var(--rule);
 }
 
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 18px;
-}
-
-.form-grid > .is-wide {
-  grid-column: 1 / -1;
-}
-
-.form-grid > .settings-warning {
-  margin: 0;
-}
-
-.form-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
-
-.form-label {
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  color: var(--ink-2);
-}
-
 .form-hint {
   font-size: var(--fs-2xs);
   line-height: 1.45;
@@ -6450,10 +6543,6 @@ button.crumb:hover {
 
 .form-hint .is-warn {
   color: var(--danger);
-}
-
-.form-field .in-num {
-  text-align: left;
 }
 
 .key-row {
@@ -6593,16 +6682,32 @@ button.crumb:hover {
   padding: 0;
 }
 
-/* 指令: one header line per slot. */
+/* 指令: one row per slot. The name stays on the left; the tags, count and
+   restore button sit above the box on the same right-hand column as every
+   other control. */
+.prompt-row {
+  align-items: flex-start;
+}
+
+.prompt-row .set-label {
+  margin: 0;
+  padding-top: 5px;
+  font-weight: 600;
+}
+
+.prompt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
 .slot-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 8px;
-}
-
-.slot-head h3 {
-  margin: 0;
+  margin-bottom: 4px;
 }
 
 .slot-tag {
@@ -6628,7 +6733,6 @@ button.crumb:hover {
 
 .slot-head .btn {
   height: var(--ctl-sm);
-  margin-right: -8px;
 }
 
 .slot-head .btn:disabled {
@@ -6639,33 +6743,13 @@ button.crumb:hover {
 /* --- usage: range, figures, charts ----------------------------------------- */
 
 /* Three pills on one line; the range is the only thing above the figures. */
-.range-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding-top: 20px;
+.usage-range {
+  margin-top: 16px;
 }
 
-.range-btn {
-  height: var(--ctl-sm);
-  padding: 0 12px;
-  border-radius: var(--r-sm);
-  font-size: var(--fs-sm);
-  color: var(--ink-2);
-  transition: background var(--motion-instant) var(--ease-out),
-    color var(--motion-instant) var(--ease-out);
-}
 
-.range-btn:hover {
-  background: var(--fill-hover);
-  color: var(--ink);
-}
 
-.range-btn.is-current {
-  background: var(--fill-active);
-  color: var(--ink);
-  font-weight: 500;
-}
+
 
 /* Four figures divided by hairlines. Proportional digits: tabular ones look
    loose at this size. */
@@ -8139,6 +8223,28 @@ button.crumb:hover {
 .quick-search {
   flex: 0 0 auto;
   padding: 0 0 4px;
+}
+
+.doc-empty {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
+/* The shortcut sits at the field's right edge, quieter than the query: it is
+   what the reader may do, not what the field holds. */
+.browser-search .search-key {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.browser-search > input {
+  padding-right: 34px;
 }
 
 .quick-list {

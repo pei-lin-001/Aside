@@ -119,6 +119,9 @@
 | 重试标签（`Message.tsx` 的 `LiveLabel`） | 回答还没出字时自动重试，「思考中」与「重试 n/2」用 `useSwap` 交叉淡化 |
 | 栏宽手柄（左右共用） | `.margin-grip`（右栏左沿）与 `.rail-grip`（左栏右沿）：同一个 11px 热区、2px `--accent` 悬停线、`col-resize`；左栏 200–400px、双击回 220，右栏拖动同款手感。两者共用 `styles.css` 里同一条 `.margin-grip, .rail-grip` 规则 |
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
+| 设置对话框（`Settings.tsx`、`settings/Sheet.tsx`） | 左侧导航是一整列 `--margin`，从对话框顶到底、与对话框同心圆角、无分隔线；内容顶部显示当前分页名（分页不再重复自己的标题），关闭钮在右上角；分页淡入并先恢复各自的滚动位置 |
+| 设置表单行（`settings/Fold.tsx` 的 `Field`） | 所有设置项同一种行：标签在左、控件在右；下拉框和分段控件共用 `--set-control-w`（320px）一列，长输入从标签右侧延伸到行尾，按钮在行内最右 |
+| `Segmented`（`settings/Segmented.tsx`） | 分段选择（外观、正文字体、用量统计范围）：每项等宽，选中底只用 `translateX` 滑动，`--motion-quick` 弹簧；减少动态效果时直接到位。做法参考 ibelick/motion-primitives 的 `animated-background`（MIT），未引入其代码 |
 | `PickChip` | 选区旁的操作浮层 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |
 | `WIDGET_BASE`（`figureWidget.ts`） | ```widget 围栏在沙箱 iframe 里的基础样式：次要文字按钮（`--fill-hover` 底、`--ctl-sm` 高、`--r-sm` 圆角、`--ring-*` 焦点环、按下 0.97、与正文同一基线）、控件与文字的 6px 间距（行首控件由 `WIDGET_LEAD_CODE` 标 `data-lead`，不缩进）、单选/复选、滑块（左右 8px）、行内 `code`、`tabular-nums`；颜色与动效全部由页面按 `WIDGET_TOKEN_NAMES` 传入，主题翻转走 `themechange`，不重建 iframe |

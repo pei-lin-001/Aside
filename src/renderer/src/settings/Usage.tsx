@@ -4,6 +4,7 @@ import { collectUsageRecords } from '../../../shared/usageRecords'
 import { anyRunning } from '../streamRuns'
 import { useChat } from '../store'
 import { Icon } from '../icons/Icon'
+import { Segmented } from './Segmented'
 import {
   RANGES,
   answerPoints,
@@ -164,37 +165,39 @@ export function UsagePage() {
 
   return (
     <>
-      <div className="range-row" role="group" aria-label="统计范围">
-        {RANGES.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`range-btn${item.id === range ? ' is-current' : ''}`}
-            aria-pressed={item.id === range}
-            onClick={() => setRange(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div className="set-rows usage-range">
+        <div className="set-row">
+          <div className="set-label">统计范围</div>
+          <div className="set-control">
+            <Segmented
+              options={RANGES.map((item) => ({ value: item.id, label: item.label }))}
+              value={range}
+              onChange={setRange}
+              ariaLabel="统计范围"
+            />
+          </div>
+        </div>
       </div>
 
       <dl className="stats" aria-label="汇总">
         <Stat
           label="总输入"
-          value={records.length ? fmtTokens(sum.input) : '—'}
+          value={records.length ? fmtTokens(sum.input) : '暂无'}
           unit={records.length ? 'token' : undefined}
         />
         <Stat
           label="总输出"
-          value={records.length ? fmtTokens(sum.output) : '—'}
+          value={records.length ? fmtTokens(sum.output) : '暂无'}
           unit={records.length ? 'token' : undefined}
         />
         <Stat
           label="缓存命中率"
-          value={sum.hitRate === undefined ? '—' : fmtPct(sum.hitRate)}
+          value={sum.hitRate === undefined ? '暂无' : fmtPct(sum.hitRate)}
         />
-        <Stat label="回答次数" value={records.length ? fmtExact(sum.answers) : '—'} />
+        <Stat label="回答次数" value={records.length ? fmtExact(sum.answers) : '暂无'} />
       </dl>
+
+      {empty && <p className="chart-empty">暂无</p>}
 
       {!empty && (
         <>
