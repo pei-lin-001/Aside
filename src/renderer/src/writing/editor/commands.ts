@@ -278,6 +278,22 @@ export function resolveSuggestions(state: EditorState, ids: string[], decision: 
 }
 
 /**
+ * One decision over every pending suggestion, as one transaction.
+ *
+ * `null` when there is nothing to settle: the caller must not dispatch an empty
+ * transaction just to say "全部接受" again, and the ids are read once so a
+ * replacement (a deletion and an insertion under one id) counts as one item.
+ */
+export function resolveAllSuggestions(
+  state: EditorState,
+  decision: 'accept' | 'reject'
+): Transaction | null {
+  const ids = pendingSuggestions(state.doc).map((item) => item.id)
+  if (!ids.length) return null
+  return resolveSuggestions(state, ids, decision)
+}
+
+/**
  * Accepts or rejects the paragraph-mark deletions of one decision.
  *
  * Accepting joins the block carrying the mark to the one after it — that is the

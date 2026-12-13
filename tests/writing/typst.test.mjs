@@ -225,6 +225,32 @@ test('a formula with no Typst equivalent keeps its LaTeX and is counted', async 
   assert.ok(output.files[0].data.length > 10_000, 'the PDF still compiles')
 })
 
+test('a short list is kept on one page; a longer one may break', () => {
+  const doc = (count) =>
+    manuscriptSchema.node('doc', { lang: 'zh', headingNumbering: false }, [
+      manuscriptSchema.node(
+        'ordered_list',
+        { order: 1 },
+        Array.from({ length: count }, (_, index) =>
+          manuscriptSchema.node('list_item', null, [
+            manuscriptSchema.node('paragraph', null, [manuscriptSchema.text(`第 ${index + 1} 项`)])
+          ])
+        )
+      )
+    ])
+  const input = (count) => ({
+    doc: doc(count),
+    references: [],
+    assetsDir: ASSETS,
+    baseName: 'list'
+  })
+  const short = generateTypst(input(3)).source
+  assert.match(short, /#block\(breakable: false\)\[/, '三项的列表没有被锁成一页')
+  assert.match(short, /第 3 项/)
+  const long = generateTypst(input(5)).source
+  assert.doesNotMatch(long, /#block\(breakable: false\)\[/, '长列表也被锁成了一页')
+})
+
 test('maths that TeX writes but Typst does not still translate', () => {
   const cases = [
     ['\\tau(v)', 'tau (v)'],

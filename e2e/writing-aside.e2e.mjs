@@ -317,6 +317,83 @@ test(
 )
 
 test(
+  '审阅的卡片带上下文；改写落定后的状态行直接「全部接受」',
+  { timeout: 90_000 },
+  async (t) => {
+    const { app, page } = await boot(t, 'aside-review-context')
+    const filePath = app.seed.dir + '/document.json'
+    try {
+      const fake = app.fake
+      fake.plan({ text: '本文提出了一种改进的方法，用于小目标检测。', chunks: 3 })
+      await selectParagraph(page)
+
+      // The request row is open on the selection; 润色 sends it.
+      await page.locator('.chip-anchor .pick-acts .fork-pick', { hasText: '改写' }).click()
+      await page.waitForSelector('.rewrite-bar', { timeout: 5000 })
+      await page.locator('.rewrite-preset', { hasText: '润色' }).click()
+      await chip(page, '处建议').waitFor({ timeout: 20000 })
+
+      // The state row carries the batch commands, not only 定位 (IO-08).
+      const row = page.locator('.rewrite-status-row')
+      await row.getByText('全部接受', { exact: true }).waitFor({ timeout: 5000 })
+      await row.getByText('全部拒绝', { exact: true }).waitFor({ timeout: 5000 })
+
+      // The review list says which sentence each fragment belongs to (IO-04).
+      // The passage sits in the first paragraph: its words are the context.
+      await page.locator('.we-bar-button[aria-label="审阅"]').click({ timeout: 5000 })
+      await page.waitForSelector('.we-menu-review', { timeout: 5000 })
+      await settle(page)
+      const cards = await page.evaluate(() =>
+        [...document.querySelectorAll('.we-review-card .we-review-text')].map(
+          (card) => card.textContent ?? ''
+        )
+      )
+      assert.ok(cards.length >= 1, '审阅列表是空的')
+      assert.ok(
+        cards.some((card) => card.includes('本文提出了一种')),
+        `审阅卡片没有改前的上下文：${JSON.stringify(cards)}`
+      )
+      assert.ok(
+        cards.some((card) => card.includes('目标检测')),
+        `审阅卡片没有改后的上下文：${JSON.stringify(cards)}`
+      )
+      assert.ok(
+        cards.some((card) => card.includes('改进')),
+        `审阅卡片没有改动片段：${JSON.stringify(cards)}`
+      )
+      await app.screenshot('aside-review-context-cards')
+      // The review list is a dropdown; close it without deciding anything.
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(
+        () => {
+          const menu = document.querySelector('.we-menu-review')
+          return !menu || menu.hasAttribute('hidden') || !menu.checkVisibility?.()
+        },
+        undefined,
+        { timeout: 5000 }
+      )
+
+      // 全部接受 is the same command 审阅's head runs: one press settles the
+      // batch, and the file on disk is the accepted text.
+      await row.getByText('全部接受', { exact: true }).click({ timeout: 5000 })
+      const accepted = await waitUntil(
+        async () => {
+          const text = await page.evaluate((file) => window.api.e2e.readFile(file), filePath)
+          return text.includes('改进的方法') && !text.includes('suggestion_') ? text : false
+        },
+        { timeoutMs: 10000, intervalMs: 100, what: '全部接受落到 document.json' }
+      )
+      assert.match(accepted, /改进的方法/)
+      assert.doesNotMatch(accepted, /新的方法/)
+      await app.screenshot('aside-review-context')
+    } catch (error) {
+      console.log(await app.screenshot('aside-review-context-fail'))
+      throw error
+    }
+  }
+)
+
+test(
   '问：选中一段 → 引文进输入框 → 发送后模型收到文稿与选区；点引文回到那一段',
   { timeout: 90_000 },
   async (t) => {

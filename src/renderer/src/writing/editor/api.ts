@@ -134,6 +134,14 @@ export interface WritingEditor {
    */
   pendingSuggestionCount(): number
   /**
+   * Settles every pending suggestion as one decision, in one undo step.
+   *
+   * The review list's 全部接受 / 全部拒绝 and the rewrite status row's pair both
+   * call this; there is no second implementation to drift from. A no-op when
+   * nothing is pending.
+   */
+  resolveAllSuggestions(decision: 'accept' | 'reject'): void
+  /**
    * Opens the 审阅 list under the toolbar's button — the same list the button
    * opens, for a menu elsewhere (the export menu's 先审阅) that has to reach it.
    */

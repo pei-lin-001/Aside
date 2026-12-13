@@ -29,7 +29,7 @@ import {
   saveManuscript,
   type SaveManuscriptInput
 } from './store.ts'
-import { runExport, type ExportRequest, type ExportResult } from './export/index.ts'
+import { ExportWriteError, runExport, type ExportRequest, type ExportResult } from './export/index.ts'
 import { registerRewriteIpc } from './rewrite.ts'
 import { registerReferenceIpc } from './references/ipc.ts'
 import { askDraftFile, askExportTarget, askReferenceFile, loadLastExportDir } from './dialogs.ts'
@@ -56,6 +56,8 @@ async function projectRoot(projectId: string): Promise<string> {
 export interface ExportReply extends Partial<ExportResult> {
   canceled?: boolean
   folder?: string
+  /** A filesystem write that failed; the window turns it into the reader's line. */
+  failed?: { message: string; folder: string }
 }
 
 export function registerWritingIpc(): void {
@@ -219,14 +221,23 @@ export function registerWritingIpc(): void {
       if (!target) return { canceled: true }
       // The document the editor is showing is what must be exported; the file
       // on disk may be one debounced keystroke behind.
-      const result = await runExport({
-        format: request.format,
-        manuscriptPath: dir,
-        doc: request.doc,
-        references: request.references,
-        target,
-        baseName: request.baseName
-      })
+      let result: ExportResult
+      try {
+        result = await runExport({
+          format: request.format,
+          manuscriptPath: dir,
+          doc: request.doc,
+          references: request.references,
+          target,
+          baseName: request.baseName
+        })
+      } catch (error) {
+        // Only the write path answers with ExportWriteError; the folder the
+        // export was going to is known here, not in the error's own words.
+        if (error instanceof ExportWriteError)
+          return { failed: { message: error.message, folder: dirname(target) } }
+        throw error
+      }
       return { ...result, folder: dirname(result.path) }
     }
   )

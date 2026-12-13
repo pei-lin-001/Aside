@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { strFromU8, unzipSync } from 'fflate'
@@ -288,6 +288,10 @@ test('导出四种格式：主文件真实可读，陪衬文件在旁边，提�
       await page
         .locator('.manuscript-export-menu .library-menu-row', { hasText: format.label })
         .click({ timeout: 5000 })
+      // The notice arrives below the page head, under the pointer that just
+      // pressed the menu row. A pointer resting on its button pauses the
+      // countdown by design; move it off so this scenario waits on the clock.
+      await page.mouse.move(8, 760)
 
       // The notice is the app saying it is done; the file below is checked on
       // its own, so a notice without bytes cannot pass. An error is the other
@@ -383,6 +387,43 @@ test('导出四种格式：主文件真实可读，陪衬文件在旁边，提�
     throw error
   }
 })
+
+test(
+  '导出写不进去：提示说「写入」和目录名，不是笼统的「没有权限读取」',
+  { timeout: 90_000 },
+  async (t) => {
+    const { app, page } = await boot(t, 'writing-export-readonly', {
+      seed: async ({ root }) => writeManuscript(root, '要导出的', manuscript('要导出的', '正文一句。'))
+    })
+    const dir = join(app.userData, 'readonly')
+    await mkdir(dir, { recursive: true })
+    await chmod(dir, 0o500)
+    try {
+      await openManuscript(page, '要导出的')
+      const target = join(dir, '要导出的.md')
+      await page.evaluate((file) => window.api.e2e.dialog({ filePath: file }), target)
+      await act(page, 'click:page-head control=导出')
+      await page.waitForSelector('.manuscript-export-menu', { timeout: 5000 })
+      await page.locator('.manuscript-export-menu .library-menu-row', { hasText: 'Markdown' }).click()
+      await page.waitForSelector('.notice.is-error', { timeout: 30000 })
+      const text = await page.locator('.notice-text').innerText()
+      assert.match(text, /无法写入「readonly」/, `提示没有说写入和目录：${text}`)
+      assert.match(text, /没有权限/, `提示没有说原因：${text}`)
+      assert.doesNotMatch(text, /读取/, `把写入失败说成了读取：${text}`)
+      // Nothing was written, not even an empty file.
+      assert.deepEqual(await readdir(dir), [])
+      await settle(page)
+      assert.equal(
+        await page.locator('.manuscript-export-menu').count(),
+        0,
+        '导出失败后菜单没有收起'
+      )
+      await app.screenshot('writing-export-readonly')
+    } finally {
+      await chmod(dir, 0o755)
+    }
+  }
+)
 
 test('导出中切走：导出照常完成，提示仍出现', { timeout: 90_000 }, async (t) => {
   const { app, page } = await boot(t, 'writing-export-leave', {

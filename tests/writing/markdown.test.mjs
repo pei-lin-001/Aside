@@ -167,6 +167,9 @@ test('the text escapes what Markdown reads as markup', () => {
   // the exporter writes its own links after escaping the text."
   assert.equal(escapeMd('[x](y)'), '\\[x\\](y)')
   assert.equal(escapeMd('1. not a list'), '1\\. not a list')
+  // A lone dollar in body text would open an inline formula; a real formula is
+  // written by the node branch and never passes through escapeMd.
+  assert.equal(escapeMd('折扣 50% 与 $5 美元'), '折扣 50% 与 \\$5 美元')
   assert.equal(escapeMd('- not a list'), '\\- not a list')
   assert.equal(escapeMd('文件'), '文件')
 })

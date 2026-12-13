@@ -314,7 +314,29 @@ class TypstWriter {
 
   blocks(blocks: Block[]): string {
     const out: string[] = []
-    for (const block of blocks) {
+    for (let index = 0; index < blocks.length; index += 1) {
+      const block = blocks[index]
+      // A short list that straddles a page leaves its last item alone on the
+      // next one (thesis.docx's 3-item 进度安排 did exactly that). Typst breaks
+      // lists by default; a block that cannot break keeps up to four items on
+      // one page, while longer lists stay breakable so they are never pushed
+      // wholesale onto the next page.
+      if (isListParagraph(block)) {
+        let end = index
+        while (end + 1 < blocks.length && isListParagraph(blocks[end + 1])) end += 1
+        const run = blocks.slice(index, end + 1)
+        const items = run.filter(
+          (entry) => entry.kind === 'paragraph' && entry.list?.level === 0
+        ).length
+        const body = run
+          .map((entry) => this.block(entry))
+          .filter(Boolean)
+          .join('\n\n')
+        if (body) out.push(items > 0 && items <= 4 ? `#block(breakable: false)[\n${body}\n]` : body)
+        out.push('')
+        index = end
+        continue
+      }
       const text = this.block(block)
       if (!text) continue
       out.push(text)
@@ -623,6 +645,11 @@ class TypstWriter {
 
 /** Blocks that must not be followed by a blank line. */
 const SEPARATOR_FREE = new Set(['heading', 'equation'])
+
+/** One rendered list item: a paragraph the plan marked as living in a list. */
+function isListParagraph(block: Block): block is Extract<Block, { kind: 'paragraph' }> {
+  return block.kind === 'paragraph' && block.style === 'list' && block.list !== null
+}
 
 // ---------------------------------------------------------------------------
 // Assets and escaping

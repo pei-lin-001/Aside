@@ -43,6 +43,18 @@ export interface ExportResult {
   warnings: string[]
 }
 
+/**
+ * A write that failed after the reader chose a folder. The window needs the
+ * folder name for its line ("无法写入「导出」：没有权限"); the exporter itself
+ * never throws this, so an asset or layout failure keeps its own sentence.
+ */
+export class ExportWriteError extends Error {
+  constructor(error: unknown) {
+    super(error instanceof Error ? error.message : String(error))
+    this.name = 'ExportWriteError'
+  }
+}
+
 /** The extension each format writes; `target` is corrected to it. */
 export const EXPORT_EXTENSION: Record<ExportFormat, string> = {
   docx: 'docx',
@@ -157,7 +169,12 @@ export async function runExport(request: ExportRequest): Promise<ExportResult> {
   // The main file is what the dialog's name said; an exporter may answer with a
   // sanitised name of its own, and the reader's chosen name wins.
   const files = [{ path: basename(target), data: output.files[0].data }, ...output.files.slice(1)]
-  const written = await writeExportFiles(folder, files)
+  let written: string[]
+  try {
+    written = await writeExportFiles(folder, files)
+  } catch (error) {
+    throw new ExportWriteError(error)
+  }
   return { path: written[0], files: written, warnings: output.warnings }
 }
 

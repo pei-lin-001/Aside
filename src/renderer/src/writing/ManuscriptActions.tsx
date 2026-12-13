@@ -603,6 +603,30 @@ export function ManuscriptActions({
                     ) : run ? (
                       <>
                         <span className="rewrite-state">{run.message}</span>
+                        {/* The same two batch commands 审阅's head carries,
+                            next to the count the reader just caused. Both go
+                            through the editor's one accept-all command, not a
+                            press on the review list's DOM. */}
+                        <button
+                          type="button"
+                          className="fork-pick"
+                          onClick={() => {
+                            editor?.resolveAllSuggestions('accept')
+                            remember(null)
+                          }}
+                        >
+                          全部接受
+                        </button>
+                        <button
+                          type="button"
+                          className="fork-pick"
+                          onClick={() => {
+                            editor?.resolveAllSuggestions('reject')
+                            remember(null)
+                          }}
+                        >
+                          全部拒绝
+                        </button>
                         {/* A count is not a place: 定位 takes the reader to the
                             first suggestion, and the row steps aside. */}
                         <button

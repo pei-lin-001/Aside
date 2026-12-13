@@ -59,7 +59,7 @@ import {
   isMarkActive,
   pendingSuggestions,
   resolveSuggestion,
-  resolveSuggestions,
+  resolveAllSuggestions,
   setHeading,
   suggestReplacement,
   tableCommands,
@@ -138,21 +138,23 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
   sheet.append(page)
   scroller.append(sheet)
 
+  // Settling all of them is one decision, so it is one undo step: the ids are
+  // read once and resolved by a single transaction, instead of one dispatch
+  // per suggestion. The review list and the status row both come through here.
+  const settleAll = (decision: 'accept' | 'reject'): void => {
+    const transaction = resolveAllSuggestions(view.state, decision)
+    if (!transaction) return
+    apply(transaction)
+    view.focus()
+    refresh()
+  }
+
   const review = createReviewList({
     resolve: (id, decision) => {
       apply(resolveSuggestion(view.state, id, decision))
       view.focus()
     },
-    resolveAll: (decision) => {
-      // Settling all of them is one decision, so it is one undo step: the ids
-      // are read once and resolved by a single transaction, instead of one
-      // dispatch per suggestion.
-      const ids = pendingSuggestions(view.state.doc).map((item) => item.id)
-      if (!ids.length) return
-      apply(resolveSuggestions(view.state, ids, decision))
-      view.focus()
-      refresh()
-    },
+    resolveAll: settleAll,
     reveal: (id) => reveal(id)
   })
 
@@ -1157,6 +1159,7 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
 
   const handle: WritingEditor = {
     pendingSuggestionCount,
+    resolveAllSuggestions: settleAll,
     // The rows the groups offer for a press at `pos`: navigation and menus owns
     // the surface that draws them, the position is read here.
     contextMenuAt: (pos: number, target: HTMLElement) => extensions.contextMenu(view, pos, target),

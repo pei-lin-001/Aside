@@ -305,10 +305,15 @@ function plainCaption(caption: string, fallback: string): string {
   return flat || fallback
 }
 
-/** Markdown's own syntax characters. */
+/**
+ * Markdown's own syntax characters. `$` is one of them: a body with "$5 美元"
+ * (or any two lone dollars) would otherwise open an inline formula. Formulas
+ * are emitted by the node branches, never through here, so escaping it cannot
+ * touch a real `$…$`.
+ */
 export function escapeMd(text: string): string {
   return text
-    .replace(/([\\`*_[\]<>#|])/g, '\\$1')
+    .replace(/([\\`*_[\]<>#|$])/g, '\\$1')
     .replace(/^(\d+)\./gm, '$1\\.')
     .replace(/^([-+])/gm, '\\$1')
 }

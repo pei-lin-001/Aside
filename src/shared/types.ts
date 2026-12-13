@@ -1054,6 +1054,8 @@ export interface ManuscriptExportResult {
   warnings?: string[]
   /** The folder the export went to, for 在访达中显示. */
   folder?: string
+  /** The write that failed, with the folder it was writing into. */
+  failed?: { message: string; folder: string }
 }
 
 export interface ManuscriptExportRequest {

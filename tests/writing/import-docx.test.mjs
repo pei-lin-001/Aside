@@ -352,6 +352,81 @@ test('list levels nest one list inside another', async () => {
   assert.equal(json.content[1].type, 'bullet_list', 'a different numId starts a new list')
 })
 
+test('a Word list whose items all carry a typed number stays plain paragraphs', async () => {
+  const numbering = `<?xml version="1.0" encoding="UTF-8"?><w:numbering xmlns:w="${W_NS}">
+    <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+    <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+  </w:numbering>`
+  const item = (text) =>
+    `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`
+  const body = ['（1）检测阶段', '（2）识别阶段', '（3）评估阶段'].map(item).join('')
+  const result = await importDocx(
+    packageOf({ 'word/document.xml': documentXml(body), 'word/numbering.xml': numbering })
+  )
+  const json = result.manuscript.doc.toJSON()
+  assert.deepEqual(
+    json.content.map((node) => node.type),
+    ['paragraph', 'paragraph', 'paragraph'],
+    '自动编号和手打编号叠在了一起'
+  )
+  assert.deepEqual(
+    json.content.map((node) => nodeText(node)),
+    ['（1）检测阶段', '（2）识别阶段', '（3）评估阶段'],
+    '原文被改动'
+  )
+})
+
+test('every marker shape Word users type by hand is recognised', async () => {
+  const numbering = `<?xml version="1.0" encoding="UTF-8"?><w:numbering xmlns:w="${W_NS}">
+    <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+    <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+  </w:numbering>`
+  const item = (text) =>
+    `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`
+  const texts = ['1. 第一', '1) 第二', '1、第三', '(a) 第四', '①第五', '（一）第六']
+  const result = await importDocx(
+    packageOf({
+      'word/document.xml': documentXml(texts.map(item).join('')),
+      'word/numbering.xml': numbering
+    })
+  )
+  const json = result.manuscript.doc.toJSON()
+  assert.deepEqual(
+    json.content.map((node) => node.type),
+    texts.map(() => 'paragraph'),
+    '有手打标记的列表仍然建了自动编号'
+  )
+  assert.deepEqual(json.content.map(nodeText), texts)
+})
+
+test('part of a list carries a typed marker: the marker is removed and the list kept', async () => {
+  const numbering = `<?xml version="1.0" encoding="UTF-8"?><w:numbering xmlns:w="${W_NS}">
+    <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+    <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+  </w:numbering>`
+  const item = (text) =>
+    `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`
+  const body = [item('（1）检测阶段'), item('识别阶段'), item('一、评估阶段'), item('1.5 倍速的实验')].join('')
+  const result = await importDocx(
+    packageOf({ 'word/document.xml': documentXml(body), 'word/numbering.xml': numbering })
+  )
+  const json = result.manuscript.doc.toJSON()
+  assert.equal(json.content[0].type, 'ordered_list', '列表没有保住')
+  assert.deepEqual(
+    collect(json, (node) => node.type === 'list_item').map(nodeText),
+    ['检测阶段', '识别阶段', '评估阶段', '1.5 倍速的实验'],
+    '手打标记没有剥掉，或把 1.5 当成了编号'
+  )
+})
+
+test('the thesis fixture no longer doubles its hand-numbered list', async () => {
+  const result = await importDocx(new Uint8Array(readFileSync(join(SPIKE, 'thesis.docx'))))
+  const json = result.manuscript.doc.toJSON()
+  const texts = collect(json, (node) => node.type === 'paragraph').map(nodeText)
+  assert.ok(texts.includes('（1）检测阶段优先使用分割式方法，因为它对小目标更稳定；'))
+  assert.ok(!texts.some((text) => /^\d+\.\s*（1）/.test(text)), '编号仍然是双份')
+})
+
 test('a formula that cannot be converted keeps its place and is counted', async () => {
   const styles = stylesXml(
     '<w:style w:type="paragraph" w:styleId="EquationBlock"><w:name w:val="Equation Block"/></w:style>'

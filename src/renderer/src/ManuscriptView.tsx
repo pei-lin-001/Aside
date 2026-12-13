@@ -589,6 +589,17 @@ export function ManuscriptView({
         references: held.references,
         baseName: title || manuscript.folder
       })
+      if (result.failed) {
+        // The write failed after the reader chose a folder; name that folder and
+        // say "写入", not the bare "没有权限读取" a shared fs code would give.
+        const folder =
+          result.failed.folder.split(/[\\/]/).filter(Boolean).pop() ?? result.failed.folder
+        notifyError(new Error(result.failed.message), {
+          what: '导出',
+          fs: { action: 'write', target: folder }
+        })
+        return
+      }
       if (result.canceled) return
       // `warnings` are already short Chinese counts ("2 条公式未能转换"), so they
       // belong on the line itself: a reader who exported and walked away must

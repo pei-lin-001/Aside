@@ -5210,12 +5210,21 @@ button.crumb:hover {
    states stay quiet paper. */
 .notice {
   position: fixed;
-  top: 12px;
-  /* Centred without a transform: Motion owns `y` while it arrives and leaves,
-     and a CSS transform here would be overwritten by that. */
-  inset-inline: 0;
+  /* Below the page head (all three views share its 50px band), so the line can
+     never sit over the head's controls. The writing page's editor toolbar starts
+     where the band ends; the extra 44px clears it, buttons included. */
+  top: calc(var(--band-h) + 8px);
+  /* Centred in the middle column, not the window: `left` is set from the
+     measured [data-landmark="middle"]. The 50% here is only the frame before
+     that measurement. Motion owns `transform` while the line arrives and
+     leaves, so the horizontal centring uses the separate `translate`
+     property; a `transform` here would be overwritten by Motion. */
+  left: 50%;
+  translate: -50% 0;
   width: fit-content;
-  margin-inline: auto;
+  /* The line is not a surface: a press aimed at the page passes through it.
+     Only the controls below take one. */
+  pointer-events: none;
   /* Above the settings scrim (40) and the confirm scrim (60): an error that
      caused a dialog to open must stay readable over it. */
   z-index: 65;
@@ -5233,6 +5242,15 @@ button.crumb:hover {
   line-height: 1.5;
   text-align: left;
   box-shadow: var(--shadow-pop);
+}
+
+.shell:has(.manuscript-head) .notice {
+  top: calc(var(--band-h) + 52px);
+}
+
+.notice button,
+.notice .notice-detail {
+  pointer-events: auto;
 }
 
 .notice.is-error {
@@ -5253,7 +5271,12 @@ button.crumb:hover {
   flex: 1 1 auto;
   min-width: 0;
   padding: 2px 0;
-  overflow-wrap: anywhere;
+  /* The line is one row at every width; a title that still does not fit is
+     elided, never wrapped into a second row that hides the action. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
 }
 
 .notice-action,
@@ -10474,4 +10497,17 @@ button.crumb:hover {
 }
 .rewrite-state.is-failed {
   color: var(--danger);
+}
+
+/* The review list's changed fragments carry the editor's own marks: an
+   insertion is tinted and ruled like `.we-prose .suggestion-insert`, a deletion
+   keeps the danger tint the strike sits on. The list lives outside the page, so
+   `editor.css`'s `.we-prose` rules cannot reach it. */
+.we-review-added {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.we-review-removed {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
