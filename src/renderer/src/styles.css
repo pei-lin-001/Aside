@@ -1398,7 +1398,7 @@
   right: 0;
   left: 0;
   height: var(--head-fade);
-  background: linear-gradient(to bottom, var(--paper) 25%, transparent);
+  background: linear-gradient(to bottom, var(--paper) 55%, transparent);
   pointer-events: none;
 }
 
@@ -1836,7 +1836,34 @@
   transition: opacity var(--motion-instant) var(--ease-out);
 }
 .msg-ask:hover .msg-acts,
-.msg-ask:focus-within .msg-acts {
+.msg-ask:focus-within .msg-acts,
+.msg-ask:has(.msg-acts [aria-expanded='true']) .msg-acts {
+  opacity: 1;
+}
+
+/* An answer's actions wait until the reader is on that round. The last answer
+   keeps them, because it is the one just read; every earlier row is quiet until
+   its round is hovered, its row takes the keyboard, or a menu in it is open. A
+   reply that is still arriving keeps its row as before. Only opacity changes:
+   the row keeps its box, so the thread never shifts when the pointer comes and
+   goes. */
+.msg-reply .msg-acts > * {
+  opacity: 0;
+  transition: opacity var(--motion-instant) var(--ease-out),
+    color var(--motion-instant) var(--ease-out),
+    background var(--motion-instant) var(--ease-out);
+}
+.msg-reply.msg-tail .msg-acts > *,
+.msg-reply[data-live] .msg-acts > *,
+.msg-ask:hover + .msg-reply .msg-acts > *,
+.msg-reply:hover .msg-acts > *,
+.msg-reply .msg-acts:focus-within > *,
+.msg-reply .msg-acts:has([aria-expanded='true']) > * {
+  opacity: 1;
+}
+/* A branch already opened here is a state, not an action: its vermilion glyph
+   stays visible while the rest of the row is quiet. */
+.msg-reply .msg-acts > .fork-glyph[data-forked='true'] {
   opacity: 1;
 }
 
@@ -2312,6 +2339,15 @@
   margin-top: 0;
 }
 
+/* The answer a branch grew from, when the branch has no words of its own: the
+   same vermilion bar and serif as a quoted passage, on one line. It is where the
+   branch came from, not a message, so it takes no bubble and no actions. */
+.branch-anchor {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .branch-quote > :last-child {
   margin-bottom: 0;
 }
@@ -2672,13 +2708,19 @@ button.branch-doc:hover {
   }
 
   .prose h1 {
-    font-size: 1.26em;
+    font-size: 1.4em;
   }
+  /* An answer is read top to bottom, so its headings must be findable while
+     scrolling past: 1.3× and 1.12× of the body, with more air above than below
+     so a heading belongs to the text under it. The body size and the column
+     stay as they are. */
   .prose h2 {
-    font-size: 1.16em;
+    margin-top: 1.7em;
+    font-size: 1.3em;
   }
   .prose h3 {
-    font-size: 1.04em;
+    margin-top: 1.6em;
+    font-size: 1.12em;
   }
 
   .prose ul,
@@ -2950,6 +2992,27 @@ button.branch-doc:hover {
   }
 }
 
+/* The caret that marks an answer still arriving. It ends the answer's own text;
+   a reply's parts are siblings inside the message body, so the rule is not under
+   `.prose`: a caret after the last part never matched there. One blink a second,
+   and a steady bar when the reader asked the system for calm. */
+.caret {
+  display: inline-block;
+  width: 2px;
+  /* `lh` is the line box it sits in, so the bar is as tall as the text's line
+     (1.78 × the size here) instead of stopping at the glyph's own height. */
+  height: 1lh;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: var(--accent);
+  animation: blink var(--motion-blink) steps(1, end) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .caret {
+    animation: none;
+  }
+}
+
 /* --- reasoning ------------------------------------------------------------ */
 
 .think {
@@ -3183,6 +3246,11 @@ button.branch-doc:hover {
     border-radius: var(--r-md);
     overflow: hidden;
     background: var(--paper-raise);
+    /* The cut-edge fade below is positioned against the block, not the code. */
+    position: relative;
+    /* The bar's height, so the fade starts under it rather than over the
+       block's head. The copy and wrap buttons live there and must stay clear. */
+    --code-bar: 34px;
   }
 
   .code-bar {
@@ -3225,6 +3293,60 @@ button.branch-doc:hover {
     font-family: var(--mono);
     font-size: var(--fs-sm);
     line-height: 1.62;
+  }
+
+  /* A line wider than the block is cut at its right edge. The fade says the
+     content carries on, and withdraws once the reader has scrolled to the end
+     of the longest line (CodeBlock marks that with `data-end`). Wrapped code
+     has no cut edge, so it has no fade either: the same rule covers both. */
+  .code:not([data-end='true']):not([data-wrap='true'])::after {
+    content: '';
+    position: absolute;
+    top: var(--code-bar);
+    right: 0;
+    bottom: 0;
+    width: 32px;
+    /* Full tone from 85% out: a line cut here loses its last glyphs, which is
+       what tells the reader the text goes on past the edge. */
+    background: linear-gradient(to right, transparent, var(--paper-raise) 85%);
+    pointer-events: none;
+  }
+
+  /* 换行 is a reading mode, not a different block: the same markup, broken at
+     the block's width instead of scrolled. The bar keeps one line of chrome. */
+  .code[data-wrap='true'] .code-body {
+    overflow-x: hidden;
+  }
+  .code[data-wrap='true'] .code-body pre,
+  .code[data-wrap='true'] .code-body .shiki {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* 换行 shares the copy button's box and quiet ink: two reading aids on one
+     bar, neither of them a primary control. */
+  .code-wrap {
+    width: var(--ctl-sm);
+    height: var(--ctl-sm);
+    display: grid;
+    place-items: center;
+    border-radius: var(--r-sm);
+    color: var(--ink-3);
+    transition: background var(--motion-instant) var(--ease-out),
+      color var(--motion-instant) var(--ease-out);
+  }
+  .code-wrap:hover {
+    background: var(--fill-hover);
+    color: var(--ink);
+  }
+  .code-wrap[aria-pressed='true'] {
+    color: var(--ink);
+    background: var(--fill-active);
+  }
+  .code-bar-acts {
+    display: flex;
+    align-items: center;
+    gap: 2px;
   }
 
   /* Shiki renders both themes as variables; the page chooses one. Its own
@@ -3335,6 +3457,27 @@ button.branch-doc:hover {
   .doc-line {
     height: var(--doc-line);
     white-space: pre;
+  }
+
+  /* 换行 for a whole file: the one code preference the answer's blocks and the
+     file view share. A wrapped row grows instead of scrolling, and the gutter
+     keeps its place on its own line above the continuation. */
+  .doc-scroll.is-wrap {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-x: hidden;
+    padding-right: 0;
+  }
+  .doc-scroll.is-wrap .doc-line-row {
+    height: auto;
+    min-height: var(--doc-line);
+  }
+  .doc-scroll.is-wrap .doc-line {
+    height: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .file-code:has(.doc-scroll.is-wrap)::after {
+    display: none;
   }
   .doc-line:empty::after {
     content: '\200b';
@@ -3977,6 +4120,66 @@ button.branch-doc:hover {
   min-width: 0;
 }
 
+/* The row reports its own overflow to the measurement in `Composer`; nothing
+   inside may shrink on its own, or a label would ellipsise before the modes were
+   consulted. */
+.composer-picks > * {
+  flex: 0 0 auto;
+}
+
+/* A glyph a chip keeps when the row is too narrow for its word. Hidden while
+   there is room, so the quiet row is unchanged at full width. */
+.composer-picks .select-icon {
+  display: none;
+  flex: 0 0 auto;
+  align-items: center;
+  color: var(--ink-3);
+}
+.composer-picks .select-button {
+  flex: 0 0 auto;
+}
+
+/* The permission chip gives way first: its mode is a state, and its name is in
+   the tooltip. Then the thinking level. The preset's name is never cut until
+   both of those are icons and there is still no room (see composerPicks.ts). */
+.composer-picks:is([data-picks='permission'], [data-picks='icons'], [data-picks='preset'])
+  .picks-permission
+  :is(.select-value, .select-chevron) {
+  display: none;
+}
+.composer-picks:is([data-picks='permission'], [data-picks='icons'], [data-picks='preset'])
+  .picks-permission
+  .select-icon {
+  display: inline-flex;
+}
+.composer-picks:is([data-picks='icons'], [data-picks='preset'])
+  .picks-thinking
+  :is(.select-value, .select-chevron) {
+  display: none;
+}
+.composer-picks:is([data-picks='icons'], [data-picks='preset']) .picks-thinking .select-icon {
+  display: inline-flex;
+}
+.composer-picks:is([data-picks='icons'], [data-picks='preset'])
+  .picks-thinking
+  .select-button {
+  padding-left: 6px;
+}
+
+/* The last step: the preset's own name, which the reader set and reads. It may
+   shrink to the room left and ellipsise, but only here. */
+.composer-picks[data-picks='preset'] .picks-preset {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.composer-picks[data-picks='preset'] .picks-preset .select-button {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.composer-picks[data-picks='preset'] .picks-preset .select-value {
+  min-width: 0;
+}
+
 .think-pick {
   display: inline-flex;
   align-items: center;
@@ -3987,17 +4190,6 @@ button.branch-doc:hover {
 /* The glyph already spaces itself from the level. */
 .think-pick .select-quiet .select-button {
   padding-left: 4px;
-}
-
-/* Stands in for the word "思考": the select beside it already names the level. */
-.think-glyph {
-  flex: 0 0 auto;
-  display: inline-flex;
-  color: var(--ink-3);
-  transition: color var(--motion-instant) var(--ease-out);
-}
-.think-pick:hover .think-glyph {
-  color: var(--ink-2);
 }
 
 /* A quiet label, not an error: the probe found no levels, and the row that
@@ -4155,6 +4347,27 @@ button.branch-doc:hover {
 
 .stats-sep {
   opacity: 0.55;
+}
+
+/* A figure sits in a slot as wide as its longest usual value, right-aligned:
+   the label after it holds its place and the centred line never re-centres when
+   a number grows a digit (tok/s 8 → 28, tokens 856 → 1.2k, 1 轮 → 12 轮). */
+.stats-num {
+  display: inline-block;
+  text-align: right;
+}
+.stats-rounds-num {
+  min-width: 2ch;
+}
+.stats-speed-num {
+  min-width: 3.5ch;
+}
+.stats-tokens-num {
+  min-width: 4ch;
+}
+.stats-cache-num,
+.stats-context-num {
+  min-width: 4ch;
 }
 
 /* A file the request carries only the first 240 000 characters of: a state on
@@ -4610,7 +4823,7 @@ body.rail-dragging * {
   right: 0;
   left: 0;
   height: var(--head-fade);
-  background: linear-gradient(to bottom, var(--margin) 25%, transparent);
+  background: linear-gradient(to bottom, var(--margin) 55%, transparent);
   pointer-events: none;
 }
 
@@ -5354,24 +5567,22 @@ button.crumb:hover {
 }
 
 .jump-rail-ticks {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  /* The buttons take the rail's width as their hit area. */
+  /* The marks are placed at the thread's own proportions, so the strip is a box
+     with a height rather than a column of equal rows. */
+  position: relative;
   width: 100%;
   /* Many rounds compress into a strip instead of running off both ends. */
-  max-height: 60%;
+  height: 60%;
 }
 
-/* The tick is a 2px line inside a hit area as wide as the rail, so a column
-   of short lines is still comfortable to click. With enough rounds the rows
-   compress to the bar itself before they could run off the pane. */
+/* One mark of the thread, at its place in it. The line inside is 2px tall and
+   centred in its band; the band itself is the hit area and the stretch of the
+   thread the round owns. */
 .jump-tick {
-  position: relative;
-  flex: 0 1 11px;
-  min-height: 2px;
-  max-height: 11px;
+  position: absolute;
+  right: 0;
   width: 100%;
+  min-height: 3px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -5430,6 +5641,10 @@ button.crumb:hover {
 }
 
 .jump-card-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   font-size: var(--fs-sm);
   font-weight: 600;
   line-height: 1.45;
@@ -5488,6 +5703,13 @@ button.crumb:hover {
   font-variant-numeric: tabular-nums;
   /* The badge counting branches: the one vermilion thing in the head. */
   color: var(--aside-ink);
+}
+/* No branches yet is not an aside: a zero stays in the quietest ink. Hiding it
+   would change the button's width the moment the first branch arrives, so the
+   figure stays and only its colour gives way. */
+.tree-count[data-zero='true'],
+.thread-tree-count[data-zero='true'] {
+  color: var(--ink-3);
 }
 
 .thread-tree {

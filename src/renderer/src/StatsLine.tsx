@@ -180,21 +180,33 @@ export function StatsLine({ threadId }: { threadId: string }) {
       {rounds > 0 || tps !== undefined ? (
         <span className="stats-group">
           <Icon name="gauge" size="sm" />
-          {rounds > 0 && <span className="stats-item stats-rounds">{rounds} 轮</span>}
+          {rounds > 0 && (
+            <span className="stats-item stats-rounds">
+              <span className="stats-num stats-rounds-num">{rounds}</span> 轮
+            </span>
+          )}
           {rounds > 0 && tps !== undefined && (
             <span className="stats-sep stats-sep-rounds">·</span>
           )}
-          {tps !== undefined && <span className="stats-item">{fmtTps(tps)} tok/s</span>}
+          {tps !== undefined && (
+            <span className="stats-item">
+              <span className="stats-num stats-speed-num">{fmtTps(tps)}</span> tok/s
+            </span>
+          )}
         </span>
       ) : null}
       {usage.total > 0 ? (
         <span className="stats-group stats-tokens">
           <Icon name="database" size="sm" />
-          <span className="stats-item">{fmtTokens(usage.total)} tok</span>
+          <span className="stats-item">
+            <span className="stats-num stats-tokens-num">{fmtTokens(usage.total)}</span> tok
+          </span>
           {usage.cacheRate !== undefined && (
             <>
               <span className="stats-sep stats-sep-cache">·</span>
-              <span className="stats-item stats-cache">缓存命中 {fmtPct(usage.cacheRate)}</span>
+              <span className="stats-item stats-cache">
+                缓存命中 <span className="stats-num stats-cache-num">{fmtPct(usage.cacheRate)}</span>
+              </span>
             </>
           )}
         </span>
@@ -202,7 +214,11 @@ export function StatsLine({ threadId }: { threadId: string }) {
       {percent !== undefined ? (
         <span className="stats-group" title={`${fmtContext(total)} / ${fmtContext(limit)}`}>
           <ProgressRing fraction={percent / 100} />
-          <span className="stats-item">{Math.max(0, Math.round(percent))}%</span>
+          <span className="stats-item">
+            <span className="stats-num stats-context-num">
+              {Math.max(0, Math.round(percent))}%
+            </span>
+          </span>
         </span>
       ) : null}
     </div>

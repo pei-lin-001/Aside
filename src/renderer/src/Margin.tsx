@@ -114,6 +114,18 @@ export function Margin() {
     )
   )
   const quote = useChat((s) => (asideId ? s.session?.threads[asideId]?.quote : undefined))
+  // A branch opened from an answer carries that answer as its anchor. Until the
+  // reader types, the column shows nothing else, so the one line it can show is
+  // where the branch came from: the anchor's opening words, cut to a line.
+  const anchorAnswer = useChat((s) => {
+    if (!asideId || !s.session) return ''
+    const thread = s.session.threads[asideId]
+    if (!thread || thread.nodeIds.length || thread.quote) return ''
+    const id = thread.anchor?.kind === 'node' ? thread.anchor.nodeId : undefined
+    const node = id ? s.session.nodes[id] : undefined
+    if (!node || node.role !== 'assistant') return ''
+    return inlinePlain(node.content, 160)
+  })
   // The branch's own rows; a cut that falls before them belongs to the bar
   // above, and saying it here is the only place the reader can see it.
   const ownNodeIds = useChat((s) =>
@@ -374,7 +386,9 @@ export function Margin() {
               onClick={() => setTreeOpen(!treeOpen)}
             >
               <Icon name="branch-tree" size="sm" />
-              <span className="tree-count">{branches}</span>
+              <span className="tree-count" data-zero={branches === 0 ? 'true' : undefined}>
+                {branches}
+              </span>
             </button>
             {projectFileOpen && (
               <button
@@ -417,6 +431,9 @@ export function Margin() {
                 <div className="branch-quote">
                   <MarkdownView content={quote} scope={`quote-${pane.threadId}`} />
                 </div>
+              )}
+              {anchorAnswer && (
+                <div className="branch-quote branch-anchor">{anchorAnswer}</div>
               )}
               {inherited.length > 0 && (
                 <section className={`inherit ${openInherited ? 'inherit-open' : ''}`}>
@@ -552,7 +569,12 @@ function ThreadTree({
                 <InlineText text={row.label} max={28} />
               </span>
               {live && <Spinner label="正在生成" />}
-              <span className="thread-tree-count">{row.nodeCount}</span>
+              <span
+                className="thread-tree-count"
+                data-zero={row.nodeCount === 0 ? 'true' : undefined}
+              >
+                {row.nodeCount}
+              </span>
             </button>
             {/* The conversation itself is not a branch; every row under it is,
                 and each one can go, as a conversation row can. */}

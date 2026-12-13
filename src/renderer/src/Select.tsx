@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useDismiss } from './dismiss'
 import { Icon } from './icons/Icon'
 import { MOTION } from './motion'
@@ -24,6 +24,12 @@ interface Props {
    * (a catalog with hundreds of models); typing picks, arrows still walk.
    */
   searchable?: boolean
+  /** A glyph before the word. Hidden while the row has room; shown when it does not. */
+  icon?: ReactNode
+  /** The full name, for the tooltip an icon-only chip needs. */
+  title?: string
+  /** Marks this chip for a row that degrades (the composer's foot). */
+  className?: string
 }
 
 interface Anchor {
@@ -80,7 +86,10 @@ export function Select({
   onChange,
   ariaLabel,
   variant = 'field',
-  searchable = false
+  searchable = false,
+  icon,
+  title,
+  className
 }: Props) {
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -212,7 +221,7 @@ export function Select({
   } as unknown as React.CSSProperties
 
   return (
-    <div className={`select select-${variant}`}>
+    <div className={`select select-${variant}${className ? ` ${className}` : ''}`}>
       <button
         ref={button}
         type="button"
@@ -220,6 +229,7 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}
+        title={title}
         // One click, both halves: an open popup closes, a closed one opens. The
         // press that preceded it was inside the trigger, so nothing closed it
         // first and this click is the only thing that changes the state.
@@ -230,6 +240,11 @@ export function Select({
           openMenu()
         }}
       >
+        {icon && (
+          <span className="select-icon" aria-hidden="true">
+            {icon}
+          </span>
+        )}
         <SelectValue label={selected?.label ?? '—'} />
         <Icon name="chevron" size="sm" className="select-chevron" />
       </button>
@@ -267,6 +282,7 @@ export function Select({
           role="listbox"
           tabIndex={-1}
           aria-label={ariaLabel}
+        title={title}
           aria-activedescendant={`${id}-${active}`}
         >
           {visible.map((option, index) => (

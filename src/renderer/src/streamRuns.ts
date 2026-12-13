@@ -1,3 +1,4 @@
+import { CONTINUE_SCAN_MAX, stripRepeatedStart } from '../../shared/continuation.ts'
 import type { ChatEvent, ChatMessage, Part, Session, ToolCall, Usage } from '../../shared/types'
 import { processDuration } from './answerParts.ts'
 import * as tree from './session.ts'
@@ -29,6 +30,13 @@ export interface StreamRun {
   afterTool?: boolean
   /** An automatic retry is waiting; the live label reads 重试 1/2. */
   retry?: { attempt: number; max: number }
+  /**
+   * The words already in the answer when the reader pressed 继续. Deltas append
+   * to them; `continueDecided` records that the opening was compared once (a
+   * repeated start is only ever a prefix, so later chunks cannot add one).
+   */
+  continueFrom?: string
+  continueDecided?: boolean
 }
 
 export type RunMap = Record<string, StreamRun>
@@ -192,26 +200,46 @@ export function applyDelta(
 ): { session: Session; run: StreamRun } {
   const node = session.nodes[run.nodeId]
   if (!node || (!chunk.answer && !chunk.thinking)) return { session, run }
+  // 继续: a model that restarted from the top repeats the tail of what was
+  // already written. The opening is compared before anything is appended, so
+  // the repeated run never reaches the answer (neither its text nor its parts),
+  // and only the text that is really new is accepted. A repeat is a prefix, so
+  // a model that has written a screenful without one has none.
+  let decided = run.continueDecided
+  let accepted = chunk.answer
+  if (chunk.answer && run.continueFrom) {
+    const written = node.content
+    const incoming = accepted
+    const trimmed = decided ? incoming : stripRepeatedStart(written, incoming)
+    if (trimmed.length !== incoming.length) {
+      accepted = trimmed
+      decided = true
+    } else if (!decided && incoming.length >= CONTINUE_SCAN_MAX) {
+      decided = true
+    }
+  }
   let parts = node.parts
   if (chunk.thinking) parts = appendPart(parts, 'reasoning', chunk.thinking)
-  if (chunk.answer) parts = appendPart(parts, 'text', chunk.answer)
-  const joiner = chunk.answer
-    ? tree.roundJoiner(node.content, chunk.answer, run.afterTool === true)
-    : ''
+  if (accepted) parts = appendPart(parts, 'text', accepted)
+  const joiner = accepted ? tree.roundJoiner(node.content, accepted, run.afterTool === true) : ''
   // The first prose after the process ends the clock the header was showing;
   // write it once so a settled message keeps its 用时.
-  const processMs = chunk.answer
+  const processMs = accepted
     ? processDuration({ createdAt: node.createdAt, parts, processMs: node.processMs }, Date.now())
     : undefined
+  const content = node.content + joiner + accepted
   const next = tree.patchNode(session, run.nodeId, {
-    content: node.content + joiner + chunk.answer,
+    content,
     reasoning: (node.reasoning ?? '') + chunk.thinking,
     ...(parts ? { parts } : {}),
-    ...(processMs !== undefined ? { processMs } : {})
+    ...(processMs !== undefined ? { processMs } : {}),
+    // Words arriving mean the failure that a retry row was naming is past; the
+    // error line would otherwise outlive the answer it was about.
+    ...(chunk.answer && node.error ? { error: undefined } : {})
   })
   return {
     session: next,
-    run: chunk.answer ? { ...run, afterTool: false } : run
+    run: chunk.answer ? { ...run, afterTool: false, continueDecided: decided } : run
   }
 }
 

@@ -25,6 +25,13 @@ export const ICONS = {
     '<rect x="9.5" y="9.5" width="10.5" height="10.5" rx="2.5"/><path d="M15 6.5A2.5 2.5 0 0 0 12.5 4h-6A2.5 2.5 0 0 0 4 6.5v6A2.5 2.5 0 0 0 6.5 15"/>',
   retry:
     '<path d="M20 12a8 8 0 1 1-2.35-5.65"/><path d="M20.5 4.5v5h-5"/>',
+  /* 权限: a shield, the one glyph the permission chip keeps when the row is
+     too narrow for its name. */
+  shield:
+    '<path d="M12 3.5 5.5 6v5.5c0 4 2.7 7 6.5 9 3.8-2 6.5-5 6.5-9V6z"/>',
+  /* 换行: a line running past the edge and turning back under itself. */
+  wrap:
+    '<path d="M4 5h16M4 10h10.5a3.25 3.25 0 0 1 0 6.5H8"/><path d="M10.5 13.5 7.5 16.5l3 3"/><path d="M4 19.5h3"/>',
   restore:
     '<path d="M4 12a8 8 0 1 0 8-8 8.7 8.7 0 0 0-6 2.4L4 8.5"/><path d="M4 4v4.5h4.5"/>',
   close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',

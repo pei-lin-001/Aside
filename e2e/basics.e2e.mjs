@@ -117,7 +117,10 @@ test('503 自动重试一次后回答正常完成，状态写着重试 1/2', { t
     await page.evaluate(() => {
       window.__liveLabels = []
       const read = () => {
-        const label = document.querySelector('.process-live-label .swap-text-in')?.textContent
+        // The retry row is written as one plain line (no cross-fade), the other
+        // live labels swap through two layers; both are read the same way.
+        const live = document.querySelector('.process-live-label')
+        const label = live?.querySelector('.swap-text-in')?.textContent ?? live?.textContent
         if (label && window.__liveLabels.at(-1) !== label) window.__liveLabels.push(label)
       }
       new MutationObserver(read).observe(document.body, {
@@ -137,7 +140,16 @@ test('503 自动重试一次后回答正常完成，状态写着重试 1/2', { t
     assert.match(answer, /重试之后的回答到了/)
     assert.equal(app.fake.turns().length, 2, '第一次 503，第二次成功')
     const labels = await page.evaluate(() => window.__liveLabels)
-    assert.ok(labels.includes('重试 1/2'), `等待标签出现过：${labels.join(' / ')}`)
+    // The retry row says why before it says what: the failure's short line, then
+    // the attempt. The old bare 「重试 1/2」 is still in it, after the reason.
+    assert.ok(
+      labels.some((label) => label.includes('重试 1/2')),
+      `等待标签出现过：${labels.join(' / ')}`
+    )
+    assert.ok(
+      labels.some((label) => /· 重试 1\/2/.test(label)),
+      `重试前面写着原因：${labels.join(' / ')}`
+    )
   } catch (error) {
     console.log(await app.screenshot('retry-503-fail'))
     throw error

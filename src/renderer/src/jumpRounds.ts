@@ -135,6 +135,62 @@ export function landingTop(scrollTop: number, nodeTop: number, origin: number, g
  * content offsets in thread order and `viewportTop` is the scroller's
  * `scrollTop` plus whatever slack counts as "at the top".
  */
+/**
+ * One mark on the rail. A round is one mark; rounds too close to tell apart
+ * share one, which still jumps to the first of them.
+ */
+export interface RailTick {
+  /** First round of the mark: where a press lands and what the card names. */
+  from: number
+  /** Last round of the mark; equal to `from` when nothing was merged. */
+  to: number
+  /** Centre of the mark, in px from the rail's top. */
+  top: number
+  /** Hit area: the stretch of the rail this mark owns, in px. */
+  height: number
+}
+
+/**
+ * Where each round's mark sits on a rail `height` px tall, against a thread
+ * `extent` px long.
+ *
+ * The marks are a map, not a menu: a round's place on the rail is where it is in
+ * the thread, so a long exchange takes the room it deserves and the reader can
+ * see the shape of what they are scrolling through. Two rounds closer than
+ * `minGap` would read as one line anyway, so they become one mark; the group
+ * keeps the first round's place and reaches to where the next mark begins.
+ */
+export function railTicks(
+  tops: number[],
+  extent: number,
+  height: number,
+  minGap = 3
+): RailTick[] {
+  if (!tops.length || height <= 0) return []
+  const span = Math.max(1, extent)
+  const atOf = (offset: number) => Math.min(height, Math.max(0, (offset / span) * height))
+  const groups: { from: number; to: number }[] = []
+  let previous = -Infinity
+  for (let index = 0; index < tops.length; index++) {
+    const at = atOf(tops[index])
+    const last = groups[groups.length - 1]
+    // `at - previous` is the gap to the previous mark's own place; a round that
+    // could not be measured (Infinity) lands at the end and joins the last mark.
+    if (last && !(at - previous >= minGap)) {
+      last.to = index
+      continue
+    }
+    groups.push({ from: index, to: index })
+    previous = at
+  }
+  return groups.map((group, index) => {
+    const top = atOf(tops[group.from])
+    const next = groups[index + 1]
+    const end = next ? atOf(tops[next.from]) : height
+    return { ...group, top, height: Math.max(minGap, end - top) }
+  })
+}
+
 export function activeRound(tops: number[], viewportTop: number): number {
   if (!tops.length) return -1
   let active = 0

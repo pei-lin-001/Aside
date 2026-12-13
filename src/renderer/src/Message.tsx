@@ -37,6 +37,7 @@ import { toolPaths, type ToolTarget } from './projectFiles'
 import { useProjectPaths } from './projectPaths'
 import { releasePick, watchSelection, type PickedPassage } from './selection'
 import { selectionMarkdown } from './selectionMarkdown'
+import { describeError } from '../../shared/errors'
 import { questionBefore, threadLabel, threadsForkedAt } from './session'
 import { useChat } from './store'
 
@@ -57,6 +58,8 @@ interface Props {
   lastQuestion?: boolean
   /** That answer has a fork, so its text may not be replaced; 编辑 refuses. */
   editLocked?: boolean
+  /** Last answer of the thread: the one whose actions stay in view. */
+  lastReply?: boolean
   /** This thread has a request in flight; changing versions has to wait for it. */
   busy?: boolean
   /** Has a branch under it; whether there is one, not the list (ForkChips). */
@@ -653,13 +656,23 @@ function ProcessFold({
     <div className={`process ${open ? 'process-open' : ''}`}>
       <button type="button" className="process-toggle" aria-expanded={open} onClick={onToggle}>
         <Icon name="process" size="sm" />
-        <Icon name="chevron" size="sm" className="process-chevron" />
+        {/* A retry is a state line, not a fold: no chevron and no pulse dot in
+            front of it, or the row reads as a string of punctuation before the
+            reason does. The row still opens. */}
+        {!live?.retry && <Icon name="chevron" size="sm" className="process-chevron" />}
         {live && !answering ? (
           <span className="process-live">
-            <span className="process-dot" aria-hidden="true" />
+            {!live.retry && <span className="process-dot" aria-hidden="true" />}
             {/* The newest preview row already says what is running; the head
                 then only keeps the clock and the count. */}
-            <LiveLabel label={echoed ? '过程' : live.label} />
+            {/* A retry row appears once with its reason; it does not cross-fade
+                from the label before it, which would put two sentences in the
+                same box for a fifth of a second. */}
+            {live.retry ? (
+              <span className="process-live-label">{live.label}</span>
+            ) : (
+              <LiveLabel label={echoed ? '过程' : live.label} />
+            )}
             {!echoed && live.target && <span className="process-target">{live.target}</span>}
             <Elapsed startedAt={startedAt} />
             {summary.calls > 0 && (
@@ -810,12 +823,14 @@ export const Message = memo(function Message({
   voice,
   tail,
   lastQuestion,
+  lastReply,
   editLocked,
   busy,
   forked
 }: Props) {
   const fork = useChat((s) => s.fork)
   const retry = useChat((s) => s.retry)
+  const continueAnswer = useChat((s) => s.continueAnswer)
   const editQuestion = useChat((s) => s.editQuestion)
   const switchVersion = useChat((s) => s.switchVersion)
   const notify = useChat((s) => s.notify)
@@ -842,9 +857,15 @@ export const Message = memo(function Message({
   // header is the whole progress report until the first step arrives.
   const waiting =
     streaming && !partition.liveStatus && !partition.answer.length && folded.length === 0
+  // A retry says why before it says what: the failure's own short line, then the
+  // attempt, then the clock the row already carries (see `describeError`).
+  const retryReason = retrying && streaming ? describeError(node.error ?? '').text : ''
   const foldLive =
     retrying && streaming
-      ? { label: `重试 ${retrying.attempt}/${retrying.max}`, retry: true }
+      ? {
+          label: `${retryReason ? `${retryReason} · ` : ''}重试 ${retrying.attempt}/${retrying.max}`,
+          retry: true
+        }
       : (partition.liveStatus ?? (waiting ? { label: '思考中' } : null))
   const isUser = node.role === 'user'
   const quotes = isUser ? quotesOf(node) : []
@@ -853,7 +874,14 @@ export const Message = memo(function Message({
   // A stop, by the button or by a crash, is a fact about the answer itself and
   // outlives the run that stopped it.
   const stopped = !isUser && node.stopped === true
-  const canFork = !isUser && !streaming
+  // A stopped answer can be carried on: the same node, the same round, one more
+  // request from where the words end. Only the thread's last answer, and only
+  // while nothing runs.
+  const canContinue =
+    stopped && !streaming && !busy && Boolean(tail) && Boolean(partition.answerText.trim())
+  // An answer that failed has nothing to branch from; its anchor would be an
+  // empty box the branch inherits.
+  const canFork = !isUser && !streaming && !node.error
   // A whole answer is worth keeping the moment it has words; a selection of it
   // has its own chip, on the passage itself.
   const canKeep = !isUser && !streaming && Boolean(partition.answerText.trim())
@@ -912,6 +940,11 @@ export const Message = memo(function Message({
   // one departure after the selection that put it there is gone.
   const pickedAt = useHeld(picked, MOTION.popOut * 1000)
   const [copied, setCopied] = useState(false)
+  // The copy state is a timer, not a one-shot: pressing copy again while the
+  // check is showing restarts the same state instead of letting the first timer
+  // pull it back halfway. The timer dies with the message.
+  const copyTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
   const [openTools, setOpenTools] = useState<string[]>([])
   const [processOpen, setProcessOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -922,7 +955,8 @@ export const Message = memo(function Message({
   const copy = () => {
     void navigator.clipboard.writeText(partition.answerText)
     setCopied(true)
-    window.setTimeout(() => setCopied(false), 1400)
+    window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopied(false), 1400)
   }
   // 编辑 belongs to the thread's last question, and only while nothing runs.
   const canEdit = !streaming && !busy && isUser && Boolean(lastQuestion)
@@ -963,7 +997,9 @@ export const Message = memo(function Message({
   return (
     <article
       ref={article}
-      className={`msg ${isUser ? 'msg-ask' : 'msg-reply'} voice-${voice}${editing ? ' msg-editing' : ''}`}
+      className={`msg ${isUser ? 'msg-ask' : 'msg-reply'} voice-${voice}${
+        lastReply && !isUser ? ' msg-tail' : ''
+      }${editing ? ' msg-editing' : ''}`}
       // The extent of `data-link` highlighting: twins are only twins within one message.
       data-msg=""
       // The jump rail finds a round's question by this, never by content.
@@ -1035,9 +1071,18 @@ export const Message = memo(function Message({
                 // A reply can hold several answer blocks; the index keeps their
                 // figures from sharing an id.
                 scope={`${node.id}-answer-${index}`}
+                // The caret ends the answer's text, so it is appended inside the
+                // last prose block rather than left as a sibling of it.
+                tail={
+                  streaming && index === partition.answer.length - 1 ? (
+                    <span className="caret" aria-label="正在生成" />
+                  ) : undefined
+                }
               />
             ))}
-            {streaming && <span className="caret" aria-label="正在生成" />}
+            {streaming && !partition.answer.length && (
+              <span className="caret" aria-label="正在生成" />
+            )}
           </div>
         )}
         <ErrorBlock
@@ -1098,6 +1143,17 @@ export const Message = memo(function Message({
               </div>
             )}
             {stopped && <span className="msg-stopped">已停止</span>}
+            {canContinue && (
+              <button
+                type="button"
+                className="msg-act"
+                onClick={() => void continueAnswer(threadId)}
+                aria-label="继续"
+                data-name="继续"
+              >
+                <Icon name="send" size="sm" />
+              </button>
+            )}
             {canCopy && (
               <button
                 type="button"

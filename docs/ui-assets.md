@@ -99,6 +99,7 @@
 | 组件 | 用途 |
 |---|---|
 | `Icon` | 所有图标 |
+| 权限图标 | `shield`：输入框底栏收窄时权限选择只留这一颗字形，名称在 `title` 与菜单里 |
 | `Spinner` | 进行中的转圈 |
 | `Select`、`ThinkSelect` | 模型、思考、权限三个选择器；弹层按 `.select-frame` 量出的定位框摆放，祖先有 transform（空对话抬起的输入框）也贴着按钮 |
 | `Confirm` | 二次确认 |
@@ -119,6 +120,7 @@
 | 重试标签（`Message.tsx` 的 `LiveLabel`） | 回答还没出字时自动重试，「思考中」与「重试 n/2」用 `useSwap` 交叉淡化 |
 | 栏宽手柄（左右共用） | `.margin-grip`（右栏左沿）与 `.rail-grip`（左栏右沿）：同一个 11px 热区、2px `--accent` 悬停线、`col-resize`；左栏 200–400px、双击回 220，右栏拖动同款手感。两者共用 `styles.css` 里同一条 `.margin-grip, .rail-grip` 规则 |
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
+| 代码块头 | `.code-bar`：语言名、换行开关（`wrap` 图标，`aria-pressed`，与文件页代码视图共用一个偏好 `preferences.codeWrap`）、复制 |
 | `PickChip` | 选区旁的操作浮层 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |
 | `WIDGET_BASE`（`figureWidget.ts`） | ```widget 围栏在沙箱 iframe 里的基础样式：次要文字按钮（`--fill-hover` 底、`--ctl-sm` 高、`--r-sm` 圆角、`--ring-*` 焦点环、按下 0.97、与正文同一基线）、控件与文字的 6px 间距（行首控件由 `WIDGET_LEAD_CODE` 标 `data-lead`，不缩进）、单选/复选、滑块（左右 8px）、行内 `code`、`tabular-nums`；颜色与动效全部由页面按 `WIDGET_TOKEN_NAMES` 传入，主题翻转走 `themechange`，不重建 iframe |

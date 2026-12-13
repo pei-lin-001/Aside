@@ -226,7 +226,7 @@ test('工具根从 sessionProjectId 取，统计行与请求共用 requestPlan',
   assert.doesNotMatch(stream, /documentSource|documentBlocker|OpenDocument/, 'stream.ts 还在传正文快照')
   assert.match(
     stream,
-    /streamInto\(sessionId[^)]*threadId[^)]*nodeId[^)]*\)/,
+    /streamInto\(\s*sessionId[^)]*threadId[^)]*nodeId[^)]*\)/,
     'streamInto 的签名没有带上它所属的会话'
   )
 })

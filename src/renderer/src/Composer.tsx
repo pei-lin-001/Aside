@@ -43,6 +43,7 @@ import { Select } from './Select'
 import { StatsLine } from './StatsLine'
 import { SwapIcon } from './SwapIcon'
 import { ThinkSelect } from './ThinkSelect'
+import { choosePicks, type PicksFit } from './composerPicks'
 import { permissionFor } from './permission'
 import { PERMISSION_LABELS, PERMISSION_MODES } from '../../shared/permissions'
 import { presetFor, usesMainPreset } from './presets'
@@ -90,6 +91,13 @@ export function Composer({
   const [dropping, setDropping] = useState(false)
   const [viewing, setViewing] = useState<{ images: AttachmentRef[]; index: number } | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
+  // The foot's three chips give way from the least important end as the column
+  // narrows (the branch pane is 330px whatever the window is). Measured, not
+  // guessed: the row is laid out in each mode and the width that fits wins.
+  const picks = useRef<HTMLDivElement>(null)
+  const [picksFit, setPicksFit] = useState<PicksFit>('full')
+  const fitRef = useRef<PicksFit>(picksFit)
+  fitRef.current = picksFit
   const ownerRef = useRef('')
   // The text as of the last render: a refused send puts its words back only if
   // the reader has not typed something newer in the meantime.
@@ -143,6 +151,50 @@ export function Composer({
     settings: defaultPermission ? { preferences: { permission: defaultPermission } } : null
   })
   const showPermission = Boolean(sessionProjectId)
+  // Measured, not guessed from the window: lay the row out in each mode and read
+  // its own width. `choosePicks` keeps the current mode unless a better one fits
+  // with slack, so dragging a column does not make the words flicker.
+  useEffect(() => {
+    const el = picks.current
+    if (!el) return
+    let frame = 0
+    const measure = () => {
+      const available = el.clientWidth
+      if (!available) return
+      const widthAt = (mode: PicksFit) => {
+        el.dataset.picks = mode
+        return el.scrollWidth
+      }
+      const full = widthAt('full')
+      const permission = widthAt('permission')
+      const icons = widthAt('icons')
+      // Put the live mode back before React renders again; the reads above are
+      // all synchronous, so nothing is painted in between.
+      el.dataset.picks = fitRef.current
+      const next = choosePicks({
+        available,
+        full,
+        permission,
+        icons,
+        current: fitRef.current
+      })
+      if (next !== fitRef.current) setPicksFit(next)
+    }
+    const schedule = () => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        measure()
+      })
+    }
+    const observer = new ResizeObserver(schedule)
+    observer.observe(el)
+    measure()
+    return () => {
+      observer.disconnect()
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [settings?.presets, permission, thinking, showPermission])
   const provider: Provider | undefined = settings?.providers.find(
     (item) => item.id === preset?.providerId
   )
@@ -423,9 +475,10 @@ export function Composer({
               <Icon name="attach" />
             </button>
             {settings && settings.presets.length > 0 ? (
-              <div className="composer-picks">
+              <div className="composer-picks" ref={picks} data-picks={picksFit}>
                 <Select
                   variant="quiet"
+                  className="picks-preset"
                   ariaLabel="这次回答使用哪个模型"
                   value={preset?.id ?? ''}
                   options={settings.presets.map((item) => ({
@@ -439,7 +492,9 @@ export function Composer({
                 />
                 <ThinkSelect
                   variant="quiet"
+                  className="picks-thinking"
                   icon={<Icon name="think" size="sm" />}
+                  title={`思考强度：${thinking || '默认'}`}
                   ariaLabel="思考强度"
                   hideWhenUnavailable
                   providerId={preset?.providerId ?? ''}
@@ -452,6 +507,9 @@ export function Composer({
                   // label with the current choice, not a panel of switches.
                   <Select
                     variant="quiet"
+                    className="picks-permission"
+                    icon={<Icon name="shield" size="sm" />}
+                    title={`权限模式：${PERMISSION_LABELS[permission]}`}
                     ariaLabel="权限模式"
                     value={permission}
                     options={PERMISSION_MODES.map((mode) => ({

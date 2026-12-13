@@ -237,6 +237,14 @@ export function Thread({
     lastUser >= 0 && session.nodes[thread.nodeIds[lastUser + 1]]?.role === 'assistant'
       ? lastUser
       : -1
+  // The thread's last answer, even when it ends on a question the model has not
+  // answered yet: that answer's actions are the ones still worth showing.
+  let lastReply = -1
+  for (let at = thread.nodeIds.length - 1; at >= 0; at -= 1) {
+    if (session.nodes[thread.nodeIds[at]]?.role !== 'assistant') continue
+    lastReply = at
+    break
+  }
 
   return (
     <div className={`thread thread-${voice}${skips ? ' thread-long' : ''}`} ref={attach}>
@@ -264,6 +272,7 @@ export function Thread({
                 voice={voice}
                 tail={index === thread.nodeIds.length - 1 && !run}
                 lastQuestion={index === lastQuestion}
+                lastReply={index === lastReply && !run}
                 editLocked={
                   index === lastQuestion && forkedAt.has(thread.nodeIds[index + 1])
                 }

@@ -1,4 +1,5 @@
 import { attachmentGate, attachmentRefusal } from '../../../shared/attachments'
+import { continuationMessages } from '../../../shared/continuation'
 import {
   pushVersion,
   snapshotAnswer,
@@ -191,8 +192,13 @@ async function replacementGate(
 }
 
 export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
-  /** Fires one request into an existing assistant node — shared by send and retry. */
-  async function streamInto(sessionId: string, threadId: string, nodeId: string) {
+  /** Fires one request into an existing assistant node — shared by send, retry and continue. */
+  async function streamInto(
+    sessionId: string,
+    threadId: string,
+    nodeId: string,
+    options?: { continueFrom?: string }
+  ) {
     const start = get()
     const session = start.session?.id === sessionId ? start.session : start.liveSessions[sessionId]
     const settings = start.settings
@@ -215,7 +221,13 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
     const requestId = uid()
     // The project the tools run in lives in the session itself; a file is no
     // longer what decides it. Its instructions are read with it after the probe.
-    const run: StreamRun = { requestId, sessionId, threadId, nodeId }
+    const run: StreamRun = {
+      requestId,
+      sessionId,
+      threadId,
+      nodeId,
+      ...(options?.continueFrom ? { continueFrom: options.continueFrom } : {})
+    }
     set({ ...addRun(get(), run), notice: null })
     const meta = await get().ensureModelMeta(preset.providerId, preset.model)
     // The probe can take seconds. Everything the request is built from is read
@@ -274,14 +286,23 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
         ...(prompts ? { prompts } : {}),
         // A branch says what it is, and a file aside carries its text, inside
         // the first question; the inherited prefix stays a cache hit.
-        messages: tree.contextMessages(
-          target,
-          threadId,
-          limit,
-          nodeId,
-          built.reserve,
-          built.options
-        )
+        messages: (() => {
+          const kept = tree.contextMessages(
+            target,
+            threadId,
+            limit,
+            nodeId,
+            built.reserve,
+            built.options
+          )
+          // 继续 sends the words already in the answer as the assistant's own
+          // turn, followed by a user turn that asks for the rest — the only shape
+          // every supported protocol accepts (see shared/continuation.ts). Neither
+          // is a message on screen: the run appends to the same node.
+          return options?.continueFrom
+            ? continuationMessages(kept, options.continueFrom)
+            : kept
+        })()
       })
     } catch (error) {
       const now = get()
@@ -468,6 +489,10 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       // try. The attempt being replaced is kept as a version, with the question
       // it answered, so ‹ can bring it back.
       const cleared = tree.resetAnswer(base, node.id)
+      // The failure that started this retry stays on the node while it runs: the
+      // row says why in one line, and 详情 is one click away from the first
+      // failure instead of only after the last one. The first token clears it.
+      const failed = base.nodes[node.id]?.error
       const next = tree.patchNode(cleared, node.id, {
         ...pushVersion(
           base.nodes[node.id],
@@ -478,7 +503,8 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
         model: active.model,
         providerId: active.providerId,
         streaming: true,
-        stopped: undefined
+        stopped: undefined,
+        ...(failed ? { error: failed } : {})
       })
       set({ session: next, notice: null })
       await streamInto(next.id, threadId, node.id)
@@ -573,6 +599,46 @@ export const streamSlice: SliceCreator<StreamSlice> = (set, get) => {
       // A switch is the reader's arrangement of the turn; a crash right after it
       // must not reopen the other version.
       await persist(next, true)
+    },
+
+    /**
+     * Carries a stopped answer on. The answer stays one node and one round: its
+     * words are prefilled as the assistant's last turn, and whatever arrives is
+     * appended to them. No version is pushed, because nothing is replaced.
+     */
+    async continueAnswer(threadId) {
+      const { session, settings } = get()
+      if (!session || !settings) return false
+      const thread = session.threads[threadId]
+      const last = thread?.nodeIds.at(-1)
+      const node = last ? session.nodes[last] : undefined
+      if (!node || node.role !== 'assistant') return false
+      if (!node.stopped || !node.content.trim()) return false
+      if (activeRunForThread(get().runs, session.id, threadId)) return false
+      const blocked = sendBlocker(session, settings, threadId)
+      if (blocked) {
+        set({ notice: blocked })
+        return false
+      }
+      // The gate above may have taken a probe's worth of time; the live turn is
+      // the one this continues, and the preset picked meanwhile answers it.
+      const live = get()
+      if (!live.session || live.session.id !== session.id) return false
+      if (live.session.threads[threadId]?.nodeIds.at(-1) !== node.id) return false
+      if (activeRunForThread(live.runs, live.session.id, threadId)) return false
+      const active = resolvePreset(live.session, live.settings ?? settings, threadId)
+      if (!active) return false
+      const base = live.session
+      const next = tree.patchNode(base, node.id, {
+        streaming: true,
+        stopped: undefined,
+        presetId: active.id,
+        model: active.model,
+        providerId: active.providerId
+      })
+      set({ session: next, notice: null })
+      await streamInto(next.id, threadId, node.id, { continueFrom: node.content })
+      return true
     },
 
     /**
