@@ -226,6 +226,17 @@ export const TITLE_PROMPT = [
 ].join('\n')
 
 /**
+ * The user turn a continued answer travels with. It is part of the request, not
+ * of the conversation on screen: the reader sees one answer, and the words
+ * already in it are the assistant's own last turn (see shared/continuation.ts).
+ */
+export const CONTINUE_PROMPT = [
+  '上一条回答被读者中途停下了。从上一条回答中断的地方直接接着写。',
+  '- 不要重复已经写过的内容，不要重述开头，不要写「继续」「好的」这类开场白。',
+  '- 从断处接着往下写，像同一段文字的后半截。'
+].join('\n')
+
+/**
  * The same kind of aside note, for a passage of a file the reader is reading.
  * There is no main answer to explain from, so it names the passage and leaves
  * the rest of the branch rules alone. The file's own text travels with the

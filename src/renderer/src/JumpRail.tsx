@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDismiss } from './dismiss'
 import { InlineText } from './inlineRender'
-import { activeRound, landingTop, SNIPPET_CHARS, threadRounds } from './jumpRounds'
+import { activeRound, landingTop, railTicks, SNIPPET_CHARS, threadRounds } from './jumpRounds'
 import { prefersReducedMotion } from './motion.ts'
 import { useChat } from './store'
 
@@ -33,6 +33,17 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
   const landing = useRef(0)
   const activeLanding = useRef(false)
   const [active, setActive] = useState(0)
+  // The rail's own geometry, measured with the same walk that finds the active
+  // round: how tall the strip is, how long the thread is, and where the
+  // questions sit in it. Kept as a signature so a frame that changes none of
+  // them does not re-render the marks.
+  const ticksRef = useRef<HTMLDivElement | null>(null)
+  const [frame, setFrame] = useState<{ height: number; extent: number; tops: number[] }>({
+    height: 0,
+    extent: 0,
+    tops: []
+  })
+  const frameKey = useRef('')
   const [open, setOpen] = useState<string | null>(null)
   // Read by the measurement, which runs outside React and must see the latest
   // rounds without tearing down and re-attaching on every streamed frame.
@@ -72,6 +83,15 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
           : Number.POSITIVE_INFINITY
       })
       setActive(activeRound(tops, scroller.scrollTop + TOP_SLACK))
+      // The marks are a map of the thread: their places come from the same
+      // offsets. Rounded to the pixel, so a streamed answer does not reschedule
+      // them on every frame it grows by a fraction of one.
+      const height = Math.round(ticksRef.current?.clientHeight ?? 0)
+      const extent = Math.round(scroller.scrollHeight)
+      const key = `${height}|${extent}|${tops.map((top) => Math.round(top)).join(',')}`
+      if (key === frameKey.current) return
+      frameKey.current = key
+      setFrame({ height, extent, tops })
     }
 
     let frame = 0
@@ -133,6 +153,14 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
     closeOnBlur: true,
     closeOffscreen: true
   })
+
+  // Where each round's mark sits: by its place in the thread, with rounds closer
+  // than 3px sharing one. A rail of fifty evenly spaced dashes says nothing about
+  // a fifty-round conversation; this one is a map of it (see `railTicks`).
+  const ticks = useMemo(
+    () => railTicks(frame.tops, frame.extent, frame.height),
+    [frame]
+  )
 
   if (!visible) return null
 
@@ -209,9 +237,15 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
       ref={rail}
       aria-label={voice === 'page' ? '主对话快速定位' : '分支快速定位'}
     >
-      <div className="jump-rail-ticks">
-        {rounds.map((round, index) => {
+      <div className="jump-rail-ticks" ref={ticksRef}>
+        {ticks.map((mark) => {
+          // A mark stands for one round or, when several were too close to tell
+          // apart, for the span they cover. It jumps to the first and names it.
+          const round = rounds[mark.from]
+          if (!round) return null
+          const spans = mark.to - mark.from + 1
           const shown = open === round.id
+          const current = active >= mark.from && active <= mark.to
           return (
             <button
               key={round.id}
@@ -224,10 +258,14 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
                 }
               }}
               type="button"
-              className={`jump-tick ${index === active ? 'is-active' : ''}`}
-              aria-label={round.title || '这一轮'}
-              aria-current={index === active ? 'true' : undefined}
-              aria-describedby={shown ? cardId(index) : undefined}
+              className={`jump-tick ${current ? 'is-active' : ''}`}
+              style={{ top: mark.top, height: mark.height }}
+              data-rounds={spans > 1 ? spans : undefined}
+              aria-label={
+                spans > 1 ? `${round.title || '这一轮'} 等 ${spans} 轮` : round.title || '这一轮'
+              }
+              aria-current={current ? 'true' : undefined}
+              aria-describedby={shown ? cardId(mark.from) : undefined}
               onClick={(event) => {
                 jumpTo(round.id)
                 // A pointer click has already read the card; keeping focus would
@@ -252,9 +290,10 @@ export function JumpRail({ threadId, voice }: { threadId: string; voice: 'page' 
               }}
             >
               {shown && (
-                <span className="jump-card" id={cardId(index)} role="tooltip">
+                <span className="jump-card" id={cardId(mark.from)} role="tooltip">
                   <span className="jump-card-title">
                     <InlineText text={round.title || '这一轮'} max={80} />
+                    {spans > 1 && <span className="jump-card-count">{spans} 轮</span>}
                   </span>
                   {round.snippet && (
                     <span className="jump-card-text">

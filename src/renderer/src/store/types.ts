@@ -242,6 +242,12 @@ interface Store {
   moveSession(id: string, projectId: string | null): Promise<void>
   retry(threadId: string): Promise<void>
   /**
+   * Carries a stopped answer on: the words already there are sent as the
+   * assistant's own last turn and the new ones are appended to the same node.
+   * One answer, one round, no version. Resolves false when nothing was sent.
+   */
+  continueAnswer(threadId: string): Promise<boolean>
+  /**
    * Replaces the thread's last question with `text` and answers it again. The
    * turn it replaces stays as a version; quotes and attachments stay with the
    * question. Resolves false when nothing was sent (refused, running, no turn).
@@ -432,7 +438,14 @@ export type SessionsSlice = Pick<
 
 export type StreamSlice = Pick<
   Store,
-  'send' | 'retry' | 'editQuestion' | 'switchVersion' | 'stop' | 'approveTool' | 'abortAll'
+  | 'send'
+  | 'retry'
+  | 'continueAnswer'
+  | 'editQuestion'
+  | 'switchVersion'
+  | 'stop'
+  | 'approveTool'
+  | 'abortAll'
 >
 
 export type ThreadsSlice = Pick<

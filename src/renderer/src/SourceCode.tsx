@@ -2,6 +2,7 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSPropertie
 import { codeToTokensWithThemes, type ThemedTokenWithVariants } from 'shiki'
 import { asideIds, sourceLines, splitByRanges, type AsideRange, type SourceLine } from './docSource'
 import { codeLang } from './projectFiles'
+import { useChat } from './store'
 
 /**
  * A whole file, read as code or plain text.
@@ -48,6 +49,9 @@ export const SourceCode = memo(function SourceCode({
 }) {
   const lang = codeLang(path ?? '')
   const lines = useMemo(() => sourceLines(text), [text])
+  // The answer's code blocks and this sheet share one reading preference; 换行 is
+  // set from a block's head and applies here too (see CodeBlock).
+  const wrap = useChat((s) => s.settings?.preferences?.codeWrap === true)
   const highlight = text.length > 0 && text.length <= HIGHLIGHT_MAX
   const [near, setNear] = useState(false)
   const [tokens, setTokens] = useState<ThemedTokenWithVariants[][] | null>(null)
@@ -164,7 +168,7 @@ export const SourceCode = memo(function SourceCode({
   const gutter = `calc(${String(lines.length).length}ch + 16px)`
 
   return (
-    <div className="doc-scroll" ref={body}>
+    <div className={`doc-scroll${wrap ? ' is-wrap' : ''}`} ref={body}>
       {lines.map((line, index) => (
         <span className="doc-line-row" key={line.start} data-findable="">
           <span className="doc-ln" style={{ width: gutter }} aria-hidden="true">

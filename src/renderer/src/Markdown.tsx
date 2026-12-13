@@ -2,12 +2,14 @@ import {
   createContext,
   isValidElement,
   memo,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ClipboardEvent
+  type ClipboardEvent,
+  type ReactNode
 } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import katex from 'katex'
@@ -21,6 +23,7 @@ import { useProjectPaths } from './projectPaths'
 import { openNoteHref } from './noteLinks'
 import { prefersReducedMotion } from './motion.ts'
 import { copySelection } from './selectionMarkdown'
+import { useChat } from './store'
 
 /**
  * Copying rendered prose: the selection is written back as markdown, so a
@@ -85,6 +88,20 @@ function CodeBlock({
   const [copied, setCopied] = useState(false)
   const [near, setNear] = useState(false)
   const figure = useRef<HTMLElement>(null)
+  // One reading preference for every code surface: the answer's blocks and the
+  // file view's sheet both read it (SourceCode takes the same flag).
+  const wrap = useChat((s) => s.settings?.preferences?.codeWrap === true)
+  const settings = useChat((s) => s.settings)
+  const update = useChat((s) => s.updateSettings)
+  // Whether the block is scrolled to the end of its longest line. The fade at the
+  // right edge is only honest while there is more to the right of the cut.
+  const [atEnd, setAtEnd] = useState(true)
+  const measureEnd = useCallback(() => {
+    const element = figure.current?.querySelector<HTMLElement>('.code-body')
+    if (!element) return
+    const rest = element.scrollWidth - element.scrollLeft - element.clientWidth
+    setAtEnd(rest <= 1)
+  }, [])
 
   // Highlighting is invisible until the block is looked at, and Shiki costs a
   // few milliseconds per block (152 ms for the first one, which loads the
@@ -201,27 +218,73 @@ function CodeBlock({
   const copy = () => {
     void navigator.clipboard.writeText(code)
     setCopied(true)
-    window.setTimeout(() => setCopied(false), 1400)
+    window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopied(false), 1400)
   }
+  // The timer outlives a re-render and dies with the block.
+  const copyTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
+
+  // Every new rendering of the text changes what is to the right of the edge;
+  // the fade follows it. A block that fits has `rest <= 1` and no fade.
+  useEffect(() => {
+    measureEnd()
+  }, [html, liveHtml, wrap, measureEnd])
+  useEffect(() => {
+    if (typeof ResizeObserver !== 'function') return
+    const element = figure.current?.querySelector<HTMLElement>('.code-body')
+    if (!element) return
+    const observer = new ResizeObserver(measureEnd)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [html, liveHtml, wrap, measureEnd])
 
   return (
-    <figure className="code" ref={figure} data-src={dataSrc} data-aside={dataAside}>
+    <figure
+      className="code"
+      ref={figure}
+      data-src={dataSrc}
+      data-aside={dataAside}
+      data-wrap={wrap ? 'true' : undefined}
+      data-end={atEnd ? 'true' : undefined}
+    >
       <figcaption className="code-bar">
         <span className="code-lang">{lang || 'text'}</span>
-        <button
-          className="code-copy"
-          onClick={copy}
-          type="button"
-          aria-label={copied ? '已复制' : '复制'}
-          data-name={copied ? '已复制' : '复制'}
-        >
-          <Icon name={copied ? 'check' : 'copy'} size="sm" />
-        </button>
+        <span className="code-bar-acts">
+          <button
+            className="code-wrap"
+            onClick={() =>
+              void update({
+                preferences: { ...settings?.preferences, codeWrap: !wrap }
+              })
+            }
+            type="button"
+            aria-pressed={wrap}
+            aria-label="换行"
+            data-name="换行"
+            title={wrap ? '取消换行' : '换行'}
+          >
+            <Icon name="wrap" size="sm" />
+          </button>
+          <button
+            className="code-copy"
+            onClick={copy}
+            type="button"
+            aria-label={copied ? '已复制' : '复制'}
+            data-name={copied ? '已复制' : '复制'}
+          >
+            <Icon name={copied ? 'check' : 'copy'} size="sm" />
+          </button>
+        </span>
       </figcaption>
       {html || liveHtml ? (
-        <div className="code-body" dangerouslySetInnerHTML={{ __html: html ?? liveHtml ?? '' }} />
+        <div
+          className="code-body"
+          onScroll={measureEnd}
+          dangerouslySetInnerHTML={{ __html: html ?? liveHtml ?? '' }}
+        />
       ) : (
-        <pre className="code-body">
+        <pre className="code-body" onScroll={measureEnd}>
           <code>{code}</code>
         </pre>
       )}
@@ -468,11 +531,14 @@ function useAnswerSplit(content: string, streaming: boolean): SplitState {
 export function LiveMarkdown({
   content,
   live,
-  scope = 'md'
+  scope = 'md',
+  tail
 }: {
   content: string
   live?: boolean
   scope?: string
+  /** Rendered inside the last block, after its text: the caret of a live answer. */
+  tail?: ReactNode
 }) {
   // A message that has streamed keeps its blocks after settling (nothing is
   // parsed again); one that is already settled renders as a single body.
@@ -496,6 +562,7 @@ export function LiveMarkdown({
             figures={index < complete || settled}
           />
         ))}
+        {tail}
       </LiveContext.Provider>
     </div>
   )

@@ -134,6 +134,12 @@ export interface Preferences {
    * point of the setting is that ordinary work no longer needs a click per write.
    */
   permission?: PermissionMode
+  /**
+   * 换行 for code: long lines break at the block's width instead of scrolling.
+   * One flag for every code surface — an answer's blocks and a file's sheet.
+   * Absent reads as off, so a line stays one line until asked otherwise.
+   */
+  codeWrap?: boolean
 }
 
 export interface Settings {

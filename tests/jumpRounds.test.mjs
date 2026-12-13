@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { activeRound, landingTop, plainText, threadRounds } from '../src/renderer/src/jumpRounds.ts'
+import {
+  activeRound,
+  landingTop,
+  plainText,
+  railTicks,
+  threadRounds
+} from '../src/renderer/src/jumpRounds.ts'
 import { appendNode, createSession, forkThread } from '../src/renderer/src/session.ts'
 
 function message(id, role, content, extra = {}) {
@@ -133,4 +139,44 @@ test('跳转落点：把视口里的节点顶换算回滚动位置，越过顶�
   // The first message: the gap cannot pull the pane above its own start.
   assert.equal(landingTop(0, 10, 40, 20), 0)
   assert.equal(landingTop(500, 60, 40, 20), 500)
+})
+
+test('导轨刻度：一轮一个，落在这一轮在全文里的位置', () => {
+  // Three rounds in a 1500px thread, on a 300px strip: 0, 100, 200 down.
+  const ticks = railTicks([0, 500, 1000], 1500, 300)
+  assert.deepEqual(
+    ticks.map((tick) => [tick.from, tick.to, Math.round(tick.top)]),
+    [
+      [0, 0, 0],
+      [1, 1, 100],
+      [2, 2, 200]
+    ]
+  )
+  // Every mark owns the stretch down to the next one, and the last owns the end.
+  assert.deepEqual(
+    ticks.map((tick) => Math.round(tick.height)),
+    [100, 100, 100]
+  )
+  // A thread shorter than its own extent still lands inside the strip.
+  assert.equal(railTicks([2000], 1500, 300)[0].top, 300)
+  assert.deepEqual(railTicks([], 1500, 300), [])
+  assert.deepEqual(railTicks([0], 1500, 0), [])
+})
+
+test('导轨刻度：挤在一起的轮合成一个刻度，跳的还是第一轮', () => {
+  // Two questions 5px apart in a thread of 15000px on a 300px strip: 0.1px apart.
+  const merged = railTicks([0, 5, 4000], 15000, 300)
+  assert.deepEqual(
+    merged.map((tick) => [tick.from, tick.to]),
+    [
+      [0, 1],
+      [2, 2]
+    ]
+  )
+  // The merged mark keeps the first round's place, so its press lands there.
+  assert.equal(Math.round(merged[0].top), 0)
+  assert.ok(merged[0].height >= 3)
+  // Every mark is at least one gap away from the one before it.
+  for (let index = 1; index < merged.length; index += 1)
+    assert.ok(merged[index].top - merged[index - 1].top >= 3 - 1e-9)
 })
