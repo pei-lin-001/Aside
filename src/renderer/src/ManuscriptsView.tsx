@@ -38,6 +38,7 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
   const setFilter = useChat((s) => s.setManuscriptFilter)
   const open = useChat((s) => s.openManuscript)
   const create = useChat((s) => s.createManuscript)
+  const rename = useChat((s) => s.renameManuscript)
   const remove = useChat((s) => s.removeManuscript)
   const reveal = useChat((s) => s.revealManuscript)
   const [creating, setCreating] = useState(false)
@@ -52,6 +53,12 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
   // import & history end
   const [menu, setMenu] = useState<{ row: ManuscriptRow; x: number; y: number } | null>(null)
   const menuTrigger = useRef<HTMLElement | null>(null)
+  // The row whose name is being edited, and the name as typed so far. It is a
+  // state of the list, not of a row: one rename at a time, and the input has to
+  // keep focus while the store writes and the list re-reads.
+  const [renaming, setRenaming] = useState<{ projectId: string; folder: string; title: string } | null>(null)
+  const renameInput = useRef<HTMLInputElement | null>(null)
+  const renamingNow = useRef(false)
   const now = useNow()
 
   // A filter naming a project that was removed falls back to 全部, exactly as
@@ -93,6 +100,46 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
   }
 
   const projectName = (projectId: string) => projects.find((p) => p.id === projectId)?.name ?? ''
+
+  const startRename = (row: ManuscriptRow) => {
+    setMenu(null)
+    setRenaming({ projectId: row.projectId, folder: row.folder, title: row.title })
+  }
+
+  // Select the old name once, when the row enters rename mode — not on every
+  // keystroke: selecting after each character made the next key replace the
+  // whole field, so the name ended up being its last letter.
+  const renamingKey = renaming ? `${renaming.projectId}:${renaming.folder}` : null
+  useEffect(() => {
+    if (!renamingKey) return
+    const input = renameInput.current
+    if (!input) return
+    input.focus()
+    input.select()
+  }, [renamingKey])
+
+  const commitRename = async (keepOnEmpty: boolean) => {
+    const editing = renaming
+    if (!editing || renamingNow.current) return
+    const words = editing.title.replace(/\s+/g, ' ').trim()
+    // An empty name is not a name: Enter keeps the field where it is, a click
+    // elsewhere is a cancel. Writing a blank title would fall back to
+    // "未命名文稿" — the name the reader was trying to replace.
+    if (!words) {
+      if (keepOnEmpty) renameInput.current?.focus()
+      else setRenaming(null)
+      return
+    }
+    renamingNow.current = true
+    const row = { ...editing, title: editing.title, words: 0, updatedAt: 0 }
+    try {
+      const saved = await rename(row, words)
+      if (saved) setRenaming(null)
+      else renameInput.current?.focus()
+    } finally {
+      renamingNow.current = false
+    }
+  }
 
   return (
     <>
@@ -244,17 +291,45 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
                 </Row>
               ) : null}
               {/* import & history end */}
-              {shown.map((row) => (
+              {shown.map((row) => {
+                const editing =
+                  renaming?.projectId === row.projectId && renaming.folder === row.folder
+                return (
                 <Row key={`${row.projectId}:${row.folder}`} layout>
                   <div className="library-row manuscript-row" data-manuscript-folder={row.folder} data-landmark="manuscript-row">
-                    <button
-                      type="button"
-                      className="library-main"
-                      onClick={() => void open({ projectId: row.projectId, folder: row.folder })}
-                      aria-label={`打开「${row.title}」`}
-                    >
-                      <span className="library-paper-title">{row.title}</span>
-                    </button>
+                    {editing ? (
+                      <span className="library-main library-rename">
+                        <input
+                          ref={renameInput}
+                          className="library-rename-input"
+                          value={renaming.title}
+                          aria-label="文稿名称"
+                          spellCheck={false}
+                          onChange={(event) =>
+                            setRenaming({ projectId: row.projectId, folder: row.folder, title: event.target.value })
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              void commitRename(true)
+                            } else if (event.key === 'Escape') {
+                              event.preventDefault()
+                              setRenaming(null)
+                            }
+                          }}
+                          onBlur={() => void commitRename(false)}
+                        />
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="library-main"
+                        onClick={() => void open({ projectId: row.projectId, folder: row.folder })}
+                        aria-label={`打开「${row.title}」`}
+                      >
+                        <span className="library-paper-title">{row.title}</span>
+                      </button>
+                    )}
                     <span className="library-tail">
                       <span className="library-tail-idle">
                         <span className="library-projects manuscript-meta">
@@ -282,7 +357,8 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
                     </span>
                   </div>
                 </Row>
-              ))}
+                )
+              })}
             </PresenceList>
           )}
         </div>
@@ -294,6 +370,7 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
           reveal(row)
           setMenu(null)
         }}
+        onRename={startRename}
         onDelete={(row) => {
           setMenu(null)
           void confirmDelete(row)
@@ -367,12 +444,14 @@ function RowMenu({
   at,
   trigger,
   onReveal,
+  onRename,
   onDelete,
   onClose
 }: {
   at: { row: ManuscriptRow; x: number; y: number } | null
   trigger: { current: HTMLElement | null }
   onReveal: (row: ManuscriptRow) => void
+  onRename: (row: ManuscriptRow) => void
   onDelete: (row: ManuscriptRow) => void
   onClose: () => void
 }) {
@@ -419,6 +498,17 @@ function RowMenu({
         <span className="library-menu-name">在访达中显示</span>
         <span className="library-menu-check" aria-hidden="true">
           <Icon name="external" size="sm" />
+        </span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="library-menu-row"
+        onClick={() => onRename(row)}
+      >
+        <span className="library-menu-name">重命名</span>
+        <span className="library-menu-check" aria-hidden="true">
+          <Icon name="edit" size="sm" />
         </span>
       </button>
       <button

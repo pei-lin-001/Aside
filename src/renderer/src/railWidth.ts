@@ -10,6 +10,7 @@
  * Pure: no DOM. The caller passes the storage it read and the window size it
  * measured; the store and the handle read those from `window`.
  */
+import { MIN_FIT_ZOOM, SHEET } from './writing/pageLayout.ts'
 
 export const RAIL_WIDTH_KEY = 'railWidth'
 export const RAIL_MIN = 200
@@ -17,6 +18,23 @@ export const RAIL_MAX = 400
 export const RAIL_DEFAULT = 220
 /** The centre column's readable floor, shared with the right pane. */
 export const MIN_PAGE = 520
+/** The A4 paper's layout width, in CSS px (96dpi), before its desk. */
+const A4 = (SHEET.widthMm / 25.4) * 96
+
+/**
+ * The middle column a manuscript needs at the smallest fitted scale.
+ *
+ * `column` is the sheet's layout width (paper plus the desk beside it) and
+ * `inset` the scroller's own side padding, both measured by the caller: the
+ * page is painted at `MIN_FIT_ZOOM`, so the column it needs on screen is
+ * `MIN_FIT_ZOOM * column`, and the pane also has to hold the padding.
+ */
+export function manuscriptPage(column: number, inset: number): number {
+  return Math.ceil(MIN_FIT_ZOOM * column + inset)
+}
+
+/** Before a sheet has measured itself: the widest desk and note lane. */
+export const MANUSCRIPT_PAGE = manuscriptPage(A4 + 2 * 28, 2 * 28 + 40)
 /** 60px left of the minimum: the macOS sidebar's "this is a fold" gesture. */
 export const RAIL_COLLAPSE_X = RAIL_MIN - 60
 

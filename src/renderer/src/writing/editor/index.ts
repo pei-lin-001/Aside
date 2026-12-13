@@ -780,6 +780,20 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     options.onChange({ doc: view.state.doc, references })
   }
 
+  function addReference(reference: Reference): void {
+    if (references.some((item) => item.id === reference.id)) {
+      updateReference(reference)
+      return
+    }
+    references = [...references, reference]
+    // Nothing cites it yet, so no marker changes; the library list under the
+    // page and the next citation's numbering do read this list, and the
+    // decorations are what refresh them.
+    view.dispatch(view.state.tr.setMeta(decorationsKey, 'refresh'))
+    refresh()
+    options.onChange({ doc: view.state.doc, references })
+  }
+
   /**
    * Sets the locator of one citation, as an ordinary undoable transaction.
    *
@@ -1188,6 +1202,7 @@ export const createWritingEditor: CreateWritingEditor = (options: WritingEditorO
     land,
     seek,
     updateReference,
+    addReference,
     setCitationLocator,
     suggest: (from: number, to: number, text: string) => {
       const transaction = suggestReplacement(view.state, { from, to, text, ...suggestion() })

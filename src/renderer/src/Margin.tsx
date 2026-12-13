@@ -23,7 +23,7 @@ import {
   threadLabel,
   threadOutline
 } from './session'
-import { MIN_PAGE } from './railWidth'
+import { MANUSCRIPT_PAGE, MIN_PAGE, manuscriptPage } from './railWidth'
 import { useChat } from './store'
 
 const MIN = 330
@@ -96,6 +96,8 @@ export function Margin() {
   const railOpen = useChat((s) => s.railOpen)
   const railWidth = useChat((s) => s.railWidth)
   const autoFolded = useRef(false)
+  /** The width at which the reader reopened an automatically folded rail. */
+  const manualUnfold = useRef(0)
   const paneOpen = pane !== null
   const asideId = pane?.layer === 'aside' ? pane.threadId : null
 
@@ -204,26 +206,64 @@ export function Margin() {
     return () => window.removeEventListener('resize', fit)
   }, [clampWidth])
 
+  // The fold the page needs, and the hand-back when the window grows again.
+  //
+  // A manuscript's sheet is never painted below `MIN_FIT_ZOOM`, which needs more
+  // middle column than a conversation does; the rail gives its 200–400px before
+  // the sheet has to scroll sideways at the floor (the audit's ED-2). The fold is
+  // remembered as *ours* only while the rail is closed: when the reader unfolds
+  // it, that is a preference for this width and the policy stands aside. Growing
+  // the window back is the other half of the same rule — the audit's IO-09: a
+  // rail that vanished at 1024 and never came back at 1440.
   useEffect(() => {
     const state = useChat.getState()
-    // The reader unfolded it after an automatic fold: this fold is theirs now.
-    if (state.railOpen && autoFolded.current) autoFolded.current = false
+    if (state.railOpen && autoFolded.current) {
+      autoFolded.current = false
+      // The reader reopened a rail this pass had folded. Remember the width:
+      // the policy must not fold it straight back in the same breath, or the
+      // unfold button would do nothing. A later resize asks the question again.
+      manualUnfold.current = window.innerWidth
+    }
+    if (!state.railOpen && !autoFolded.current) manualUnfold.current = 0
     if (!paneOpen) {
       if (!autoFolded.current) return
       autoFolded.current = false
       if (!state.railOpen) state.setRailOpen(true)
       return
     }
-    if (!state.railOpen) return
+    // A manuscript's need is measured, not a constant: the sheet's layout width
+    // is written by the zoom engine, and the scroller's padding is the note lane
+    // plus `--page-pad`. The constant is only the first frame, before a sheet.
+    const scroll = document.querySelector<HTMLElement>('.we-scroll')
+    const sheet = scroll?.querySelector<HTMLElement>('.we-sheet')
+    const need =
+      view.kind !== 'manuscript'
+        ? MIN_PAGE
+        : scroll && sheet
+          ? manuscriptPage(
+              sheet.offsetWidth,
+              (parseFloat(getComputedStyle(scroll).paddingLeft) || 0) +
+                (parseFloat(getComputedStyle(scroll).paddingRight) || 0)
+            )
+          : MANUSCRIPT_PAGE
     const decide = () => {
-      if (window.innerWidth - railWidth - width >= MIN_PAGE) return
+      const current = useChat.getState()
+      const fits = window.innerWidth - railWidth - width >= need
+      if (fits) {
+        if (!autoFolded.current) return
+        autoFolded.current = false
+        if (!current.railOpen) current.setRailOpen(true)
+        return
+      }
+      if (!current.railOpen) return
+      if (window.innerWidth === manualUnfold.current) return
       autoFolded.current = true
-      useChat.getState().setRailOpen(false)
+      current.setRailOpen(false)
     }
     decide()
     window.addEventListener('resize', decide)
     return () => window.removeEventListener('resize', decide)
-  }, [paneOpen, width, railOpen, railWidth])
+  }, [paneOpen, width, railOpen, railWidth, view.kind])
 
   useEffect(() => {
     setOpenInherited(false)

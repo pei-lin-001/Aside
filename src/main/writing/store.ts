@@ -25,6 +25,7 @@ import { join } from 'node:path'
 import { inside } from '../docProtocol.ts'
 import { readJSONFile, writeJSONFile } from '../atomicJson.ts'
 import { SCHEMA_VERSION, validateFile, type ManuscriptFile, type Reference } from '../../shared/writing/schema/json.ts'
+import { repairDocumentIds } from '../../shared/writing/schema/ids.ts'
 import {
   MANUSCRIPTS_DIR,
   UNTITLED,
@@ -176,6 +177,12 @@ export async function readManuscript(
   if (file.schemaVersion !== SCHEMA_VERSION) {
     return { status: 'version', found: file.schemaVersion }
   }
+  // A file from an older build or an importer can be missing the ids the schema
+  // requires. Repairing here, before validation, is what keeps such a document
+  // openable and saveable: the alternative was a read-only page and a banner of
+  // `doc.content[9]` paths nobody can act on. The first save writes the ids.
+  const repaired = repairDocumentIds(file.doc as DocumentJson)
+  if (repaired.changed) file = { ...file, doc: repaired.doc }
   const references = await readJSONFile<Reference[]>(referencesPath(dir), [])
   const assets = await listAssets(dir)
   const result = validateFile(file, references, new Set(assets))

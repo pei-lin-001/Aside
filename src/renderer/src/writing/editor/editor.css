@@ -569,6 +569,10 @@
 
 /* --- the manuscript ----------------------------------------------------- */
 
+.we-prose ::selection {
+  background: var(--writing-selection, var(--accent-wash));
+}
+
 .we-prose {
   font-family: var(--stack-serif);
   /* Body size and leading are the exported page's, so the screen's measure is
@@ -626,7 +630,7 @@
    only child. The break is then hidden: with the placeholder in front of it,
    the caret already has a line, and the break would add a second one. */
 .we-prose .manuscript-title:has(> br.ProseMirror-trailingBreak:only-child)::before {
-  content: '标题';
+  content: '文稿标题';
   /* A label, not a watermark: `--ink-3` is already the quiet step, and the 55%
      on top of it put the one thing that says "write here" below the readable
      contrast. */
@@ -894,6 +898,13 @@
    the words the author wrote. */
 .we-prose .caption-prefix {
   color: var(--ink-3);
+}
+
+/* An empty caption says what to write, and says it quieter than the number
+   that will replace it. */
+.we-prose .caption-placeholder {
+  color: var(--ink-3);
+  font-style: normal;
 }
 
 /* --- formulas ------------------------------------------------------------ */
@@ -1279,6 +1290,23 @@
 
 .we-math-preview .we-math-katex {
   color: var(--ink);
+}
+
+/* What KaTeX could not read, said in words under the red source. Two lines
+   are enough for the message and its position; a longer one is clamped and
+   the full text stays in the element's `title`. */
+.we-math-error {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 4px 2px 0;
+  overflow: hidden;
+  color: var(--danger);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .we-math-field {

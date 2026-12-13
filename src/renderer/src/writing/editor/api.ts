@@ -118,6 +118,13 @@ export interface WritingEditor {
    */
   updateReference(reference: Reference): void
   /**
+   * Adds a bibliography entry written by hand. The page and the bibliography
+   * are derived from this list, and the shell's autosave has to write the new
+   * `references.json`, so the change is announced like an edit — the document's
+   * own words do not move.
+   */
+  addReference(reference: Reference): void
+  /**
    * Sets the locator (the page or chapter a citation points at) on the citation
    * node at `pos`; null and the empty string both mean "no locator". One
    * ordinary transaction, so it undoes in one step like any other edit.

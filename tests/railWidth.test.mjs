@@ -8,6 +8,7 @@ import {
   RAIL_MIN,
   clampRailWidth,
   collapsesRail,
+  manuscriptPage,
   maxRailWidth,
   readRailWidth
 } from '../src/renderer/src/railWidth.ts'
@@ -50,4 +51,9 @@ test('松手在 140 左边才折叠；140 本身不折叠', () => {
   assert.equal(collapsesRail(139), true)
   assert.equal(collapsesRail(140), false)
   assert.equal(collapsesRail(200), false)
+})
+
+test('适宽下限决定中栏要多宽：845 的纸桌在 75% 下加内边距', () => {
+  assert.equal(manuscriptPage(845, 113), 747)
+  assert.equal(manuscriptPage(845, 0), 634)
 })

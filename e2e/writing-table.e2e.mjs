@@ -276,6 +276,11 @@ test('表格：选大小插入、光标在 A1、拖列宽、加行、删列、�
   const { app, page } = await boot(t, 'writing-table')
   try {
     await openManuscript(page)
+    // Wide enough for the sheet at its fit: the grid hangs under its control,
+    // and at the 75% floor a narrow column pushes it in from the edge.
+    await page.setViewportSize({ width: 1728, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 1728, undefined, { timeout: 10000 })
+    await settle(page)
 
     // --- the toolbar's 表格 opens a size grid, not a fixed 3×3 -------------
     await assertUnderPicker(page, await openPicker(page))
@@ -729,6 +734,9 @@ test('表格：右键删列删到最后一列，整块（含表题）消失，�
   const { app, page } = await boot(t, 'writing-table-block')
   try {
     await openManuscript(page)
+    await page.setViewportSize({ width: 1728, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 1728, undefined, { timeout: 10000 })
+    await settle(page)
 
     /** The real right-click on a cell, then one row of the menu it opened. */
     const menuOnCell = async (label) => {

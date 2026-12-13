@@ -34,6 +34,7 @@ test('适应宽度：整列放进窗格，永不大于 1，量不出数时不缩
   // scroller hands it 700, so A4 at 96dpi comes to 0.85.
   assert.equal(Number(fitZoom(700, 858).toFixed(4)), 0.8159)
   assert.equal(fitZoom(1400, 858), 1, '窗格比纸宽时不该放大')
+  assert.equal(fitZoom(400, 858), 0.75, '适宽不低于 75%：再窄就让纸横向滚动')
   assert.equal(fitZoom(0, 858), 1, '量不到窗格时不该缩到 0')
   assert.equal(fitZoom(700, 0), 1, '量不到纸时不该缩到 0')
 })

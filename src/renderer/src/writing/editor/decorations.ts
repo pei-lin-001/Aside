@@ -21,6 +21,7 @@ import {
   type Lang,
   type Numbering
 } from '../../../../shared/writing/schema/numbering.ts'
+import { startsWithManualCaptionNumber } from '../../../../shared/writing/schema/manualNumber.ts'
 import type { Reference } from '../../../../shared/writing/schema/json.ts'
 import {
   formatCitations,
@@ -133,8 +134,20 @@ export function buildDecorations(
         node.forEach((child, offset) => {
           if (child.type.name !== 'figure_caption' && child.type.name !== 'table_caption') return
           const at = pos + 1 + offset + 1
+          const text = child.textContent.trim()
+          // An empty caption is a place to write, not a printed "表 1": the
+          // number is derived from the words next to it, and a caption with no
+          // words has nothing to number yet. A caption that numbers itself
+          // ("表 1 研究进度安排") keeps the author's number and gets no second
+          // one, the same rule headings follow (`manualNumber.ts`).
+          const widget = !text
+            ? captionPlaceholder(object.kind === 'figure' ? (lang === 'en' ? 'Figure title' : '图题') : lang === 'en' ? 'Table title' : '表题')
+            : startsWithManualCaptionNumber(text)
+              ? null
+              : captionPrefix(`${kindLabel(object.kind, lang)} ${object.number}`)
+          if (!widget) return
           decorations.push(
-            Decoration.widget(at, () => captionPrefix(`${kindLabel(object.kind, lang)} ${object.number}`), {
+            Decoration.widget(at, () => widget, {
               side: -1,
               // The prefix is a widget, so it must not interfere with typing.
               ignoreSelection: true
@@ -305,6 +318,15 @@ function captionPrefix(text: string): HTMLElement {
   const span = document.createElement('span')
   span.className = 'caption-prefix'
   span.textContent = `${text}　`
+  span.contentEditable = 'false'
+  return span
+}
+
+/** "表题" / "图题": what an empty caption says before the words arrive. */
+function captionPlaceholder(text: string): HTMLElement {
+  const span = document.createElement('span')
+  span.className = 'caption-prefix caption-placeholder'
+  span.textContent = text
   span.contentEditable = 'false'
   return span
 }

@@ -12,6 +12,7 @@ import {
   sortManuscripts,
   titleOf,
   uniqueFolderName,
+  withManuscriptTitle,
   wordCount
 } from '../src/shared/writing/manuscripts.ts'
 
@@ -120,4 +121,25 @@ test('文稿文件夹的名字是固定的一个，新建时的空文档能通�
   // A new manuscript opens on its title line, with one empty paragraph under
   // it to be written into.
   assert.deepEqual(file.doc.content, [{ type: 'title' }, { type: 'paragraph' }])
+})
+
+
+test('改名写的是 title 节点：列表和纸上标题读的同一处', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      { type: 'title', attrs: { align: 'center' }, content: [{ type: 'text', text: '旧名字' }] },
+      { type: 'paragraph', content: [{ type: 'text', text: '正文' }] }
+    ]
+  }
+  const next = withManuscriptTitle(doc, '  新的  名字 ')
+  assert.equal(titleOf(next, 'x'), '新的 名字')
+  // The title keeps its attributes; the body is untouched.
+  assert.deepEqual(next.content[0].attrs, { align: 'center' })
+  assert.equal(next.content[1].content[0].text, '正文')
+  // The input document is not mutated: a failed save must leave the old one.
+  assert.equal(titleOf(doc, 'x'), '旧名字')
+  // A document without a title gets one first.
+  const plain = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '正文' }] }] }
+  assert.equal(titleOf(withManuscriptTitle(plain, '开题'), 'x'), '开题')
 })

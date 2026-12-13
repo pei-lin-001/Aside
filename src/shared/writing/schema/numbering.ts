@@ -8,6 +8,11 @@
  * walk, so a number can never disagree between the screen and an export.
  */
 import type { Node as PMNode } from 'prosemirror-model'
+import {
+  manualNumberParts,
+  startsWithManualCaptionNumber,
+  startsWithManualNumber
+} from './manualNumber.ts'
 
 export type ObjectKind = 'figure' | 'table' | 'equation' | 'heading'
 
@@ -76,14 +81,32 @@ export function numberDocument(doc: PMNode, options: NumberingOptions = {}): Num
     switch (node.type.name) {
       case 'heading': {
         const level = Math.min(Math.max(Number(node.attrs.level) || 1, 1), 3)
-        // An unnumbered heading (摘要, 参考文献) is a section that stands outside
-        // the count: it takes no number and leaves the counters alone, so the
-        // numbered headings after it stay consecutive.
-        const counts = node.attrs.numbered !== false
-        if (counts) {
+        const text = plainText(node)
+        // The editor stores a heading the author numbered by hand ("第八章",
+        // "3 研究方法") as `numbered: false` (commands.ts, manualNumberingPlugin),
+        // so the flag — not the text — decides whether the page prints a derived
+        // number. Such a heading still has to advance the counter: the next
+        // automatic `##` under 第八章 is 8.1, not 0.1. Only the number it names is
+        // used; one that cannot be read advances by one. A heading that is
+        // unnumbered for another reason (摘要, 参考文献) leaves the counters alone,
+        // so the numbered sections after it stay consecutive.
+        const unnumbered = node.attrs.numbered === false
+        const manual = unnumbered && startsWithManualNumber(text)
+        if (manual) {
+          const parts = manualNumberParts(text)
+          if (parts) {
+            const depth = Math.min(level, parts.length)
+            for (let index = 0; index < depth; index += 1) headingCounters[index] = parts[index]
+            if (parts.length < level) headingCounters[level - 1] = parts[parts.length - 1]
+          } else {
+            headingCounters[level - 1] += 1
+          }
+          for (let deeper = level; deeper < headingCounters.length; deeper += 1) headingCounters[deeper] = 0
+        } else if (!unnumbered) {
           headingCounters[level - 1] += 1
           for (let deeper = level; deeper < headingCounters.length; deeper += 1) headingCounters[deeper] = 0
         }
+        const counts = !unnumbered
         const number = counts && headingNumbering ? headingCounters.slice(0, level).join('.') : ''
         if (node.attrs.id) {
           objects.set(node.attrs.id, { id: node.attrs.id, kind: 'heading', number, text: plainText(node) })
@@ -238,10 +261,19 @@ export function crossRefText(
   return object.number ? `${kindLabel(object.kind, lang)} ${object.number}` : kindLabel(object.kind, lang)
 }
 
-/** "图 3　说明文字" — the full caption line an exporter prints. */
+/**
+ * "图 3　说明文字" — the full caption line an exporter prints.
+ *
+ * A caption that carries its own number ("表 1 研究进度安排") is printed as
+ * written, and an empty caption prints nothing: the number belongs to the
+ * words, and an empty caption has no words to number.
+ */
 export function captionLine(numbering: Numbering, object: NumberedObject, lang: Lang): string {
+  const text = object.text.trim()
+  if (!text) return ''
+  if (startsWithManualCaptionNumber(text)) return text
   const head = `${kindLabel(object.kind, lang)} ${object.number}`
-  return object.text ? `${head}　${object.text}` : head
+  return `${head}　${text}`
 }
 
 /**

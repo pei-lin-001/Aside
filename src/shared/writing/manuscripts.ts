@@ -86,6 +86,32 @@ export function titleOf(json: DocumentJson | null | undefined, folder: string): 
 }
 
 /**
+ * The same document with its title line saying `title`.
+ *
+ * Renaming from the list and typing in the page have to be one edit of one
+ * place: the list, the page head, the export's file name and the page's own
+ * first line all read the title node (`titleOf`). A title node keeps its
+ * attributes; a document without one gets it first, where the schema allows it
+ * and where a reader expects it.
+ */
+export function withManuscriptTitle(json: DocumentJson, title: string): DocumentJson {
+  const words = title.replace(/\s+/g, ' ').trim()
+  const content = Array.isArray(json.content) ? json.content.slice() : []
+  const at = content.findIndex((child) => {
+    const item = child as { type?: string } | null
+    return item?.type === 'title'
+  })
+  const node = {
+    ...(at >= 0 ? (content[at] as Record<string, unknown>) : { type: 'title' }),
+    type: 'title',
+    content: words ? [{ type: 'text', text: words }] : []
+  }
+  if (at >= 0) content[at] = node
+  else content.unshift(node)
+  return { ...json, content }
+}
+
+/**
  * 字数 for a list row: the count `shared/writing/wordCount.ts` defines, so the
  * list, the history panel and the editor's status line read the same number.
  * Kept under this name because the list's callers ask for a count of a
