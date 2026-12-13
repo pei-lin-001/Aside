@@ -17,6 +17,47 @@ export interface TextItem {
   hasEOL?: boolean
 }
 
+/**
+ * A PDF whose font maps text through the CJK compatibility radicals hands back
+ * `⽂` (U+2F42) where the reader sees `文`; a quote carrying it would be sent to
+ * the model as a radical and a find for `中文` would miss the page. NFKC maps
+ * every character in these two blocks to one unified ideograph (verified for
+ * all 214+2 mapped ones), so the string keeps its length and every page offset.
+ * Only these blocks are converted: NFKC on the whole string would also turn
+ * full-width punctuation into ASCII, and `，` is part of the printed text.
+ */
+const RADICAL_SUPPLEMENT = /[\u2E80-\u2EFF\u2F00-\u2FDF]/u
+
+export function normalizePdfText(text: string): string {
+  if (!RADICAL_SUPPLEMENT.test(text)) return text
+  let out = ''
+  for (const char of text) {
+    if (!RADICAL_SUPPLEMENT.test(char)) {
+      out += char
+      continue
+    }
+    const mapped = char.normalize('NFKC')
+    // A mapping that cannot sit in one UTF-16 code unit would move every
+    // offset after it; no character in these blocks has one, but a font we
+    // have not seen should leave the page readable rather than shifted.
+    out += mapped.length === 1 ? mapped : char
+  }
+  return out
+}
+
+/**
+ * A copy of pdf.js's items with the compatibility radicals normalised.
+ *
+ * `TextLayer` writes these same strings into its spans; handing it this copy
+ * makes the visible layer, the selection and the page text one text, so a
+ * DOM range and a page offset keep meaning the same character.
+ */
+export function normalizeTextItems<T extends TextItem>(items: readonly T[]): T[] {
+  return items.map((item) =>
+    typeof item?.str === 'string' ? { ...item, str: normalizePdfText(item.str) } : item
+  )
+}
+
 export interface PageText {
   /** The page's text; offsets are UTF-16 code units into it. */
   text: string
@@ -36,6 +77,11 @@ export interface PageText {
  * passage's search disagree. Only `hasEOL` adds a newline. Marked-content items
  * (no `str`) are skipped, exactly as `TextLayer` skips them, so the surviving
  * order matches `textDivs` and `textContentItemsStr`.
+ *
+ * Compatibility radicals are normalised here, at the one place every page text
+ * comes from, so the index, a selection's locator and the quote it stores all
+ * name the same characters; the strings keep their length, so offsets do not
+ * move.
  */
 export function buildPageText(items: readonly TextItem[]): PageText {
   const starts: number[] = []
@@ -44,9 +90,10 @@ export function buildPageText(items: readonly TextItem[]): PageText {
   let text = ''
   for (const item of items) {
     if (typeof item?.str !== 'string') continue
+    const str = normalizePdfText(item.str)
     starts.push(text.length)
-    strings.push(item.str)
-    text += item.str
+    strings.push(str)
+    text += str
     const newline = item.hasEOL === true
     eol.push(newline)
     if (newline) text += '\n'

@@ -489,6 +489,29 @@ export async function pressRailEntry(page, label) {
 }
 
 /**
+ * Brings the rail back when the page folded it.
+ *
+ * A manuscript needs more middle column than a conversation on a narrow
+ * window, so the shell folds the rail and marks it inert; the page head keeps
+ * the reader's own unfold button. Pressing it also tells the shell this width
+ * was a choice, so the policy does not fold it straight back.
+ */
+export async function unfoldRail(page) {
+  const unfold = page.locator('.page-head .rail-unfold')
+  if (!(await unfold.count())) return
+  await unfold.first().click({ timeout: 10000 })
+  await page.waitForFunction(
+    () => {
+      const rail = document.querySelector('.rail')
+      return Boolean(rail) && !rail.hasAttribute('inert')
+    },
+    undefined,
+    { timeout: 5000 }
+  )
+  await settle(page)
+}
+
+/**
  * Goes to a place the writing scenarios name: the list, or one manuscript by
  * folder. The row is the same door the reader's click takes.
  */

@@ -18,7 +18,7 @@ import {
   tinyPdf
 } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { act, goto, launchApp, settle, waitUntil } from './harness.mjs'
+import { act, goto, launchApp, settle, unfoldRail, waitUntil } from './harness.mjs'
 
 /**
  * 文稿 and the world around it: pictures pasted in, the four 导出 formats, the
@@ -511,10 +511,14 @@ test('退出前写完：存盘后关窗口，重开句子还在', { timeout: 60_
     const text = await readFile(join(first.seed.project, '文稿', '开题报告', 'document.json'), 'utf8')
     assert.match(text, /退出前的一句/)
 
-    // And a second launch reads it back.
+    // And a second launch reads it back. The rail may come back folded (it
+    // was folded on the manuscript page, and the window is the same size), so
+    // readiness is the page itself, not the rail. 文稿's entry is unfolded
+    // below, the way the reader would.
     second = await launchApp({ label: 'writing-quit-b', dataDir: first.userData, mineru: false, seed: async () => undefined })
     const page2 = second.page
-    await page2.waitForSelector('.rail-mark', { timeout: 20000 })
+    await page2.waitForSelector('[data-landmark="middle"]', { timeout: 20000 })
+    await unfoldRail(page2)
     await entry(page2, '文稿').click({ timeout: 5000 })
     await page2.waitForSelector('.library-sheet', { timeout: 5000 })
     await page2.waitForFunction(
@@ -715,7 +719,9 @@ test('两个快速新建：名字不冲突，各是各的文件夹', { timeout: 
 
     // .bib goes through the main process's picker, the parser and back.
     await page.evaluate((file) => window.api.e2e.dialog({ paths: [file] }), app.seed.bib)
-    await page.locator('.reference-foot button').click({ timeout: 5000 })
+    await page
+      .locator('.reference-foot button', { hasText: '从 .bib / .ris 导入' })
+      .click({ timeout: 5000 })
     await page.waitForFunction(
       () => document.querySelectorAll('.reference-imported .reference-row').length === 1,
       undefined,

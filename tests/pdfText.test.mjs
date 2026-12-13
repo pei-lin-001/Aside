@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   buildPageText,
   buildPdfTextLocator,
+  normalizeTextItems,
   pageRangeOf
 } from '../src/renderer/src/pdfText.ts'
 import { CONTEXT_CHARS, SELECTION_MAX } from '../src/renderer/src/anchor.ts'
@@ -202,4 +203,48 @@ test('buildPdfTextLocator：跨行选区覆盖首尾两行，落在换行后仍�
   })
   assert.equal(through.text, '二\n')
   assert.equal(through.lineEnd, 2)
+})
+
+test('buildPageText：康熙部首与部首补充换成统一汉字，长度与页内偏移不变', () => {
+  // cupsfilter 排出来的中文 PDF 把「文」「一」「用」写成 U+2F42、U+2F00、
+  // U+2F64 这些部首码位；引文、问模型和查找用的都是这一份页文字。
+  const first = `中\u2F42测试`
+  const second = `这是\u2F00段\u2F64法`
+  const page = textOf(item(first, true), item(second))
+  assert.equal(page.text, '中文测试\n这是一段用法')
+  // NFKC 在这里一码换一码：偏移、行号和 DOM 里 span 的字符位置都不动。
+  assert.equal(page.text.length, first.length + 1 + second.length)
+  assert.deepEqual(page.items, ['中文测试', '这是一段用法'])
+  assert.deepEqual(page.starts, [0, first.length + 1])
+  assert.deepEqual(page.eol, [true, false])
+  page.items.forEach((value, index) =>
+    assert.equal(page.text.slice(page.starts[index], page.starts[index] + value.length), value)
+  )
+
+  // 全角标点不在两个部首区块里，原样保留：整串 NFKC 会把「：」变成「:」。
+  const punctuation = textOf(item('中文测试：这是（一段），“用法”'))
+  assert.equal(punctuation.text, '中文测试：这是（一段），“用法”')
+
+  // 选区落在部首上时，存下的引文是汉字，偏移仍指向同一个字符。
+  const range = pageRangeOf({ start: { item: 0, offset: 1 }, end: { item: 0, offset: 3 }, pageText: page })
+  assert.deepEqual(range, { start: 1, end: 3 })
+  const locator = buildPdfTextLocator({ page: 1, pageText: page, start: 0, end: 4, docHash: 'h' })
+  assert.equal(locator.text, '中文测试')
+})
+
+test('normalizeTextItems：文字层的每一项换成同样长度的汉字，其余字段不动', () => {
+  const items = [
+    { str: '⽂', hasEOL: true, transform: [1, 0, 0, 1, 0, 0] },
+    { type: 'beginMarkedContent', tag: 'P' },
+    { str: '⽤：', width: 2 }
+  ]
+  const normalized = normalizeTextItems(items)
+  assert.deepEqual(normalized, [
+    { str: '文', hasEOL: true, transform: [1, 0, 0, 1, 0, 0] },
+    { type: 'beginMarkedContent', tag: 'P' },
+    { str: '用：', width: 2 }
+  ])
+  assert.equal(normalized[0].transform, items[0].transform)
+  // 源数组不动：pdf.js 的 TextContent 还归它的调用方。
+  assert.equal(items[0].str, '⽂')
 })

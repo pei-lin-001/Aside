@@ -19,7 +19,7 @@ import {
 } from './pdf'
 import { pdfJumpRects, type PdfMatrix, type PdfRect, type PdfTextBox } from './pdfHighlight'
 import { jumpTiming } from './jumpWash'
-import { buildPageText, type PageText, type TextItem } from './pdfText'
+import { buildPageText, normalizeTextItems, type PageText, type TextItem } from './pdfText'
 import { rangeOfPageText, registerPdfLayer, releasePdfLayer } from './pdfPick'
 import { prefersReducedMotion } from './motion.ts'
 import {
@@ -1113,8 +1113,12 @@ function PageTextLayer({ pdf, page, width }: { pdf: OpenPdf; page: number; width
         return
       }
       if (!live) return
+      // The layer's spans must carry the same page text the index and the
+      // quote use: normalise the items once, before pdf.js measures and writes
+      // them, so the glyphs stay on the canvas and the offsets stay valid.
+      const items = normalizeTextItems(content.items as unknown as TextItem[])
       const textLayer = new pdf.pdfjs.TextLayer({
-        textContentSource: content,
+        textContentSource: { ...content, items } as typeof content,
         container: element,
         viewport
       })
@@ -1130,7 +1134,7 @@ function PageTextLayer({ pdf, page, width }: { pdf: OpenPdf; page: number; width
       element.dataset.page = String(page)
       registerPdfLayer(element, {
         page,
-        pageText: buildPageText(content.items as unknown as TextItem[]),
+        pageText: buildPageText(items),
         divs: textLayer.textDivs
       })
     })()

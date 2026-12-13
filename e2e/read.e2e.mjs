@@ -315,7 +315,12 @@ test('PDF 的文字层可选、可引用，引文能跳回那一页', async (t) 
     const tray = await page.locator('.quote-tray').innerText()
     assert.match(tray, /paper\.pdf/)
     assert.match(tray, /第 2 页/)
-    assert.ok(tray.includes(selected.trim()), '托盘里的原文与选中一致')
+    // 行按托盘的宽度截短（InlineText），悬停的 title 才是完整原文。
+    const full = await page
+      .locator('.quote-tray .quote-chip .quote-summary')
+      .first()
+      .getAttribute('title')
+    assert.ok(full?.includes(selected.trim()), `托盘条目的完整原文与选中一致：${JSON.stringify(full)}`)
     assert.equal(await page.evaluate(() => window.getSelection()?.toString()), '', '引用后选区收起')
 
     // Send the quote into the main conversation, then use the quote card in the
@@ -688,11 +693,21 @@ test('中文 PDF：跨多个文字项的选择仍是一句完整引文', async (
     const selected = await page.evaluate(() => window.getSelection()?.toString() ?? '')
     assert.match(selected, /测试/)
     assert.match(selected, /选择/)
+    // 文字层和引文都是统一汉字，不是 PDF 字体里的康熙部首码位。
+    assert.match(selected, /中文测试：这是一段用/)
+    assert.doesNotMatch(selected, /[\u2E80-\u2EFF\u2F00-\u2FDF]/)
     await page.locator('.fork-pick').click()
     await page.waitForTimeout(400)
     const tray = await page.locator('.quote-tray').innerText()
     assert.match(tray, /测试/)
-    assert.match(tray, /选择/)
+    // 行只显示到托盘宽度；完整引文在悬停的 title 上。
+    const full = await page
+      .locator('.quote-tray .quote-chip .quote-summary')
+      .first()
+      .getAttribute('title')
+    assert.match(full ?? '', /测试/)
+    assert.match(full ?? '', /选择/)
+    assert.doesNotMatch(full ?? '', /[\u2E80-\u2EFF\u2F00-\u2FDF]/, '引文里没有康熙部首')
     await shot(page, 'zh-selection')
   } catch (error) {
     await shot(page, 'zh-fail')

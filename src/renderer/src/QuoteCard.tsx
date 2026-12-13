@@ -105,7 +105,9 @@ export function QuoteCard({
       <div className="quote-head">
         {jump}
         {!open && (
-          <span className="quote-summary">
+          // The line is cut to the chip's width; the title keeps the whole
+          // passage a hover away, as the unopen card sends all of it.
+          <span className="quote-summary" title={summary}>
             <InlineText text={summary} max={220} />
           </span>
         )}

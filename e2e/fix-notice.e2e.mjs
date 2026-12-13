@@ -20,7 +20,7 @@ import {
   writeSettings
 } from './fixtures.mjs'
 import { makeFolder, manuscript, writeManuscript } from '../scripts/e2eWriting.mjs'
-import { goto, launchApp, settle } from './harness.mjs'
+import { goto, launchApp, settle, unfoldRail } from './harness.mjs'
 
 const SHOTS = '/tmp/aside-e2e/shots/fix-io'
 
@@ -176,6 +176,8 @@ test(
 
       // 文件页的头：再导出一次，趁提示条还在打开文件，量它的三个按钮。
       await exportMarkdown(app, page)
+      // 文稿页把窄窗的左栏自己收起来了（inert）；要按左栏里的项目，先展开。
+      await unfoldRail(page)
       await page.locator('[data-browser-anchor="p1"]').click({ timeout: 10000 })
       await page.waitForSelector('.browser .doc-row', { timeout: 5000 })
       await page.locator('.browser .doc-row', { hasText: 'notes.md' }).first().click()
@@ -194,6 +196,7 @@ test(
       await shot(app, 'notice-file-head')
 
       // 对话页：切回对话，删除它，让提示条在对话页上重新出现一次。
+      await unfoldRail(page)
       const row = page.locator('.rail-item[data-session-id="conv-a"]')
       await row.locator('.rail-open').click({ timeout: 10000 })
       await settle(page)
