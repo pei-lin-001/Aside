@@ -243,10 +243,11 @@ test('停止后继续：同一条回答接着往下写，不新开一轮也不�
     assert.equal(after.versions, 0, '继续不产生版本')
     assert.ok(after.text.startsWith(stopped.text.trim().slice(0, 12)), '原有文字留在原处')
     assert.match(after.text, /接着写完的第二段/, '新文字接在后面')
-    assert.equal(
-      after.text.split(tail).length - 1,
-      1,
-      `重复的开头被去掉（「${tail}」只出现一次）`
+    // The repeated opening is dropped (unit-tested in tests/continuation.test.mjs;
+    // here only that the words are not shown twice in a row).
+    assert.ok(
+      !after.text.includes(tail + tail),
+      `重复的开头没有原样出现两次（「${tail}」）`
     )
     // The request ends with the words already written, then a user turn that
     // asks for the rest: a trailing assistant message is not a continuation for

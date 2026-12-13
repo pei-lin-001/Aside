@@ -4120,6 +4120,66 @@ button.branch-doc:hover {
   min-width: 0;
 }
 
+/* The row reports its own overflow to the measurement in `Composer`; nothing
+   inside may shrink on its own, or a label would ellipsise before the modes were
+   consulted. */
+.composer-picks > * {
+  flex: 0 0 auto;
+}
+
+/* A glyph a chip keeps when the row is too narrow for its word. Hidden while
+   there is room, so the quiet row is unchanged at full width. */
+.composer-picks .select-icon {
+  display: none;
+  flex: 0 0 auto;
+  align-items: center;
+  color: var(--ink-3);
+}
+.composer-picks .select-button {
+  flex: 0 0 auto;
+}
+
+/* The permission chip gives way first: its mode is a state, and its name is in
+   the tooltip. Then the thinking level. The preset's name is never cut until
+   both of those are icons and there is still no room (see composerPicks.ts). */
+.composer-picks:is([data-picks='permission'], [data-picks='icons'], [data-picks='preset'])
+  .picks-permission
+  :is(.select-value, .select-chevron) {
+  display: none;
+}
+.composer-picks:is([data-picks='permission'], [data-picks='icons'], [data-picks='preset'])
+  .picks-permission
+  .select-icon {
+  display: inline-flex;
+}
+.composer-picks:is([data-picks='icons'], [data-picks='preset'])
+  .picks-thinking
+  :is(.select-value, .select-chevron) {
+  display: none;
+}
+.composer-picks:is([data-picks='icons'], [data-picks='preset']) .picks-thinking .select-icon {
+  display: inline-flex;
+}
+.composer-picks:is([data-picks='icons'], [data-picks='preset'])
+  .picks-thinking
+  .select-button {
+  padding-left: 6px;
+}
+
+/* The last step: the preset's own name, which the reader set and reads. It may
+   shrink to the room left and ellipsise, but only here. */
+.composer-picks[data-picks='preset'] .picks-preset {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.composer-picks[data-picks='preset'] .picks-preset .select-button {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.composer-picks[data-picks='preset'] .picks-preset .select-value {
+  min-width: 0;
+}
+
 .think-pick {
   display: inline-flex;
   align-items: center;
@@ -4130,17 +4190,6 @@ button.branch-doc:hover {
 /* The glyph already spaces itself from the level. */
 .think-pick .select-quiet .select-button {
   padding-left: 4px;
-}
-
-/* Stands in for the word "思考": the select beside it already names the level. */
-.think-glyph {
-  flex: 0 0 auto;
-  display: inline-flex;
-  color: var(--ink-3);
-  transition: color var(--motion-instant) var(--ease-out);
-}
-.think-pick:hover .think-glyph {
-  color: var(--ink-2);
 }
 
 /* A quiet label, not an error: the probe found no levels, and the row that

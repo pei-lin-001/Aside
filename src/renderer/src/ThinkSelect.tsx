@@ -20,6 +20,10 @@ interface Props {
   label?: string
   /** Composer: a glyph in place of the label, so the picker stays compact. */
   icon?: ReactNode
+  /** Marks this chip for a row that degrades (the composer's foot). */
+  className?: string
+  /** The full name, for the tooltip an icon-only chip needs. */
+  title?: string
   /** Names the control when no visible label is rendered. */
   ariaLabel?: string
   /** Composer: disappear entirely instead of showing a placeholder. */
@@ -40,6 +44,8 @@ export function ThinkSelect({
   variant = 'field',
   label,
   icon,
+  className,
+  title,
   ariaLabel,
   hideWhenUnavailable,
   hideMissingKeyHint
@@ -79,6 +85,8 @@ export function ThinkSelect({
       <div className="think-control">
         <Select
           variant={variant}
+          {...(icon ? { icon } : {})}
+          {...(title ? { title } : {})}
           ariaLabel={ariaLabel ?? label ?? '思考等级'}
           value={value}
           options={values.map((item) => ({
@@ -143,18 +151,10 @@ export function ThinkSelect({
 
   if (!control) return null
 
-  if (icon)
-    return (
-      <div className="think-pick">
-        <span className="think-glyph" aria-hidden="true">
-          {icon}
-        </span>
-        {control}
-      </div>
-    )
+  if (icon) return <div className={`think-pick${className ? ` ${className}` : ''}`}>{control}</div>
 
   return label ? (
-    <div className="think-pick">
+    <div className={`think-pick${className ? ` ${className}` : ''}`}>
       <span className="picker-label">{label}</span>
       {control}
     </div>
