@@ -146,7 +146,7 @@ export function PresetsPage() {
                   </span>
                 }
               >
-                <div className="form-grid">
+                <div className="set-rows">
                   <Field label="名称">
                     <input
                       className="in"
@@ -203,7 +203,7 @@ export function PresetsPage() {
                       }
                     />
                   </Field>
-                  <Field label="思考" plain>
+                  <Field label="思考" plain wide>
                     <ThinkSelect
                       providerId={preset.providerId}
                       model={preset.model}

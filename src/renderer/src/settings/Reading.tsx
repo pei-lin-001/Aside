@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
-import { Icon } from '../icons/Icon'
 import { MarkdownView } from '../Markdown'
 import { Select } from '../Select'
+import { Segmented } from './Segmented'
 import { READING_FONTS, normalizeReading } from '../../../shared/reading'
 import { THEME_PREFERENCES, normalizeTheme } from '../../../shared/theme'
 import type { ReadingFont } from '../../../shared/types'
@@ -69,44 +69,29 @@ export function ReadingPage() {
           <div className="set-row">
             <div className="set-label">外观</div>
             <div className="set-control">
-              <div className="seg-picks" role="group" aria-label="外观">
-                {THEME_PREFERENCES.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={theme === option.value}
-                    data-on={theme === option.value}
-                    className="seg-pick"
-                    onClick={() =>
-                      update({ preferences: { ...settings.preferences, theme: option.value } })
-                    }
-                  >
-                    <Icon name={THEME_ICONS[option.value]} size="sm" />
-                    {option.label}
-                  </button>
-                ))}
-              </div>
+              <Segmented
+                ariaLabel="外观"
+                value={theme}
+                options={THEME_PREFERENCES.map((option) => ({
+                  ...option,
+                  icon: THEME_ICONS[option.value]
+                }))}
+                onChange={(value) =>
+                  update({ preferences: { ...settings.preferences, theme: value } })
+                }
+              />
             </div>
           </div>
           <div className="set-row">
             <div className="set-label">字体</div>
             <div className="set-control">
               {/* Each label is set in the face it names: the choice is the sample. */}
-              <div className="seg-picks">
-                {READING_FONTS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={reading.font === option.value}
-                    data-font={option.value}
-                    data-on={reading.font === option.value}
-                    className="seg-pick"
-                    onClick={() => write({ font: option.value })}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
+              <Segmented
+                ariaLabel="正文字体"
+                value={reading.font}
+                options={READING_FONTS.map((option) => ({ ...option, font: option.value }))}
+                onChange={(font) => write({ font })}
+              />
             </div>
           </div>
           <div className="set-row">

@@ -56,9 +56,14 @@ export function Fold({
 }
 
 /**
- * A labelled form control. Text inputs sit inside a <label> so clicking the
- * words focuses the box; custom controls (the select, the thinking picker)
- * would turn that click into "open the popup", so they get a plain group.
+ * A labelled setting row: the name on the left, the control it holds on the
+ * right. Every settings page uses this one shape; a long input may take the
+ * whole space between the label and the row's end, but never moves to a line
+ * of its own.
+ *
+ * Text inputs sit inside a <label> so clicking the words focuses the box;
+ * custom controls (the select, the thinking picker) would turn that click into
+ * "open the popup", so they get a plain group.
  */
 export function Field({
   label,
@@ -75,10 +80,14 @@ export function Field({
 }) {
   const Tag = plain ? 'div' : 'label'
   return (
-    <Tag className={`form-field${wide ? ' is-wide' : ''}`}>
-      <span className="form-label">{label}</span>
-      {children}
-      {hint && <span className="form-hint">{hint}</span>}
+    <Tag className={`set-row${wide ? ' is-wide' : ''}`}>
+      <span className="set-label">{label}</span>
+      <span className="set-control">
+        <span className="set-field">
+          {children}
+          {hint && <span className="form-hint">{hint}</span>}
+        </span>
+      </span>
     </Tag>
   )
 }

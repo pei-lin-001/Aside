@@ -278,12 +278,14 @@ test('200px 时红绿灯下没有控件，头部控件互不遮挡，标题仍�
     return {
       lines: Math.round(node.getBoundingClientRect().height / parseFloat(style.lineHeight)),
       whiteSpace: style.whiteSpace,
-      clipped: node.scrollWidth > node.clientWidth
+      cut: node.classList.contains('is-cut'),
+      last: (node.textContent ?? '').trimEnd().slice(-1)
     }
   })
   assert.equal(title.lines, 1, 'the conversation title stays on one line')
   assert.equal(title.whiteSpace, 'nowrap')
-  assert.ok(title.clipped, 'a long title is ellipsised, not overflowed')
+  assert.ok(title.cut, 'a long title is cut at its measured width, not overflowed')
+  assert.equal(title.last, '…', 'the cut ends in one ellipsis')
 })
 
 test('截图：200、400 与悬停手柄', async (t) => {

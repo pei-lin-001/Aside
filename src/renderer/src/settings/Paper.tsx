@@ -62,7 +62,7 @@ export function PaperSettings() {
   return (
     <section className="sheet-section">
       <h3>论文</h3>
-      <div className="form-grid">
+      <div className="set-rows">
         <Field
           label="MinerU key"
           wide

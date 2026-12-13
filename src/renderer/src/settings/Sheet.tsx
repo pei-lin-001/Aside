@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useDismiss } from '../dismiss'
 import { useFocusTrap } from '../focusTrap'
 import { pressIsBackdrop } from '../transient'
@@ -63,6 +63,14 @@ export function SettingsSheet({ page, onPage }: Props) {
   const open = useChat((s) => s.settingsOpen)
   const current = PAGES.find((item) => item.id === page) ?? PAGES[0]
   const sheet = useRef<HTMLDivElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  // Each page keeps its own place. The scroller stays mounted, so the next
+  // page's position is set in a layout effect — before the first paint and
+  // before the fade begins — instead of the reader seeing the top for a frame.
+  const positions = useRef<Partial<Record<SettingsPageId, number>>>({})
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = positions.current[page] ?? 0
+  }, [page])
   // Tab cycles inside the sheet; Escape and the trigger's focus stay useDismiss's.
   useFocusTrap(sheet, open)
 
@@ -106,36 +114,45 @@ export function SettingsSheet({ page, onPage }: Props) {
         aria-modal="true"
         aria-label="设置"
       >
-        <header className="sheet-head">
-          <h2>设置</h2>
-          <button
-            className="close"
-            onClick={() => setOpen(false)}
-            aria-label="关闭设置"
-            data-name="关闭设置"
-          >
-            <Icon name="close" />
-          </button>
-        </header>
+        <nav className="sheet-nav" aria-label="设置分页">
+          {PAGES.map((item) => (
+            <button
+              key={item.id}
+              className={`sheet-nav-item${item.id === page ? ' is-current' : ''}`}
+              aria-current={item.id === page ? 'page' : undefined}
+              onClick={() => onPage(item.id)}
+            >
+              <Icon name={item.icon} size="sm" />
+              {item.label}
+            </button>
+          ))}
+        </nav>
 
-        <div className="sheet-body">
-          <nav className="sheet-nav" aria-label="设置分页">
-            {PAGES.map((item) => (
-              <button
-                key={item.id}
-                className={`sheet-nav-item${item.id === page ? ' is-current' : ''}`}
-                aria-current={item.id === page ? 'page' : undefined}
-                onClick={() => onPage(item.id)}
-              >
-                <Icon name={item.icon} size="sm" />
-                {item.label}
-              </button>
-            ))}
-          </nav>
-          {/* A page swap fades the new page in and leaves the scroller at the
-              top; the key is what makes the next page a new arrival. */}
-          <div className="sheet-scroll sheet-page-in" key={page}>
-            <div className="sheet-page">
+        <div className="sheet-main">
+          {/* The page's own name is the dialog's content title; the dialog is
+              still 设置 to assistive technology through its aria-label. */}
+          <header className="sheet-head">
+            <h2>{current.label}</h2>
+            <button
+              className="close"
+              onClick={() => setOpen(false)}
+              aria-label="关闭设置"
+              data-name="关闭设置"
+            >
+              <Icon name="close" />
+            </button>
+          </header>
+          {/* A page swap fades the new page in; the key makes it a new arrival
+              while the scroller itself stays, so its remembered position can
+              be restored before the first paint. */}
+          <div
+            ref={scroll}
+            className="sheet-scroll"
+            onScroll={(event) => {
+              positions.current[page] = event.currentTarget.scrollTop
+            }}
+          >
+            <div className="sheet-page sheet-page-in" key={page}>
               <current.Page />
             </div>
           </div>

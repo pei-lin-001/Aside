@@ -480,13 +480,13 @@ test('置顶：菜单里置顶后排到组首、有针图标，重启仍在；�
     )
     const midway = samples.filter((sample) => sample.top < firstTop - 1 && sample.top > lastTop + 1)
     assert.ok(midway.length >= 2, `中途有过渡位置（${midway.length} 帧）`)
-    assert.equal(
-      await railRow(page, 'a').evaluate((node) =>
-        node.closest('.disclose') === document.querySelector('.rail-list > .disclose') ? 'chats' : 'other'
-      ),
-      'chats',
-      '置顶行仍留在对话组自己的列表里'
-    )
+    const pinnedGroup = await railRow(page, 'a').evaluate((node) => {
+      const before = [...document.querySelectorAll('.rail-group')].filter(
+        (group) => group.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING
+      )
+      return before.at(-1)?.querySelector('.rail-label-text')?.textContent ?? null
+    })
+    assert.equal(pinnedGroup, '置顶', '置顶行落在置顶组')
 
     await page.waitForFunction(
       (id) => document.querySelector('.rail-item:not(.rail-item-nested)')?.getAttribute('data-session-id') === id,

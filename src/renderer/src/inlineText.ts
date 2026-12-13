@@ -22,6 +22,17 @@ export type InlinePiece =
 /** The longest a title or a label is allowed to become, in characters. */
 export const INLINE_MAX = 120
 
+/**
+ * The source `InlineText` draws: markup stripped, and never cut by character.
+ *
+ * The cut belongs to `inlinePieces`, which treats a formula as one piece. A
+ * character cap applied before parsing can land inside `\sqrt`, and what is
+ * left of it then renders as a stray backslash at the end of a title.
+ */
+export function inlineSource(source: string): string {
+  return stripInlineMarkdown(source, Number.POSITIVE_INFINITY)
+}
+
 /** A formula longer than this is a paragraph that lost its fence. */
 const MATH_MAX = 200
 

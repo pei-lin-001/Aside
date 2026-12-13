@@ -121,6 +121,9 @@
 | 栏宽手柄（左右共用） | `.margin-grip`（右栏左沿）与 `.rail-grip`（左栏右沿）：同一个 11px 热区、2px `--accent` 悬停线、`col-resize`；左栏 200–400px、双击回 220，右栏拖动同款手感。两者共用 `styles.css` 里同一条 `.margin-grip, .rail-grip` 规则 |
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
 | 代码块头 | `.code-bar`：语言名、换行开关（`wrap` 图标，`aria-pressed`，与文件页代码视图共用一个偏好 `preferences.codeWrap`）、复制 |
+| 设置对话框（`Settings.tsx`、`settings/Sheet.tsx`） | 左侧导航是一整列 `--margin`，从对话框顶到底、与对话框同心圆角、无分隔线；内容顶部显示当前分页名（分页不再重复自己的标题），关闭钮在右上角；分页淡入并先恢复各自的滚动位置 |
+| 设置表单行（`settings/Fold.tsx` 的 `Field`） | 所有设置项同一种行：标签在左、控件在右；下拉框和分段控件共用 `--set-control-w`（320px）一列，长输入从标签右侧延伸到行尾，按钮在行内最右 |
+| `Segmented`（`settings/Segmented.tsx`） | 分段选择（外观、正文字体、用量统计范围）：每项等宽，选中底只用 `translateX` 滑动，`--motion-quick` 弹簧；减少动态效果时直接到位。做法参考 ibelick/motion-primitives 的 `animated-background`（MIT），未引入其代码 |
 | `PickChip` | 选区旁的操作浮层 |
 | 文件页眉的阅读位置（`FileView` 的 `.file-meta`） | 文字文件的 `0–100%` 阅读进度（`tabular-nums`）；PDF 的页码与缩放；有目录时多一个「目录」钮 |
 | 文件目录浮层（`FileView` 的 `.file-toc`） | 从页眉的「目录」钮长出的 `pop` 浮层：`--paper-raise`、`--shadow-pop`、`--r-lg`；行高 `--ctl-sm`、`--r-sm`，当前节 `--fill-active`；PDF outline 按深度缩进，Markdown 取 h1–h3 |

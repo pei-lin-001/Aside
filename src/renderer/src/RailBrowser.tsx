@@ -190,7 +190,6 @@ export function RailBrowser() {
       enterBrowserDir(row.path)
       return
     }
-    closeBrowser()
     openProjectFile(here.projectId, row.path)
   }
 
@@ -251,6 +250,9 @@ export function RailBrowser() {
             autoComplete="off"
             spellCheck={false}
           />
+          <span className="search-key" aria-hidden="true">
+            ⌘P
+          </span>
         </label>
       </div>
       <div className="browser-list" ref={list}>

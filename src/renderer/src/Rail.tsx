@@ -10,6 +10,7 @@ import {
   type ReactNode
 } from 'react'
 import { createPortal } from 'react-dom'
+import { groupRailChats } from '../../shared/railGroups'
 import { moveTargets, orderSessionRows } from '../../shared/sessionRows'
 import { sessionProjectId } from '../../shared/docRef'
 import { visibleSessionIds } from '../../shared/railOrder'
@@ -35,8 +36,8 @@ import {
 } from './railWidth'
 import { Row } from './Row'
 
-/** Whether the loose conversations are folded; a reader choice, so it survives restarts. */
-const CHATS_KEY = 'study-rail-chats'
+/** Which day groups are folded; a reader choice, so it survives restarts. */
+const DAYS_KEY = 'study-rail-days'
 const PROJECTS_KEY = 'study-rail-projects'
 
 /**
@@ -396,7 +397,7 @@ function ProjectMenu({
         className="rail-menu-item is-danger"
         onClick={onRemove}
       >
-        移除项目
+        移除项目…
       </button>
     </MenuPanel>
   )
@@ -455,7 +456,14 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   const [restoringWidth, setRestoringWidth] = useState(false)
   const mac = window.api.platform === 'darwin'
   const [foldedProjects, setFoldedProjects] = useState<string[]>([])
-  const [chatsOpen, setChatsOpen] = useState(() => localStorage.getItem(CHATS_KEY) !== 'closed')
+  const [foldedDays, setFoldedDays] = useState<string[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(DAYS_KEY) ?? '[]')
+      return Array.isArray(parsed) ? parsed.filter((key) => typeof key === 'string') : []
+    } catch {
+      return []
+    }
+  })
   const [projectsOpen, setProjectsOpen] = useState(
     () => localStorage.getItem(PROJECTS_KEY) !== 'closed'
   )
@@ -538,9 +546,9 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
       visibleSessionIds({
         sessions: listed,
         projects,
-        fold: { chats: chatsOpen, projects: projectsOpen, groups: foldedProjects }
+        fold: { projects: projectsOpen, groups: foldedProjects, days: foldedDays }
       }),
-    [listed, projects, chatsOpen, projectsOpen, foldedProjects]
+    [listed, projects, projectsOpen, foldedProjects, foldedDays]
   )
   useEffect(() => publishRailOrder(visibleOrder), [visibleOrder])
 
@@ -581,6 +589,9 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
   }, [ordered, frozen])
   const known = new Set(projects.map((project) => project.id))
   const loose = rows.filter((session) => !session.projectId || !known.has(session.projectId))
+  // Pinned rows first, then the reader's own days. `now` is read per render:
+  // crossing midnight relabels the list without waiting for a write.
+  const chatGroups = groupRailChats(loose)
 
   // The field is the title in place, so it takes the text and the keyboard at
   // once: typing replaces the old name instead of appending to it.
@@ -767,18 +778,33 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
     else openBrowser(project.id)
   }
 
-  const toggleChats = () => {
-    const next = !chatsOpen
-    setChatsOpen(next)
-    localStorage.setItem(CHATS_KEY, next ? 'open' : 'closed')
+  // A group folds by its own height; the choice survives a restart.
+  const toggleDay = (key: string) => {
+    setFoldedDays((previous) => {
+      const next = previous.includes(key)
+        ? previous.filter((item) => item !== key)
+        : [...previous, key]
+      try {
+        localStorage.setItem(DAYS_KEY, JSON.stringify(next))
+      } catch {
+        // Storage refused; the fold still works until this window closes.
+      }
+      return next
+    })
   }
 
-  // Starting a conversation should reveal it, even if the list was folded.
+  // Starting a conversation should reveal it, even if today was folded.
   const startChat = () => {
-    if (!chatsOpen) {
-      setChatsOpen(true)
-      localStorage.setItem(CHATS_KEY, 'open')
-    }
+    setFoldedDays((previous) => {
+      if (!previous.includes('today')) return previous
+      const next = previous.filter((key) => key !== 'today')
+      try {
+        localStorage.setItem(DAYS_KEY, JSON.stringify(next))
+      } catch {
+        // As above.
+      }
+      return next
+    })
     void newSession()
   }
 
@@ -849,37 +875,12 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
         >
           <Icon name="book" size="sm" />
           <span className="rail-entry-label">文稿</span>
-          <span className="rail-entry-count">{manuscripts.length}</span>
+          {manuscripts.length > 0 && (
+            <span className="rail-entry-count">{manuscripts.length}</span>
+          )}
         </button>
       </nav>
       <div className="rail-list">
-        {loose.length > 0 && (
-          <>
-            <button
-              type="button"
-              className="rail-label rail-label-toggle"
-              aria-expanded={chatsOpen}
-              onClick={toggleChats}
-            >
-              <Icon name="chat" size="sm" />
-              <span className="rail-label-text">对话</span>
-              <Icon
-                name="chevron"
-                size="sm"
-                className="rail-chevron"
-              />
-            </button>
-            {/* A group folds by its own height, with the rows still mounted:
-                folding a section is not deleting its conversations, and the
-                rows must come back to where they were without rebuilding. */}
-            <div className={`disclose${chatsOpen ? ' is-open' : ''}`}>
-              <div>
-                <PresenceList>{loose.map((session) => row(session, false))}</PresenceList>
-              </div>
-            </div>
-          </>
-        )}
-
         <div className="rail-section">
           <button
             type="button"
@@ -889,7 +890,9 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           >
             <Icon name="folder" size="sm" />
             <span className="rail-label-text">项目</span>
-            {projects.length > 0 && <Icon name="chevron" size="sm" className="rail-chevron" />}
+            {projects.length > 0 && (
+              <Icon name="chevron" size="sm" className="rail-chevron rail-label-chevron" />
+            )}
           </button>
           <button
             type="button"
@@ -1045,6 +1048,34 @@ export function Rail({ onFold, folded }: { onFold: () => void; folded: boolean }
           </div>
         </div>
 
+        {/* One list for every loose row, headings included: pinning a row
+            moves it between two groups, and only a row that stays in the same
+            list keeps its instance — which is what lets it glide to its new
+            place instead of jumping. */}
+        {chatGroups.length > 0 && (
+          <PresenceList>
+            {chatGroups.flatMap((group) => {
+              const isOpen = !foldedDays.includes(group.key)
+              const heading = (
+                <div className="rail-section rail-group" key={`group-${group.key}`}>
+                  <button
+                    type="button"
+                    className="rail-label rail-label-toggle"
+                    aria-expanded={isOpen}
+                    onClick={() => toggleDay(group.key)}
+                  >
+                    <span className="rail-label-text">{group.label}</span>
+                    <Icon name="chevron" size="sm" className="rail-chevron rail-label-chevron" />
+                  </button>
+                </div>
+              )
+              // The rows of every group are siblings in one flat array: pinning
+              // moves a row to another group, and a keyed sibling keeps its
+              // instance, so `layout` can glide it instead of remounting it.
+              return isOpen ? [heading, ...group.rows.map((session) => row(session, false))] : [heading]
+            })}
+          </PresenceList>
+        )}
       </div>
       <div className="rail-foot">
         <button className="ghost ghost-icon" onClick={() => setSettingsOpen(true)}>

@@ -171,11 +171,16 @@ test('长标题在一行里省略，标题盒不与尾部槽重叠', async (t) =
     return ids.map((id) => {
       const row = document.querySelector(`.rail-item[data-session-id="${id}"]`)
       const title = row.querySelector('.rail-title')
+      const right = title.getBoundingClientRect().right
       return {
         id,
         text: title.textContent,
-        clipped: title.scrollWidth > title.clientWidth,
-        titleRight: title.getBoundingClientRect().right,
+        cut: title.classList.contains('is-cut'),
+        last: (title.textContent ?? '').trimEnd().slice(-1),
+        mathInside: [...title.querySelectorAll('.inline-math')].every(
+          (math) => math.getBoundingClientRect().right <= right + 0.5
+        ),
+        titleRight: right,
         slotLeft: row.querySelector('.rail-slot').getBoundingClientRect().left,
         lines: Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight))
       }
@@ -186,9 +191,17 @@ test('长标题在一行里省略，标题盒不与尾部槽重叠', async (t) =
     assert.ok(item.lines <= 1, `${item.id} is one line`)
     assert.ok(item.titleRight <= item.slotLeft + 0.5, `${item.id} does not paint under the slot`)
   }
-  assert.ok(measured[0].clipped, 'a long CJK title is ellipsised')
-  assert.ok(measured[1].clipped, 'a long unbroken Latin title is ellipsised')
-  assert.ok(measured[2].clipped, 'a formula title is ellipsised')
+  for (const id of [0, 1, 2]) {
+    assert.ok(measured[id].cut, `${measured[id].id} is cut at its measured width`)
+    assert.equal(measured[id].last, '…', `${measured[id].id} ends in one ellipsis`)
+  }
+  // A formula is atomic: the cut never leaves half of it, or a `\` from the
+  // source, at the edge of the line.
+  assert.ok(
+    !measured[2].text.trimEnd().endsWith('\\'),
+    'a formula title keeps no dangling backslash'
+  )
+  assert.ok(measured[2].mathInside, 'every painted formula stays inside the title box')
   assert.equal(measured[3].text, '未命名的钻研', 'an untitled conversation shows the fallback, not a blank')
   assert.equal(measured[3].lines, 1, 'an untitled conversation still occupies one line')
 })
