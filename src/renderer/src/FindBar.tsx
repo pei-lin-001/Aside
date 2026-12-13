@@ -105,16 +105,22 @@ function blockRanges(nodes: Text[], needle: string): Range[] {
 }
 
 /**
- * Every occurrence under the explicit searchable roots. The roots are marked
- * `data-findable` so the rail, the composer, chips, buttons and the find bar
- * itself are not page text for this search.
+ * Every occurrence under the explicit searchable roots.
+ *
+ * The walk is confined to the middle column the reader is looking at: with a
+ * file open that is the file (a PDF's text layers included), otherwise it is the
+ * conversation. The right column is the conversation *about* what is open, not
+ * part of it; counting its words made a PDF answer "1/1" for a word that was
+ * only in the answer beside it. Within the column the roots are still marked
+ * `data-findable`, so the head, chips, buttons and the find bar itself are not
+ * page text either.
  */
-function findRanges(query: string): Range[] {
+function findRanges(query: string, column: ParentNode): Range[] {
   const needle = query.toLowerCase()
   if (!needle) return []
   const cache = new Map<Element, boolean>()
   const ranges: Range[] = []
-  for (const root of document.querySelectorAll<HTMLElement>('[data-findable]')) {
+  for (const root of column.querySelectorAll<HTMLElement>('[data-findable]')) {
     if (!root.isConnected || hidden(root, cache)) continue
     const groups = new Map<Element, Text[]>()
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -183,7 +189,10 @@ export function FindBar() {
   }
 
   const run = (text: string, reset: boolean) => {
-    const found = findRanges(text.trim())
+    // `bar.current` is inside the middle column; the column is the search
+    // scope, and it is read now rather than at mount so a view switch is seen.
+    const column = bar.current?.closest('[data-landmark="middle"]') ?? document
+    const found = findRanges(text.trim(), column)
     matches.current = found
     const next = reset || !found.length ? 0 : Math.min(indexRef.current, found.length - 1)
     indexRef.current = next

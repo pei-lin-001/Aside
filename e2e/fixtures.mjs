@@ -16,24 +16,68 @@ import { SESSION_SCHEMA } from '../src/shared/sessionSchema.ts'
 export const E2E_DIR = '/tmp/aside-e2e'
 
 /**
- * A one-page PDF with real text, so the import's page count and the reader's
- * own PDF view have something to work on. Built here rather than checked in as
- * bytes: a fixture a person can read in the source is one that can be reviewed.
+ * A PDF with real text, built here rather than checked in as bytes: a fixture a
+ * person can read in the source is one that can be reviewed.
+ *
+ * `pages` gives the text of each page (one page by default); `outline` adds the
+ * document's own table of contents, each row pointing at a 1-based page. The
+ * page objects are laid out first so every destination is a direct page ref,
+ * which is the shape pdf.js resolves without a named-destination table.
  */
-export function tinyPdf(text = 'A fixture sentence.') {
+export function tinyPdf(text = 'A fixture sentence.', { pages, outline = [] } = {}) {
+  const pageTexts = Array.isArray(pages) && pages.length ? pages : [text]
+  const count = pageTexts.length
+  const catalogNo = 1
+  const pagesNo = 2
+  const firstPage = 3
+  const firstContent = firstPage + count
+  const fontNo = firstContent + count
+  const outlinesNo = fontNo + 1
   const objects = []
-  const add = (value) => {
-    objects.push(value)
-    return objects.length
-  }
-  add('<< /Type /Catalog /Pages 2 0 R >>')
-  add('<< /Type /Pages /Kids [3 0 R] /Count 1 >>')
-  add(
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>'
+  const pageNo = (index) => firstPage + index
+  const content = pageTexts.map((pageText) => {
+    const stream = `BT /F1 12 Tf 72 700 Td (${pageText.replace(/[()\\]/g, ' ')}) Tj ET`
+    return `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`
+  })
+  objects.push(
+    `<< /Type /Catalog /Pages ${pagesNo} 0 R${
+      outline.length ? ` /Outlines ${outlinesNo} 0 R /PageMode /UseOutlines` : ''
+    } >>`
   )
-  const stream = `BT /F1 12 Tf 72 700 Td (${text.replace(/[()\\]/g, ' ')}) Tj ET`
-  add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`)
-  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+  objects.push(
+    `<< /Type /Pages /Kids [${pageTexts
+      .map((_, index) => `${pageNo(index)} 0 R`)
+      .join(' ')}] /Count ${count} >>`
+  )
+  pageTexts.forEach((_, index) => {
+    objects.push(
+      `<< /Type /Page /Parent ${pagesNo} 0 R /MediaBox [0 0 612 792] /Contents ${
+        firstContent + index
+      } 0 R /Resources << /Font << /F1 ${fontNo} 0 R >> >> >>`
+    )
+  })
+  objects.push(...content)
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+  if (outline.length) {
+    const items = outline.map((row, index) => ({
+      ...row,
+      no: outlinesNo + 1 + index,
+      page: pageNo(Math.max(0, Math.min(count - 1, Number(row.page ?? 1) - 1)))
+    }))
+    objects.push(
+      `<< /Type /Outlines /First ${items[0].no} 0 R /Last ${items.at(-1).no} 0 R /Count ${
+        items.length
+      } >>`
+    )
+    items.forEach((row, index) => {
+      const prev = index > 0 ? ` /Prev ${items[index - 1].no} 0 R` : ''
+      const next = index < items.length - 1 ? ` /Next ${items[index + 1].no} 0 R` : ''
+      const title = String(row.title ?? '').replace(/[()\\]/g, ' ')
+      objects.push(
+        `<< /Title (${title}) /Parent ${outlinesNo} 0 R /Dest [${row.page} 0 R /Fit]${prev}${next} >>`
+      )
+    })
+  }
   let pdf = '%PDF-1.4\n'
   const offsets = []
   for (let i = 0; i < objects.length; i += 1) {
@@ -48,10 +92,10 @@ export function tinyPdf(text = 'A fixture sentence.') {
 }
 
 /** A PDF a reader drags in; different text means different bytes, so another paper. */
-export async function writePdf(dir, name, text) {
+export async function writePdf(dir, name, text, options) {
   await mkdir(dir, { recursive: true })
   const path = join(dir, name)
-  await writeFile(path, tinyPdf(text))
+  await writeFile(path, tinyPdf(text, options))
   return path
 }
 

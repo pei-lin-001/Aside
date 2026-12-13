@@ -120,6 +120,9 @@
 | 栏宽手柄（左右共用） | `.margin-grip`（右栏左沿）与 `.rail-grip`（左栏右沿）：同一个 11px 热区、2px `--accent` 悬停线、`col-resize`；左栏 200–400px、双击回 220，右栏拖动同款手感。两者共用 `styles.css` 里同一条 `.margin-grip, .rail-grip` 规则 |
 | `SwapIcon` | 原地换图标（复制 → 对勾） |
 | `PickChip` | 选区旁的操作浮层 |
+| 文件页眉的阅读位置（`FileView` 的 `.file-meta`） | 文字文件的 `0–100%` 阅读进度（`tabular-nums`）；PDF 的页码与缩放；有目录时多一个「目录」钮 |
+| 文件目录浮层（`FileView` 的 `.file-toc`） | 从页眉的「目录」钮长出的 `pop` 浮层：`--paper-raise`、`--shadow-pop`、`--r-lg`；行高 `--ctl-sm`、`--r-sm`，当前节 `--fill-active`；PDF outline 按深度缩进，Markdown 取 h1–h3 |
+| PDF 文字层（`PdfView` 的 `.pdf-text-layer`） | 盖在 canvas 上的透明文字，选段、复制、查找和「引用」都读它；定位规则借自 pdf.js viewer（Apache-2.0），只给接近视野的页建层，缩放或换宽时重建 |
 | `MarkdownView`、`Figure` | 回答和笔记的同一套渲染 |
 | `WIDGET_BASE`（`figureWidget.ts`） | ```widget 围栏在沙箱 iframe 里的基础样式：次要文字按钮（`--fill-hover` 底、`--ctl-sm` 高、`--r-sm` 圆角、`--ring-*` 焦点环、按下 0.97、与正文同一基线）、控件与文字的 6px 间距（行首控件由 `WIDGET_LEAD_CODE` 标 `data-lead`，不缩进）、单选/复选、滑块（左右 8px）、行内 `code`、`tabular-nums`；颜色与动效全部由页面按 `WIDGET_TOKEN_NAMES` 传入，主题翻转走 `themechange`，不重建 iframe |
 
