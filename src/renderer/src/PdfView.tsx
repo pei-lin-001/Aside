@@ -9,10 +9,27 @@ import {
   type RefObject
 } from 'react'
 import type { DocBinaryFile, DocLocator } from '../../shared/types'
-import { openPdf, pdfPaper, type OpenPdf, type PdfPage, type PdfRenderTask } from './pdf'
+import {
+  openPdf,
+  pdfPaper,
+  type OpenPdf,
+  type PdfDocument,
+  type PdfPage,
+  type PdfRenderTask
+} from './pdf'
 import { pdfJumpRects, type PdfMatrix, type PdfRect, type PdfTextBox } from './pdfHighlight'
 import { jumpTiming } from './jumpWash'
+import { buildPageText, type PageText, type TextItem } from './pdfText'
+import { rangeOfPageText, registerPdfLayer, releasePdfLayer } from './pdfPick'
 import { prefersReducedMotion } from './motion.ts'
+import {
+  matchesInPdfIndex,
+  pdfFindSource,
+  setPdfFindSource,
+  touchPdfFind,
+  type PdfFindMatch,
+  type PdfFindSource
+} from './pdfFind'
 import {
   pageAtScroll,
   pageBoxes,
@@ -75,6 +92,15 @@ export interface PdfPageState {
   pages: number
 }
 
+/** One row of a PDF's own outline, already resolved to a page number. */
+export interface PdfOutlineItem {
+  title: string
+  /** 1-based page. */
+  page: number
+  /** 0 for a top-level entry, 1 for its children, and so on. */
+  depth: number
+}
+
 /** A quote's destination, handed over once the page boxes exist. */
 export interface PdfJumpTarget {
   locator: Extract<DocLocator, { kind: 'pdfText' | 'pdfRegion' }>
@@ -124,7 +150,8 @@ export function PdfView({
   jumpTarget,
   onJumped,
   onPage,
-  onZoom
+  onZoom,
+  onOutline
 }: {
   file: DocBinaryFile
   /** The file's scroll container; the stack's viewport is measured in it. */
@@ -139,6 +166,8 @@ export function PdfView({
   onJumped?: () => void
   onPage: (state: PdfPageState | null) => void
   onZoom: (zoom: number) => void
+  /** The document's own outline, or empty when it has none. */
+  onOutline: (items: PdfOutlineItem[]) => void
 }) {
   const stack = useRef<HTMLDivElement | null>(null)
   const pages = useRef<HTMLDivElement | null>(null)
@@ -177,6 +206,10 @@ export function PdfView({
   const preview = useRef<Preview | null>(null)
   const pending = useRef<PendingZoom | null>(null)
   const idle = useRef<number | null>(null)
+  // The whole-document find index, built one idle page at a time. It lives and
+  // dies with this PdfView, so a file switch cannot leak a stale page's text.
+  const findDone = useRef(false)
+  const jumpPage = useRef<(page: number) => void>(() => {})
 
   const pageWidth = fitWidth * zoom
   const gap = PAGE_GAP * zoom
@@ -232,6 +265,26 @@ export function PdfView({
       void handle?.close().catch(() => undefined)
     }
   }, [file.url, noteRatio])
+
+  // The PDF's own table of contents. Titles and destinations are read once per
+  // document; every jump is a page number the view already knows how to reach.
+  // An outline with no resolvable page is not a table of contents, so those
+  // rows are dropped rather than shown as dead labels.
+  useEffect(() => {
+    if (!pdf) return
+    let live = true
+    void outlineOf(pdf.document)
+      .then((items) => {
+        if (live) onOutline(items)
+      })
+      .catch(() => {
+        if (live) onOutline([])
+      })
+    return () => {
+      live = false
+      onOutline([])
+    }
+  }, [pdf, onOutline])
 
   // Page slots exist before their canvases: a placeholder is the page's paper
   // at the first page's ratio, and every page that has been seen keeps its own
@@ -470,6 +523,98 @@ export function PdfView({
     }
   }, [control, step, fit, jump])
 
+  useLayoutEffect(() => {
+    jumpPage.current = jump
+  }, [jump])
+
+  // The find bar searches the whole PDF, not only the pages whose text layer
+  // happens to be mounted. The index is one `buildPageText` per page, produced
+  // from the same `getTextContent` items as the layer, so a hit offset is also
+  // a layer offset. One page per idle callback keeps scrolling free on a large
+  // paper; a failed page is still counted as attempted so the ellipsis ends.
+  useEffect(() => {
+    if (!pdf) return
+    const index = new Map<number, PageText>()
+    findDone.current = false
+    let live = true
+    let idle: number | null = null
+    let idleMode = false
+    let next = 1
+    const total = pdf.document.numPages
+
+    const source: PdfFindSource = {
+      pageCount: total,
+      get done() {
+        return findDone.current
+      },
+      get element() {
+        return pages.current
+      },
+      matches: (query) => matchesInPdfIndex(index, query),
+      jump: (match: PdfFindMatch) =>
+        new Promise<Range | null>((resolve) => {
+          jumpPage.current(match.page)
+          const deadline = performance.now() + 5000
+          const tick = () => {
+            if (!live) return resolve(null)
+            const range = rangeOfPageText(match.page, match.start, match.end)
+            if (range) return resolve(range)
+            if (performance.now() > deadline) return resolve(null)
+            window.setTimeout(tick, 40)
+          }
+          tick()
+        })
+    }
+    setPdfFindSource(source)
+
+    const step = async () => {
+      idle = null
+      if (!live) return
+      if (next > total) {
+        findDone.current = true
+        touchPdfFind()
+        return
+      }
+      const page = next
+      next += 1
+      try {
+        const proxy = await pdf.document.getPage(page)
+        const content = await proxy.getTextContent()
+        if (!live) return
+        index.set(page, buildPageText(content.items as unknown as TextItem[]))
+      } catch {
+        // A page that cannot be read still ends its turn; the count stays
+        // honest about what was actually indexed.
+      }
+      touchPdfFind()
+      schedule()
+    }
+
+    const schedule = () => {
+      if (!live) return
+      if (typeof window.requestIdleCallback === 'function') {
+        idleMode = true
+        idle = window.requestIdleCallback(() => void step(), { timeout: 250 })
+      } else {
+        idleMode = false
+        idle = window.setTimeout(() => void step(), 0)
+      }
+    }
+    schedule()
+
+    return () => {
+      live = false
+      if (idle !== null) {
+        if (idleMode && typeof window.cancelIdleCallback === 'function')
+          window.cancelIdleCallback(idle)
+        else window.clearTimeout(idle)
+      }
+      if (pdfFindSource() === source) setPdfFindSource(null)
+      index.clear()
+      findDone.current = false
+    }
+  }, [pdf])
+
   // A quote's click lands here once the page boxes exist. A region carries its
   // rectangle; a text anchor is measured from the page's own text items. Either
   // way the passage goes to the middle of the pane, and the page is washed
@@ -685,7 +830,13 @@ export function PdfView({
       const top = preview.current
         ? scroller.scrollTop - geometry.current.y
         : element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-      setCurrent(pageAtScroll({ scrollTop: -top, pages: boxes }))
+      // The page in the middle of the viewport is the one the reader is on: a
+      // quote jump centres its passage there, and a page jump puts the page's top
+      // at the top. The top edge alone sits in the gap above a page, or on the
+      // previous page's last sliver when the last page cannot reach the top.
+      setCurrent(
+        pageAtScroll({ scrollTop: -top + scroller.clientHeight / 2, pages: boxes })
+      )
     }
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(update)
@@ -737,13 +888,16 @@ export function PdfView({
                 style={{ height: `${box.height}px` }}
               >
                 {mounted.has(page) && (
-                  <PageCanvas
-                    pdf={pdf}
-                    page={page}
-                    width={pageWidth}
-                    paper={paper}
-                    onRatio={noteRatio}
-                  />
+                  <>
+                    <PageCanvas
+                      pdf={pdf}
+                      page={page}
+                      width={pageWidth}
+                      paper={paper}
+                      onRatio={noteRatio}
+                    />
+                    <PageTextLayer pdf={pdf} page={page} width={pageWidth} />
+                  </>
                 )}
                 {wash?.page === page && (
                   <div
@@ -780,6 +934,55 @@ export function PdfView({
       )}
     </div>
   )
+}
+
+type PdfRef = Parameters<PdfDocument['getPageIndex']>[0]
+
+function pageOfDestination(
+  document: PdfDocument,
+  destination: unknown
+): Promise<number | null> | number | null {
+  if (typeof destination === 'number' && Number.isInteger(destination)) return destination + 1
+  if (typeof destination === 'string')
+    return document
+      .getDestination(destination)
+      .then((resolved: unknown) => pageOfDestination(document, resolved))
+      .catch(() => null)
+  if (!Array.isArray(destination) || destination.length === 0) return null
+  const ref = destination[0]
+  if (typeof ref === 'number' && Number.isInteger(ref)) return ref + 1
+  if (ref && typeof ref === 'object') {
+    return document
+      .getPageIndex(ref as PdfRef)
+      .then((index: number) => index + 1)
+      .catch(() => null)
+  }
+  return null
+}
+
+/**
+ * Flatten pdf.js's outline tree into the rows the head's 目录 shows.
+ *
+ * The tree order is the document order; a child is indented under its parent.
+ * A node whose destination cannot be resolved keeps its children (they may
+ * still point at pages) but has no row of its own.
+ */
+async function outlineOf(document: PdfDocument): Promise<PdfOutlineItem[]> {
+  const raw = await document.getOutline()
+  if (!raw?.length) return []
+  const rows: PdfOutlineItem[] = []
+  const walk = async (nodes: typeof raw, depth: number): Promise<void> => {
+    for (const node of nodes) {
+      const title = typeof node.title === 'string' ? node.title.trim() : ''
+      if (title) {
+        const page = await pageOfDestination(document, node.dest)
+        if (page) rows.push({ title, page, depth })
+      }
+      if (node.items?.length) await walk(node.items, depth + 1)
+    }
+  }
+  await walk(raw, 0)
+  return rows
 }
 
 /**
@@ -863,4 +1066,81 @@ function PageCanvas({
   }, [pdf, page, width, paper, onRatio])
 
   return <canvas ref={canvas} className="pdf-canvas" role="img" aria-label={`第 ${page} 页`} />
+}
+
+/**
+ * One page's text, laid over its canvas.
+ *
+ * The layer is what makes a PDF readable the way a text file is: the selection,
+ * copy and the quote chip all come from real text, not from pixels. Only pages
+ * inside the same overscan as the canvas get one, and a new width cancels the
+ * old layer and rebuilds against the new viewport, so the spans always sit on
+ * the glyphs they describe.
+ *
+ * pdf.js's TextLayer writes one span per text item; `buildPageText` reads the
+ * same items in the same order, which is what lets a DOM range become a
+ * `pdfText` locator. The positioning contract (the scale variables, the
+ * transparent spans and their transform) follows pdf.js's own viewer
+ * stylesheet, Apache-2.0.
+ */
+function PageTextLayer({ pdf, page, width }: { pdf: OpenPdf; page: number; width: number }) {
+  const layer = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const element = layer.current
+    if (!element || !(width > 0)) return
+    let live = true
+    let task: { cancel(): void } | undefined
+    // A width change reuses this node; the spans of the old viewport must not
+    // stay in the DOM while the new ones are being laid out.
+    element.replaceChildren()
+    void (async () => {
+      let proxy: PdfPage
+      try {
+        proxy = await pdf.document.getPage(page)
+      } catch {
+        return
+      }
+      if (!live) return
+      const base = proxy.getViewport({ scale: 1 })
+      if (!(base.width > 0)) return
+      const viewport = proxy.getViewport({ scale: width / base.width })
+      element.style.setProperty('--total-scale-factor', String(viewport.scale))
+      let content: Awaited<ReturnType<PdfPage['getTextContent']>>
+      try {
+        content = await proxy.getTextContent()
+      } catch {
+        return
+      }
+      if (!live) return
+      const textLayer = new pdf.pdfjs.TextLayer({
+        textContentSource: content,
+        container: element,
+        viewport
+      })
+      task = textLayer
+      try {
+        await textLayer.render()
+      } catch {
+        // A cancelled render is a page that left the viewport or a new width;
+        // the cleanup below has already emptied the layer.
+        return
+      }
+      if (!live) return
+      element.dataset.page = String(page)
+      registerPdfLayer(element, {
+        page,
+        pageText: buildPageText(content.items as unknown as TextItem[]),
+        divs: textLayer.textDivs
+      })
+    })()
+    return () => {
+      live = false
+      releasePdfLayer(element)
+      task?.cancel()
+      element.replaceChildren()
+    }
+  }, [pdf, page, width])
+
+  return <div ref={layer} className="pdf-text-layer" data-findable="" data-page={page} />
 }

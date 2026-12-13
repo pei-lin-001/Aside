@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ShortcutAction } from '../../shared/types'
 import { Icon } from './icons/Icon'
+import { rangeOfPageText } from './pdfPick'
+import {
+  findCountLabel,
+  pdfFindSource,
+  subscribePdfFind,
+  type PdfFindMatch,
+  type PdfFindSource
+} from './pdfFind'
 import { useChat } from './store'
 
 /** A keystroke, then one walk of the page. Streaming changes arrive at the same pace. */
@@ -41,6 +49,15 @@ function clearHighlights(): void {
   if (!supported()) return
   CSS.highlights.delete('find')
   CSS.highlights.delete('find-current')
+}
+
+/** Paint a list and, separately, the one hit that is current. */
+function paintRanges(ranges: Range[], current: Range | null): void {
+  if (!supported()) return
+  if (ranges.length) CSS.highlights.set('find', new Highlight(...ranges))
+  else CSS.highlights.delete('find')
+  if (current) CSS.highlights.set('find-current', new Highlight(current))
+  else CSS.highlights.delete('find-current')
 }
 
 /**
@@ -105,16 +122,22 @@ function blockRanges(nodes: Text[], needle: string): Range[] {
 }
 
 /**
- * Every occurrence under the explicit searchable roots. The roots are marked
- * `data-findable` so the rail, the composer, chips, buttons and the find bar
- * itself are not page text for this search.
+ * Every occurrence under the explicit searchable roots.
+ *
+ * The walk is confined to the middle column the reader is looking at: with a
+ * file open that is the file (a PDF's text layers included), otherwise it is the
+ * conversation. The right column is the conversation *about* what is open, not
+ * part of it; counting its words made a PDF answer "1/1" for a word that was
+ * only in the answer beside it. Within the column the roots are still marked
+ * `data-findable`, so the head, chips, buttons and the find bar itself are not
+ * page text either.
  */
-function findRanges(query: string): Range[] {
+function findRanges(query: string, column: ParentNode): Range[] {
   const needle = query.toLowerCase()
   if (!needle) return []
   const cache = new Map<Element, boolean>()
   const ranges: Range[] = []
-  for (const root of document.querySelectorAll<HTMLElement>('[data-findable]')) {
+  for (const root of column.querySelectorAll<HTMLElement>('[data-findable]')) {
     if (!root.isConnected || hidden(root, cache)) continue
     const groups = new Map<Element, Text[]>()
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -165,10 +188,14 @@ export function FindBar() {
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const [count, setCount] = useState(0)
+  const [partial, setPartial] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const bar = useRef<HTMLDivElement>(null)
   const matches = useRef<Range[]>([])
   const indexRef = useRef(0)
+  const pdfFound = useRef<{ source: PdfFindSource; matches: PdfFindMatch[] } | null>(null)
+  /** Cancels a page jump whose query or match index has already moved on. */
+  const pdfToken = useRef(0)
   const composing = useRef(false)
   const latest = useRef({ open, query })
   latest.current = { open, query }
@@ -176,14 +203,78 @@ export function FindBar() {
 
   const clear = () => {
     matches.current = []
+    pdfFound.current = null
+    pdfToken.current += 1
     indexRef.current = 0
     setIndex(0)
     setCount(0)
+    setPartial(false)
     clearHighlights()
   }
 
+  /** Every hit whose page's text layer is already on screen. */
+  const mountedPdfRanges = (found: PdfFindMatch[]): Range[] => {
+    const ranges: Range[] = []
+    for (const match of found) {
+      const range = rangeOfPageText(match.page, match.start, match.end)
+      if (range) ranges.push(range)
+    }
+    return ranges
+  }
+
+  const paintPdf = (found: PdfFindMatch[], current: Range | null): void => {
+    paintRanges(mountedPdfRanges(found), current)
+  }
+
+  const jumpToPdf = (
+    match: PdfFindMatch,
+    source: PdfFindSource,
+    at: number,
+    token: number
+  ): void => {
+    void source.jump(match).then((range) => {
+      if (token !== pdfToken.current || !latest.current.open) return
+      const found = pdfFound.current
+      if (!found || found.source !== source || indexRef.current !== at) return
+      // The page's layer may still be missing (a very slow page); then there is
+      // nothing honest to highlight, but the count and page are already right.
+      if (!range) return
+      paintPdf(found.matches, range)
+      reveal(range)
+    })
+  }
+
   const run = (text: string, reset: boolean) => {
-    const found = findRanges(text.trim())
+    // `bar.current` is inside the middle column; the column is the search
+    // scope, and it is read now rather than at mount so a view switch is seen.
+    const column = bar.current?.closest('[data-landmark="middle"]') ?? document
+    const source = pdfFindSource()
+    const inPdf = Boolean(source?.element && column.contains(source.element))
+    if (source && inPdf) {
+      // A new query invalidates any page jump still waiting for its text layer;
+      // an index page arriving does not, or the jump would cancel itself.
+      if (reset) pdfToken.current += 1
+      const found = source.matches(text.trim())
+      pdfFound.current = { source, matches: found }
+      matches.current = []
+      const next = reset || !found.length ? 0 : Math.min(indexRef.current, found.length - 1)
+      indexRef.current = next
+      setIndex(next)
+      setCount(found.length)
+      setPartial(!source.done)
+      const current = found[next]
+        ? rangeOfPageText(found[next].page, found[next].start, found[next].end)
+        : null
+      paintPdf(found, current)
+      if (reset && found[next])
+        void jumpToPdf(found[next], source, next, pdfToken.current)
+      return
+    }
+    if (pdfFound.current) {
+      pdfFound.current = null
+      setPartial(false)
+    }
+    const found = findRanges(text.trim(), column)
     matches.current = found
     const next = reset || !found.length ? 0 : Math.min(indexRef.current, found.length - 1)
     indexRef.current = next
@@ -210,6 +301,23 @@ export function FindBar() {
 
   const step = (direction: 1 | -1) => {
     if (modalOpen()) return
+    const pdf = pdfFound.current
+    if (pdf) {
+      const found = pdf.matches
+      if (!found.length) return
+      const next = (indexRef.current + direction + found.length) % found.length
+      indexRef.current = next
+      setIndex(next)
+      // The current highlight belongs to the old page until the new page's
+      // text layer is ready; do not leave it behind on the wrong page.
+      paintPdf(found, null)
+      const match = found[next]
+      if (!match) return
+      const token = pdfToken.current + 1
+      pdfToken.current = token
+      void jumpToPdf(match, pdf.source, next, token)
+      return
+    }
     const found = matches.current
     if (!found.length) return
     const next = (indexRef.current + direction + found.length) % found.length
@@ -245,6 +353,13 @@ export function FindBar() {
     if (!open || composing.current) return
     run(query, true)
   }, [open, query])
+
+  // The PDF index arrives page by page in idle time. Re-run only the count and
+  // the mounted highlights; the current hit must not jump again as pages land.
+  useEffect(() => {
+    if (!open) return
+    return subscribePdfFind(() => runRef.current(latest.current.query, false))
+  }, [open])
 
   // Streaming appends text without a re-render this component sees, so the
   // roots are watched and walked once per pause. The match index is kept where
@@ -390,7 +505,7 @@ export function FindBar() {
       </label>
       {typed && (
         <span className={`find-count${count ? '' : ' is-empty'}`} aria-live="polite">
-          {count ? `${index + 1}/${count}` : '0'}
+          {findCountLabel(index, count, partial)}
         </span>
       )}
       <button

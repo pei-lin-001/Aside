@@ -554,7 +554,11 @@
    drag strip, hence its own no-drag. */
 .find-bar {
   position: absolute;
-  top: 6px;
+  /* Under the head band, at the top-right of the reading column. On the band
+     itself it covered the file's close button (and the conversation's own
+     controls); the band is a fixed height, so the bar can sit below it without
+     measuring the head it belongs to. */
+  top: calc(var(--band-h) + 6px);
   right: var(--page-pad);
   z-index: 3;
   display: flex;
@@ -624,12 +628,20 @@
 /* Find matches are painted, never inserted: a quiet ink tint for all, the
    accent for the one Enter or ⌘G is on. Tokens keep both themes readable. */
 ::highlight(find) {
-  background-color: color-mix(in srgb, var(--ink) 12%, transparent);
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
   color: inherit;
 }
+/* The current hit is a solid block: the reader's eye lands on it without
+   hunting for a slightly darker tint. The foreground flips to paper so the
+   word stays legible on the accent. A PDF's text layer is transparent text
+   over a canvas, so it keeps its colour transparent and shows only the block. */
 ::highlight(find-current) {
-  background-color: color-mix(in srgb, var(--accent) 28%, transparent);
-  color: inherit;
+  background-color: var(--accent);
+  color: var(--paper-raise);
+}
+.pdf-text-layer::highlight(find) {
+  /* The glyphs are on the canvas below; a normal hit only tints the range. */
+  color: transparent;
 }
 
 /* --- rail ----------------------------------------------------------------- */
@@ -8623,6 +8635,81 @@ button.crumb:hover {
   color: var(--ink);
 }
 
+/* The reading position of a text file, a number and nothing else. Tabular
+   figures keep it from shifting width as the reader scrolls. */
+.file-progress {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The document's own outline, hung from the head's 目录 button. The panel is a
+   popover, not a sheet: it grows from the button and scrolls on its own when a
+   paper has more headings than the window is tall. */
+.file-toc-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.file-toc {
+  position: absolute;
+  /* The head band is 50px; the anchor is only the button's height, so this
+     clears the band as well as the button. The panel hangs below the reader's
+     press rather than over the head's other controls. */
+  top: calc(100% + 20px);
+  right: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, 72vw);
+  max-height: min(60vh, 460px);
+  padding: 6px;
+  border-radius: var(--r-lg);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+  -webkit-app-region: no-drag;
+}
+.file-toc-list {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+}
+.file-toc-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--ctl-sm);
+  padding: 4px 8px;
+  /* The panel's 6px padding plus this radius stays concentric with --r-lg. */
+  border-radius: calc(var(--r-lg) - 6px);
+  font-family: var(--ui);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--ink-2);
+  text-align: left;
+}
+.file-toc-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-toc-row[data-level='1'] {
+  padding-left: 22px;
+}
+.file-toc-row[data-level='2'] {
+  padding-left: 36px;
+}
+.file-toc-row:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.file-toc-row[data-active='true'] {
+  background: var(--fill-active);
+  color: var(--ink);
+  font-weight: 500;
+}
+
 /* The page counter is a control when the document has more than one page:
    clicking the number turns it into a field, so a 300-page file can be reached
    without a scroll wheel. The zoom beside it is the same quiet grammar — two
@@ -8861,6 +8948,61 @@ button.crumb:hover {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* A PDF's text, laid over its canvas and invisible.
+   pdf.js's TextLayer writes one absolutely positioned span per text item; the
+   scale variables below are its layout contract. The text stays transparent so
+   the canvas supplies the glyphs, while the reader's selection, copy and find
+   highlights use the real text underneath. The positioning rules follow
+   pdf.js's viewer stylesheet (Apache-2.0). */
+.pdf-text-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  /* Above the canvas but below the head and the find bar. The head is z-index
+     2 and the scroller follows it in the document; a layer at the same level
+     would win the tie and sit over the head's popovers. */
+  z-index: 0;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+.pdf-text-layer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+.pdf-text-layer > :not(.markedContent),
+.pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-text-layer .markedContent {
+  display: contents;
+}
+/* The same wash the text files select in, but translucent: the layer's own
+   text is transparent, so an opaque wash would hide the glyphs on the canvas
+   and the reader would lose the line they just selected. */
+.pdf-text-layer ::selection {
+  background: color-mix(in srgb, var(--accent-wash) 60%, transparent);
 }
 
 /* A wide page ends its scroll with the same inset it starts with. The

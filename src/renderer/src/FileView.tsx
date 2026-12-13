@@ -11,9 +11,11 @@ import { Icon } from './icons/Icon'
 import { ImageView, type ImageSize } from './ImageView'
 import { clearJumpWash, flashSourceJump } from './jumpWash'
 import { codeLang, markdownFile } from './projectFiles'
-import { PdfView, type PdfJumpTarget, type PdfPageState } from './PdfView'
+import { PdfView, type PdfJumpTarget, type PdfPageState, type PdfOutlineItem } from './PdfView'
+import { pickPdfPassage, type PdfPassage } from './pdfPick'
 import { MOTION } from './motion'
 import { PickChip } from './PickChip'
+import { Presence } from './Presence'
 import { useHeld } from './pop'
 import { NEAR_TAIL, recallScroll, rememberScroll, restoreTop } from './scrollMemory'
 import { releasePick, watchSelection, type PickedPassage } from './selection'
@@ -23,6 +25,7 @@ import { useChat } from './store'
 import { canGoBack, canGoForward, trailOf, trailOwner } from './fileTrail'
 import { escapeTaken } from './transient'
 import { zoomPercent, type ZoomControl } from './zoom'
+import { useDismiss } from './dismiss'
 
 /** A field the reader is typing into: Escape there belongs to the field. */
 function isTypingThere(active: HTMLElement): boolean {
@@ -35,6 +38,14 @@ function isTypingThere(active: HTMLElement): boolean {
 const NO_TEXT = { text: '', hash: '' }
 const NO_MARKS: DocMark[] = []
 
+/** One row of the reading page's own table of contents. */
+interface FileHeading {
+  title: string
+  /** 1, 2 or 3 for a markdown heading; the row indents by one step. */
+  level: number
+  element: HTMLElement
+}
+
 /** A selection already measured against the file, waiting for the chip's click. */
 interface DocPick {
   start: number
@@ -43,6 +54,8 @@ interface DocPick {
   y: number
   /** The selection itself, cloned: the quote is its markdown, not its raw text. */
   range: Range
+  /** A selection in a PDF's text layer: already a page locator. */
+  pdf?: PdfPassage
 }
 
 /** The file's own name, extension included: a document writes `turn.ts`. */
@@ -122,9 +135,29 @@ export function FileView({
   // A jump waiting for the PDF view to resolve it once the page boxes exist.
   const [pdfJump, setPdfJump] = useState<PdfJumpTarget | null>(null)
   const jumpToken = useRef(0)
+  // The document's own headings: markdown's h1–h3, or the PDF's outline. The
+  // popover opens from the head; the active row follows the reader's scroll.
+  const [headings, setHeadings] = useState<FileHeading[]>([])
+  const [pdfOutline, setPdfOutline] = useState<PdfOutlineItem[]>([])
+  const [tocOpen, setTocOpen] = useState(false)
+  const [activeHeading, setActiveHeading] = useState(-1)
+  const [progress, setProgress] = useState(0)
+  const tocTrigger = useRef<HTMLButtonElement | null>(null)
+  const tocPanel = useRef<HTMLDivElement | null>(null)
   // Which file a remembered place was restored for: a re-read changes the
   // snapshot but not the reader's place, so it must not restore again.
   const restored = useRef<string | null>(null)
+
+  useDismiss({
+    open: tocOpen,
+    setOpen: setTocOpen,
+    trigger: tocTrigger,
+    panel: tocPanel,
+    kind: 'popover',
+    // The panel is anchored to the head; scrolling the page under it means the
+    // reader is already looking somewhere else.
+    closeOnScrollOutside: true
+  })
 
   const key = docKey(doc)
   // A document is one file of a project today; the ref's other kinds have no
@@ -151,6 +184,11 @@ export function FileView({
     setZoom(null)
     setPageJump(null)
     setPdfJump(null)
+    setTocOpen(false)
+    setHeadings([])
+    setPdfOutline([])
+    setActiveHeading(-1)
+    setProgress(0)
   }, [key])
 
   // A highlight belongs to the file that was jumped into; leaving it must not
@@ -234,6 +272,59 @@ export function FileView({
     return () => scroller.removeEventListener('scroll', onScroll)
   }, [scroller, key, file])
 
+  // Markdown's headings, read from the same rendered page the reader sees:
+  // a fence's `#` is not a heading, and a heading added by the pipeline is.
+  // Below three headings a document has no outline worth a popover.
+  useLayoutEffect(() => {
+    if (!scroller || !text || !asMarkdown) {
+      setHeadings([])
+      return
+    }
+    const nodes = Array.from(
+      scroller.querySelectorAll<HTMLElement>('.file-sheet h1, .file-sheet h2, .file-sheet h3')
+    )
+    setHeadings(
+      nodes.map((element) => ({
+        element,
+        title: (element.textContent ?? '').replace(/\s+/g, ' ').trim(),
+        level: Number(element.tagName.slice(1))
+      }))
+    )
+  }, [scroller, text, asMarkdown])
+
+  // The reader's place in a text file, as a number: how much of the page has
+  // passed the top edge. A file that fits is all read. The same frame also
+  // finds the heading above the reader for the outline's active row.
+  useEffect(() => {
+    if (!scroller || !text) return
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const max = scroller.scrollHeight - scroller.clientHeight
+      setProgress(max > 1 ? Math.round((scroller.scrollTop / max) * 100) : 100)
+      if (!headings.length) return
+      // The jump leaves 16px of air above the heading; a heading that close to
+      // the top edge is still the section the reader is in, not the one before.
+      const top = scroller.getBoundingClientRect().top + 24
+      // At the very top no heading has passed the edge yet; the reader is still
+      // in the first section, so that is the row the outline marks.
+      let active = 0
+      headings.forEach((heading, index) => {
+        if (heading.element.getBoundingClientRect().top <= top) active = index
+      })
+      setActiveHeading(active)
+    }
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update)
+    }
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    update()
+    return () => {
+      scroller.removeEventListener('scroll', onScroll)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [scroller, text, headings])
+
   // Both the marks in the text and the margin's list resolve against the same
   // answer; a streamed delta replaces the session but not its threads, so
   // neither is recomputed while an answer arrives.
@@ -286,6 +377,17 @@ export function FileView({
         setPick(null)
         return
       }
+      // A PDF's spans carry no file offsets; the page's own text layer turns
+      // the range into a page locator instead. Both roads end at the same chip.
+      if (pdf) {
+        const passage = pickPdfPassage(picked.range, pdf.hash)
+        if (!passage) {
+          setPick(null)
+          return
+        }
+        setPick({ start: 0, end: 0, x: picked.x, y: picked.y, range: picked.range, pdf: passage })
+        return
+      }
       const elements = sourceElements(scroller)
       const from = boundaryOf(elements, picked.range.startContainer, picked.range.startOffset)
       const to = boundaryOf(elements, picked.range.endContainer, picked.range.endOffset)
@@ -302,7 +404,7 @@ export function FileView({
         range: picked.range
       })
     })
-  }, [scroller])
+  }, [scroller, pdf])
 
   // Escape closes the file, but only when nothing else has claimed it. A
   // transient surface that owns Escape stops the event before it reaches here,
@@ -376,6 +478,13 @@ export function FileView({
   }
 
   const takeQuote = (at: DocPick) => {
+    if (at.pdf) {
+      releasePick()
+      setPick(null)
+      window.getSelection()?.removeAllRanges()
+      quoteDoc(doc, at.pdf.locator, at.pdf.text)
+      return
+    }
     if (!text) return
     const locator: DocLocator = buildTextLocator({
       text: text.text,
@@ -430,6 +539,48 @@ export function FileView({
   const back = canGoBack(trail)
   const ahead = canGoForward(trail)
   const encoding = text && text.encoding !== 'utf-8' ? ENCODING_LABEL[text.encoding] : undefined
+  // One list, whichever document is open: markdown's rendered headings or the
+  // PDF's own outline. The active row is the last one at or above the reader.
+  const tocRows: {
+    title: string
+    level: number
+    page?: number
+    element?: HTMLElement
+  }[] = pdf
+    ? pdfOutline.map((item) => ({
+        title: item.title,
+        level: Math.min(2, Math.max(0, item.depth)),
+        page: item.page
+      }))
+    : headings.map((heading) => ({
+        title: heading.title,
+        level: Math.min(2, Math.max(0, heading.level - 1)),
+        element: heading.element
+      }))
+  const tocAvailable = pdf ? pdfOutline.length > 0 : asMarkdown && headings.length >= 3
+  const activePdfRow = pdfPage
+    ? pdfOutline.reduce((best, item, index) => (item.page <= pdfPage.page ? index : best), -1)
+    : -1
+  const activeRow = pdf ? activePdfRow : activeHeading
+
+  const goToToc = (index: number) => {
+    setTocOpen(false)
+    if (pdf) {
+      const page = tocRows[index]?.page
+      if (page) zoomControl.current?.jump?.(page)
+      return
+    }
+    const element = tocRows[index]?.element
+    if (!scroller || !element) return
+    // A little air above the heading, so it does not start under the head's
+    // fade after the jump.
+    const top =
+      element.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top +
+      scroller.scrollTop -
+      16
+    scroller.scrollTop = Math.max(0, top)
+  }
 
   return (
     <>
@@ -487,6 +638,52 @@ export function FileView({
           <div className="file-meta">
             {encoding && <span>{encoding}</span>}
             {text?.truncated && <span>已截断</span>}
+            {text && (
+              <span className="file-progress" aria-label="阅读进度">
+                {progress}%
+              </span>
+            )}
+            {tocAvailable && (
+              <span className="file-toc-anchor">
+                <button
+                  ref={tocTrigger}
+                  type="button"
+                  className="file-act"
+                  aria-haspopup="menu"
+                  aria-expanded={tocOpen}
+                  onClick={() => setTocOpen(!tocOpen)}
+                >
+                  目录
+                </button>
+                <Presence
+                  open={tocOpen}
+                  kind="pop"
+                  initial
+                  ref={tocPanel}
+                  className="file-toc"
+                  style={{ transformOrigin: 'top right' }}
+                  role="menu"
+                  aria-label="目录"
+                >
+                  <div className="file-toc-list">
+                    {tocRows.map((row, index) => (
+                      <button
+                        key={`${index}-${row.title}`}
+                        type="button"
+                        role="menuitem"
+                        className="file-toc-row"
+                        data-level={row.level}
+                        data-active={index === activeRow}
+                        title={row.title}
+                        onClick={() => goToToc(index)}
+                      >
+                        <span>{row.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                </Presence>
+              </span>
+            )}
             {pdf && pdfPage && (
               <span className="file-pages">
                 {pdfPage.pages > 1 ? (
@@ -626,6 +823,7 @@ export function FileView({
               onJumped={() => setPdfJump(null)}
               onPage={setPdfPage}
               onZoom={setZoom}
+              onOutline={setPdfOutline}
             />
           ) : image ? (
             <ImageView
