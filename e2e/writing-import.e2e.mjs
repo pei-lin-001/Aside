@@ -262,20 +262,25 @@ test('损坏的 .docx：错误留在列表那一行，磁盘上不留半个文�
     assert.deepEqual(await manuscriptFolders(app.seed.root), [])
     await shot(app, 'import-error')
 
-    // The × drops the row; the list is the empty state again.
-    await page.locator('.manuscript-importing .library-act').click({ timeout: 5000 })
-    await page.waitForFunction(() => !document.querySelector('.manuscript-importing'), undefined, {
-      timeout: 5000
-    })
-    await page.waitForSelector('.library-drop', { timeout: 5000 })
-
-    // A good draft after a bad one works: the failure did not stick.
+    // A failed row is an answer, not an import in flight: 导入 Word stays
+    // pressable, and the next file replaces the old row instead of leaving the
+    // reader stuck behind a small × (IO-02).
+    assert.equal(
+      await page.locator('.manuscript-import-button').isDisabled(),
+      false,
+      '导入失败后「导入 Word」被禁用'
+    )
     const good = join(app.seed.root, '草稿.docx')
     await copyFile(join(SPIKE, 'tracked.docx'), good)
     await answerOpen(page, good)
     await page.locator('.manuscript-import-button').click({ timeout: 5000 })
     await page.waitForSelector('.we-prose', { timeout: 30000 })
     assert.equal((await manuscriptFolders(app.seed.root)).length, 1)
+    assert.equal(
+      await page.locator('.manuscript-importing').count(),
+      0,
+      '成功导入后旧的失败行还在'
+    )
   } catch (error) {
     await shot(app, 'import-error-fail')
     console.log(app.consoleLines.join('\n'))
@@ -387,7 +392,9 @@ test('导入中切走再回来：导入照常完成，不会被拉回文稿页',
       0,
       '导入完成后不应把读者拉回文稿页'
     )
-    assert.ok(await page.locator('.composer-page').count(), '读者离开后停在原来的对话')
+    // The conversation column is `.pane-frame` since the three-column polish;
+    // `.composer-page` was the pre-polish name and no longer exists.
+    assert.ok(await page.locator('.pane-frame').count(), '读者离开后停在原来的对话')
     // Back in the list, the row is there, complete.
     await openList(page, 1)
     await page.waitForFunction(

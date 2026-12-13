@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from './icons/Icon'
 import { CopyTextButton } from './ErrorNote'
 import {
@@ -7,6 +7,7 @@ import {
   pauseNotice,
   resumeNotice,
   showNotice,
+  shortNoticeText,
   type NoticeClock
 } from '../../shared/notice'
 import { Presence } from './Presence'
@@ -15,8 +16,10 @@ import { useChat } from './store'
 /**
  * One line about something that just happened. The store owns the notice; this
  * component owns only its lifetime: a state leaves after a couple of seconds,
- * an error stays long enough to read, and hovering or tabbing into it pauses
- * the countdown. Clicking anywhere but a control, Esc or × closes it.
+ * an error stays long enough to read, and hovering or tabbing into its controls
+ * pauses the countdown. The line itself lets pointers through: only its buttons
+ * and its 详情 are surfaces, so it can never take a press aimed at the page under
+ * it. Esc or × closes it.
  */
 export function NoticeBar() {
   const notice = useChat((s) => s.notice)
@@ -25,6 +28,30 @@ export function NoticeBar() {
   const [clock, setClock] = useState<NoticeClock>(EMPTY_NOTICE_CLOCK)
   const [openDetail, setOpenDetail] = useState(false)
   const shownId = useRef(0)
+  // The x of the middle column's centre. The line belongs to the page, not to
+  // the window: the rail and the margin are not the page, and centring between
+  // them would make the line look off to the reader.
+  const [middleCenter, setMiddleCenter] = useState<number | null>(null)
+
+  useLayoutEffect(() => {
+    const middle = document.querySelector<HTMLElement>('[data-landmark="middle"]')
+    if (!middle) return
+    const measure = (): void => {
+      const box = middle.getBoundingClientRect()
+      setMiddleCenter(box.left + box.width / 2)
+    }
+    measure()
+    // The rail folds and the margin drags: the middle column changes width
+    // under a fixed notice, and the observer follows it. `left` alone would
+    // not, because the element's position is fixed.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(middle)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [])
 
   useEffect(() => {
     setClock((current) =>
@@ -66,6 +93,10 @@ export function NoticeBar() {
   // lifetime, so the text and the detail toggle can never belong to different
   // notices for a frame.
   const shown = clock.entry
+  // A quoted title is one line, not the reader's whole title: the full text
+  // stays in the element's `title`, and the line is measured in half-widths so
+  // a Chinese title and a Latin one end at about the same place.
+  const line = shown ? shortNoticeText(shown.text) : ''
 
   const pause = () => setClock((current) => pauseNotice(current, Date.now()))
   const resume = () => setClock((current) => resumeNotice(current, Date.now()))
@@ -77,9 +108,13 @@ export function NoticeBar() {
       // Always mounted, opened by data: without `initial` the notice would
       // appear instead of arriving.
       initial
+      // Measured on every resize; the CSS 50% is the frame before that.
+      style={middleCenter === null ? undefined : { left: middleCenter }}
       className={shown ? `notice is-${shown.kind}` : 'notice'}
       role={shown?.kind === 'error' ? 'alert' : 'status'}
-      onClick={dismiss}
+      // The container is pointer-transparent (styles.css); React still sees the
+      // enter/leave of a button inside it, which is the only place hovering
+      // pauses the countdown.
       onMouseEnter={pause}
       onMouseLeave={resume}
       onFocusCapture={pause}
@@ -90,7 +125,9 @@ export function NoticeBar() {
       {shown && (
         <>
           <div className="notice-line">
-            <span className="notice-text">{shown.text}</span>
+            <span className="notice-text" title={shown.text}>
+              {line}
+            </span>
             {shown.action && (
               <button
                 type="button"

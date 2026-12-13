@@ -497,5 +497,9 @@ test('the spike thesis recovers its three references', async () => {
     result.manuscript.references.map((reference) => reference.title),
     ['古籍文字识别综述', 'Layout-aware recognition for historical documents', '基于 Transformer 的竖排文本识别']
   )
-  assert.ok(result.warnings.includes('恢复了 3 条参考文献、0 处引用'), result.warnings.join('; '))
+  assert.ok(result.warnings.includes('恢复了 3 条参考文献'), result.warnings.join('; '))
+  assert.ok(
+    !result.warnings.some((warning) => /0 处引用/.test(warning)),
+    `零值仍然出现在提示里：${result.warnings.join('; ')}`
+  )
 })

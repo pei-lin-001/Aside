@@ -103,7 +103,7 @@
 | `Spinner` | 进行中的转圈 |
 | `Select`、`ThinkSelect` | 模型、思考、权限三个选择器；弹层按 `.select-frame` 量出的定位框摆放，祖先有 transform（空对话抬起的输入框）也贴着按钮 |
 | `Confirm` | 二次确认 |
-| `Notice`、`ErrorNote` | 短暂提示和错误。带动作的提示多一个 `notice-action` 按钮：`撤销` 用于删除对话/分支，状态档停留 8 秒，同一时刻只有最近一次删除可撤销 |
+| `Notice`、`ErrorNote` | 短暂提示和错误。带动作的提示多一个 `notice-action` 按钮：`撤销` 用于删除对话/分支，状态档停留 8 秒，同一时刻只有最近一次删除可撤销。提示条落在页头之下、中栏水平居中，永远单行；引用的长标题按一行截断，完整标题在 `title`；条本身 `pointer-events: none`，只有按钮和「详情」接收事件 |
 | `QuickOpen` | 快速打开 |
 | `SearchOverlay` | ⌘K 搜索对话：复用 `QuickOpen` 的面板、搜索框与行（`.quick-*`），多一行摘要和命中底色 |
 | `HoverNames` | 悬停名字提示：`data-phase` 走与浮层同一组透明度 token，退场用 `--motion-pop-out` |

@@ -27,6 +27,7 @@ import {
   isMarkActive,
   markDeleted,
   pendingSuggestions,
+  resolveAllSuggestions,
   resolveSuggestion,
   setHeading,
   suggestReplacement,
@@ -480,6 +481,19 @@ test('accepting drops the struck text and keeps the document around it', () => {
   const accepted = apply(state, resolveSuggestion(state, pending[0].id, 'accept'))
   assert.equal(accepted.doc.child(0).textContent, '话')
   assert.equal(pendingSuggestions(accepted.doc).length, 0, 'the mark is gone')
+})
+
+test('全部接受 settles every suggestion in one transaction; nothing pending is a no-op', () => {
+  let state = at(recordingState([para('甲乙')], false), 2)
+  state = apply(state, markDeleted(state, 1, 2, { author: '模型', time: 't' }))
+  state = apply(state, markDeleted(state, 2, 3, { author: '模型', time: 't' }))
+  assert.equal(pendingSuggestions(state.doc).length, 2)
+  const transaction = resolveAllSuggestions(state, 'accept')
+  assert.ok(transaction, 'two decisions are one transaction')
+  const accepted = apply(state, transaction)
+  assert.equal(accepted.doc.textContent, '')
+  assert.equal(pendingSuggestions(accepted.doc).length, 0)
+  assert.equal(resolveAllSuggestions(accepted, 'reject'), null, 'nothing left to settle')
 })
 
 test('rejecting brings the struck text back and leaves the document untouched', () => {

@@ -30,6 +30,36 @@ export function noticeLifetime(notice: Notice): number {
   return notice.action ? NOTICE_LIFETIME.errorAction : NOTICE_LIFETIME.error
 }
 
+/**
+ * How much room a quoted name gets in the line: one line's worth, measured in
+ * half-widths (a Han character is two, a Latin letter one). This is roughly 24
+ * Han characters — enough to recognise a title, narrow enough that the line
+ * never turns into two rows or half a window. The full text stays in the
+ * element's `title`.
+ */
+export const NOTICE_QUOTE_WIDTH = 48
+
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/
+
+function widthOf(char: string): number {
+  return WIDE.test(char) ? 2 : 1
+}
+
+/** The first 「…」 in a notice, cut to `NOTICE_QUOTE_WIDTH` half-widths with an ellipsis. */
+export function shortNoticeText(text: string, budget = NOTICE_QUOTE_WIDTH): string {
+  return text.replace(/「([^」]*)」/, (whole, inner: string) => {
+    let used = 0
+    const kept: string[] = []
+    for (const char of inner) {
+      const width = widthOf(char)
+      if (used + width > budget) return `「${kept.join('')}…」`
+      used += width
+      kept.push(char)
+    }
+    return whole
+  })
+}
+
 export interface NoticeClock {
   /** Changes when a different notice takes the line; the component keys its timer on it. */
   id: number

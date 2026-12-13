@@ -8,6 +8,7 @@ import {
   noticeLifetime,
   noticeProviderId,
   pauseNotice,
+  shortNoticeText,
   resumeNotice,
   showNotice
 } from '../src/shared/notice.ts'
@@ -106,4 +107,22 @@ test('动作指向的供应商被删掉后退回设置页', () => {
     noticeProviderId({ label: '去设置', target: { kind: 'settings' } }, ['p-relay']),
     undefined
   )
+})
+
+test('提示里的长标题截成一行，完整标题留给 title', () => {
+  const long = 'How does rotary position embedding interact with long context, and what breaks first?'
+  const shown = shortNoticeText(`已删除「${long}」`)
+  assert.ok(shown.startsWith('已删除「How does rotary'))
+  assert.ok(shown.endsWith('…」'), shown)
+  assert.ok([...shown].length < [...long].length)
+  // Half-widths: 48 Latin letters, or 24 Han characters.
+  assert.ok([...shown].length <= 48 + '已删除「」'.length + 1, shown)
+  const han = '很长的标题'.repeat(12)
+  assert.equal(
+    shortNoticeText(`已删除「${han}」`),
+    `已删除「${[...han].slice(0, 24).join('')}…」`
+  )
+  assert.equal(shortNoticeText('已删除「短标题」'), '已删除「短标题」')
+  assert.equal(shortNoticeText('无法写入「导出」：没有权限'), '无法写入「导出」：没有权限')
+  assert.equal(shortNoticeText('没有引号的错误'), '没有引号的错误')
 })

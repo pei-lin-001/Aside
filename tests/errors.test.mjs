@@ -143,6 +143,20 @@ test('网络、超时、文件系统各有固定说法，原始信息进 detail'
   assert.equal(missing.text, '找不到文件')
   assert.match(missing.detail ?? '', /settings\.json/)
   assert.equal(describeError('EACCES: permission denied, open /x').text, '没有权限读取')
+  // A caller that knows the direction and the target names them: the same
+  // EACCES on an export is "write into 导出", not "read".
+  assert.equal(
+    describeError('EACCES: permission denied, open /x', {
+      fs: { action: 'write', target: '导出' }
+    }).text,
+    '无法写入「导出」：没有权限'
+  )
+  assert.equal(
+    describeError('ENOENT: no such file or directory, open /x', {
+      fs: { action: 'read', target: '开题报告.docx' }
+    }).text,
+    '无法读取「开题报告.docx」：找不到文件'
+  )
 })
 
 test('Ollama 的中文/英文错误体和模型名', () => {

@@ -288,7 +288,9 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
     // sign of which one the spinner belongs to. The second is refused aloud
     // rather than swallowed.
     const state = get()
-    if (state.manuscriptImport) {
+    // A failed row is the answer to the last file, not an import in flight: a
+    // second file must be able to replace it. Only a running read refuses one.
+    if (state.manuscriptImport && !state.manuscriptImport.error) {
       get().notifyError(new Error('上一个导入还没完成'), { what: '导入 Word' })
       return null
     }
@@ -327,8 +329,8 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
     } catch (error) {
       // The placeholder stays, with the reason on it: the list is where the
       // reader was, and a notice would be gone in six seconds while they are
-      // looking at the file they tried. It is dismissed by the next import or
-      // by reopening the list.
+      // looking at the file they tried. Its × clears it, and the next import
+      // replaces it with its own running row.
       const reason = describeError(error, { what: '导入 Word' }).text
       set((current) =>
         current.manuscriptImport
@@ -340,7 +342,8 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
   },
 
   async pickAndImportDraft() {
-    if (get().manuscriptImport) return null
+    const importing = get().manuscriptImport
+    if (importing && !importing.error) return null
     let path: string | null = null
     try {
       path = await window.api.writing.pickDraft()

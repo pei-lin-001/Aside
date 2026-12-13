@@ -1432,7 +1432,73 @@ function buildList(items: RawParagraph[]): BlockJson[] {
     previous = level
     return { item, level }
   })
-  return listNodesAt(clamped, 0)
+  // Word numbering plus an author's own numbering is two numbers on one line:
+  // "1. （1）检测阶段…". Read per list: if every item already carries a typed
+  // marker, keep the paragraph as it was written (no automatic list); if only
+  // some do, the marker is a copy of Word's number, so take it out and keep the
+  // list. A mixed list with one genuine marker still ends up as one list.
+  const out: BlockJson[] = []
+  let start = 0
+  while (start < clamped.length) {
+    const head = clamped[start].item.list!
+    let end = start + 1
+    while (end < clamped.length && sameList(clamped[end].item.list!, head)) end += 1
+    const group = clamped.slice(start, end)
+    const markers = group.map((entry) => manualMarker(entry.item.text))
+    if (markers.every((length) => length > 0)) {
+      for (const entry of group) {
+        out.push({
+          type: 'paragraph',
+          ...(entry.item.layout && Object.keys(entry.item.layout).length ? { attrs: entry.item.layout } : {}),
+          content: entry.item.inline
+        })
+      }
+    } else {
+      group.forEach((entry, index) => {
+        if (markers[index] > 0) entry.item.inline = stripLeading(entry.item.inline, markers[index])
+      })
+      out.push(...listNodesAt(group, 0))
+    }
+    start = end
+  }
+  return out
+}
+
+/**
+ * The length of a hand-typed list marker at the start of a paragraph, or 0.
+ *
+ * Only the shapes Word users type by hand: （1） / (a) / 一、 / 1. / 1) / ①. An
+ * Arabic "1." needs a space or a Han character after the dot, so "1.5 倍" is a
+ * number and not a marker. The returned length includes the spaces around the
+ * marker, so stripping it leaves the words as written.
+ */
+export function manualMarker(text: string): number {
+  const match =
+    /^\s*(?:(?:[（(]\s*(?:\d{1,3}|[一二三四五六七八九十]{1,3}|[a-zA-Z])\s*[)）])|(?:\d{1,3}|[一二三四五六七八九十]{1,3})\s*[、)）]|\d{1,3}\s*\.(?=\s|[\u3400-\u9fff])|[①-⑳])[\s　]*/.exec(
+      text
+    )
+  return match ? match[0].length : 0
+}
+
+/** The inline content without its first `count` characters of text. */
+function stripLeading(inline: InlineJson[], count: number): InlineJson[] {
+  let left = count
+  const out: InlineJson[] = []
+  for (const node of inline) {
+    if (left <= 0) {
+      out.push(node)
+      continue
+    }
+    if (node.type !== 'text') {
+      out.push(node)
+      continue
+    }
+    const drop = Math.min(left, node.text.length)
+    left -= drop
+    const text = node.text.slice(drop)
+    if (text) out.push({ ...node, text })
+  }
+  return out
 }
 
 /** A list item, plus the items nested under it, as `list_item` content. */
@@ -1790,7 +1856,11 @@ export function buildManuscript(body: El, state: ImportState): BuiltDocument {
     if (state.paragraphRevisions) state.warnings.count('paragraphRevisions', state.paragraphRevisions)
   }
   if (state.references.length) {
-    state.warnings.note(`恢复了 ${state.references.length} 条参考文献、${citations.converted} 处引用`)
+    // A zero is not news: "恢复了 3 条参考文献、0 处引用" makes the reader check
+    // whether something failed. Only the counts that happened are named.
+    const parts = [`恢复了 ${state.references.length} 条参考文献`]
+    if (citations.converted) parts.push(`${citations.converted} 处引用`)
+    state.warnings.note(parts.join('、'))
     if (partialReferences) {
       state.warnings.note(`${partialReferences} 条参考文献未能完整解析，原文保存在备注里`)
     }

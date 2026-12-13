@@ -43,6 +43,12 @@ export interface ErrorContext {
   model?: string
   /** What the caller was doing, for the fallback line: 保存设置. */
   what?: string
+  /**
+   * A filesystem failure, when the caller knows which way the file was going:
+   * an EACCES on export is not the same sentence as an EACCES on opening a
+   * draft. `target` is the file or folder name, not a path.
+   */
+  fs?: { action: 'read' | 'write'; target?: string }
 }
 
 const MAX_PROVIDER = 24
@@ -85,6 +91,18 @@ const FS_TEXT: Record<string, string> = {
   EPERM: '没有权限读取',
   EISDIR: '这应该是文件夹',
   ENOTDIR: '这应该是文件',
+  ENOSPC: '磁盘空间不足',
+  EMFILE: '打开的文件太多',
+  EROFS: '文件是只读的'
+}
+
+/** The bare reason, for a sentence the caller already gave a verb and a target. */
+const FS_REASON: Record<string, string> = {
+  ENOENT: '找不到文件',
+  EACCES: '没有权限',
+  EPERM: '没有权限',
+  EISDIR: '这是一个文件夹',
+  ENOTDIR: '这是一个文件',
   ENOSPC: '磁盘空间不足',
   EMFILE: '打开的文件太多',
   EROFS: '文件是只读的'
@@ -337,8 +355,19 @@ export function describeError(input: unknown, context: ErrorContext = {}): Descr
   const detail = detected.message ?? causeDetail(input) ?? text
 
   // fs first: an ENOENT with an HTTP-looking path is still a file error.
-  if (detected.code && FS_TEXT[detected.code])
+  if (detected.code && FS_TEXT[detected.code]) {
+    // A caller that names the direction and the target gets the sentence the
+    // reader needs ("无法写入「导出」：没有权限"); the bare map stays for callers
+    // that only know a code.
+    const fs = context.fs
+    if (fs) {
+      const verb = fs.action === 'write' ? '写入' : '读取'
+      const target = fs.target ? `「${clip(fs.target, 32)}」` : ''
+      const reason = FS_REASON[detected.code] ?? FS_TEXT[detected.code]
+      return withDetail({ text: `无法${verb}${target}：${reason}` }, text)
+    }
     return withDetail({ text: FS_TEXT[detected.code] }, text)
+  }
 
   if (detected.code && NETWORK_CODES.includes(detected.code)) {
     if (TIMEOUT.test(detected.code)) return withDetail({ text: `${name} 响应超时` }, detail)

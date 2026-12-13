@@ -126,9 +126,13 @@ export function ManuscriptsView({ rail, onToggleRail }: { rail: boolean; onToggl
             type="button"
             className="btn btn-quiet manuscript-import-button"
             onClick={() => void pickAndImportDraft()}
-            disabled={Boolean(importing) || projects.length === 0}
+            disabled={Boolean(importing && !importing.error) || projects.length === 0}
           >
-            {importing ? <Spinner label="正在导入" /> : <Icon name="file-plus" size="sm" />}
+            {importing && !importing.error ? (
+              <Spinner label="正在导入" />
+            ) : (
+              <Icon name="file-plus" size="sm" />
+            )}
             导入 Word
           </button>
           {/* import & history end */}

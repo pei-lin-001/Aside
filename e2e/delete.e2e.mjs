@@ -64,6 +64,57 @@ test('删除有内容的对话不问，行退场并出现带撤销的提示', as
   }
 })
 
+test('删除长标题：提示一行截断，完整标题留在 title 属性', async (t) => {
+  const long = 'How does rotary position embedding interact with long context, and what breaks first?'
+  const app = await launchApp({
+    label: 'delete-long-title',
+    seed: async ({ userData, fake }) => {
+      await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
+      await writeSession(userData, makeSession({ id: 'long-1', title: long }))
+    }
+  })
+  t.after(() => app.close())
+  const page = app.page
+  await page.waitForSelector('.rail-mark', { timeout: 20000 })
+  try {
+    await switchTo(page, 'long-1')
+    await deleteViaMenu(page, 'long-1')
+    await page.waitForSelector('.notice', { timeout: 5000 })
+    const facts = await page.evaluate(() => {
+      const text = document.querySelector('.notice-text')
+      const line = document.querySelector('.notice-line')
+      const style = getComputedStyle(text)
+      return {
+        shown: text.textContent?.trim() ?? '',
+        title: text.getAttribute('title'),
+        whiteSpace: style.whiteSpace,
+        height: line.getBoundingClientRect().height,
+        lineHeight: parseFloat(style.lineHeight),
+        textWidth: text.clientWidth,
+        textScroll: text.scrollWidth,
+        noticeWidth: document.querySelector('.notice').getBoundingClientRect().width
+      }
+    })
+    assert.match(facts.shown, /^已删除「How does rotary .*…」$/, `提示没有截断：${facts.shown}`)
+    assert.equal(facts.title, `已删除「${long}」`, '完整标题没有留在 title 属性')
+    assert.equal(facts.whiteSpace, 'nowrap', '提示文本还能折行')
+    // A two-row line would be about twice the line box; the reader sees one row.
+    assert.ok(facts.height < facts.lineHeight * 1.6, `提示折成了 ${facts.height}px 高`)
+    assert.ok(facts.noticeWidth <= 560, `提示条宽 ${facts.noticeWidth}px`)
+    // The helper's own ellipsis is the one that ends the line; CSS must not
+    // need to cut it a second time (that would eat the closing quote and the
+    // action's room).
+    assert.ok(
+      facts.textScroll <= facts.textWidth + 1,
+      `CSS 又截了一次：scroll=${facts.textScroll} client=${facts.textWidth}`
+    )
+    await app.screenshot('delete-long-title')
+  } catch (error) {
+    console.log(await app.screenshot('delete-long-title-fail'))
+    throw error
+  }
+})
+
 test('撤销把对话和它的文件带回原位置', async (t) => {
   const { app, page } = await boot(t)
   try {
