@@ -595,15 +595,17 @@ async function settledLayout(page) {
         oneRow: tops.every((top) => Math.abs(top - tops[0]) <= 1),
         barHeight: bar.clientHeight,
         barOneLine: parseFloat(barStyle.paddingTop) + parseFloat(barStyle.paddingBottom) + 26,
-// What the reader would see overflow: a control past the bar's right edge,
-        // or the pane growing a horizontal scroll. The bar's full-bleed fade
+// A control past the bar's right edge. The bar's full-bleed fade
         // (::after, ±100vmax) inflates bar.scrollWidth but is clipped by the pane.
-        overflow: Math.max(
+        // The page's own sideways scroll is separate: at the 75% fit floor a
+        // column too narrow for the sheet scrolls it (ED-2), and that is not a
+        // toolbar that overflowed.
+        barOverflow: Math.max(
           ...[...bar.querySelectorAll('.we-bar-group, .we-bar-more')]
             .filter((node) => node.offsetParent !== null)
-            .map((node) => node.getBoundingClientRect().right - bar.getBoundingClientRect().right),
-          document.querySelector('.we-scroll').scrollWidth - document.querySelector('.we-scroll').clientWidth
+            .map((node) => node.getBoundingClientRect().right - bar.getBoundingClientRect().right)
         ),
+        pageOverflow: document.querySelector('.we-scroll').scrollWidth - document.querySelector('.we-scroll').clientWidth,
         prose: document.querySelector('.we-prose').getBoundingClientRect().width,
         // The measure the request guarantees, in the paper's own layout pixels:
         // the printed 16cm, or the paper minus the 24px floor of its two side
@@ -677,10 +679,25 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
       // the fit chose, and a measure that never goes under the printed one.
       const center = (item.paper.left + item.paper.right) / 2
       const paneCenter = (item.pane.left + item.pane.right) / 2
-      assert.ok(
-        Math.abs(center - paneCenter) <= 2,
-        `${where}：纸面中心 ${center} ≠ 中栏中心 ${paneCenter}`
-      )
+      if (item.pageOverflow <= 1) {
+        assert.ok(
+          Math.abs(center - paneCenter) <= 2,
+          `${where}：纸面中心 ${center} ≠ 中栏中心 ${paneCenter}`
+        )
+      } else {
+        // The fit has a floor (75%): in a column too narrow for it the sheet is
+        // wider than the pane and scrolls sideways. Centring is impossible by
+        // construction; the page starts inside the pane and its right edge is
+        // reachable by scrolling.
+        assert.ok(
+          item.paper.left >= item.pane.left - 1,
+          `${where}：纸面左沿 ${item.paper.left} 跑出中栏 ${item.pane.left}`
+        )
+        assert.ok(
+          item.paper.right <= item.pane.left + (item.pane.right - item.pane.left) + item.pageOverflow + 1,
+          `${where}：纸面右沿 ${item.paper.right} 滚动也到不了`
+        )
+      }
       // The bar keeps one row whatever the width: every group sits on the same
       // line, and the band is no taller than a single line of buttons.
       assert.equal(item.oneRow, true, `${where}：工具条分组不在同一行`)
@@ -688,7 +705,7 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
         item.barHeight <= item.barOneLine + 2,
         `${where}：工具条高 ${item.barHeight}，单行应为 ${item.barOneLine}`
       )
-      assert.ok(item.overflow <= 1, `${where}：工具条横向溢出 ${item.overflow}px`)
+      assert.ok(item.barOverflow <= 1, `${where}：工具条横向溢出 ${item.barOverflow}px`)
       // The paper is painted, never re-laid out: what is on screen is A4 times
       // the zoom (`nav/zoom.ts`), so the fit at a narrow pane shows the same
       // page smaller rather than a narrower page with other line breaks.
@@ -710,11 +727,12 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
       )
     }
 
-    // 更多: with the right pane open at 1024 the row does not fit, so the list
-    // and indent groups fold; the menu carries their buttons with the same glyph
-    // and name, and choosing one runs the real button.
-    await page.setViewportSize({ width: 1024, height: 900 })
-    await page.waitForFunction(() => window.innerWidth === 1024, undefined, { timeout: 10000 })
+    // 更多: at 900 the row does not fit the narrow middle even after the rail
+    // auto-folds (ED-2), so the list and indent groups fold; the menu carries
+    // their buttons with the same glyph and name, and choosing one runs the real
+    // button.
+    await page.setViewportSize({ width: 900, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 900, undefined, { timeout: 10000 })
     await settledLayout(page)
     const fold = await page.evaluate(() => ({
       more: !document.querySelector('.we-bar-more').hidden,
@@ -774,14 +792,12 @@ test('文稿页眉、工具条、纸面共用一条边，三档宽度与切换�
       return {
         oneRow: tops.every((top) => Math.abs(top - tops[0]) <= 1),
         height: bar.clientHeight,
-        // What the reader would see overflow: a control past the bar's right edge,
-        // or the pane growing a horizontal scroll. The bar's full-bleed fade
-        // (::after, ±100vmax) inflates bar.scrollWidth but is clipped by the pane.
+        // A control past the bar's right edge; the bar's full-bleed fade
+        // (::after, ±100vmax) inflates scrollWidth but is clipped by the pane.
         overflow: Math.max(
           ...[...bar.querySelectorAll('.we-bar-group, .we-bar-more')]
             .filter((node) => node.offsetParent !== null)
-            .map((node) => node.getBoundingClientRect().right - bar.getBoundingClientRect().right),
-          document.querySelector('.we-scroll').scrollWidth - document.querySelector('.we-scroll').clientWidth
+            .map((node) => node.getBoundingClientRect().right - bar.getBoundingClientRect().right)
         )
       }
     })
@@ -828,15 +844,22 @@ test('左栏收起：展开按钮仍能按到，不被文稿页头盖住', { tim
     await page.waitForSelector('.we-prose', { timeout: 10000 })
     await settle(page)
 
-    await page.locator('.rail-fold').click({ timeout: 5000 })
-    await settle(page)
+    // At 1280 with the right pane open the manuscript's fit already folded the
+    // rail (ED-2); a wider window still has it to press.
+    const foldedAlready = await page.evaluate(() =>
+      document.querySelector('.shell').classList.contains('rail-folded')
+    )
+    if (!foldedAlready) {
+      await page.locator('.rail-fold').click({ timeout: 5000 })
+      await settle(page)
+    }
     assert.equal(
       await page.evaluate(() => document.querySelector('.shell').classList.contains('rail-folded')),
       true
     )
 
-    // The traffic lights take the corner and the paper takes the rest of the
-    // band; the one way back to the rail is drawn below both.
+    // The one way back to the rail is in the page band, on the back arrow's
+    // baseline and to its left — the same row, not the toolbar underneath.
     const hit = await page.evaluate(() => {
       const unfold = document.querySelector('.rail-unfold')
       const back = document.querySelector('.manuscript-back')
@@ -846,10 +869,11 @@ test('左栏收起：展开按钮仍能按到，不被文稿页头盖住', { tim
       const top = document.elementFromPoint((u.left + u.right) / 2, (u.top + u.bottom) / 2)
       return {
         onButton: Boolean(top?.closest('.rail-unfold')),
-        apart: u.top >= b.bottom - 0.5
+        left: u.right <= b.left + 0.5,
+        sameRow: Math.abs((u.top + u.bottom) / 2 - (b.top + b.bottom) / 2) <= 1
       }
     })
-    assert.deepEqual(hit, { onButton: true, apart: true })
+    assert.deepEqual(hit, { onButton: true, left: true, sameRow: true })
 
     await page.locator('.rail-unfold').click({ timeout: 5000 })
     await page.waitForFunction(
@@ -870,6 +894,10 @@ test('数值缩放：两条带落到同一纸沿，笔记钮在窗格右沿', { 
     }
   })
   try {
+    // Wide enough that a numeric zoom still leaves the paper wholly on screen:
+    // the right-edge invariant is about the bands following the page, not about
+    // a sheet that overflows at the 75% fit floor.
+    await page.setViewportSize({ width: 1920, height: 900 })
     await goto(page, { kind: 'manuscript', projectId: 'p1', folder: '开题报告' })
     await page.waitForSelector('.we-prose', { timeout: 10000 })
     await settle(page)

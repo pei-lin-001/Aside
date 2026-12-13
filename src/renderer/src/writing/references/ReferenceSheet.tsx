@@ -59,6 +59,9 @@ function requestId(): string {
   return `ref-${Date.now().toString(36)}-${sequence}`
 }
 
+/** `opening` while the sheet is a new entry rather than a stored one. */
+const NEW_ENTRY = '__new__'
+
 export function ReferenceSheet({
   open,
   reference,
@@ -71,6 +74,10 @@ export function ReferenceSheet({
   const panel = useRef<HTMLDivElement>(null)
   const doiInput = useRef<HTMLInputElement>(null)
   const [base, setBase] = useState<Reference | null>(reference)
+  // A new entry's id and minimal shape, made once: `referenceOf` needs an item
+  // to add the typed fields to, and a fresh id each render would make the save
+  // land under a different name than the one the editor was told about.
+  const fresh = useRef<Reference | null>(null)
   const [draft, setDraft] = useState<ReferenceDraft>(() => (reference ? draftOf(reference) : emptyDraft()))
   const [typeTouched, setTypeTouched] = useState(false)
   const [candidates, setCandidates] = useState<Reference[]>([])
@@ -106,9 +113,25 @@ export function ReferenceSheet({
       cancelPending()
       setBusy(null)
       dirty.current = false
+      fresh.current = null
       return
     }
-    if (!reference) return
+    if (!reference) {
+      // 新建条目 after another sheet: start from an empty draft, not from what
+      // the last entry left in these fields.
+      if (opening.current !== NEW_ENTRY) {
+        opening.current = NEW_ENTRY
+        dirty.current = false
+        setBase(null)
+        setDraft(emptyDraft())
+        setTypeTouched(false)
+        setCandidates([])
+        setSearched(false)
+        setError('')
+        setWash([])
+      }
+      return
+    }
     if (opening.current !== reference.id) {
       opening.current = reference.id
       dirty.current = false
@@ -174,12 +197,17 @@ export function ReferenceSheet({
     focusOnOpen: doiInput
   })
 
-  if (!reference) return null
+  // A new entry has no stored item yet: the sheet is open from an empty draft,
+  // and only a closed sheet with nothing to edit has nothing to draw.
+  if (!open && !reference) return null
 
   const markDirty = (): void => {
     if (dirty.current) return
     dirty.current = true
-    latest.current.onDirty(reference.id)
+    // A new entry has no id yet and nothing to fill in the background; the
+    // guard is for stored items, and asking it about null threw inside the
+    // first input event (which React then reverted, losing the first change).
+    if (reference) latest.current.onDirty(reference.id)
   }
 
   const change = (key: keyof ReferenceDraft | 'venue', value: string): void => {
@@ -194,8 +222,12 @@ export function ReferenceSheet({
     }
   }
 
+  /** The item this sheet edits: the stored one, or a new one with an id. */
+  const entryBase = (): Reference =>
+    base ?? reference ?? (fresh.current ??= { id: requestId(), type: emptyDraft().type })
+
   const applyMetadata = (fetched: Reference): void => {
-    const current = referenceOf(draft, base ?? reference, typeTouched)
+    const current = referenceOf(draft, entryBase(), typeTouched)
     const next = draftOf(mergeReference(current, fetched))
     const changed = changedFields(draft, next)
     setDraft(next)
@@ -249,16 +281,15 @@ export function ReferenceSheet({
   }
 
   const save = (): void => {
-    if (!reference) return
     // 完成 closes the sheet as surely as 取消 does: a lookup still running has
     // no surface left to report to.
     cancelPending()
     setBusy(null)
-    latest.current.onSave(referenceOf(draft, base ?? reference, typeTouched))
+    latest.current.onSave(referenceOf(draft, entryBase(), typeTouched))
   }
 
   const venue = venueLabel(draft.type)
-  const preview = formatReference(referenceOf(draft, base ?? reference, typeTouched)) || '—'
+  const preview = formatReference(referenceOf(draft, entryBase(), typeTouched)) || '—'
   const canSearch = Boolean(draft.title.trim())
 
   return (

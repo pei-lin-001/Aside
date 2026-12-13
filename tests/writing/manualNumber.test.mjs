@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { startsWithManualNumber } from '../../src/shared/writing/schema/manualNumber.ts'
+import { manualNumberParts, startsWithManualNumber } from '../../src/shared/writing/schema/manualNumber.ts'
 
 /**
  * What counts as an author numbering a heading by hand.
@@ -56,4 +56,29 @@ test('plain headings and empty text are prose', () => {
 test('leading space and full-width space are looked past', () => {
   hand('  第一章 绪论')
   hand('　1.1 现状')
+})
+
+test('手写编号读得出来的数字：阿拉伯、中文、第X章、括号', () => {
+  assert.deepEqual(manualNumberParts('第八章 绪论'), [8])
+  assert.deepEqual(manualNumberParts('第 2 节 相关工作'), [2])
+  assert.deepEqual(manualNumberParts('3 研究方法'), [3])
+  assert.deepEqual(manualNumberParts('1. 方法'), [1])
+  assert.deepEqual(manualNumberParts('2、实验'), [2])
+  assert.deepEqual(manualNumberParts('三、引言'), [3])
+  assert.deepEqual(manualNumberParts('十一、总结'), [11])
+  assert.deepEqual(manualNumberParts('九十九、附录'), [99])
+  assert.deepEqual(manualNumberParts('（一）研究方法'), [1])
+  assert.deepEqual(manualNumberParts('(2) 数据来源'), [2])
+  // Dotted numbers carry their parents: the level decides which part is its own.
+  assert.deepEqual(manualNumberParts('1.1 国内外研究现状'), [1, 1])
+  assert.deepEqual(manualNumberParts('2.3.4 细节'), [2, 3, 4])
+})
+
+test('读不出数字的手写编号返回 null，不把正文当编号', () => {
+  assert.equal(manualNumberParts('摘要'), null)
+  assert.deepEqual(manualNumberParts('第一章'), [1])
+  assert.equal(manualNumberParts('第末章'), null)
+  assert.equal(manualNumberParts('3D 打印'), null)
+  assert.equal(manualNumberParts('2020 年的进展'), null)
+  assert.equal(manualNumberParts(''), null)
 })

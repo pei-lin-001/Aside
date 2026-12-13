@@ -35,7 +35,7 @@
  */
 import type { EditorView } from 'prosemirror-view'
 
-import { SHEET } from '../../pageLayout.ts'
+import { MIN_FIT_ZOOM, SHEET } from '../../pageLayout.ts'
 import { anchorScroll, clampZoom, pinchZoom, zoomIn, zoomOut, type ZoomPoint } from '../../../zoom.ts'
 
 /** The key one manuscript's zoom is remembered under, beside its file's. */
@@ -107,7 +107,7 @@ type Preference = 'auto' | number
  */
 export function fitZoom(available: number, columnWidth: number): number {
   if (!(available > 0) || !(columnWidth > 0)) return 1
-  return Math.min(1, available / columnWidth)
+  return Math.min(1, Math.max(MIN_FIT_ZOOM, available / columnWidth))
 }
 
 /** One editor's sheet, once it exists. */

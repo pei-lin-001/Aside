@@ -306,6 +306,12 @@ interface Store {
   showManuscripts(): void
   /** 新建文稿 in the filter's project (else the conversation's, else the first). */
   createManuscript(): Promise<void>
+  /**
+   * Renames one manuscript from the list. Writes the title node (the same one
+   * the page's first line edits), so both read the new name afterwards; false
+   * when the write failed or the name was blank.
+   */
+  renameManuscript(row: ManuscriptRow, title: string): Promise<boolean>
   /** Opens one manuscript in the middle column, and its own conversation beside it. */
   openManuscript(ref: ManuscriptRef, record?: ManuscriptRecord): Promise<void>
   /** Reads the open manuscript again; the snapshot stays until it arrives. */
@@ -473,6 +479,7 @@ export type ManuscriptSlice = Pick<
   | 'setManuscriptFilter'
   | 'showManuscripts'
   | 'createManuscript'
+  | 'renameManuscript'
   | 'openManuscript'
   | 'readManuscript'
   | 'closeManuscript'

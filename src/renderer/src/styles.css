@@ -44,6 +44,11 @@
   /* The brief wash on a passage a quote just jumped to: a light tint of the
      accent, never the vermilion, which belongs to asides alone. */
   --jump-wash: color-mix(in srgb, var(--accent) 16%, transparent);
+  /* The editor's own selection wash: the global one is tuned for panes, and on
+     the page it is 1.3:1 against the paper — a reader cannot see which words a
+     menu about to act on them belongs to. 1.6:1 on --paper-raise, with the ink
+     unchanged; measured in `writing-polish.e2e.mjs`. */
+  --writing-selection: #b4ccbf;
 
   /* Vermilion is a mark, not a scheme: it appears only where the reader forks
      from a passage (docs/design.md §三). --aside-ink carries it as text (5.6:1
@@ -280,6 +285,8 @@
   --accent: #7db8a1;
   --accent-ink: #9ccbb8;
   --accent-wash: #25332d;
+  /* 2.0:1 on the dark paper, selected text still 5.8:1. */
+  --writing-selection: #3c5b4e;
   --code-wash: color-mix(in srgb, var(--accent) 11%, transparent);
   /* The same green tint, lifted enough to read on the dark paper. */
   --jump-wash: color-mix(in srgb, var(--accent) 26%, transparent);
@@ -8904,6 +8911,27 @@ button.crumb:hover {
   border-radius: var(--r-xs);
 }
 
+.library-rename {
+  justify-content: center;
+}
+
+/* The row's name, in place: the field is the title, not a dialog with one. */
+.library-rename-input {
+  width: 100%;
+  min-width: 0;
+  margin: -2px -5px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--fill-hover);
+  color: var(--ink);
+  font-family: var(--read);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
 .library-paper-title {
   max-width: 100%;
   font-family: var(--read);
@@ -9152,21 +9180,6 @@ button.crumb:hover {
      off the words there. So the row is either centred with the strip reserved (a
      wide pane) or flush and exactly as wide as the paper (a narrow one). */
   padding-inline: min(calc(var(--page-pad) + var(--note-slot-edge)), var(--we-desk, 100vw));
-}
-
-/* The page band places the unfold button itself, over the head's own left
-   margin. The head row is cut and positioned by the zoom engine, so a button
-   left in the flex flow would sit under that row at the paper's edge and could
-   not be pressed. Scoped to this head: every other page keeps the button in its
-   band (`rail-folded-acts`). */
-.manuscript-head > .rail-unfold {
-  position: absolute;
-  left: var(--rail-unfold-left);
-  /* Below the band, in the paper's left margin: the traffic lights already take
-     the corner, and the head row starts at the paper's edge, so the band itself
-     has no room for this one control. */
-  top: calc(var(--band-h) - 6px);
-  z-index: 1;
 }
 
 /* With the rail folded the unfold button keeps its room on the left; the pen's

@@ -293,8 +293,12 @@ export function tableChromePlugin(ctx: ExtensionContext): Plugin {
         addRowButton.hidden = near.kind !== 'row'
         addColumnButton.hidden = near.kind !== 'col'
         if (near.kind === 'row') {
+          // Inside the table's bottom edge, not below it: a plus hanging into
+          // the next paragraph swallows the press that should put the caret
+          // there. The button is paint over the last row's padding, where a
+          // reader's press has nothing of its own to hit.
           button.style.left = `${Math.round(rect.left + rect.width / 2 - base.left - BUTTON / 2)}px`
-          button.style.top = `${Math.round(rect.bottom - base.top + 6)}px`
+          button.style.top = `${Math.round(rect.bottom - base.top - BUTTON - 6)}px`
         } else {
           button.style.left = `${Math.round(rect.right - base.left + 6)}px`
           button.style.top = `${Math.round(rect.top + rect.height / 2 - base.top - BUTTON / 2)}px`

@@ -113,6 +113,7 @@
 | `Row`、`PresenceList` | 列表行的入场与退场；容器留住退场中的行 |
 | 对话行菜单（`Rail.tsx` 的 `MenuPanel` / `RowMenu`） | 左栏对话行的 `role="menu"`：分支树同款表面（`--paper-raise`、`--shadow-pop`、`pop`），portal 到 `body`，触发钮/右键定位，`↑↓` 行走；`移到项目` 的子菜单是同一个 `MenuPanel`，贴父项右侧、越界时翻到左侧并夹在窗口内 |
 | 项目行菜单（`Rail.tsx` 的 `ProjectMenu`） | 项目组标题行的「更多」：`项目指令`（深链到设置 · 指令里该项目的编辑框并聚焦）、`移除项目`；复用 `MenuPanel` |
+| 文稿行（`ManuscriptsView.tsx`） | 一行一篇文稿：标题、项目、字数、时间；行尾「更多」开菜单（重命名、在 Finder 中显示、删除）。重命名就地换成 `.library-rename-input`，Enter 提交、Esc 取消、空名不收；写入的是正文的标题节点 |
 | 项目指令编辑（`settings/Instruction.tsx` 的 `ProjectPrompts`） | 指令页每个项目一段，与内置指令同款卡片与 token 计数；`已设置` 徽标、`清除` |
 | 上下文截断线（`Thread.tsx` 的 `.thread-trim`） | 下一次请求带不进的最早位置：细虚线加 `以上 N 条未带入`；分支栏继承条写作 `继承 N 条 · M 条未带入`。计算与请求同一条路径（`contextTrim.ts`） |
 | `useFocusTrap`（`focusTrap.ts`） | 设置面板、确认框、⌘K 搜索、⌘P 快速打开里 Tab / ⇧Tab 循环，不落到背后的界面 |

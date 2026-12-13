@@ -65,6 +65,7 @@ export async function openMathPanel(options: MathPanelOptions): Promise<void> {
       <span class="we-math-mode">${options.display ? '独立' : '行内'}</span>
     </div>
     <div class="we-math-preview"></div>
+    <p class="we-math-error" role="status" hidden></p>
     <math-field class="we-math-field"></math-field>
     <div class="we-math-foot">
       <input class="we-math-latex" spellcheck="false" aria-label="LaTeX" placeholder="LaTeX" />
@@ -78,6 +79,7 @@ export async function openMathPanel(options: MathPanelOptions): Promise<void> {
   const field = panel.querySelector('math-field') as MathFieldElement
   const latexInput = panel.querySelector('.we-math-latex') as HTMLInputElement
   const preview = panel.querySelector('.we-math-preview') as HTMLElement
+  const errorLine = panel.querySelector('.we-math-error') as HTMLElement
 
   field.setOptions?.({
     virtualKeyboardMode: 'manual',
@@ -92,16 +94,26 @@ export async function openMathPanel(options: MathPanelOptions): Promise<void> {
   const drawPreview = (latex: string): void => {
     const holder = document.createElement('div')
     holder.className = 'we-math-katex'
+    let message = ''
     try {
       holder.innerHTML = katex.renderToString(latex || '\\square', {
         throwOnError: false,
         displayMode: options.display,
         strict: 'ignore'
       })
+      // KaTeX draws the source in red and parks its ParseError in the error
+      // span's title. A red glyph with no words tells the author *that* the
+      // formula is wrong, not what to fix; the message is one line under it,
+      // with KaTeX's own prefix stripped.
+      const failure = holder.querySelector<HTMLElement>('.katex-error')
+      message = failure?.title.replace(/^ParseError:\s*KaTeX parse error:\s*/, '') ?? ''
     } catch {
       holder.textContent = latex
     }
     preview.replaceChildren(holder)
+    errorLine.textContent = message
+    errorLine.title = message
+    errorLine.hidden = !message
   }
   drawPreview(options.latex)
 

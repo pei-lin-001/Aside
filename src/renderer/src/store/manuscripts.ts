@@ -7,7 +7,12 @@ import type {
   ManuscriptRow,
   Session
 } from '../../../shared/types'
-import { resolveManuscriptFilter, type ManuscriptFilter } from '../../../shared/writing/manuscripts'
+import {
+  resolveManuscriptFilter,
+  withManuscriptTitle,
+  type DocumentJson,
+  type ManuscriptFilter
+} from '../../../shared/writing/manuscripts'
 import { createSession } from '../session'
 import { parkSession } from '../streamRuns'
 import { flushAutosave } from '../writing/autosave'
@@ -84,6 +89,47 @@ export const manuscriptSlice: SliceCreator<ManuscriptSlice> = (set, get) => ({
     }
     set({ manuscripts: [recordToRow(record), ...get().manuscripts] })
     await get().openManuscript({ projectId, folder: record.folder }, record)
+  },
+
+  async renameManuscript(row, title) {
+    const words = title.replace(/\s+/g, ' ').trim()
+    if (!words) return false
+    try {
+      const read = await window.api.writing.read({ projectId: row.projectId, folder: row.folder })
+      if (read.status !== 'ready' && read.status !== 'invalid')
+        throw new Error(`这一份现在读不出来：${row.title}`)
+      const document = {
+        ...read.record.document,
+        doc: withManuscriptTitle(read.record.document.doc as DocumentJson, words)
+      }
+      await window.api.writing.save({
+        projectId: row.projectId,
+        folder: row.folder,
+        document,
+        references: read.record.references
+      })
+      // The row is the reader's own name immediately; the read below brings the
+      // word count and timestamp of the write that just landed.
+      set({
+        manuscripts: get().manuscripts.map((item) =>
+          item.projectId === row.projectId && item.folder === row.folder
+            ? { ...item, title: words }
+            : item
+        )
+      })
+      // A manuscript already read into memory would otherwise hand the old
+      // title back when the reader opens it again, and its next autosave would
+      // write that old title over this one.
+      const key = `manuscript:${row.projectId}:${row.folder}`
+      const openDoc = get().manuscriptDoc
+      if (openDoc?.key === key && openDoc.record)
+        set({ manuscriptDoc: { ...openDoc, record: { ...openDoc.record, document } } })
+      await get().loadManuscripts()
+      return true
+    } catch (error) {
+      reportError(error, { what: '重命名文稿' })
+      return false
+    }
   },
 
   /**

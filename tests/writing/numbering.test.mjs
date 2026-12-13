@@ -204,3 +204,46 @@ test('numbering a 1 700-node document stays linear', async () => {
   // A single walk; 200 ms would already be too slow to run on each keystroke.
   assert.ok(ms < 100, `numberDocument took ${ms.toFixed(1)} ms`)
 })
+
+test('手写章号推进计数器：第八章下的自动 ## 是 8.1', () => {
+  const doc = docOf([
+    node('heading', { level: 1, id: 'm1', numbered: false }, [text('第八章 研究现状')]),
+    node('heading', { level: 2, id: 'a1' }, [text('研究方案')]),
+    node('heading', { level: 3, id: 'a2' }, [text('技术路线')]),
+    node('heading', { level: 1, id: 'm2', numbered: false }, [text('三、方法')]),
+    node('heading', { level: 2, id: 'b1' }, [text('数据')])
+  ])
+  const numbering = numberDocument(doc)
+  assert.deepEqual(
+    ['m1', 'a1', 'a2', 'm2', 'b1'].map((id) => numbering.objects.get(id).number),
+    ['', '8.1', '8.1.1', '', '3.1']
+  )
+})
+
+test('手写章号读不出数字时按 +1 推进；摘要这种不编号的标题不推进', () => {
+  const doc = docOf([
+    node('heading', { level: 1, id: 'm', numbered: false }, [text('第一章 绪论')]),
+    node('heading', { level: 2, id: 'a' }, [text('背景')]),
+    node('heading', { level: 1, id: 'digest', numbered: false }, [text('摘要')]),
+    node('heading', { level: 2, id: 'after' }, [text('关键词')])
+  ])
+  const numbering = numberDocument(doc)
+  assert.equal(numbering.objects.get('a').number, '1.1')
+  // 摘要 takes no number and leaves the counters alone; 关键词 still belongs
+  // to chapter 1 and is 1.2.
+  assert.equal(numbering.objects.get('digest').number, '')
+  assert.equal(numbering.objects.get('after').number, '1.2')
+})
+
+test('题注：手写编号不重复；空题注不打印编号', () => {
+  const table = (id, caption) =>
+    node('table_block', { id }, [
+      node('table_caption', null, caption === undefined ? [] : [text(caption)]),
+      node('table', null, [node('table_row', null, [node('table_cell', null, [para('a')])])])
+    ])
+  const doc = docOf([table('t1', '表 1 研究进度安排'), table('t2', '对比'), table('t3')])
+  const numbering = numberDocument(doc)
+  assert.equal(captionLine(numbering, numbering.objects.get('t1'), 'zh'), '表 1 研究进度安排')
+  assert.equal(captionLine(numbering, numbering.objects.get('t2'), 'zh'), '表 2　对比')
+  assert.equal(captionLine(numbering, numbering.objects.get('t3'), 'zh'), '')
+})

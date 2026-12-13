@@ -24,11 +24,18 @@ import { Spinner } from '../Spinner'
 export function ReferencePicker({
   open,
   onClose,
-  onPick
+  onPick,
+  onCreate
 }: {
   open: boolean
   onClose: () => void
   onPick: (reference: Reference | null, paperId?: string) => void
+  /**
+   * Start a bibliography entry by hand. The picker closes and the entry sheet
+   * opens with an empty draft; this surface's promise stays open, so 完成 in
+   * the sheet can cite the new entry where the reader pressed 引用文献.
+   */
+  onCreate: () => void
 }) {
   const [papers, setPapers] = useState<PaperMeta[]>([])
   const [query, setQuery] = useState('')
@@ -160,6 +167,10 @@ export function ReferencePicker({
           </div>
         )}
         <div className="reference-foot">
+          <button type="button" className="btn btn-secondary" onClick={onCreate}>
+            <Icon name="plus" size="sm" />
+            新建条目
+          </button>
           <button
             type="button"
             className="btn btn-secondary"

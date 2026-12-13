@@ -385,6 +385,12 @@ test('⌘F 查找、Enter 走匹配、⌥⌘F 全部替换一次撤销、字数'
   const { app, page } = await boot(t, 'writing-text-find', '查找', findDocument())
   try {
     await openManuscript(page)
+    // The find bar ends on the paper's right edge; give the sheet a pane it
+    // fits in, so that edge is the visible one (the fit floor allows a wider
+    // page than a narrow pane, and the bar then ends on the pane instead).
+    await page.setViewportSize({ width: 1728, height: 900 })
+    await page.waitForFunction(() => window.innerWidth === 1728, undefined, { timeout: 10000 })
+    await settle(page)
 
     // --- the word count on a settled page: the pure function on the same doc ---
     let json = await documentJson(page)

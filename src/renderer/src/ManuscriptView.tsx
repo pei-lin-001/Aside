@@ -39,6 +39,7 @@ import { manuscriptOutline, type OutlineState } from './writing/editor/nav/outli
 import { pendingSuggestions } from './writing/editor/commands'
 import type { CitationInfo, WritingEditor } from './writing/editor/api'
 import { numberDocument } from '../../shared/writing/schema/numbering'
+import { problemText } from '../../shared/writing/schema/problems'
 import { formatCitations } from '../../shared/writing/citations/index'
 import { fillMissingReference } from '../../shared/writing/citations/fromCsl'
 import { ReferenceSheet } from './writing/references/ReferenceSheet'
@@ -208,7 +209,9 @@ export function ManuscriptView({
   const [pickerOpen, setPickerOpen] = useState(false)
   // The two reference surfaces: the full editor for one bibliography entry, and
   // the small locator sheet a citation marker opens.
-  const [refSheet, setRefSheet] = useState<{ id: string; anchor: DOMRect } | null>(null)
+  // `id: null` is a new entry: the sheet opens from an empty draft and its
+  // save returns the item to the citation picker that asked for it.
+  const [refSheet, setRefSheet] = useState<{ id: string | null; anchor: DOMRect } | null>(null)
   const [citeSheet, setCiteSheet] = useState<{ info: CitationInfo; anchor: DOMRect } | null>(null)
   // Background autofill never overwrites a hand-edited entry.
   const fillGuard = useRef(new ReferenceFillGuard())
@@ -664,10 +667,18 @@ export function ManuscriptView({
 
   const saveReference = (next: Reference): void => {
     const current = editor.current
+    const creating = refSheet?.id === null
     // The editor API is new; a build from before it keeps the list unchanged
     // rather than crashing the page.
-    if (current && typeof current.updateReference === 'function') current.updateReference(next)
+    if (current && typeof current.updateReference === 'function') {
+      if (creating && typeof current.addReference === 'function') current.addReference(next)
+      else current.updateReference(next)
+    }
     setRefSheet(null)
+    // A new entry was asked for from the citation picker: finishing it should
+    // do what picking an existing one does — land the citation where the
+    // reader pressed 引用文献 (and the bibliography under the page follows).
+    if (creating) answer(next)
   }
 
   const saveLocator = (locator: string | null): void => {
@@ -696,7 +707,7 @@ export function ManuscriptView({
 
   const sheetManuscript = editor.current?.getManuscript() ?? null
   const referenceSheetReference =
-    refSheet && sheetManuscript
+    refSheet?.id && sheetManuscript
       ? (sheetManuscript.references.find((item) => item.id === refSheet.id) ?? null)
       : null
   // The locator sheet prints the entry as the bibliography would, number
@@ -759,19 +770,19 @@ export function ManuscriptView({
         style={sheetStyle() as React.CSSProperties}
         data-landmark="page-head"
       >
-        {!rail && (
-          <button
-            type="button"
-            className="rail-unfold"
-            onClick={onToggleRail}
-            aria-label="展开对话列表"
-            aria-expanded={rail}
-            data-name="展开对话列表"
-          >
-            <Icon name="panel" />
-          </button>
-        )}
         <div className="manuscript-head-row">
+          {!rail && (
+            <button
+              type="button"
+              className="rail-unfold"
+              onClick={onToggleRail}
+              aria-label="展开对话列表"
+              aria-expanded={rail}
+              data-name="展开对话列表"
+            >
+              <Icon name="panel" />
+            </button>
+          )}
           <button
             type="button"
             className="manuscript-back"
@@ -781,7 +792,7 @@ export function ManuscriptView({
           >
             <Icon name="chevron-left" size="sm" />
           </button>
-          <h1 className="manuscript-head-title" data-landmark="page-title">
+          <h1 className="manuscript-head-title" data-landmark="page-title" title={title}>
             {title}
           </h1>
           <SaveLine state={save} onRetry={() => void flush()} />
@@ -901,7 +912,9 @@ export function ManuscriptView({
             {status === 'invalid' && open?.problems?.length ? (
               <div className="manuscript-problems" role="status" aria-label="文稿问题">
                 {open.problems.slice(0, 6).map((problem) => (
-                  <p key={problem.path}>{`${problem.path}：${problem.message}`}</p>
+                  <p key={problem.path} title={problem.path}>
+                    {problemText(problem)}
+                  </p>
                 ))}
               </div>
             ) : null}
@@ -1017,13 +1030,27 @@ export function ManuscriptView({
         onPick={(snapshot) => void openHistory(snapshot)}
       />
       {/* history end */}
-      <ReferencePicker open={pickerOpen} onClose={() => answer(null)} onPick={answer} />
+      <ReferencePicker
+        open={pickerOpen}
+        onClose={() => answer(null)}
+        onPick={answer}
+        onCreate={() => {
+          // The picker keeps its promise: the sheet's 完成 is what resolves it,
+          // so the new entry can be cited without a second trip through 插入.
+          setPickerOpen(false)
+          setRefSheet({ id: null, anchor: viewportAnchor() })
+        }}
+      />
       <ReferenceSheet
-        open={Boolean(referenceSheetReference)}
+        open={Boolean(refSheet)}
         reference={referenceSheetReference}
         anchor={refSheet?.anchor ?? null}
-        anchorOf={refSheet ? entryAnchor(refSheet.id) : undefined}
-        onClose={() => setRefSheet(null)}
+        anchorOf={refSheet?.id ? entryAnchor(refSheet.id) : undefined}
+        onClose={() => {
+          // Cancelling a new entry is cancelling the citation it was opened for.
+          if (refSheet?.id === null) answer(null)
+          setRefSheet(null)
+        }}
         onSave={saveReference}
         onDirty={markReferenceEdited}
       />

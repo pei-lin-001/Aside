@@ -19,6 +19,16 @@ export const SHEET = {
   lineSpacing: 1.5
 } as const
 
+/**
+ * The smallest an `auto` sheet is painted.
+ *
+ * A pane narrower than 75% of the page keeps a page at 75% and scrolls sideways:
+ * a line of 12pt prose at 56% is 9px, which is not something a reader can write
+ * a proposal at. The left rail folds first (Margin's auto-fold), and only when
+ * it is gone and the page still does not fit does the sheet overflow the pane.
+ */
+export const MIN_FIT_ZOOM = 0.75
+
 /** The text column: A4's width less its two printed margins, in centimetres. */
 export const TEXT_WIDTH_CM = SHEET.widthMm / 10 - SHEET.marginCm * 2
 
