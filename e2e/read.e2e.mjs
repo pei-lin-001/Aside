@@ -75,6 +75,14 @@ const OUTLINE = [
   { title: 'References', page: 3 }
 ]
 
+/** 30 pages, with the word twice: page 1 and page 28. */
+const LONG_PDF_PAGES = Array.from({ length: 30 }, (_, index) => {
+  const page = index + 1
+  if (page === 1) return 'Page 1. The needleword appears on the first page.'
+  if (page === 28) return 'Page 28. The needleword appears again near the end.'
+  return `Page ${page}. No keyword on this page.`
+})
+
 /** Send from the margin's composer: with a file open, the conversation is there. */
 async function send(page, text) {
   const area = page.locator('textarea.composer-input').last()
@@ -101,6 +109,7 @@ async function seed({ userData, fake }) {
   const folder = await makeProjectFolder('read-fix')
   await writeFile(join(folder, 'notes.md'), NOTES)
   await writePdf(folder, 'paper.pdf', '', { pages: PAPER_PAGES, outline: OUTLINE })
+  await writePdf(folder, 'long.pdf', '', { pages: LONG_PDF_PAGES })
   await writeSettings(userData, settingsFor({ baseURL: fake.baseURL }))
   await writeProject(userData, projectRow({ id: 'p1', name: '开题报告', root: folder }))
   await writeSession(userData, CONVERSATION)
@@ -367,6 +376,66 @@ test('PDF 的文字层可选、可引用，引文能跳回那一页', async (t) 
     await shot(page, 'find-pdf')
   } catch (error) {
     await shot(page, 'pdf-fail')
+    throw error
+  }
+})
+
+test('PDF 查找覆盖全文：索引里的第 28 页照样能跳到并高亮', async (t) => {
+  const { page } = await boot(t, 'read-pdf-index')
+  try {
+    await openFile(page, 'long.pdf')
+    await page.waitForSelector('.pdf-text-layer span', { timeout: 15000 })
+    await page.keyboard.press('Meta+f')
+    await page.locator('.find-bar input').fill('needleword')
+    // The whole-document index is built in idle time; until it is done the
+    // count carries the ellipsis. Wait for the settled count.
+    await page.waitForFunction(
+      () => document.querySelector('.find-count')?.textContent?.trim() === '1/2',
+      undefined,
+      { timeout: 20000 }
+    )
+    assert.equal(
+      await page.evaluate(() => CSS.highlights.get('find')?.size ?? 0),
+      1,
+      '第一页的命中已经挂上'
+    )
+
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('.file-pages-now')?.textContent?.trim() === '28 / 30',
+      undefined,
+      { timeout: 10000 }
+    )
+    await page.waitForFunction(
+      () => {
+        const current = CSS.highlights.get('find-current')
+        return (current?.size ?? 0) === 1
+      },
+      undefined,
+      { timeout: 10000 }
+    )
+    const visible = await page.evaluate(() => {
+      const scroller = document.querySelector('.file-scroll')
+      const span = [...document.querySelectorAll('.pdf-page[data-page="28"] .pdf-text-layer span')]
+        .find((node) => node.textContent?.toLowerCase().includes('needleword'))
+      if (!scroller || !span) return null
+      const box = span.getBoundingClientRect()
+      const view = scroller.getBoundingClientRect()
+      return {
+        inView: box.top >= view.top && box.bottom <= view.bottom,
+        highlight: CSS.highlights.get('find-current')?.size ?? 0,
+        all: CSS.highlights.get('find')?.size ?? 0
+      }
+    })
+    assert.ok(visible, '第 28 页有命中的 span')
+    assert.equal(visible.inView, true, '第 28 页的命中在视野内')
+    assert.equal(visible.highlight, 1, '当前命中只有一条高亮')
+    // The page 1 layer is outside the overscan now; its hit is counted but has
+    // no Range on screen. The page 28 hit is the one that must be painted.
+    assert.ok(visible.all >= 1, '当前页的命中挂上')
+    await shot(page, 'pdf-find-all')
+  } catch (error) {
+    await shot(page, 'pdf-find-all-fail')
     throw error
   }
 })

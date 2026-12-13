@@ -26,12 +26,18 @@ interface LayerRegistration {
 }
 
 const layers = new WeakMap<Element, LayerRegistration>()
+/** The mounted layer per page, for find hits that arrive before a page is on screen. */
+const pageLayers = new Map<number, Element>()
 
 export function registerPdfLayer(layer: Element, registration: LayerRegistration): void {
   layers.set(layer, registration)
+  pageLayers.set(registration.page, layer)
 }
 
 export function releasePdfLayer(layer: Element): void {
+  const registration = layers.get(layer)
+  if (registration && pageLayers.get(registration.page) === layer)
+    pageLayers.delete(registration.page)
   layers.delete(layer)
 }
 
@@ -81,6 +87,55 @@ function pointOf(node: Node, offset: number, layer: LayerRegistration): PagePoin
   if (previousIndex >= 0)
     return { item: previousIndex, offset: layer.pageText.items[previousIndex]?.length ?? 0 }
   return null
+}
+
+/** The first text node a TextLayer span holds; its span is otherwise empty. */
+function textNodeOf(div: HTMLElement | undefined): Text | null {
+  if (!div) return null
+  const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT)
+  return walker.nextNode() as Text | null
+}
+
+/** A page-text offset as the item and in-item offset the layer's spans use. */
+function pointAtText(
+  pageText: PageText,
+  offset: number
+): { item: number; offset: number } | null {
+  if (!pageText.items.length) return null
+  const target = Math.max(0, Math.min(Number.isFinite(offset) ? offset : 0, pageText.text.length))
+  let item = 0
+  for (let index = 0; index < pageText.items.length; index += 1) {
+    if (pageText.starts[index] <= target) item = index
+    else break
+  }
+  const length = pageText.items[item].length
+  return { item, offset: Math.max(0, Math.min(target - pageText.starts[item], length)) }
+}
+
+/**
+ * A Range for a hit in the full-text index, once that page's text layer is on
+ * screen. The index and the layer read the same `buildPageText` items, so an
+ * offset in the index is the same offset in the layer; a page with no layer
+ * yet has no Range and the caller waits for the page to mount.
+ */
+export function rangeOfPageText(page: number, start: number, end: number): Range | null {
+  const element = pageLayers.get(page)
+  const layer = element ? layers.get(element) : undefined
+  if (!layer) return null
+  const from = pointAtText(layer.pageText, start)
+  const to = pointAtText(layer.pageText, end)
+  if (!from || !to) return null
+  const fromNode = textNodeOf(layer.divs[from.item])
+  const toNode = textNodeOf(layer.divs[to.item])
+  if (!fromNode || !toNode) return null
+  const range = document.createRange()
+  try {
+    range.setStart(fromNode, Math.min(from.offset, fromNode.nodeValue?.length ?? 0))
+    range.setEnd(toNode, Math.min(to.offset, toNode.nodeValue?.length ?? 0))
+  } catch {
+    return null
+  }
+  return range
 }
 
 /**

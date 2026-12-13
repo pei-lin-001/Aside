@@ -19,9 +19,17 @@ import {
 } from './pdf'
 import { pdfJumpRects, type PdfMatrix, type PdfRect, type PdfTextBox } from './pdfHighlight'
 import { jumpTiming } from './jumpWash'
-import { buildPageText, type TextItem } from './pdfText'
-import { registerPdfLayer, releasePdfLayer } from './pdfPick'
+import { buildPageText, type PageText, type TextItem } from './pdfText'
+import { rangeOfPageText, registerPdfLayer, releasePdfLayer } from './pdfPick'
 import { prefersReducedMotion } from './motion.ts'
+import {
+  matchesInPdfIndex,
+  pdfFindSource,
+  setPdfFindSource,
+  touchPdfFind,
+  type PdfFindMatch,
+  type PdfFindSource
+} from './pdfFind'
 import {
   pageAtScroll,
   pageBoxes,
@@ -198,6 +206,10 @@ export function PdfView({
   const preview = useRef<Preview | null>(null)
   const pending = useRef<PendingZoom | null>(null)
   const idle = useRef<number | null>(null)
+  // The whole-document find index, built one idle page at a time. It lives and
+  // dies with this PdfView, so a file switch cannot leak a stale page's text.
+  const findDone = useRef(false)
+  const jumpPage = useRef<(page: number) => void>(() => {})
 
   const pageWidth = fitWidth * zoom
   const gap = PAGE_GAP * zoom
@@ -510,6 +522,98 @@ export function PdfView({
       if (control.current) control.current = null
     }
   }, [control, step, fit, jump])
+
+  useLayoutEffect(() => {
+    jumpPage.current = jump
+  }, [jump])
+
+  // The find bar searches the whole PDF, not only the pages whose text layer
+  // happens to be mounted. The index is one `buildPageText` per page, produced
+  // from the same `getTextContent` items as the layer, so a hit offset is also
+  // a layer offset. One page per idle callback keeps scrolling free on a large
+  // paper; a failed page is still counted as attempted so the ellipsis ends.
+  useEffect(() => {
+    if (!pdf) return
+    const index = new Map<number, PageText>()
+    findDone.current = false
+    let live = true
+    let idle: number | null = null
+    let idleMode = false
+    let next = 1
+    const total = pdf.document.numPages
+
+    const source: PdfFindSource = {
+      pageCount: total,
+      get done() {
+        return findDone.current
+      },
+      get element() {
+        return pages.current
+      },
+      matches: (query) => matchesInPdfIndex(index, query),
+      jump: (match: PdfFindMatch) =>
+        new Promise<Range | null>((resolve) => {
+          jumpPage.current(match.page)
+          const deadline = performance.now() + 5000
+          const tick = () => {
+            if (!live) return resolve(null)
+            const range = rangeOfPageText(match.page, match.start, match.end)
+            if (range) return resolve(range)
+            if (performance.now() > deadline) return resolve(null)
+            window.setTimeout(tick, 40)
+          }
+          tick()
+        })
+    }
+    setPdfFindSource(source)
+
+    const step = async () => {
+      idle = null
+      if (!live) return
+      if (next > total) {
+        findDone.current = true
+        touchPdfFind()
+        return
+      }
+      const page = next
+      next += 1
+      try {
+        const proxy = await pdf.document.getPage(page)
+        const content = await proxy.getTextContent()
+        if (!live) return
+        index.set(page, buildPageText(content.items as unknown as TextItem[]))
+      } catch {
+        // A page that cannot be read still ends its turn; the count stays
+        // honest about what was actually indexed.
+      }
+      touchPdfFind()
+      schedule()
+    }
+
+    const schedule = () => {
+      if (!live) return
+      if (typeof window.requestIdleCallback === 'function') {
+        idleMode = true
+        idle = window.requestIdleCallback(() => void step(), { timeout: 250 })
+      } else {
+        idleMode = false
+        idle = window.setTimeout(() => void step(), 0)
+      }
+    }
+    schedule()
+
+    return () => {
+      live = false
+      if (idle !== null) {
+        if (idleMode && typeof window.cancelIdleCallback === 'function')
+          window.cancelIdleCallback(idle)
+        else window.clearTimeout(idle)
+      }
+      if (pdfFindSource() === source) setPdfFindSource(null)
+      index.clear()
+      findDone.current = false
+    }
+  }, [pdf])
 
   // A quote's click lands here once the page boxes exist. A region carries its
   // rectangle; a text anchor is measured from the page's own text items. Either
